@@ -58,3 +58,15 @@ test('REV3-5/10：倒序连调只保留最终课次，日历 UID 沿用原课', 
   assert.deepEqual(adjusted.map(slot => [slot.weekday, slot.weeks]), [[1, [2]], [5, [1]]]);
   assert.deepEqual([uid(edited), uid([updated]), uid(adjusted)], [expected, expected, expected]);
 });
+
+test('REV3-10：改周次沿用课次 UID，导出的修改仍使用 v1 能读取的操作', () => {
+  const original = slotFrom({ name: '数学', classId: 'A', teacher: '', place: '一教', weekday: 1, periods: [1, 2], weeks: [1, 2], source: 'school' });
+  const term = { termId: 'T', termName: 'T', termStart: '2026-09-07', weeks: 3, source: 'school' as const };
+  const uid = (slots: typeof original[]) => exportIcs(sessionsForWeek(slots, [], term, defaultPeriods, 1), new Date(), 0, 'T').match(/^UID:.+/m)?.[0];
+  const ops = changeOverlay([], [original], { op: 'edit', id: original.id, patch: { weeks: [1, 3], place: '二教' } }, 'edit');
+  const document = readOverlay(JSON.stringify({ version: 2, terms: { T: ops } }), 'T');
+  const updated = applyOverlay([original], document.terms.T!).slots;
+  assert.deepEqual(ops.map(op => op.op), ['hide', 'add']);
+  assert.deepEqual(updated.map(slot => slot.weeks), [[1, 3]]);
+  assert.equal(uid(updated), uid([original]));
+});
