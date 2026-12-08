@@ -39,9 +39,10 @@ function decoder(contentType: string | undefined): TextDecoder {
 }
 
 export function responseHead(body: string, contentType: string): string {
-  if (contentType && !/^\s*(?:text\/html|application\/xhtml(?:\+xml)?)\s*(?:;|$)/i.test(contentType)) return '';
   // Base64 groups encode three bytes each. Decode only the groups spanning the prefix.
-  return decoder(contentType).decode(decodeBase64(body.slice(0, 10924)).subarray(0, 8192));
+  const limit = 8192;
+  const prefix = body.slice(0, Math.ceil(limit / 3) * 4);
+  return decoder(contentType).decode(decodeBase64(prefix).subarray(0, limit));
 }
 
 export function decodeResponse(raw: HttpResponse, url: string): Response {

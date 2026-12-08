@@ -35,7 +35,7 @@ export function siteFor(url: URL): Site | undefined {
 }
 
 export function isCasLogin(url: URL): boolean {
-  return url.hostname === 'cas.jlu.edu.cn' && /^\/tpass\/login\/?$/i.test(url.pathname);
+  return url.hostname === 'cas.jlu.edu.cn' && /^\/tpass\/login(?:;jsessionid=[^/]*)?\/?$/i.test(url.pathname);
 }
 
 export function looksLikeLogin(url: URL, text: string): boolean {
@@ -52,8 +52,10 @@ export function hasLoginForm(text: string, casOnly = false): boolean {
     if (token.type === 'end' && token.tag === 'form') inForm = false;
     if (token.type !== 'start') continue;
     if (token.tag === 'form') inForm = !token.selfClosing && (!casOnly || token.attrs.id?.toLowerCase() === 'loginform');
-    if (inForm && token.tag === 'input' && (token.attrs.type?.toLowerCase() === 'password' ||
-        casOnly && /^(?:wxcode|captcha|code)$/i.test(token.attrs.name ?? token.attrs.id ?? ''))) return true;
+    if (inForm && token.tag === 'input') {
+      const type = token.attrs.type?.toLowerCase();
+      if (type === 'password' || casOnly && type !== 'hidden' && /^(?:wxcode|captcha|code)$/i.test(token.attrs.name ?? token.attrs.id ?? '')) return true;
+    }
   }
   return false;
 }

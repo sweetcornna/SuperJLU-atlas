@@ -12,8 +12,7 @@ export function isSchoolHost(host: string): boolean {
 }
 
 export function upgradeSchoolUrl(url: URL): URL {
-  if (url.protocol === 'http:' && isSchoolHost(url.hostname)) url.protocol = 'https:';
-  return url;
+  return url.protocol === 'http:' && isSchoolHost(url.hostname) ? new URL('https:' + url.href.slice(5)) : url;
 }
 
 export function isAllowed(url: string | URL): boolean {

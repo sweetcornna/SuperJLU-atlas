@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { HOST_ALLOWLIST, isAllowed } from '../../src/allowlist.ts';
+import { HOST_ALLOWLIST, isAllowed, upgradeSchoolUrl } from '../../src/allowlist.ts';
 import type { HostBridge, HttpRequest } from '../../src/host.ts';
 import { NetworkError, SessionExpiredError } from '../../src/internal.ts';
 import { CookieJar, parseSetCookie } from '../../src/net/cookies.ts';
@@ -134,6 +134,7 @@ test('REV1-2 only authentication forms or the CAS login URL expire the requestin
     '<a class="font14">关于二次认证的通知</a>',
     '<a href="/tpass/login">Change password</a>',
     '<form id="loginForm"></form><input type="password">',
+    '<form id="loginForm"><input type=hidden name=code></form>',
     '<!-- <form id="loginForm"><input type="password"></form> -->',
   ]) {
     const fake = stub(() => ({ status: 200, body }));
@@ -156,6 +157,10 @@ test('REV1-3 schools upgrade HTTP redirects before attaching the Cookie header',
   await fake.transport.request(fake.jar, 'direct', 'GET', iedu + '/start');
   assert.equal(fake.calls[1].url, iedu + '/next');
   assert.equal(Object.fromEntries(fake.calls[1].headers).Cookie, 'session=test');
+  // The headless Apple URL class exposes protocol as a read-only property.
+  const readOnly = new URL('http://oa.jlu.edu.cn/defaultroot/');
+  Object.defineProperty(readOnly, 'protocol', { get: () => 'http:' });
+  assert.equal(upgradeSchoolUrl(readOnly).href, 'https://oa.jlu.edu.cn/defaultroot/');
 });
 
 test('REV1-5 skip binary login inspection and cap response bytes before parsing', async () => {

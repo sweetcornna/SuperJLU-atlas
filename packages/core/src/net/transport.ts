@@ -91,15 +91,16 @@ function locationFor(location: string, logical: URL, routed: URL, wire: URL): UR
 }
 
 function inspect(site: Site | undefined, initial: URL, final: URL, route: Route, response: Response, body: string): void {
-  const type = response.headers.get('content-type')?.[0] ?? '';
+  const type = response.headers.get('content-type')?.[0]?.trim() ?? '';
+  const html = !type || /^(?:text\/html|application\/xhtml(?:\+xml)?)\s*(?:;|$)/i.test(type);
   let text: string | undefined;
   const head = () => text ??= responseHead(body, type);
   if (route === 'webvpn' && isProxiedHost(initial.hostname) &&
-      (looksLikeVpnLogin(final, head()) || (isVpnHost(final.hostname) && final.hostname !== initial.hostname))) {
+      ((isVpnHost(final.hostname) && final.hostname !== initial.hostname) || (html && looksLikeVpnLogin(final, head())))) {
     throw new NetworkError('need-vpn', '应用内 WebVPN 会话不可用，请在「更多 → 登录」选择「校外 WebVPN」重新连接；教务登录和本地数据已保留。');
   }
   if (site && site !== 'college' && (response.status === 401 ||
-      (response.status !== 403 && (looksLikeLogin(final, head()) || (site === 'vpn' && looksLikeVpnLogin(final, head())))))) {
+      (response.status !== 403 && html && (looksLikeLogin(final, head()) || (site === 'vpn' && looksLikeVpnLogin(final, head())))))) {
     throw new SessionExpiredError(site);
   }
 }
@@ -212,9 +213,9 @@ export class Transport {
         return response;
       }
       if (hops === 8) throw new NetworkError('http', '重定向超过 8 跳。', response.status);
-      const target = locationFor(location, current, routed, wire);
-      if (!target || !isAllowed(target)) throw new NetworkError('http', '重定向地址不在网络白名单中。', response.status);
-      upgradeSchoolUrl(target);
+      const next = locationFor(location, current, routed, wire);
+      if (!next || !isAllowed(next)) throw new NetworkError('http', '重定向地址不在网络白名单中。', response.status);
+      const target = upgradeSchoolUrl(next);
       if (!opts.raw && route === 'webvpn' && isProxiedHost(initial.hostname) &&
           (isVpnHost(target.hostname) || looksLikeVpnLogin(target, ''))) {
         throw new NetworkError('need-vpn', '应用内 WebVPN 会话不可用，请在「更多 → 登录」选择「校外 WebVPN」重新连接；教务登录和本地数据已保留。');

@@ -51,6 +51,8 @@ test('REV1-1 invalid login form and failed session storage both return a termina
     const result = await net.auth.start('student', 'good', false);
     assert.equal(result.step, 'error');
     assert.deepEqual(steps, ['submitting', 'error']);
+    assert.equal(net.session().jwxt, 'none');
+    assert.equal(net.username(), undefined);
   }
 });
 
