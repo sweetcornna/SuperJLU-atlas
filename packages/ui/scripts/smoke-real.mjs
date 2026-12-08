@@ -34,7 +34,6 @@ for (const [type, bname] of [[chromium, 'chromium'], [webkit, 'webkit']]) {
     await page.getByRole('button', { name: '先看看演示' }).click();
     await page.waitForFunction(() => document.querySelectorAll('.course').length > 0, null, { timeout: 5000 }).catch(() => {});
     const demo = await page.evaluate(() => ({ courses: document.querySelectorAll('.course').length, colors: new Set([...document.querySelectorAll('.course')].map(e => e.dataset.c)).size, http: window.__mockHost.calls.filter(c => c.op === 'http.request').length, csp: window.__csp ?? [] }));
-    if (outDir) await page.screenshot({ path: join(outDir, `real-core-${bname}-${platform}.png`) });
     const row = { tag, bootHttp: boot.http, empty: boot.empty, brokenTabs: broken, demoCourses: demo.courses, demoColors: demo.colors, httpAfterDemo: demo.http, csp: demo.csp.length, errors: errs.length, external: ext.length };
     rows.push(row);
     if (boot.http) problems.push(tag + ': 启动期发了 ' + boot.http + ' 个 http.request（首帧应只读本机）');
@@ -44,6 +43,8 @@ for (const [type, bname] of [[chromium, 'chromium'], [webkit, 'webkit']]) {
     if (demo.csp.length) problems.push(tag + ': CSP 违规 ' + demo.csp.join('; '));
     if (errs.length) problems.push(tag + ': 控制台错误 ' + errs.join(' | '));
     if (ext.length) problems.push(tag + ': 外部请求 ' + ext.join(' '));
+    // 截图放在收集完错误之后：Playwright 截图会往页面注入 <style>，被严格 CSP 拦下，WebKit 会在控制台报错（工具噪音，不是应用的问题）
+    if (outDir) await page.screenshot({ path: join(outDir, `real-core-${bname}-${platform}.png`) });
     await ctx.close();
   }
   await browser.close();

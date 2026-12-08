@@ -15,7 +15,8 @@
     "typecheck": "tsc -p tsconfig.json",
     "test:v1": "node --test test/v1/*.test.mjs",
     "perf": "node scripts/build.mjs --quiet && node scripts/perf.mjs",
-    "smoke:real": "node scripts/build.mjs --core=real --no-budget --quiet && node scripts/smoke-real.mjs"
+    "smoke:real": "node scripts/build.mjs --core=real --no-budget --quiet && node scripts/smoke-real.mjs",
+    "typecheck:real": "tsc -p tsconfig.real.json"
   },
   "devDependencies": {
     "@preact/signals": "2.11.4",

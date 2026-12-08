@@ -11,13 +11,15 @@ Preact + @preact/signals + esbuild。iOS / Android / macOS / Windows / Linux 五
 | 命令 | 作用 |
 |---|---|
 | `npm run build` | 生产构建到 `dist/`（`#core` = FakeApp），打印 brotli 体积并按预算校验（首屏 ≤ 45 KB、总计 ≤ 120 KB，超标退出码 1） |
-| `npm run build:real` | 同上，但 `#core` 指向真实核心 `packages/core/src/index.ts`（核心合入后可用） |
+| `npm run build:real` | 同上，但 `#core` 指向真实核心 `packages/core/src/index.ts`（合入 rewrite/v2 之后可用；当前真实核心块 104.6 KB brotli，总计 148.9 KB 超出 120 KB 预算，会以退出码 1 报出） |
+| `npm run smoke:real` | 真实核心 + mock 宿主集成冒烟（Chromium + WebKit × iOS/Windows 外壳）：首帧、启动期零 http、零 CSP 违规/控制台错误/外部请求、空状态、懒加载页、演示数据出课块；`-- --out=<目录>` 存截图 |
 | `npm run dev` | esbuild watch + `http://127.0.0.1:5173/`（改完手动刷新；CSP 禁内联脚本，不注入热更新） |
 | `npm test` | 单元测试 ×3 个时区（Asia/Shanghai、America/Los_Angeles、UTC）→ 生产构建（含预算）→ Playwright e2e |
 | `npm run test:unit` / `test:e2e` | 只跑其中一段 |
 | `npm run test:v1` | 在 v1 上复现 ui-B1 / ui-B9（需要 uv 与仓库 .venv；隔离 HOME、不碰钥匙串、只连回环） |
 | `npm run shots` | 截图到 `docs/rewrite/shots/fe1`（新）与 `docs/rewrite/shots/v1`（旧）；`--only=fe1` 只截新 UI |
-| `npm run typecheck` | `tsc` 严格类型检查（`src/`） |
+| `npm run typecheck` | `tsc` 严格类型检查（`src/`，`#core` = FakeApp） |
+| `npm run typecheck:real` | 同上，`#core` 指向真实核心（合入后可用） |
 
 首次跑 e2e 需要 `npx playwright install chromium webkit`（缺 Chromium 时自动回退本机 Chrome；缺 WebKit 时相关用例显示 skip）。
 
@@ -96,7 +98,7 @@ toast('已保存', { kind: 'ok', action: { label: '撤销', run: undo } });
 2. 不用改注册表：`app/tabs.tsx` 已对每个 tab 做了 `import()` 懒加载（课表是唯一静态打进首屏的页面）。新增 tab id 才需要改 `TABS` 与 `app/router.ts` 的 `TAB_IDS`，并同步 PROTOCOL.md。
 3. 页面快捷键：`useEffect(() => registerKeys('grades', e => { … return true; }), [])`（只在该 tab 可见且无浮层、焦点不在输入框时触发）。
 4. 深链：`superjlu://grades/term/2026-2027-1` → `intent.value = { tab: 'grades', path: ['term', '2026-2027-1'], query }`。页面在渲染时读 `intent.value`（这样才会订阅），在 effect 里消费后置 `null`。
-5. 样式：优先复用组件类；页面专属样式放 `pages/<tab>/<tab>.css` 并在 `main.tsx` import（esbuild 不会为懒加载块自动注入 CSS；首屏 CSS 目前 6.8 KB brotli，余量充足）。
+5. 样式：优先复用组件类；页面专属样式放 `pages/<tab>/<tab>.css` 并在 `main.tsx` import（esbuild 不会为懒加载块自动注入 CSS；首屏 CSS 目前 8.7 KB brotli，首屏合计 40.5 KB / 45 KB）。
 6. e2e：在 `test/e2e/` 加用例，用 `helpers.mjs` 的 `open()`（自带 CSP 违规、外部请求、控制台错误收集）。
 
 ## 真实核心与 FakeApp 的切换
