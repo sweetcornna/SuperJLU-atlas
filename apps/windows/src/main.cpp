@@ -3,6 +3,7 @@
 #include "http.h"
 #include "storage.h"
 
+#include <appmodel.h>
 #include <dwmapi.h>
 #include <WebView2EnvironmentOptions.h>
 
@@ -55,6 +56,15 @@ std::wstring user_object_name(HANDLE object) {
               L"io", L"读取 Windows 桌面名称失败");
     name.pop_back();
     return name;
+}
+
+std::wstring package_family() {
+    std::array<wchar_t, PACKAGE_FAMILY_NAME_MAX_LENGTH + 1> family{};
+    auto size = static_cast<UINT32>(family.size());
+    const auto result = GetCurrentPackageFamilyName(&size, family.data());
+    if (result == APPMODEL_ERROR_NO_PACKAGE) return {};
+    if (result != ERROR_SUCCESS) fail(L"io", L"读取 MSIX 包标识失败 (" + std::to_wstring(result) + L")");
+    return family.data();
 }
 
 JsonObject reply(const IJsonValue& id, const std::function<IJsonValue()>& run) {
@@ -275,7 +285,9 @@ public:
         if (!options_.mcp()) {
             recover_storage();
             store_changes_.emplace(root_);
-            generation_ = storage_.reset_state().generation;
+            const auto reset = storage_.reset_state();
+            generation_ = reset.generation;
+            storage_complete_ = reset.complete;
             reminders_.reset(generation_);
         }
         emit_link();
@@ -339,11 +351,30 @@ public:
 
         const DWORD handles = store_changes_ ? 1 : 0;
         const HANDLE changes = store_changes_ ? store_changes_->event() : nullptr;
+        ULONGLONG rescan_at = 0;
         for (;;) {
+            const auto now = GetTickCount64();
+            if (store_changes_ && store_changes_->pending()) {
+                if (!rescan_at) rescan_at = now + 250;
+            } else rescan_at = 0;
+            const DWORD timeout = !rescan_at ? INFINITE :
+                rescan_at > now ? static_cast<DWORD>(rescan_at - now) : 0;
             const auto result = MsgWaitForMultipleObjectsEx(handles, handles ? &changes : nullptr,
-                INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
-            if (handles && result == WAIT_OBJECT_0) emit_store_changes();
-            else {
+                timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            const auto notified = handles && result == WAIT_OBJECT_0;
+            if (notified || (rescan_at && GetTickCount64() >= rescan_at)) {
+                rescan_at = 0;
+                try {
+                    emit_store_changes(notified);
+                } catch (const HostError& error) {
+                    OutputDebugStringW(windows_error(error).c_str());
+                } catch (const winrt::hresult_error& error) {
+                    OutputDebugStringW(error.message().c_str());
+                } catch (const std::exception& error) {
+                    OutputDebugStringA(error.what());
+                }
+            }
+            if (!notified && result != WAIT_TIMEOUT) {
                 check_win(result == WAIT_OBJECT_0 + handles, L"io", L"Windows 消息循环失败");
                 MSG message{};
                 while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
@@ -358,7 +389,7 @@ public:
 private:
     void recover_storage() {
         try {
-            storage_.recover();
+            storage_.recover(options_.test_dir.empty() ? package_family() : std::wstring{});
             storage_error_.reset();
         } catch (const HostError& error) {
             if (options_.headless || std::wstring_view(error.code) != L"crypto") throw;
@@ -372,31 +403,34 @@ private:
         instance_.attach(CreateMutexW(nullptr, FALSE, (id + L".Instance").c_str()));
         check_win(static_cast<bool>(window_created_) && static_cast<bool>(instance_), L"io", L"建立单实例失败");
         const HANDLE handles[] = {instance_.get(), window_created_.get()};
-        const auto result = WaitForMultipleObjects(std::size(handles), handles, FALSE, INFINITE);
-        if (result == WAIT_OBJECT_0 || result == WAIT_ABANDONED_0) {
-            ResetEvent(window_created_.get());
-            return true;
-        }
-        check_win(result == WAIT_OBJECT_0 + 1, L"io", L"等待应用实例失败");
-        if (options_.start_in_tray) return false;
-        const auto other = FindWindowW(name.c_str(), nullptr);
-        if (other) {
-            DWORD pid = 0;
-            GetWindowThreadProcessId(other, &pid);
-            AllowSetForegroundWindow(pid);
-            if (!link_.empty()) {
-                const COPYDATASTRUCT payload{app_link, static_cast<DWORD>((link_.size() + 1) * sizeof(wchar_t)),
-                                             link_.data()};
-                if (SendMessageW(other, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&payload))) {
-                    PostMessageW(other, activate_window, 0, 0);
-                    return false;
+        for (;;) {
+            const auto result = WaitForMultipleObjects(std::size(handles), handles, FALSE, INFINITE);
+            if (result == WAIT_OBJECT_0 || result == WAIT_ABANDONED_0) break;
+            check_win(result == WAIT_OBJECT_0 + 1, L"io", L"等待应用实例失败");
+            if (options_.start_in_tray) return false;
+            if (const auto other = FindWindowW(name.c_str(), nullptr)) {
+                DWORD pid = 0;
+                GetWindowThreadProcessId(other, &pid);
+                AllowSetForegroundWindow(pid);
+                if (link_.empty()) {
+                    if (PostMessageW(other, activate_window, 0, 0)) return false;
+                } else {
+                    const COPYDATASTRUCT payload{app_link, static_cast<DWORD>((link_.size() + 1) * sizeof(wchar_t)),
+                                                 link_.data()};
+                    DWORD_PTR accepted = 0;
+                    if (SendMessageTimeoutW(other, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&payload),
+                            SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT, 1000, &accepted) && accepted) {
+                        PostMessageW(other, activate_window, 0, 0);
+                        return false;
+                    }
                 }
-            } else if (PostMessageW(other, activate_window, 0, 0)) {
-                return false;
             }
+            // The previous owner's manual-reset event can still be signaled.
+            // Pause before polling it again, while still allowing immediate takeover.
+            const auto takeover = WaitForSingleObject(instance_.get(), 25);
+            if (takeover == WAIT_OBJECT_0 || takeover == WAIT_ABANDONED) break;
+            check_win(takeover == WAIT_TIMEOUT, L"io", L"接管应用实例失败");
         }
-        const auto takeover = WaitForSingleObject(instance_.get(), INFINITE);
-        check_win(takeover == WAIT_OBJECT_0 || takeover == WAIT_ABANDONED, L"io", L"接管应用实例失败");
         ResetEvent(window_created_.get());
         return true;
     }
@@ -513,7 +547,6 @@ private:
                         ready_ = false;
                         delivered_reset_.reset();
                         retry_storage_ = std::exchange(startup_page_failed_, false);
-                        user_cleared_storage_ = false;
                         mask_dismissed_ = false;
                         online_.reset();
                         resize();
@@ -770,7 +803,19 @@ private:
         const auto line = first_ready_ ? "process_start_to_ui_ready_ms=" + std::to_string(elapsed) + "\n" :
             "webview_reopen_to_ui_ready_ms=" + std::to_string((utc_now() - webview_started_) / millis100ns) + "\n";
         first_ready_ = false;
-        atomic_write(root_ / (options_.headless ? L"startup-headless.log" : L"startup.log"), line);
+        if (options_.headless) {
+            const auto path = root_ / L"startup-headless.log";
+            try {
+                winrt::file_handle log(CreateFileW(path.c_str(), FILE_APPEND_DATA,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                    OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
+                check_win(static_cast<bool>(log), L"io", path.c_str());
+                const auto entry = std::to_string(GetCurrentProcessId()) + " " + line;
+                write_all(log.get(), {reinterpret_cast<const BYTE*>(entry.data()), entry.size()});
+            } catch (const HostError& error) {
+                OutputDebugStringW(windows_error(error).c_str());
+            }
+        } else atomic_write(root_ / L"startup.log", line);
         OutputDebugStringA(line.c_str());
         if (!options_.headless) {
             atomic_write(root_ / L"webview-startup.log",
@@ -779,12 +824,7 @@ private:
                 "\npage_ms=" + std::to_string((utc_now() - controller_ready_) / millis100ns) + "\n");
         }
         sync_visibility();
-        if (!options_.headless) {
-            update_badge();
-            const auto reset = storage_.reset_state();
-            apply_storage_reset(reset);
-            deliver_storage_reset(reset);
-        }
+        if (!options_.headless) update_badge();
         auto pending = std::exchange(pending_events_, {});
         for (const auto& payload : pending) event(payload);
         emit_network();
@@ -833,12 +873,13 @@ private:
     }
 
     void arm_tray_refresh() {
-        if (tray_only_ && !tray_refreshing_) arm_at(tray_refresh_timer, tray_refresh_due_, utc_now());
+        if (tray_only_ && !tray_refreshing_)
+            arm_at(tray_refresh_timer, storage_complete_ ? tray_refresh_due_ : 0, utc_now());
     }
 
     void refresh_tray() {
         const auto now = utc_now();
-        if (!tray_only_ || tray_refreshing_ || !tray_refresh_due_) return;
+        if (!tray_only_ || tray_refreshing_ || !tray_refresh_due_ || !storage_complete_) return;
         if (tray_refresh_due_ > now) {
             arm_tray_refresh();
             return;
@@ -867,6 +908,7 @@ private:
         const auto now = utc_now();
         if (!reminders_.next(now)) return;
         apply_storage_reset(storage_.reset_state());
+        if (!storage_complete_) return;
         reminders_.deliver(now, [this](const auto& item) {
             try {
                 return tray_->try_show(item);
@@ -895,26 +937,25 @@ private:
                   L"io", L"登记剪贴板清除失败");
     }
 
-    IJsonValue native_call(std::wstring_view op, const JsonArray& args) {
+    IJsonValue native_call(std::wstring_view op, const JsonArray& args, std::optional<StorageReset>& read_reset) {
         if (op == L"info") {
             if (std::exchange(retry_storage_, false) && storage_error_) recover_storage();
             return app_info(options_.headless, debug_build);
         }
-        if (startup_page_failed_ && op == L"store.list") return storage_.resettable_names();
-        if (startup_page_failed_ && op == L"store.delete") {
-            if (!user_cleared_storage_) {
-                storage_.clear_for_user();
-                user_cleared_storage_ = true;
-            }
+        if (op == L"store.clearAll") {
+            require(!options_.mcp(), L"denied", L"MCP 档案为只读");
+            storage_.clear_for_user();
+            storage_error_.reset();
             return nil();
         }
         if (op.starts_with(L"store.") && storage_error_) throw *storage_error_;
-        if (op == L"store.get" || op == L"prefs.get") return storage_.get(args.GetStringAt(0), op == L"store.get");
+        if (op == L"prefs.get") return storage_.get(args.GetStringAt(0), false);
         if (op == L"store.set" || op == L"prefs.set") {
             storage_.set(args.GetStringAt(0), args.GetAt(1), op == L"store.set");
         } else if (op == L"store.delete") storage_.remove(args.GetStringAt(0));
-        else if (op == L"store.getVersioned") {
-            const auto record = storage_.get_versioned(args.GetStringAt(0));
+        else if (op == L"store.getVersioned" || op == L"store.get") {
+            const auto record = storage_.get_versioned(args.GetStringAt(0), &read_reset.emplace());
+            if (op == L"store.get") return record.value;
             return object({{L"value", record.value}, {L"rev", num(static_cast<double>(record.revision))}});
         } else if (op == L"store.compareAndSet") {
             const auto expected = args.GetNumberAt(1);
@@ -922,7 +963,7 @@ private:
                     std::trunc(expected) == expected, L"denied", L"无效的存档修订号");
             const auto next = storage_.compare_and_set(args.GetStringAt(0), static_cast<uint64_t>(expected), args.GetAt(2));
             return next ? num(static_cast<double>(*next)) : nil();
-        } else if (op == L"store.list") return storage_.list();
+        } else if (op == L"store.list") return storage_.list(&read_reset.emplace());
         else if (op == L"legacy.list") {
             const auto reset = storage_.reset_state();
             return reset.generation || reset.pending ? JsonArray() : storage_.list_legacy();
@@ -973,7 +1014,9 @@ private:
         else if (op == L"widget.publish") publish_snapshot(args.GetObjectAt(0));
         else if (op == L"notify.permission") return str(tray_->notification_allowed() ? L"granted" : L"denied");
         else if (op == L"notify.show") {
-            require(view_generation_ == generation_, L"io", L"本地存储已重置，旧托盘通知未发送");
+            apply_storage_reset(storage_.reset_state());
+            require(storage_complete_ && view_generation_ == generation_,
+                    L"io", L"本地存储已重置，旧托盘通知未发送");
             tray_->show(args.GetObjectAt(0));
         }
         else if (op == L"notify.schedule") {
@@ -1010,6 +1053,8 @@ private:
         } else if (debug_build && (options_.local_test == L"storage" || options_.local_test == L"resident-reset") &&
                    op == L"test.checkpoint") {
             atomic_write(root_ / L"storage-checkpoint.json", "{}");
+        } else if (debug_build && options_.local_test == L"storage" && op == L"test.rescanned") {
+            atomic_write(root_ / L"rescan-checkpoint.json", "{}");
         } else fail(L"unsupported", L"此 Windows 宿主不支持该操作");
         return nil();
     }
@@ -1056,7 +1101,8 @@ private:
             const auto id = message.GetNamedValue(L"id");
             if (id.ValueType() != JsonValueType::String && id.ValueType() != JsonValueType::Number) continue;
             bool asynchronous = false;
-            const auto response = reply(id, [&]() -> IJsonValue {
+            std::optional<StorageReset> read_reset;
+            auto response = reply(id, [&]() -> IJsonValue {
                 const auto op = message.GetNamedString(L"op");
                 const auto args = message.GetNamedArray(L"args");
                 if constexpr (debug_build) {
@@ -1081,9 +1127,17 @@ private:
                     asynchronous = true;
                     return nil();
                 }
-                return native_call(op, args);
+                return native_call(op, args, read_reset);
             });
-            if (!asynchronous) post(response.Stringify());
+            if (!asynchronous) {
+                if (read_reset && response.GetNamedBoolean(L"ok") && !options_.mcp()) {
+                    apply_storage_reset(*read_reset);
+                    if (const auto reset_event = prepare_reset_event(*read_reset))
+                        response.Insert(L"before", *reset_event);
+                    view_generation_ = read_reset->generation;
+                }
+                post(response.Stringify());
+            }
         }
         dispatching_ = false;
         finish_hidden_work();
@@ -1106,39 +1160,48 @@ private:
         else if (!options_.headless && !options_.test_page && !IsWindowVisible(window_)) suspend_webview();
     }
 
-    void deliver_storage_reset(const StorageReset& reset) {
-        if (!ready_ || tray_refreshing_ || reset.reason.empty() ||
+    std::optional<JsonObject> prepare_reset_event(const StorageReset& reset) {
+        if (!reset.complete || reset.reason.empty() ||
                 (delivered_reset_ && *delivered_reset_ == reset.generation) ||
-                (!reset.pending && reset.generation == view_generation_)) return;
-        if (!webview_visible_)
-            winrt::check_hresult(web_.as<ICoreWebView2_3>()->Resume());
-        event(object({{L"type", str(L"storageReset")}, {L"reason", str(reset.reason)}}));
-        delivered_reset_ = view_generation_ = reset.generation;
+                (!reset.pending && (!ready_ || reset.generation == view_generation_))) return std::nullopt;
+        delivered_reset_ = reset.generation;
+        return object({{L"type", str(L"storageReset")}, {L"reason", str(reset.reason)}});
     }
 
     void apply_storage_reset(const StorageReset& reset) {
-        if (reset.generation <= generation_) return;
+        if (reset.generation < generation_ ||
+                (reset.generation == generation_ && storage_complete_ == reset.complete)) return;
+        const auto new_generation = reset.generation != generation_;
         generation_ = reset.generation;
-        if (tray_) {
+        storage_complete_ = reset.complete;
+        if (tray_ && new_generation) {
             tray_->reset();
             reminders_.reset(generation_);
             badge_ = 0;
             update_badge();
             arm_notification();
+            tray_refresh_due_ = 0;
+            arm_tray_refresh();
+        }
+        if (tray_ && storage_complete_) {
+            if (reset.reason.empty()) storage_error_.reset();
             tray_refresh_due_ = utc_now();
             arm_tray_refresh();
-            if (reset.reason.empty()) {
-                if (ready_ && !tray_refreshing_) {
-                    view_generation_ = generation_;
-                    winrt::check_hresult(web_->Reload());
-                }
-            } else deliver_storage_reset(reset);
         }
     }
 
-    void emit_store_changes() {
-        auto changed = store_changes_->take();
-        if (changed.reset_changed) apply_storage_reset(storage_.reset_state());
+    void emit_store_changes(bool notified) {
+        const auto changed = store_changes_->take(notified);
+        if (changed.reset) {
+            apply_storage_reset(*changed.reset);
+            if (changed.reset->complete && ready_ && web_ && !tray_refreshing_) {
+                if (!webview_visible_) winrt::check_hresult(web_.as<ICoreWebView2_3>()->Resume());
+                if (const auto payload = prepare_reset_event(*changed.reset)) {
+                    view_generation_ = changed.reset->generation;
+                    event(*payload);
+                }
+            }
+        }
         JsonArray names;
         for (const auto& name : changed.names) {
             if (tray_only_ && name == L"core_state") {
@@ -1385,11 +1448,11 @@ private:
     ReminderPlan reminders_;
     std::optional<HostError> storage_error_;
     uint64_t generation_ = 0;
+    bool storage_complete_ = true;
     uint64_t view_generation_ = 0;
     std::optional<uint64_t> delivered_reset_;
     bool startup_page_failed_ = false;
     bool retry_storage_ = false;
-    bool user_cleared_storage_ = false;
     uint64_t quarantine_prune_due_ = 0;
     bool tray_only_;
     bool tray_refreshing_ = false;

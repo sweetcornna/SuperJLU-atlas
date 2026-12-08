@@ -4,7 +4,9 @@
 #include <wincrypt.h>
 
 #include <algorithm>
+#include <chrono>
 #include <limits>
+#include <thread>
 
 namespace atlas {
 [[noreturn]] void fail(const wchar_t* code, std::wstring message) {
@@ -131,9 +133,11 @@ Bytes read_handle(HANDLE handle, std::optional<uint64_t> max) {
 std::optional<Bytes> read_file(const fs::path& path, std::optional<uint64_t> max) {
     winrt::file_handle file(CreateFileW(path.c_str(), GENERIC_READ,
         FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
-    if (!file && (GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND))
-        return std::nullopt;
-    check_win(static_cast<bool>(file), L"io", L"打开文件失败");
+    if (!file) {
+        const auto error = GetLastError();
+        if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) return std::nullopt;
+        fail(L"io", L"打开文件失败 (" + std::to_wstring(error) + L") " + path.native());
+    }
     return read_handle(file.get(), max);
 }
 
@@ -144,6 +148,16 @@ void write_all(HANDLE handle, std::span<const BYTE> data) {
         check_win(WriteFile(handle, data.data(), size, &count, nullptr), L"io", L"写文件失败");
         require(count != 0, L"io", L"文件写入中断");
         data = data.subspan(count);
+    }
+}
+
+void move_file(const fs::path& source, const fs::path& target, DWORD flags) {
+    for (auto delay = 10; ; delay *= 2) {
+        if (MoveFileExW(source.c_str(), target.c_str(), flags | MOVEFILE_WRITE_THROUGH)) return;
+        const auto error = GetLastError();
+        if (delay > 80 || (error != ERROR_ACCESS_DENIED && error != ERROR_SHARING_VIOLATION))
+            fail(L"io", L"替换文件失败 (" + std::to_wstring(error) + L") " + target.native());
+        std::this_thread::sleep_for(std::chrono::milliseconds(delay));
     }
 }
 
@@ -162,8 +176,7 @@ void atomic_write(const fs::path& file, std::span<const BYTE> bytes) {
         write_all(output.get(), bytes);
         check_win(FlushFileBuffers(output.get()), L"io", L"将临时文件写入磁盘失败");
         output.close();
-        check_win(MoveFileExW(temp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH),
-                  L"io", L"替换文件失败");
+        move_file(temp, file, MOVEFILE_REPLACE_EXISTING);
     } catch (...) {
         output.close();
         DeleteFileW(temp.c_str());

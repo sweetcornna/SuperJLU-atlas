@@ -47,19 +47,26 @@ static void test_recovery(const fs::path& root, const std::wstring& service) {
            L"R5W-1: the old CAS revision could overwrite the new archive");
     expect(WaitForSingleObject(changes.event(), 5000) == WAIT_OBJECT_0, L"R5W-6: missing recovery event");
     set_storage_test_directory_status(ERROR_SUCCESS, ERROR_SUCCESS, true);
-    expect(changes.take().reset_changed,
+    expect(changes.take().reset.has_value(),
            L"R5W-6: completed reset did not reach the watcher");
 
     // Simulate a crash after moving the last active record and before replacing a missing key.
     const auto quarantined = root / L"storage-quarantine/2/store/v-core_state.enc";
-    fs::create_directories(quarantined.parent_path());
-    fs::rename(path, quarantined);
+    fs::create_directories(quarantined.parent_path().parent_path());
+    fs::rename(path.parent_path(), quarantined.parent_path());
     check_win(CredDeleteW(service.c_str(), CRED_TYPE_GENERIC, 0), L"test", L"remove synthetic key");
     atomic_write(root / L"storage-generation.json",
-                 R"({"generation":2,"phase":"key","reason":"key-missing","pending":true})");
+                 R"({"generation":2,"phase":"isolate","reason":"key-missing","pending":true})");
+    expect(WaitForSingleObject(changes.event(), 5000) == WAIT_OBJECT_0, L"R6W-5: missing isolation notification");
+    set_storage_test_directory_status(ERROR_SUCCESS, ERROR_SUCCESS, true);
+    expect(changes.take().reset.has_value() && gui.reset_state().generation == 2,
+           L"R6W-5: interrupted isolation did not invalidate the resident archive");
     cli.recover();
     expect(cli.pending_reset() == L"key-missing" && read_credential(service).has_value() &&
            fs::exists(quarantined), L"R5W-4: startup did not finish the interrupted isolation");
+    expect(WaitForSingleObject(changes.event(), 5000) == WAIT_OBJECT_0, L"R6W-5: missing recovery notification");
+    set_storage_test_directory_status(ERROR_SUCCESS, ERROR_SUCCESS, true);
+    expect(changes.take().reset.has_value(), L"R6W-5: completed isolation did not renew the tray");
     const auto key = read_credential(service);
     cli.set(L"core_state", object({{L"storageReset", object({{L"reason", str(L"key-missing")}})}}), true);
     expect(!gui.pending_reset() && gui.reset_state().generation == 2 && gui.reset_state().reason == L"key-missing",
@@ -123,7 +130,54 @@ static void test_recovery(const fs::path& root, const std::wstring& service) {
            !gui.compare_and_set(L"core_state", before_clear, str(L"旧存档")) &&
            !fs::exists(root / L"storage-quarantine") && read_credential(service) == key,
            L"S2/S3/S5: explicit reset kept data or lost the key");
+    const auto empty_clear = gui.get_versioned(L"never-written").revision;
+    fs::create_directories(root / L"storage-quarantine/leftover");
+    cli.set_cache(L"reminders", str(L"旧提醒"), cli.reset_state().generation);
+    cli.clear_for_user();
+    expect(gui.get_versioned(L"never-written").revision > empty_clear &&
+           !gui.compare_and_set(L"never-written", empty_clear, str(L"旧存档")) &&
+           !fs::exists(root / L"storage-quarantine") && !fs::exists(root / L"tray/store") &&
+           !gui.pending_reset() && read_credential(service) == key,
+           L"R6W-4: clearing an empty archive left a stale revision or native cache");
     std::cout << "R5W-1/2/3/4/5/6 stale CAS, storage lock, crypto retry, interrupted isolation and directory rescan passed\n";
+}
+
+static void test_msix_upgrade(const fs::path& account, const std::wstring& service) {
+    constexpr auto family = L"SuperJLU.Atlas_fixture";
+    const auto shared = account / L"SuperJLU/Atlas";
+    const auto private_root = account / L"Packages" / family / L"LocalCache/Local/SuperJLU/Atlas";
+    const auto record = fs::path(L"store/v-core_state.enc");
+    Storage old_app(private_root, {}, service), new_app(shared, {}, service);
+    old_app.clear_for_user();
+    old_app.set(L"core_state", str(L"旧 MSIX 离线订阅"), true);
+    old_app.set(L"theme", str(L"dark"), false);
+    old_app.set_cache(L"snapshot", str(L"预发布缓存"), old_app.reset_state().generation);
+    const auto previous = old_app.get_versioned(L"core_state");
+    const auto original = read_file(private_root / record).value();
+    auto corrupted = original;
+    corrupted.back() ^= 1;
+    atomic_write(private_root / record, corrupted);
+    bool refused = false;
+    try {
+        new_app.recover(family);
+    } catch (const HostError& error) {
+        refused = std::wstring_view(error.code) == L"crypto";
+    }
+    expect(refused && read_file(private_root / record) == corrupted && !fs::exists(shared / record),
+           L"R6W-6: failed authentication published or changed the private archive");
+    atomic_write(private_root / record, original);
+    new_app.recover(family);
+    Storage portable(shared, {}, service);
+    const auto imported = portable.get_versioned(L"core_state");
+    expect(imported.revision == previous.revision && imported.value.GetString() == previous.value.GetString() &&
+           portable.get(L"theme", false).GetString() == L"dark" &&
+           portable.get_cache(L"snapshot").GetString() == L"预发布缓存" && !fs::exists(private_root / record),
+           L"R6W-6: portable archive did not inherit the verified private data");
+    old_app.set(L"core_state", str(L"旧位置的迟到写入"), true);
+    new_app.recover(family);
+    expect(portable.get_versioned(L"core_state").value.GetString() == previous.value.GetString(),
+           L"R6W-6: private data replaced the shared archive");
+    std::cout << "R6W-6 verified private MSIX archive is readable from the shared portable profile\n";
 }
 
 void test_tray_state(const fs::path& dir) {
@@ -141,6 +195,7 @@ void test_tray_state(const fs::path& dir) {
     const auto old = utf8(str(L"旧版存档"));
     Key key{};
     write_credential(service, key);
+    test_msix_upgrade(dir / L"msix-upgrade", service);
     atomic_write(old_path, encrypt(key, random_nonce(), "core_state",
         {reinterpret_cast<const BYTE*>(old.data()), old.size()}));
     const auto old_record = gui.get_versioned(L"core_state");

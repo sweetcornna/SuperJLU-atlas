@@ -25,15 +25,16 @@ struct StoreRecord {
     bool present = false;
 };
 
-struct StoreChange {
-    std::set<std::wstring> names;
-    bool reset_changed = false;
-};
-
 struct StorageReset {
     uint64_t generation = 0;
     std::wstring reason;
     bool pending = false;
+    bool complete = true;
+};
+
+struct StoreChange {
+    std::set<std::wstring> names;
+    std::optional<StorageReset> reset;
 };
 
 class StoreChanges {
@@ -41,7 +42,8 @@ public:
     explicit StoreChanges(const fs::path& root);
     ~StoreChanges();
     HANDLE event() const { return signal_.get(); }
-    StoreChange take();
+    StoreChange take(bool notified = true);
+    bool pending() const { return scan_pending_; }
 
 private:
     bool watch();
@@ -50,7 +52,9 @@ private:
     fs::path directory_;
     std::map<std::wstring, Stamp> known_;
     uint64_t generation_ = 0;
+    bool complete_ = true;
     bool watching_ = false;
+    bool scan_pending_ = true;
     winrt::file_handle directory_handle_;
     winrt::handle signal_;
     OVERLAPPED change_{};
@@ -64,13 +68,12 @@ public:
     IJsonValue get(std::wstring_view name, bool secret);
     void set(std::wstring_view name, const IJsonValue& value, bool secret);
     void remove(std::wstring_view name);
-    StoreRecord get_versioned(std::wstring_view name) const;
+    StoreRecord get_versioned(std::wstring_view name, StorageReset* reset = nullptr) const;
     std::optional<uint64_t> compare_and_set(std::wstring_view name, uint64_t revision, const IJsonValue& value);
-    JsonArray list() const;
+    JsonArray list(StorageReset* reset = nullptr) const;
     IJsonValue get_cache(std::wstring_view name) const;
     void set_cache(std::wstring_view name, const IJsonValue& value, uint64_t generation);
-    void recover();
-    JsonArray resettable_names() const;
+    void recover(std::wstring_view package_family = {});
     void clear_for_user();
     void expire_quarantine();
     StorageReset reset_state() const;
@@ -85,6 +88,7 @@ private:
     std::wstring legacy_key_service_;
     bool read_only_;
     Key master_key() const;
+    void begin_msix_migration(std::wstring_view family);
     void finish_recovery();
     StoreRecord read_record(std::wstring_view name, const std::optional<Key>& key,
                             uint64_t floor = 0, bool cache = false) const;

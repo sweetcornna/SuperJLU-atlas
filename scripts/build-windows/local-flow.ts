@@ -18,17 +18,21 @@ export function runLocalFlow(app: SuperJLU, mode: string) {
     try {
       const state = app.state.get();
       const subscriptions = state.subscriptions.map(sub => sub.keyword);
-      if (mode === 'resident-reset' || mode === 'corrupt') {
-        const reason = mode === 'resident-reset' ? 'key-missing' : mode;
-        if (mode === 'resident-reset' && !state.slots.length) throw new Error('缺少重置前的课表');
-        const unlisten = app.state.subscribe((current, previous) => {
-          if (current.storageReset?.reason === reason &&
-              previous.persistence.state === 'pending' && current.persistence.state === 'saved') {
+      if (mode === 'corrupt') {
+        call('test.complete', { ok: state.storageReset?.reason === 'corrupt' && !state.account && !state.slots.length,
+          results: state.storageReset });
+        return;
+      }
+      if (mode === 'resident-reset') {
+        const reason = 'key-missing';
+        if (!state.slots.length) throw new Error('缺少重置前的课表');
+        const unlisten = app.state.subscribe(current => {
+          if (current.storageReset?.reason === reason && current.persistence.state === 'saved') {
             unlisten();
             call('test.complete', { ok: !current.account && !current.slots.length, results: current.storageReset });
           }
         });
-        if (mode === 'resident-reset') call('test.checkpoint');
+        call('test.checkpoint');
         return;
       }
       if (mode === 'storage') {
@@ -36,6 +40,7 @@ export function runLocalFlow(app: SuperJLU, mode: string) {
         channel.addEventListener('message', ({ data }: MessageEvent) => {
           if (data.event?.type === 'storeChanged') {
             for (const name of data.event.names) changed.add(name);
+            if (data.event.names.includes('gone')) call('test.rescanned');
           }
         });
         const off = app.state.subscribe(current => {

@@ -94,6 +94,10 @@ jobs:
           apps/windows/packaging/package.ps1 -Exe build/windows-release/Release/superjlu.exe -Output build/windows-package
       - name: Measure release startup and test single instance
         run: python apps/windows/tests/release-smoke.py build/windows-package/superjlu.exe
+      - name: Upgrade a signed MSIX and read its migrated archive from the portable CLI
+        shell: powershell
+        run: |
+          apps/windows/tests/msix-upgrade.ps1 -Msix build/windows-package/SuperJLU-Atlas-x64.msix -Portable build/windows-package/superjlu.exe
       - name: Prepare the uncompressed shell and official v1.3.4 for comparison
         run: |
           $PSNativeCommandUseErrorActionPreference = $true

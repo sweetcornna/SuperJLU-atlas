@@ -11,10 +11,9 @@
   });
 
   channel.addEventListener('message', ({ data }) => {
-    if (data.event) {
-      for (const listener of listeners) listener(data.event);
-      return;
-    }
+    const event = data.event ?? data.before;
+    if (event) for (const listener of listeners) listener(event);
+    if (data.event) return;
     const pending = waiting.get(data.id);
     if (!pending) return;
     waiting.delete(data.id);
@@ -28,7 +27,7 @@
   const host = {
     info: () => call('info'),
     http: scope('http', ['request']),
-    store: scope('store', ['get', 'set', 'delete', 'list', 'getVersioned', 'compareAndSet']),
+    store: scope('store', ['get', 'set', 'delete', 'list', 'getVersioned', 'compareAndSet', 'clearAll']),
     prefs: scope('prefs', ['get', 'set']),
     legacy: scope('legacy', ['list', 'read']),
     image: scope('image', ['decodeGray']),

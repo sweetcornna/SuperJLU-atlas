@@ -31,6 +31,7 @@ const result = await build({
     name: 'windows-host',
     setup(builder) {
       builder.onResolve({ filter: /^#core$/ }, () => ({ path: join(root, 'scripts/build-windows/core.ts') }));
+      builder.onResolve({ filter: /^\.\/webview2\.ts$/ }, () => ({ path: join(root, 'scripts/build-windows/webview2.ts') }));
       builder.onResolve({ filter: /^\.\/mock\.ts$/ }, () => ({ path: 'mock', namespace: 'windows-host' }));
       builder.onLoad({ filter: /.*/, namespace: 'windows-host' }, () => ({
         contents: 'export function createMockHost() { throw new Error("WebView2 host required"); }',

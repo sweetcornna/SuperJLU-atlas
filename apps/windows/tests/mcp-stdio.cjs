@@ -4,6 +4,30 @@ const path = require('node:path');
 const { test } = require('node:test');
 const { runInNewContext } = require('node:vm');
 
+test('R6W-3/4: WebView2 dispatches the reset before resolving the read and can clear the archive', async () => {
+  const { createWebView2Host } = await import('../../../scripts/build-windows/webview2.ts');
+  const window = new EventTarget();
+  const calls = [];
+  const webview = new EventTarget();
+  webview.postMessage = request => {
+    calls.push(request.op);
+    const data = request.op === 'store.getVersioned'
+      ? { before: { type: 'storageReset', reason: 'corrupt' }, result: { rev: 2 ** 32, value: null } }
+      : { result: null };
+    queueMicrotask(() => webview.dispatchEvent(new MessageEvent('message', {
+      data: { id: request.id, ok: true, ...data }
+    })));
+  };
+  window.chrome = { webview };
+  const host = createWebView2Host(window);
+  const events = [];
+  host.on(event => events.push(event));
+  assert.deepEqual(await host.store.getVersioned('core_state'), { rev: 2 ** 32, value: null });
+  assert.deepEqual(events, [{ type: 'storageReset', reason: 'corrupt' }]);
+  await host.store.clearAll();
+  assert.deepEqual(calls, ['store.getVersioned', 'store.clearAll']);
+});
+
 test('R4-4: MCP forwards requests to the core without starting the writable CLI', async () => {
   const requests = ['initialize', 'tools/list', 'tools/call'].map((method, index) => ({
     jsonrpc: '2.0', id: index + 1, method

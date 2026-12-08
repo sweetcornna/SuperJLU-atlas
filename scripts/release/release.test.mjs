@@ -9,16 +9,19 @@ import { createAscClient } from './asc.mjs';
 import { configureBuild, findBuild } from './asc-build.mjs';
 import { writeRelease } from './release-notes.mjs';
 
-test('R5W-12: Windows packages can upgrade through successive betas to stable', async () => {
+test('R5W-12 / R6W-8: Windows packages upgrade through alpha, beta and RC to stable', async () => {
   const { msixVersion } = await import('../build-windows/msix-version.mjs');
-  const tags = ['v2.0.0-beta.1', 'v2.0.0-beta.2', 'v2.0.0-beta.65534',
-    'v2.0.0', 'v2.0.1-beta.1', 'v2.0.1'];
+  const tags = ['v2.0.0-alpha.0', 'v2.0.0-alpha.9999', 'v2.0.0-beta.0',
+    'v2.0.0-beta.2', 'v2.0.0-beta.9999', '2.0.0-rc.1', 'v2.0.0-rc.9999',
+    'v2.0.0', 'v2.0.1-alpha.1', 'v2.0.1'];
   const versions = tags.map(msixVersion);
-  deepStrictEqual(versions, ['2.0.0.1', '2.0.0.2', '2.0.0.65534', '2.0.0.65535',
-    '2.0.1.1', '2.0.1.65535']);
-  strictEqual(msixVersion('2.0.0-beta.2'), '2.0.0.2');
-  for (let beta = 1; beta < 65535; beta += 1) {
-    strictEqual(Number(msixVersion(`2.0.0-beta.${beta}`).split('.').at(-1)), beta);
+  deepStrictEqual(versions, ['2.0.0.0', '2.0.0.9999', '2.0.0.10000', '2.0.0.10002',
+    '2.0.0.19999', '2.0.0.20001', '2.0.0.29999', '2.0.0.65535', '2.0.1.1', '2.0.1.65535']);
+  for (const [phase, offset] of [['alpha', 0], ['beta', 10000], ['rc', 20000]]) {
+    strictEqual(Number(msixVersion(`2.0.0-${phase}`).split('.').at(-1)), offset);
+    for (let number = 0; number < 10000; number += 1) {
+      strictEqual(Number(msixVersion(`2.0.0-${phase}.${number}`).split('.').at(-1)), offset + number);
+    }
   }
   const pack = await readFile(new URL('./build-windows.ps1', import.meta.url), 'utf8');
   match(pack, /node scripts\/build-windows\/msix-version\.mjs \$Version/);
