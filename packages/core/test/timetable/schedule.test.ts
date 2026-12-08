@@ -118,3 +118,17 @@ test('F-3：启动跳过缓存中损坏的修改并保留有效邻项', async ()
   const exported = app.schedule.exportOverlay();
   assert.ok(!String(typeof exported === 'string' ? exported : JSON.stringify(exported)).includes('"bad"'));
 });
+
+test('R4-11：连续的整体调课依次移动同一课次并保留原标识', () => {
+  const original = slotFrom({ name: '数学', classId: 'A', teacher: '', place: '一教', weekday: 1, periods: [1, 2], weeks: [1], source: 'school' });
+  const pattern = (weekday: 1 | 6 | 7) => ({ weekday, periods: original.periods, weeks: [1] });
+  const changes = [
+    { id: 'saturday', course: '', campus: true as const, label: '整体调课', appliedAt: '2026-09-02', old: pattern(7), replacement: pattern(6) },
+    { id: 'sunday', course: '', campus: true as const, label: '整体调课', appliedAt: '2026-09-01', old: pattern(1), replacement: pattern(7) },
+  ];
+  const adjusted = applyAdjustments([original], changes).slots;
+  assert.deepEqual(adjusted.map(slot => slot.weekday), [6]);
+  const term = { termId: 'T', termName: 'T', termStart: '2026-09-07', weeks: 1, source: 'school' as const };
+  const uid = (slots: typeof adjusted) => exportIcs(sessionsForWeek(slots, [], term, defaultPeriods, 1), new Date(), 0, 'T').match(/^UID:.+/m)?.[0];
+  assert.equal(uid(adjusted), uid([original]));
+});

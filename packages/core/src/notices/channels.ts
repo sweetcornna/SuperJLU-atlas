@@ -1,9 +1,18 @@
 import type { NoticeChannel, NoticeItem, NoticeQuery, SuperJLU } from '../api.ts';
 import { ParseError } from '../internal.ts';
+import { collegeCatalog } from './catalog.ts';
 
 export const schoolChannel = '179577';
 export const noticeSource = (id: NoticeChannel) => id.startsWith('oa:') ? 'oa' : id;
 export const oaChannel = (id: NoticeChannel) => id === 'oa' ? schoolChannel : id.slice(3);
+export const noticeChannels = (): ReturnType<SuperJLU['notices']['channels']> => [
+  { id: 'oa', name: '校内通知', group: '学校' },
+  ...collegeCatalog.map(([key, name, group]) => ({ id: `college:${key}` as const, name, group })),
+];
+export const noticeCatalog = (names?: Record<string, string>): { id: NoticeChannel; name: string; group: string }[] => [
+  ...noticeChannels(), ...Object.entries(names ?? {}).filter(([id]) => id !== schoolChannel)
+    .map(([id, name]) => ({ id: `oa:${id}` as const, name, group: '学校' })),
+];
 
 export function resolveNoticeChannel(app: SuperJLU, selection: string, collegeOnly = false): NoticeChannel {
   if (!collegeOnly) {

@@ -1057,7 +1057,9 @@ test('R4-1：重置与首启补迁交错后旧账号和密码不会回写', asyn
     const { host, emit, values } = makeCasHost();
     const active = { ...blankSaved(), account: { username: 'student' },
       migration: { complete: false, at: now().toISOString(), imported: [], skipped: [], issues: [] } };
-    await host.store.set('core_state', { version: 2, active, inactive: [] });
+    const credential = { username: 'student', password: 'fixture-password' };
+    await host.store.set('core_state', { version: 2, active, inactive: [],
+      auth: { session: { version: 3, owner: null, route: 'direct' }, credentials: { ...credential, accounts: [credential] } } });
     const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
     host.legacy = {
       async list() {
@@ -1084,7 +1086,7 @@ test('R4-1：重置与首启补迁交错后旧账号和密码不会回写', asyn
     const reopened = createSuperJLU(host, { now });
     await reopened.init();
     assert.deepEqual(reopened.state.get().savedAccounts, []);
-  }), { numRuns: 6 });
+  }), { numRuns: 6, examples: [[false], [true]] });
 });
 
 test('R4-2：忘记与迟到验证交错，通知有无都不恢复密码', async () => {
@@ -1119,10 +1121,11 @@ test('R4-2：忘记与迟到验证交错，通知有无都不恢复密码', asyn
     release.resolve();
     assert.equal((await verifying).step, 'idle');
     assert.equal((values.get('core_state') as StateArchive).auth?.credentials, null);
+    assert.deepEqual(b.state.get().savedAccounts, []);
     remote.requireSecondFactor = false;
     assert.equal((await b.auth.start('student', 'good', true)).step, 'success');
     assert.deepEqual(b.state.get().savedAccounts, ['student']);
-  }), { numRuns: 6 });
+  }), { numRuns: 6, examples: [[false], [true]] });
 });
 
 test('R4-3：学期切换与迟到课表交错，旧课表进入归档', async () => {
@@ -1157,7 +1160,7 @@ test('R4-3：学期切换与迟到课表交错，旧课表进入归档', async (
     assert.equal(active.schoolSlots[0]?.name, '新学期课程');
     assert.equal(active.history?.[oldTerm]?.schedule?.slots[0]?.name, '旧学期迟到课程');
     assert.equal(a.state.get().calendar?.termId, newTerm);
-  }), { numRuns: 6 });
+  }), { numRuns: 6, examples: [[false], [true]] });
 });
 
 test('R4-5：合并或重读开学日期与提醒后发布最终计划', async () => {
@@ -1225,7 +1228,7 @@ test('R4-6：双实例监视只认领一次同项命中并保留独立命中', a
     assert.deepEqual(hits.map(item => item.id).sort(), expected);
     assert.deepEqual(history.map(item => item.id).sort(), expected);
     assert.deepEqual(shown.map(id => id.split(':').at(-1)).sort(), expected);
-  }), { numRuns: 8 });
+  }), { numRuns: 8, examples: [[false], [true]] });
 });
 
 test('R4-7：非条件写入检测到外部覆盖并公开宿主限制', async () => {

@@ -2,7 +2,6 @@ import type { SessionState } from '../api.ts';
 import type { Response, Route, SchoolClient } from '../internal.ts';
 import { NetworkError, ParseError, SessionExpiredError } from '../internal.ts';
 import type { Sessions } from '../auth/sessions.ts';
-import { readLoginPage, schoolFault } from '../auth/html.ts';
 import { isVpnHost, routeUrl, VPN_SERVICE } from '../vpn/route.ts';
 import type { CookieJar } from './cookies.ts';
 import { CAS_SERVICE, IEDU_ORIGIN, PORTAL, casLoginUrl, emapIndex, looksLikeLogin, siteFor } from './sites.ts';
@@ -87,6 +86,7 @@ export class NetworkClient implements SchoolClient {
         throw new NetworkError('http', `统一认证 HTTP ${reply.status}`, reply.status);
       }
       if (siteFor(final) === 'cas' && reply.status === 200) {
+        const { readLoginPage, schoolFault } = await import('../auth/html.ts');
         const html = reply.text();
         const page = readLoginPage(html);
         if (schoolFault(page.message)) throw new NetworkError('http', page.message, reply.status);
@@ -98,7 +98,7 @@ export class NetworkClient implements SchoolClient {
         await this.#sessions.markVpnExpired();
         throw new NetworkError('need-vpn', '应用内 WebVPN 会话不可用，请重新连接。');
       }
-      if (final.origin === IEDU_ORIGIN && reply.status === 200 && !looksLikeLogin(final, reply.text())) {
+      if (final.origin === IEDU_ORIGIN && reply.status === 200 && !await looksLikeLogin(final, reply.text())) {
         await this.#sessions.refreshed(route, jar);
         return true;
       }

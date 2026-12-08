@@ -435,3 +435,35 @@ test('R3-22：各诊断命令输出脱敏报告，演示能够离线运行', asy
   assert.equal(school.calls.length, before);
   assert.equal(app.state.get().demo, false);
 });
+
+test('R4-13：CLI 原始 CSV 保留换行和引号转义并去除控制字符', async () => {
+  const { createSuperJLU } = await import('../../src/index.ts');
+  const { makeHost, makeSchool } = await import('../app/fake.ts');
+  const { host, values } = makeHost(), school = makeSchool();
+  school.responses.cxxszhxqkb[0].KCM = '数学\u001b[2J\u009b"课';
+  values.set('session', { version: 3, owner: 'student', route: 'direct',
+    direct: { username: 'student', state: 'ok', cookies: [] } });
+  const app = createSuperJLU(host, { client: school.client });
+  const result = await cli(app, ['sync', '--what', 'schedule', '--schedule-out', '-']);
+  assert.equal(result.code, 0, result.stderr);
+  assert.doesNotMatch(result.stdout, /[\u001b\u009b]/);
+  assert.match(result.stdout, /"数学\[2J""课"/);
+  assert.equal(result.stdout.trimEnd().split('\r\n').length, 2);
+});
+
+test('R4-14：CLI 和 MCP 的培养方案忽略仅出现在课表上的课程', async () => {
+  const { createSuperJLU } = await import('../../src/index.ts');
+  const { makeHost, makeSchool } = await import('../app/fake.ts');
+  const { request } = await import('../mcp/protocol-fixture.ts');
+  const school = makeSchool();
+  school.responses.cxxsscfa = [{ XH: 'student', PYFADM: 'P', CZSJ: 'T1' }];
+  school.responses.cxscfakzkc = [{ KCH: 'plan', KCM: '方案课', XF: 3 }];
+  school.responses.kzcx = [];
+  const app = createSuperJLU(makeHost().host, { client: school.client });
+  await app.sync.module('schedule');
+  assert.equal((await app.sync.module('plan')).status, 'ok');
+  assert.deepEqual(app.state.get().completion?.groups.flatMap(group => group.courses.map(course => course.name)).sort(), ['数学', '方案课']);
+  assert.deepEqual((await json(app, ['plan'])).items.map(row => row.name), ['方案课']);
+  const reply = await app.mcp.handle(request('tools/call', { name: 'plan_courses', arguments: {} }));
+  assert.deepEqual(reply.result.structuredContent.items.map(row => row.name), ['方案课']);
+});

@@ -36,3 +36,121 @@ test('R2-4：读取路径匹配完整端点，拒绝未知命名空间和额外�
     assert.throws(() => requireRoomPath(new URL(read + '?value=' + encodeURIComponent(value), origin)));
   }), { seed: 20261208, numRuns: 200 });
 });
+
+test('R4-4：写入即失败的宿主运行全部 MCP 工具，含联网续期', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { createFixtureServer } = await import('../net/flow-fixtures.ts');
+  const { makeCasHost, makeSchool } = await import('../app/fake.ts');
+  const { request } = await import('./protocol-fixture.ts');
+  const { host, values } = makeCasHost();
+  const fake = createFixtureServer(), school = makeSchool();
+  fake.requireSecondFactor = false;
+  Object.assign(host, { http: fake.host.http, image: fake.host.image });
+  school.responses.cxxsscfa = [{ XH: 'student', PYFADM: 'P', CZSJ: 'T1' }];
+  school.responses.cxscfakzkc = [{ KCH: 'plan', KCM: '方案课', XF: 3 }];
+  school.responses.kzcx = [];
+  const now = () => new Date('2026-09-06T23:30:00Z');
+  const seed = createSuperJLU(host, { now, client: school.client });
+  assert.equal((await seed.auth.start('student', 'good', true)).step, 'success');
+  for (const key of ['schedule', 'calendar', 'grades', 'exams', 'officialGpa', 'plan'] as const) {
+    assert.equal((await seed.sync.module(key)).status, 'ok');
+  }
+  await seed.widgets.publish();
+  const stored = structuredClone(values.get('core_state')) as import('../../src/state.ts').StateArchive;
+  stored.active.notices = [{ id: '9', source: 'oa', title: '通知', dept: '教务', url:
+    'https://oa.jlu.edu.cn/defaultroot/PortalInformation!getInformation.action?id=9&channelId=179577',
+    publishedAt: null, pinned: false, read: false, matched: [] }];
+  stored.active.migration = { at: now().toISOString(), complete: false, imported: [], skipped: [], issues: [] };
+  values.set('core_state', stored);
+  fake.invalidateJwxt();
+
+  const writes: string[] = [];
+  const forbidden = (operation: string) => () => {
+    writes.push(operation);
+    throw new Error(operation + ' 在 MCP 中禁止调用');
+  };
+  Object.assign(host.store, { set: forbidden('store.set'), delete: forbidden('store.delete'), compareAndSet: forbidden('store.compareAndSet') });
+  Object.assign(host, { on: forbidden('on'), legacy: { list: forbidden('legacy.list'), read: forbidden('legacy.read') } });
+  host.prefs.set = forbidden('prefs.set');
+  host.notify.schedule = forbidden('notify.schedule');
+  host.notify.show = forbidden('notify.show');
+  host.notify.permission = forbidden('notify.permission');
+  host.widget.publish = forbidden('widget.publish');
+  host.ui.ready = forbidden('ui.ready');
+  host.ui.setChrome = forbidden('ui.setChrome');
+  host.file.save = forbidden('file.save');
+  host.clipboard.write = forbidden('clipboard.write');
+  host.open.url = forbidden('open.url');
+  let bodyRequests = 0, roomRequests = 0;
+  const schoolRequest = host.http.request;
+  host.http.request = async req => {
+    const url = new URL(req.url);
+    const cookie = req.headers.find(([key]) => key.toLowerCase() === 'cookie')?.[1] ?? '';
+    let body: string;
+    if (url.hostname === 'oa.jlu.edu.cn') {
+      if (url.pathname.includes('getInformation')) {
+        bodyRequests++;
+        body = '<div class="content_font"><p>内存正文</p></div>';
+      } else if (url.searchParams.get('startPage') === '1') {
+        body = '<a class="font14" href="getInformation.action?id=17">内存通知</a>';
+      } else body = '';
+    } else if (url.hostname === 'ccst.jlu.edu.cn') {
+      body = readFileSync(new URL('../../../../tests/fixtures/college/ccst_xytz.html', import.meta.url), 'utf8');
+    } else if (url.pathname.includes('/kxjas/modules/') && cookie.includes('JSESSIONID=edu-1')) {
+      if (url.pathname.endsWith('/kxjscx.do')) {
+        roomRequests++;
+        body = '{"dicts":{"JXLDM":"modules/code/jxl.do","JASLXDM":"modules/code/jaslx.do"},"fields":["SFKT"]}';
+      } else if (url.pathname.endsWith('/jxl.do')) body = '{"rows":[{"id":"B1","name":"某楼","XXXQDM":"01"}]}';
+      else if (url.pathname.endsWith('/jaslx.do')) body = '{"rows":[{"id":"01","name":"普通"}]}';
+      else body = '{"rows":[{"JASDM":"A","JASMC":"教室一","SFKT":"1"}]}';
+    } else return schoolRequest(req);
+    return { status: 200, url: req.url, headers: [['content-type', 'text/html; charset=utf-8']],
+      body: Buffer.from(body).toString('base64') };
+  };
+
+  const app = createSuperJLU(host, { now });
+  async function call(name: string, args = {}) {
+    const response = await app.mcp.handle(request('tools/call', { name, arguments: args })) as { error?: unknown; result?: any };
+    assert.ok(response.result?.structuredContent, JSON.stringify([name, response]));
+    return response.result.structuredContent;
+  }
+  const overrides = {
+    courses_on_day: { date: '2026-09-07' }, compute_gpa_with_scheme: { scheme: 'comprehensive' },
+    list_buildings: { campus: '01' }, free_rooms: { campus: '01', date: '2026-09-07', extra: { SFKT: '1' } },
+    notice_detail: { id: '9' }, oa_notices: { refresh: true }, college_notices: { college: 'college:ccst-xytz', refresh: true },
+  };
+  let cursor: string | undefined;
+  let tools = 0;
+  do {
+    const listed = await app.mcp.handle(request('tools/list', { cursor })) as { result: { tools: { name: keyof typeof overrides }[]; nextCursor?: string } };
+    for (const { name } of listed.result.tools) { await call(name, overrides[name]); tools++; }
+    cursor = listed.result.nextCursor;
+  } while (cursor);
+  assert.equal(tools, 26);
+  assert.match((await call('notice_detail', overrides.notice_detail)).text, /内存正文/);
+  assert.ok((await call('search_notices', { keyword: '内存通知' })).items.length);
+  assert.equal((await call('free_rooms', overrides.free_rooms)).items[0]?.name, '教室一');
+  assert.deepEqual([roomRequests, bodyRequests, fake.exchanges], [1, 1, 1]);
+  assert.deepEqual(values.get('core_state'), stored);
+  assert.deepEqual(writes, []);
+});
+
+test('R4-15：MCP 扩展筛选拒绝超长值或控制字符，合法值仍发出查询', async () => {
+  const { request } = await import('./protocol-fixture.ts');
+  const { makeSchool } = await import('../app/fake.ts');
+  const { client } = makeSchool(), { host } = makeHost();
+  let requests = 0;
+  client.emap = async <T>(_app, path, form) => {
+    if (path === 'modules/kxjscx.do') return { fields: ['SFKT'] } as T;
+    requests++;
+    return { rows: [{ JASDM: 'A', JASMC: '教室一', SFKT: form?.SFKT }] } as T;
+  };
+  const app = createSuperJLU(host, { client });
+  const call = async (value: string) => (await app.mcp.handle(request('tools/call', { name: 'free_rooms',
+    arguments: { campus: '01', date: '2026-09-07', extra: { SFKT: value } } })) as { result: { isError?: boolean } }).result;
+  assert.equal((await call('x'.repeat(100_000))).isError, true);
+  assert.equal((await call('ab\u0001')).isError, true);
+  assert.equal(requests, 0);
+  assert.equal((await call('1')).isError, undefined);
+  assert.equal(requests, 1);
+});

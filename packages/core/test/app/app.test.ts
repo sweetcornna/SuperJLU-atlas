@@ -297,8 +297,10 @@ test('REV3-18：超过 iOS 待排上限的第 65 条可在应用恢复后登记'
     ...personalSlot, name: '课程' + i, source: 'school', weekday: i < 64 ? 1 : 2,
     periods: i < 64 ? [1, 1] : [2, 2],
   }));
-  values.set('core_state', { ...blankSaved(), term: 'T', termStart: '2026-09-07',
-    prefs: { ...blankSaved().prefs, classReminderMinutes: 15 }, schoolSlots });
+  const saved = blankSaved();
+  values.set('core_state', { ...saved, term: 'T', termStart: '2026-09-07',
+    sync: { ...saved.sync, schedule: { status: 'ok', at: '2026-09-07T07:00:00' } },
+    prefs: { ...saved.prefs, classReminderMinutes: 15 }, schoolSlots });
   const info = host.info;
   host.info = async () => ({ ...await info(), platform: 'ios' });
   const schedule = host.notify.schedule;
@@ -460,8 +462,10 @@ test('ui-P3：重复请求相同课表只发布一次，25 门课快照留出整
     ...personalSlot, name: '课程' + i, teacher: '任课教师', place: '第三教学楼 203', source: 'school',
     weekday: (i % 5 + 1) as 1 | 2 | 3 | 4 | 5, periods: [i % 10 + 1, i % 10 + 1], weeks,
   }));
-  values.set('core_state', { ...blankSaved(), term: 'T', termStart: '2026-09-07',
-    prefs: { ...blankSaved().prefs, classReminderMinutes: 15 }, schoolSlots });
+  const saved = blankSaved();
+  values.set('core_state', { ...saved, term: 'T', termStart: '2026-09-07',
+    sync: { ...saved.sync, schedule: { status: 'ok', at: '2026-09-07T07:00:00' } },
+    prefs: { ...saved.prefs, classReminderMinutes: 15 }, schoolSlots });
   const app = createSuperJLU(host, { now: () => new Date('2026-09-06T23:00:00Z') });
   const started = performance.now();
   await app.init();
@@ -615,4 +619,58 @@ test('ui-P1 / ui-P5：重复读视图使用内存，大档案的小设置记录�
   assert.equal(app.state.get().prefs.theme, 'dark');
   assert.ok(bytes > 0);
   t.diagnostic(`修改主题，业务档案写入 ${bytes} B，读取 ${reads} 次，含批处理等待 ${(performance.now() - started).toFixed(2)} ms`);
+});
+
+test('R4-9：当前学期只有校历归档时仍可显式导出课表与考试', async () => {
+  const { host } = makeHost(), { client } = makeSchool();
+  const app = createSuperJLU(host, { client });
+  await app.sync.module('schedule');
+  await app.sync.module('exams');
+  await app.sync.module('calendar', { term: '2026-2027-1' });
+  for (const kind of ['schedule', 'exams'] as const) {
+    const csv = await app.data!.exportCsv(kind, '2026-2027-1');
+    assert.match(csv, /数学/);
+    assert.equal(csv, await app.data!.exportCsv(kind));
+  }
+});
+
+test('R4-10：小组件区分仅有校历、课次缺时间和确认的空课表', async () => {
+  const { host, record } = makeHost(), school = makeSchool();
+  const app = createSuperJLU(host, { client: school.client, now: () => new Date('2026-09-06T23:00:00Z') });
+  await app.sync.module('calendar');
+  await app.widgets.publish();
+  assert.equal(app.state.get().sync.schedule.status, 'stale');
+  assert.equal(record.widgets.at(-1)?.coveredThrough, null);
+  school.responses.cxxszhxqkb![0]!.JSJC = 3;
+  await app.sync.module('schedule');
+  await app.sync.module('periods');
+  await app.widgets.publish();
+  assert.equal(record.widgets.at(-1)?.coveredThrough, null);
+  school.responses.cxxszhxqkb = [];
+  await app.sync.module('schedule');
+  await app.widgets.publish();
+  assert.equal(record.widgets.at(-1)?.coveredThrough, '2027-01-24');
+  assert.deepEqual(record.widgets.at(-1)?.sessions, []);
+});
+
+test('R4-12：超预算的小组件快照保留从今天起的完整日期', async t => {
+  const { host, record } = makeHost(), school = makeSchool();
+  school.responses.cxxszhxqkb = Array.from({ length: 42 }, (_, i) => ({
+    KCM: '课程名称'.repeat(8) + i, SKXQ: i % 7 + 1, KSJC: i % 6 + 1, JSJC: i % 6 + 1,
+    SKZC: '1'.repeat(24), SKJS: '任课教师'.repeat(5), JASMC: '课程地点'.repeat(8), JXBID: 'class' + i,
+  }));
+  const app = createSuperJLU(host, { client: school.client, now: () => new Date('2026-09-06T23:00:00Z') });
+  await app.sync.module('calendar');
+  await app.sync.module('schedule');
+  const start = performance.now();
+  await app.widgets.publish();
+  const snapshot = record.widgets.at(-1)!;
+  const bytes = Buffer.byteLength(JSON.stringify(snapshot));
+  assert.ok(bytes <= 256 * 1024);
+  assert.ok(snapshot.sessions.length > 6 && snapshot.sessions.length < 1008);
+  assert.equal(snapshot.sessions.length % 6, 0);
+  assert.equal(snapshot.coveredThrough, snapshot.sessions.at(-1)?.start.slice(0, 10));
+  assert.equal(snapshot.termBoundary, '2027-02-22');
+  assert.deepEqual(new Set(snapshot.sessions.map(s => s.start.slice(0, 10))).size, snapshot.sessions.length / 6);
+  t.diagnostic(`${snapshot.sessions.length}/1008 节，${bytes} B，等待发布 ${(performance.now() - start).toFixed(2)} ms`);
 });

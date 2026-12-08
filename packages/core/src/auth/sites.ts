@@ -1,7 +1,6 @@
 import type { SessionSite, SiteSession } from '../api.ts';
 import type { Response } from '../internal.ts';
-import { hasLoginForm, isCasLogin, looksLikeVpnLogin, siteFor, CAS_SERVICE, casLoginUrl } from '../net/sites.ts';
-import { oaNeedsLogin } from '../notices/oa.ts';
+import { isCasLogin, looksLikeVpnLogin, siteFor, CAS_SERVICE, casLoginUrl } from '../net/sites.ts';
 
 export const sessionSites = {
   jwxt: ['教务系统', 'https://iedu.jlu.edu.cn/'],
@@ -19,10 +18,11 @@ export function matchesSite(domain: string, site: SessionSite) {
   return siteFor(new URL('https://' + domain)) === site;
 }
 
-export function checkSiteReply(site: Exclude<SessionSite, 'jwxt'>, reply: Response): SiteSession['state'] {
+export async function checkSiteReply(site: Exclude<SessionSite, 'jwxt'>, reply: Response): Promise<SiteSession['state']> {
   const url = new URL(reply.url);
   if (reply.status === 401 || reply.status === 403) return 'expired';
   if (reply.status < 200 || reply.status >= 400) return 'unknown';
+  const { hasLoginForm } = await import('../net/login-page.ts');
   if (site === 'cas') {
     const location = reply.headers.get('location')?.[0];
     const target = location && new URL(location, url);
@@ -34,7 +34,7 @@ export function checkSiteReply(site: Exclude<SessionSite, 'jwxt'>, reply: Respon
   if (site === 'vpn' && looksLikeVpnLogin(url, head)) return 'expired';
   if (site === 'pay' && /请先登录|页面超时|name=["']pwd|img_safecode/i.test(head)) return 'expired';
   if (site === 'ilearn' && /cas-server|\/login/i.test(url.pathname)) return 'expired';
-  if (site === 'oa' && oaNeedsLogin(url, head)) return 'expired';
+  if (site === 'oa' && (await import('../notices/oa.ts')).oaNeedsLogin(url, head)) return 'expired';
   if (!matchesSite(url.hostname, site)) return 'unknown';
   if (site === 'lib') {
     const loggedIn = /isLogin\s*=\s*(true|false)/i.exec(head)?.[1]?.toLowerCase();

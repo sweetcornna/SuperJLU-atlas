@@ -7,7 +7,7 @@ import { anonymousGet, decodeBase64, encodeBase64 } from '../network/public-http
 import { cleanHtml, httpUrl, imageLinks, legacyAttachment, mergeAttachments } from './article.ts';
 import type { Article, Attachment } from './article.ts';
 import { collegeChannels, parseCollegeDetail, parseCollegeList, restoreCollegeIdentity } from './college.ts';
-import { noticeMatchesText, noticeSource, oaChannel } from './channels.ts';
+import { noticeCatalog, noticeChannels, noticeMatchesText, noticeSource, oaChannel } from './channels.ts';
 import { cachedOaTime, isOaImage, OA_BASE, OA_CHANNEL, OA_LIST, oaDetailUrl, oaNeedsLogin, parseOaDetail, parseOaList,
   safeOaAttachment, safeOaUrl, shanghaiTime } from './oa.ts';
 import { upgradeSchoolUrl } from '../allowlist.ts';
@@ -453,10 +453,7 @@ export function createNoticesModule(ctx: Context) {
   const module: SuperJLU['notices'] = {
     refresh, list, watch,
     async matches(since = '') { await init(); return (cache.matches ?? []).filter(item => item.matchedAt > since); },
-    catalog() {
-      return [...module.channels(), ...Object.entries(cache.oaNames ?? {}).filter(([id]) => id !== OA_CHANNEL)
-        .map(([id, name]) => ({ id: `oa:${id}` as const, name, group: '学校' }))];
-    },
+    catalog: () => noticeCatalog(cache.oaNames),
     search(q) {
       const query = q.trim();
       return cache.items.filter(i => !query || i.title.includes(query) || i.dept.includes(query));
@@ -492,9 +489,7 @@ export function createNoticesModule(ctx: Context) {
         items: cache.items.map(i => i.matched.includes(id) ? { ...i, matched: i.matched.filter(x => x !== id) } : i) };
       await save();
     },
-    channels() {
-      return [{ id: 'oa', name: '校内通知', group: '学校' }, ...[...collegeChannels.values()].map(({ id, name, group }) => ({ id, name, group }))];
-    },
+    channels: noticeChannels,
   };
 
   return Object.assign(module, {

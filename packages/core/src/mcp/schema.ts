@@ -24,8 +24,18 @@ export function string(description: string, example: string, maxLength = 256) {
 }
 
 export function stringMap(description: string) {
-  return property({ type: 'object', additionalProperties: { type: 'string' }, description, examples: [{ SFKT: '1' }] },
-    value => object(value) && Object.entries(value).every(([key, field]) => /^[A-Z][A-Z0-9_]*$/.test(key) && typeof field === 'string'));
+  const field = string('元数据筛选值', '1');
+  const keyPattern = /^[A-Z][A-Z0-9_]{0,63}$/;
+  const control = /[\u0000-\u001f\u007f-\u009f]/;
+  const maxProperties = 32;
+  return property({ type: 'object', propertyNames: { pattern: keyPattern.source },
+    additionalProperties: { ...field.schema, pattern: '^[^\\u0000-\\u001f\\u007f-\\u009f]*$' },
+    maxProperties, description, examples: [{ SFKT: '1' }] }, value => {
+    if (!object(value)) return false;
+    const entries = Object.entries(value);
+    return entries.length <= maxProperties &&
+      entries.every(([key, value]) => keyPattern.test(key) && field.accept(value) && !control.test(value as string));
+  });
 }
 
 export function integer(description: string, example: number, minimum: number, maximum: number) {

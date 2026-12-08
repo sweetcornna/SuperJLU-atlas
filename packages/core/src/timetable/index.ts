@@ -114,27 +114,30 @@ export function applyAdjustments(slots: TimetableSlot[], adjustments: TimetableA
   const cancelled: TimetableSlot[] = [];
   // EMAP orders by descending application time, including ties.
   const personal = adjustments.filter(change => !change.campus);
-  const expanded = new Map<string, TimetableAdjustment>();
-  for (const change of adjustments) {
-    if (!change.campus || !change.old || !change.replacement) continue;
-    const { old, replacement } = change;
-    for (const slot of slots) {
-      if (slot.weekday !== old.weekday) continue;
-      old.weeks.forEach((week, index) => {
-        const newWeek = replacement.weeks[index]!;
-        if (!slot.weeks.includes(week) || personal.some(item => item.old?.weekday === slot.weekday &&
-          item.old.weeks.includes(week) && overlaps(slot.periods, item.old.periods) &&
-          (item.classId && slot.classId ? item.classId === slot.classId : item.course === slot.name))) return;
-        const id = hashText(JSON.stringify([slot.id, week]));
-        expanded.set(id, { ...change, id, campus: undefined, course: slot.name, classId: slot.classId,
-          old: { weekday: slot.weekday, weeks: [week], periods: slot.periods },
-          replacement: { weekday: replacement.weekday, weeks: [newWeek], periods: slot.periods } });
-      });
-    }
-  }
-  const ordered = [...personal, ...expanded.values()].reverse().sort((a, b) => (a.appliedAt ?? '').localeCompare(b.appliedAt ?? ''));
+  const ordered = [...adjustments].reverse().sort((a, b) => (a.appliedAt ?? '').localeCompare(b.appliedAt ?? ''));
   for (const change of ordered) {
     const { old, replacement } = change;
+    if (change.campus) {
+      if (!old || !replacement) continue;
+      const mapped = new Map(old.weeks.map((week, index) => [week, replacement.weeks[index]!]));
+      merged = flatMap(merged, slot => {
+        if (slot.weekday !== old.weekday) return [slot];
+        const moved = slot.weeks.filter(week => mapped.has(week) && !personal.some(item =>
+          item.old?.weekday === slot.weekday && item.old.weeks.includes(week) && overlaps(slot.periods, item.old.periods) &&
+          (item.classId && slot.classId ? item.classId === slot.classId : item.course === slot.name)));
+        if (!moved.length) return [slot];
+        const weeks = slot.weeks.filter(week => !moved.includes(week));
+        const updated = moved.map(week => {
+          const newWeek = mapped.get(week)!;
+          const detail = detailOf({ ...change, old: { ...old, periods: slot.periods, weeks: [week] } }, slot);
+          return { ...slot, id: 'adjust:' + hashText(JSON.stringify([slot.id, week])),
+            weekday: replacement.weekday, weeks: [newWeek], note: detail, adjusted: { kind: 'moved' as const, detail },
+            origins: { [newWeek]: occurrenceKey(slot, week) } };
+        });
+        return weeks.length ? [{ ...slot, weeks }, ...updated] : updated;
+      });
+      continue;
+    }
     const same = (slot: TimetableSlot) => slot.classId && change.classId ? slot.classId === change.classId : slot.name === change.course;
     const template = merged.find(slot => same(slot) && old && slot.weekday === old.weekday &&
       overlaps(slot.periods, old.periods) && slot.weeks.some(week => old.weeks.includes(week))) ?? merged.find(same);

@@ -57,7 +57,7 @@ function requestVersion(meta: Fields) {
   return version;
 }
 
-export function createMcpHandler(app: SuperJLU) {
+export function createMcpHandler(app: SuperJLU, prepare = async () => { if (!app.state.get().ready) await app.init(); }) {
   const tools = toolsFor(app);
   const descriptions = Array.from(tools.values(), describeTool);
   const legacyDescriptions = descriptions.map(({ outputSchema: _output, ...tool }) => tool);
@@ -100,10 +100,8 @@ export function createMcpHandler(app: SuperJLU) {
         const tool = tools.get(params.name);
         if (!tool) invalid('未知工具。');
         if (!takeToolCall()) return toolFailure('调用过于频繁，请稍后再试。');
-        if (!app.state.get().ready) {
-          await app.init();
-          if (cancelled()) return {};
-        }
+        await prepare();
+        if (cancelled()) return {};
         const result = await executeTool(tool, (params.arguments ?? {}) as Fields);
         return structured || !('structuredContent' in result) ? result : { content: result.content };
       }
@@ -117,10 +115,8 @@ export function createMcpHandler(app: SuperJLU) {
         const resource = resources.find(r => r.uri === uri);
         if (!resource) throw new RpcError(modern ? -32602 : -32002, 'Resource not found');
         const tool = tools.get(resource.tool)!;
-        if (!app.state.get().ready) {
-          await app.init();
-          if (cancelled()) return {};
-        }
+        await prepare();
+        if (cancelled()) return {};
         let value: Fields;
         try {
           value = await tool.run({});

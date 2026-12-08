@@ -93,7 +93,7 @@ function locationFor(location: string, logical: URL, routed: URL, wire: URL): UR
   return canonicalUrl(target);
 }
 
-function inspect(site: Site | undefined, initial: URL, final: URL, route: Route, response: Response, body: string, fallback: Awaited<ReturnType<typeof responseFallback>>): void {
+async function inspect(site: Site | undefined, initial: URL, final: URL, route: Route, response: Response, body: string, fallback: Awaited<ReturnType<typeof responseFallback>>): Promise<void> {
   const type = response.headers.get('content-type')?.[0]?.trim() ?? '';
   const html = !type || /^(?:text\/html|application\/xhtml(?:\+xml)?)\s*(?:;|$)/i.test(type);
   let text: string | undefined;
@@ -103,7 +103,7 @@ function inspect(site: Site | undefined, initial: URL, final: URL, route: Route,
     throw new NetworkError('need-vpn', '应用内 WebVPN 会话不可用，请在「更多 → 登录」选择「校外 WebVPN」重新连接；教务登录和本地数据已保留。');
   }
   if (site && site !== 'college' && (response.status === 401 ||
-      (response.status !== 403 && html && (looksLikeLogin(final, head()) || (site === 'vpn' && looksLikeVpnLogin(final, head())))))) {
+      (response.status !== 403 && html && (await looksLikeLogin(final, head()) || (site === 'vpn' && looksLikeVpnLogin(final, head())))))) {
     throw new SessionExpiredError(site);
   }
 }
@@ -215,7 +215,7 @@ export class Transport {
       for (const line of response.headers.get('set-cookie') ?? []) jar.set(line, routed);
       const location = REDIRECTS.has(response.status) ? response.headers.get('location')?.[0] : undefined;
       if (!location || opts.followRedirects === false) {
-        if (!opts.raw) inspect(site, initial, current, route, response, raw.body, fallback);
+        if (!opts.raw) await inspect(site, initial, current, route, response, raw.body, fallback);
         return response;
       }
       if (hops === 8) throw new NetworkError('http', '重定向超过 8 跳。', response.status);

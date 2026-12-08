@@ -1,6 +1,7 @@
 import { parseHtml, textContent, tokenize } from '../html/index.ts';
 import { isSchoolHost, upgradeSchoolUrl } from '../allowlist.ts';
-import { hasLoginForm, isCasLogin } from '../net/sites.ts';
+import { isCasLogin } from '../net/sites.ts';
+import { hasLoginForm } from '../net/login-page.ts';
 import { encodeBase64 } from '../network/public-http.ts';
 import { attachmentLinks, byClass, cleanHtml, extractArticle, htmlToText, httpUrl, imageLinks, mergeAttachments } from './article.ts';
 import type { Article, Attachment } from './article.ts';

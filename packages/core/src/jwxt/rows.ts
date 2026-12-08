@@ -3,7 +3,7 @@ import type { Calendar, Exam, Grade, Period } from '../api.ts';
 import { finite, makeGrades } from '../grades/index.ts';
 import { hashText, bitmapWeeks, parseWeeks, slotFrom } from '../timetable/index.ts';
 import type { Pattern, TimetableAdjustment, TimetableSlot } from '../timetable/index.ts';
-import { mondayOf, normalizedLocal, validDay } from '../timetable/time.ts';
+import { mondayOf, validDay } from '../timetable/time.ts';
 
 export type Row = Record<string, unknown>;
 export const isRow = (value: unknown): value is Row => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -81,13 +81,8 @@ export function parsePeriods(rows: Row[]): Period[] {
   return [...periods.values()].sort((a, b) => a.n - b.n);
 }
 
-export function examStatus(exam: Pick<Exam, 'start' | 'end'>, value: string): Exam['status'] {
-  if (!exam.start) return 'unscheduled';
-  const now = normalizedLocal(value);
-  if (now < normalizedLocal(exam.start)) return 'upcoming';
-  return exam.end && now < normalizedLocal(exam.end) ? 'ongoing' : 'finished';
-}
-export function parseExam(row: Row): Exam | null {
+export { examStatus } from './exam-status.ts';
+export function parseExam(row: Row, term = s(row.XNXQDM)): Exam | null {
   const name = s(row.KCM);
   if (!name) return null;
   const raw = s(row.KSSJMS).normalize('NFKC');
@@ -97,8 +92,11 @@ export function parseExam(row: Row): Exam | null {
   const start = date && from && to && from < to ? `${date}T${from}` : null;
   const end = start ? `${date}T${to}` : null;
   const place = s(row.JASMC) || '待定', seat = s(row.ZWH) || undefined, kind = s(row.KSMC) || undefined;
-  const id = first(row, 'KSRWID', 'WID') || hashText(JSON.stringify([s(row.XNXQDM), name, date, start, place, seat, kind]));
-  return { id, name, date, start, end, place, seat, kind, term: s(row.XNXQDM) || undefined, status: start ? 'upcoming' : 'unscheduled' };
+  const classId = s(row.JXBID), examType = first(row, 'KSLXDM', 'KSLX') || kind;
+  const identity = classId && term && examType ? [term, classId, first(row, 'KCH', 'KCDM') || name, examType]
+    : [term, name, date, start, place, seat, kind];
+  const id = first(row, 'KSRWID', 'WID') || hashText(JSON.stringify(identity));
+  return { id, name, date, start, end, place, seat, kind, term: term || undefined, status: start ? 'upcoming' : 'unscheduled' };
 }
 
 function roomName(raw: string): string {

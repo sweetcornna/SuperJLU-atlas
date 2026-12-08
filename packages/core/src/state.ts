@@ -257,6 +257,7 @@ export function createStateWriter(storage: HostBridge['store'], hasCas: HasCas, 
   }
 
   async function write(snapshot: StateArchive, expected: DiskRead): Promise<boolean> {
+    const original = generation;
     const previous = asArchive(expected.value);
     const next = { ...snapshot, rev: (previous.rev ?? 0) + 1, writeId: id + ':' + ++sequence,
       parentWriteId: previous.writeId };
@@ -267,6 +268,7 @@ export function createStateWriter(storage: HostBridge['store'], hasCas: HasCas, 
       return true;
     }
     if (!sameRead(expected, await load())) throw new StorageConflict();
+    if (original !== generation) throw resetWriteError;
     await storage.set(STATE_KEY, next);
     const actual = await storage.get(STATE_KEY) as DiskState;
     if (!sameWrite(next, actual)) throw new StorageConflict();
@@ -370,6 +372,7 @@ export function createStateWriter(storage: HostBridge['store'], hasCas: HasCas, 
   }
 
   return { stage, save, flush, transaction, load, discard,
+    afterWrites: async () => await hasCas() ? tail : writes,
     refresh: (external = false) => external ? enqueue(observe) : writing ? Promise.resolve(false) : observe(),
     restore(snapshot: DiskRead, normalized: StateArchive) { committed = snapshot; baseline = normalized; },
     reset() {

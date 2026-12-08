@@ -6,12 +6,11 @@ import type { Route, Response } from '../internal.ts';
 import type { CookieJar } from '../net/cookies.ts';
 import { encodeBase64 } from '../net/response.ts';
 import { within } from '../net/deadline.ts';
-import { CAS_BASE, CAS_ORIGIN, CAS_SERVICE, IEDU_ORIGIN, HTML_ACCEPT, PORTAL, casLoginUrl, emapIndex, looksLikeLogin } from '../net/sites.ts';
+import { CAS_BASE, CAS_ORIGIN, CAS_SERVICE, IEDU_ORIGIN, HTML_ACCEPT, PORTAL, casLoginUrl, emapIndex } from '../net/sites.ts';
 import type { Transport } from '../net/transport.ts';
 import { isVpnHost, VPN_SERVICE } from '../vpn/route.ts';
 import { confirmVpn } from '../vpn/session.ts';
 import { normalizeUsername } from './credentials.ts';
-import { classifyLoginHtml, friendlyCasError, loginFormAction, readLoginPage, schoolFault } from './html.ts';
 import type { LoginPage } from './html.ts';
 import type { Credential, Credentials } from './credentials.ts';
 import type { Sessions } from './sessions.ts';
@@ -32,7 +31,7 @@ interface Attempt {
 }
 
 interface FlowOptions {
-  transport: Transport;
+  transport: Pick<Transport, 'request'>;
   sessions: Sessions;
   credentials: Credentials;
   image: HostBridge['image'];
@@ -85,7 +84,7 @@ function nextPending(page: LoginPage, previous: Pending): Pending {
   };
 }
 
-export async function prepareJwxt(transport: Transport, jar: CookieJar, route: Route): Promise<boolean> {
+export async function prepareJwxt(transport: Pick<Transport, 'request'>, jar: CookieJar, route: Route): Promise<boolean> {
   const apps = route === 'direct' ? ['wdkb', 'cjcx'] : ['wdkb'];
   const results = await Promise.all(apps.map(async app => {
     try {
@@ -171,6 +170,7 @@ export class LoginFlow {
     const initial = await transport.request(jar, 'direct', 'GET', loginUrl, { raw: true, headers: LOGIN_HEADERS });
     if (this.#attempt !== attempt) return IDLE;
     if (initial.status !== 200) throw new NetworkError('http', `CAS 登录页 HTTP ${initial.status}`, initial.status);
+    const { classifyLoginHtml, friendlyCasError, loginFormAction, readLoginPage, schoolFault } = await import('./html.ts');
     const page = readLoginPage(initial.text());
     const lt = page.fields.get('lt');
     if (!lt) {
@@ -349,6 +349,7 @@ export class LoginFlow {
         '二次认证已返回跳转，但后续连接失败；尚未完成登录。' + error.message + hint, error.status);
     }
     const text = reply.text();
+    const { classifyLoginHtml, friendlyCasError, readLoginPage } = await import('./html.ts');
     const page = readLoginPage(text);
     const step = classifyLoginHtml(text, page);
     if (step === 'success' && !text.includes('验证码错误') && landed(reply, route)) return this.#finish(attempt, reply);
