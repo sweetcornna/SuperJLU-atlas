@@ -78,6 +78,8 @@ SUPERJLU_SIMULATOR_BASE=http://127.0.0.1:18123 build-linux/superjlu
 
 `SUPERJLU_SIMULATOR_BASE` 由调试宿主传给核心的 `simulatorBase`。一旦设置，原生 HTTP 只接受指定的 IPv4 回环端口。`--test-online` 通过核心 API 验证登录、全量同步和提醒。`acceptance` 用 X11 键鼠操作真实界面，用 AT-SPI 观察页面状态。验收五轮两步登录与同步，检查进程沙箱、托盘能力变化及 GUI、CLI、MCP 共存，并保存七页浅色和深色截图。需要已加载的 AppArmor 应用配置、`gir1.2-atspi-2.0`、`xdotool`、`xclip` 和 ImageMagick。发布验收会解出资源并检查模拟器、测试页和 mock 钩子。
 
+R5L-3 在同一条私有 D-Bus 上用 GNOME Keyring 创建档案密钥，删除条目后通过服务全局搜索确认缺失。调试页直接验证首次读取 `core_state` 回包前收到重置事件。测试在 `ui.ready` 前终止进程，再由正式界面启动，验证隔离密文、持久化的重置原因和确认标记。旧测试页在首次读档前等待模拟桌面的能力探测和 `/portal-case` 回环请求。将该请求延迟 3 秒可复现空日志，因为它在 1.5 秒后超时，测试脚本随即停止执行。真实钥匙串响应正常时，删除条目后可完成隔离和启动。旧 CI 的空日志缺少调用阶段信息，历史触发点仍未确认。
+
 ## WebKitGTK 实测
 
 4090x2 的 Ubuntu 24.04、WebKitGTK 2.52.6、Xvfb、软件渲染。各配置新启进程五次，记录 `ui.ready` 中位数，于就绪两秒后读取 `/proc/*/smaps_rollup`。RSS 合计包含进程间共享映射。私有内存为 `Private_Clean + Private_Dirty + Private_Hugetlb`。

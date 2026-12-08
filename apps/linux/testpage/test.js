@@ -42,6 +42,22 @@ async function rejects(promise, code) {
 }
 
 function pause(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
+
+// This probe only needs storage. Run it before negotiating desktop capabilities or using the HTTP mock.
+if (await host.prefs.get('startup-reset-check')) {
+  const report = text => webkit.messageHandlers.superjlu.postMessage({ id: 0, op: 'test.report', args: [text] });
+  try {
+    await host.store.get('core_state');
+  } catch (error) {
+    await report(`R5L-3 first read failed: ${error.code} ${error.message}`);
+    throw error;
+  }
+  const earlyReset = events.find(event => event.type === 'storageReset');
+  await report('R5L-3 before first read reply: ' + (earlyReset?.reason ?? 'none'));
+  // The runner kills this process before ui.ready to check that the reset survives restart.
+  await new Promise(() => {});
+}
+
 const config = await host.info();
 const url = 'http://127.0.0.1:18123';
 const request = (path, extra = {}) => host.http.request({
@@ -156,11 +172,6 @@ await test('L8 · first info waits for desktop capability probes', async () => {
   for (const cap of ['widgets', 'haptics', 'share', 'background-sync']) equal(capabilities.includes(cap), false);
 });
 await test('ui.setChrome', () => host.ui.setChrome({ colorScheme: config.colorScheme, background: '#262624' }));
-await host.store.get('early-reset');
-const earlyReset = events.find(event => event.type === 'storageReset');
-await webkit.messageHandlers.superjlu.postMessage({ id: 0, op: 'test.report',
-  args: ['R5L-3 before first read reply: ' + (earlyReset?.reason ?? 'none')] });
-if (earlyReset) await new Promise(() => {});
 await test('ui.ready', () => host.ui.ready());
 await test('v1.3 · store-cas revisions survive deletion and reject stale writers', async () => {
   equal(capabilities.includes('store-cas'), true);

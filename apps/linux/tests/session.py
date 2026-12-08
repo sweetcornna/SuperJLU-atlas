@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from keyring.backends.SecretService import Keyring
-from secretstorage import dbus_init, get_default_collection
+from secretstorage import dbus_init, get_default_collection, search_items
 
 from mcp_readonly import check_mcp_readonly
 
@@ -249,21 +249,39 @@ with (output / 'app.log').open('w') as log, (output / 'mock.log').open('w') as f
             state = test_config / 'superjlu-atlas/store/core_state.enc'
             if reason == 'key-missing':
                 with dbus_init() as secret_bus:
-                    atlas_item(test_config, secret_bus).delete()
+                    item = atlas_item(test_config, secret_bus)
+                    attributes = item.get_attributes()
+                    match = {'service': attributes['service'], 'profile': attributes['profile']}
+                    item.delete()
+                    assert not list(search_items(secret_bus, match)), 'key deletion was not visible'
             else:
                 raw = state.read_bytes()
                 state.write_bytes(raw[:-1] + bytes([raw[-1] ^ 1]))
             damaged = state.read_bytes()
+            probe = state.parents[1] / 'prefs/startup-reset-check.json'
+            probe.parent.mkdir()
+            probe.write_text('true')
             early_log = output / f'{reason}-early.log'
             with early_log.open('w') as stream:
+                started = time.monotonic()
                 app = subprocess.Popen([exe, '--testpage'], env=env, stdout=stream, stderr=stream)
                 try:
-                    until(lambda: f'R5L-3 before first read reply: {reason}' in early_log.read_text(), reason)
+                    def first_reply():
+                        for line in early_log.read_text().splitlines():
+                            if line.startswith('R5L-3 '):
+                                return line
+                        if app.poll() is not None:
+                            raise RuntimeError(f'{reason}: app exited with status {app.returncode}')
+
+                    line = until(first_reply, f'{reason} first storage reply')
+                    assert line == f'R5L-3 before first read reply: {reason}', line
                     assert 'ui.ready' not in early_log.read_text()
+                    elapsed = (time.monotonic() - started) * 1000
                 finally:
                     app.kill()
                     app.wait(timeout=10)
-            print(f'R5L-3 · {reason} delivered before the first read reply; killed before ui.ready')
+            print(f'R5L-3 · {reason} delivered before the first read reply ({elapsed:.0f} ms); killed before ui.ready',
+                  flush=True)
             with (output / f'{reason}.log').open('w') as reset_log:
                 app = subprocess.Popen([exe], env=env, stdout=reset_log, stderr=reset_log)
                 try:
