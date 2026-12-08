@@ -143,7 +143,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-          cache: gradle
+          cache: ${{ !inputs.dry_run && 'gradle' || '' }}
           cache-dependency-path: apps/android/**/*.gradle*
       - uses: android-actions/setup-android@v3
         with:

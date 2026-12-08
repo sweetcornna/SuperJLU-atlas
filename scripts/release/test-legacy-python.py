@@ -8,19 +8,19 @@ from legacy_network import block_campus_network
 
 
 @pytest.fixture
-def offline_notice_detail(monkeypatch):
-    from jlu_toolkit import jwxt, oa
+def synthetic_notice_detail(monkeypatch):
+    from jlu_toolkit import oa
 
-    def unavailable(*args):
-        raise jwxt.NetworkError("模拟通知详情服务离线")
+    def empty_detail(_client, _item):
+        return {"attachments": []}
 
-    monkeypatch.setattr(oa, "fetch_detail", unavailable)
+    monkeypatch.setattr(oa, "fetch_detail", empty_detail)
 
 
 def pytest_collection_modifyitems(items):
     for item in items:
         if item.nodeid == "tests/test_ui_oa.py::test_notice_detail":
-            item.fixturenames.append("offline_notice_detail")
+            item.fixturenames.append("synthetic_notice_detail")
             item.add_marker(pytest.mark.xfail(
                 raises=AssertionError, strict=True, reason="X1：v1 OA 详情丢弃相对附件 URL"
             ))

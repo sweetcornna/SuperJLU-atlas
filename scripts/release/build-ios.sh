@@ -26,7 +26,8 @@ time xcodebuild archive -project apps/apple/SuperJLU.xcodeproj -scheme SuperJLU-
   "${signing[@]}"
 test -d "$archive/Products/Applications/SuperJLU.app"
 test -d "$archive/Products/Applications/SuperJLU.app/PlugIns/SuperJLUWidget.appex"
-du -sk "$archive/Products/Applications/SuperJLU.app"
+find "$archive/Products/Applications/SuperJLU.app" -type f -exec stat -f %z {} + \
+  | awk '{ bytes += $1 } END { printf "iOS archived app and Widget: %d bytes\n", bytes }'
 
 if [[ -n "${keychain:-}" ]]; then
   tar -czf "$RUNNER_TEMP/SuperJLU-iOS-archive.tar.gz" -C "$RUNNER_TEMP" SuperJLU.xcarchive

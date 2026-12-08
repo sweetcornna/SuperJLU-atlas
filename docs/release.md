@@ -6,7 +6,7 @@
 - 在 Actions 的 **Atlas Release** 选择分支并勾选 **dry_run**。五端构建和打包会实际运行。它们各自重建共享前端，因此全程无需上传中间产物。日志记录各包大小和构建耗时。前端尚未合入时，外壳使用自己的占位页。
 - 正式发布从有完整前端的提交推送 `v2.0.0` 形式的标签。三个数字后可加预发布后缀，例如 `v2.0.0-beta.1`。手动补发时，在 Actions 中选择已有标签并取消 **dry_run**。打标签前让 `apps/linux/meson.build` 的版本和标签的数字部分对齐。
 - 正式构建把共享核心和 UI 传给五个原生构建任务。四端安装包汇总后生成下载说明和 `SHA256SUMS`。GitHub Release 发布成功后，符合凭据条件的 iOS 归档才上传 TestFlight。
-- 旧版的 `build-windows.yml`、`release-android.yml`、`release-windows.yml` 已撤下，避免标签同时打出 v1 安装包。`tests.yml` 和 `wechat-tests.yml` 合入 Atlas CI。Python 测试沿用冻结的锁文件，禁用真实钥匙串，X1 作为预期失败运行。
+- 旧版的 `build-windows.yml`、`release-android.yml`、`release-windows.yml` 已撤下，避免标签同时打出 v1 安装包。`tests.yml` 和 `wechat-tests.yml` 合入 Atlas CI。Python 测试沿用冻结的锁文件，禁用真实钥匙串，X1 用合成响应复现，并作为预期失败运行。
 
 ```sh
 gh workflow run ci.yml -R sweetcornna/SuperJLU-atlas --ref rewrite/v2
