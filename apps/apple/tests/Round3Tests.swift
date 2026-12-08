@@ -254,6 +254,12 @@ extension Round3Tests {
                 $0["NSPrivacyAccessedAPIType"] as? String == "NSPrivacyAccessedAPICategorySystemBootTime" &&
                     $0["NSPrivacyAccessedAPITypeReasons"] as? [String] == ["35F9.1"]
             })
+            if bundle.pathExtension == "app" {
+                XCTAssertTrue(reasons.contains {
+                    $0["NSPrivacyAccessedAPIType"] as? String == "NSPrivacyAccessedAPICategoryFileTimestamp" &&
+                        $0["NSPrivacyAccessedAPITypeReasons"] as? [String] == ["C617.1"]
+                })
+            }
         }
     }
 }
