@@ -121,10 +121,15 @@ bool tray_coverage_expired(std::wstring_view through, std::wstring_view shanghai
     return through.empty() || shanghai_now.substr(0, 10) > through;
 }
 
-bool portable_startup_enabled(std::wstring_view, HKEY root) {
+bool portable_startup_enabled(std::wstring_view command, HKEY root) {
     DWORD size = 0;
+    if (RegGetValueW(root, startup_key, startup_value, RRF_RT_REG_SZ,
+                     nullptr, nullptr, &size) != ERROR_SUCCESS) return false;
+    std::wstring registered(size / sizeof(wchar_t), L'\0');
     return RegGetValueW(root, startup_key, startup_value, RRF_RT_REG_SZ,
-                        nullptr, nullptr, &size) == ERROR_SUCCESS;
+                        nullptr, registered.data(), &size) == ERROR_SUCCESS &&
+           CompareStringOrdinal(registered.c_str(), -1, command.data(), static_cast<int>(command.size()),
+                                TRUE) == CSTR_EQUAL;
 }
 
 void toggle_portable_startup(std::wstring_view command, HKEY root) {
