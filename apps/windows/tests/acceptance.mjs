@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { resolve, join, basename } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -12,6 +12,7 @@ import { chromium } from 'playwright';
 import { createSim } from '../../../packages/sim/src/server.ts';
 
 const executable = resolve(process.argv[2]);
+const browserExecutable = join(resolve(executable, '..'), 'superjlu-ui-acceptance.exe');
 const output = resolve(process.argv[3]);
 const shots = join(output, 'shots');
 const evidence = fileURLToPath(new URL('./desktop-evidence.py', import.meta.url));
@@ -24,6 +25,7 @@ const rendered = {
 };
 const rows = [];
 await mkdir(shots, { recursive: true });
+await copyFile(executable, browserExecutable);
 const sim = await createSim({ httpsPort: null, rttMs: 30, vpnRttMs: 80 });
 
 function frame(page) {
@@ -72,9 +74,8 @@ async function trial(index) {
   const port = await freePort();
   const endpoint = `http://127.0.0.1:${port}`;
   const browserArgs = `--remote-debugging-port=${port} --remote-debugging-address=127.0.0.1 --disable-background-networking --host-resolver-rules="MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1"`;
-  const child = spawn(executable, ['--simulator-test', root, String(sim.httpPort)], {
-    env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: browserArgs }, stdio: 'ignore',
-  });
+  await exec('python', [evidence, 'browser-policy', browserExecutable, browserArgs]);
+  const child = spawn(browserExecutable, ['--simulator-test', root, String(sim.httpPort)], { stdio: 'ignore' });
   let browser, page, renewal;
   const consoleErrors = [], external = [];
   try {
@@ -197,12 +198,15 @@ async function trial(index) {
     await writeFile(join(output, `failure-${index}.json`), JSON.stringify({
       error: String(error), consoleErrors, external, requests: sim.stats.byPath,
       root, body: page && !page.isClosed() ? await page.locator('body').innerText({ timeout: 2000 }).catch(() => '') : '',
+      browserArgs: child.exitCode === null
+        ? (await exec('python', [evidence, 'browser-args', String(child.pid)]).catch(() => ({}))).stdout : '',
     }, null, 2));
     throw error;
   } finally {
     if (child.exitCode === null) await quit(child).catch(() => child.kill());
     if (renewal?.exitCode === null) renewal.kill();
     if (browser?.isConnected()) await browser.close();
+    await exec('python', [evidence, 'browser-policy', browserExecutable]);
     spawnSync('cmdkey.exe', ['/delete:' + basename(root)], { stdio: 'ignore' });
   }
 }

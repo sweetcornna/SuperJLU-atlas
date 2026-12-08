@@ -2,14 +2,32 @@
 import ctypes
 from ctypes import wintypes
 import json
+from pathlib import Path
 import sys
 from time import sleep
+import winreg
 
 import psutil
 
 
+mode = sys.argv[1]
+if mode == "browser-policy":
+    # The elevated runner uses the per-executable machine policy for WebView2 flags.
+    key = r"Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments"
+    name = Path(sys.argv[2]).name
+    with winreg.CreateKey(winreg.HKEY_LOCAL_MACHINE, key) as policy:
+        if len(sys.argv) == 4:
+            winreg.SetValueEx(policy, name, 0, winreg.REG_SZ, sys.argv[3])
+        else:
+            winreg.DeleteValue(policy, name)
+    sys.exit()
+
 app = psutil.Process(int(sys.argv[2]))
-if sys.argv[1] == "memory":
+if mode == "browser-args":
+    for child in app.children(recursive=True):
+        print(child.pid, [arg for arg in child.cmdline()
+                          if arg.startswith(("--user-data-dir=", "--remote-debugging-", "--host-resolver-rules="))])
+elif mode == "memory":
     def capture():
         records = []
         for process in [app, *app.children(recursive=True)]:

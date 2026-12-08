@@ -102,10 +102,14 @@ def run(exe, base, backend):
         return subprocess.Popen([exe, "--local-test", root, mode])
 
     def wait_webview():
-        profile = "--user-data-dir=" + str(root / "webview2")
+        profile = os.path.normcase(os.path.realpath(root / "webview2"))
         browsers = []
         for item in psutil.process_iter(["name", "cmdline"]):
-            if item.info["name"] == "msedgewebview2.exe" and profile in (item.info["cmdline"] or ()):
+            if item.info["name"] != "msedgewebview2.exe":
+                continue
+            paths = [arg.split("=", 1)[1] for arg in (item.info["cmdline"] or ())
+                     if arg.startswith("--user-data-dir=")]
+            if any(os.path.normcase(os.path.realpath(path)) == profile for path in paths):
                 browsers.append(item)
         _, remaining = psutil.wait_procs(browsers, timeout=10)
         assert not remaining, "Test WebView2 processes did not exit"
@@ -186,6 +190,7 @@ def run(exe, base, backend):
                          text=True, encoding="utf-8", capture_output=True, timeout=30,
                          env=dict(os.environ, JLU_SCHEDULE_CSV=str(mcp_csv)))
     assert mcp.returncode == 0 and "MCP 私有 CSV" in mcp.stdout, mcp
+    wait_webview()
     print("PASS R3-21 CLI CSV/ICS and MCP CSV environment path", flush=True)
 
     snapshots = root / "tray/store/v-snapshot.enc"
