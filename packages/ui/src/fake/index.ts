@@ -43,8 +43,10 @@ function gradesFrom(rows: typeof D.GRADE_ROWS): Grade[] {
  *   persistence: 'error' | 'pending'   AppState.persistence（写盘失败 / 待写）
  *   init: 'fail'   app.init() 拒绝（模拟本机存储无法解密），用来看启动失败页与 ui.failed
  *   offline: true  启动即离线（AppState.network.online = false）
+ *   storageReset: 'key-missing' | 'corrupt'   宿主发现本机数据无法解密并已重置（契约 v1.3）：FakeApp 以空数据启动（同 seed=empty），
+ *                  mock 宿主在 ui.ready 之后派发 storageReset 事件（bridge/mock.ts）
  */
-export interface FakeKnobs { grades?: number; academic?: 'ok' | 'unknown' | 'fail' | 'refresh-fail'; exams?: 'none'; errors?: Partial<Record<ModuleId, UserError['code']>>; persistence?: 'error' | 'pending'; init?: 'fail'; offline?: true }
+export interface FakeKnobs { grades?: number; academic?: 'ok' | 'unknown' | 'fail' | 'refresh-fail'; exams?: 'none'; errors?: Partial<Record<ModuleId, UserError['code']>>; persistence?: 'error' | 'pending'; init?: 'fail'; offline?: true; storageReset?: 'key-missing' | 'corrupt' }
 const knobs = (): FakeKnobs => ((globalThis as { __SJ_FAKE__?: FakeKnobs }).__SJ_FAKE__ ?? {});
 
 /** FakeApp 的极简 CSV 导入（逗号分隔、UTF-8、无引号转义）：只为前端开发看导入报告；真实解析见 packages/core/src/import。 */
@@ -93,7 +95,7 @@ export function syntheticGrades(n: number): Grade[] {
 
 export function createSuperJLU(host: HostBridge, opts: FakeOptions = {}): SuperJLU {
   const now = opts.now ?? (() => new Date());
-  const seed: FakeSeed = opts.seed ?? 'student';
+  const seed: FakeSeed = knobs().storageReset ? 'empty' : opts.seed ?? 'student'; // 宿主已重置本机数据：核心读到的是空存储
   const latency = opts.latency ?? 450;
   const wait = (ms = latency) => (ms === Infinity ? new Promise<never>(() => {}) : new Promise<void>(r => setTimeout(r, ms)));
   const colors = new Map<string, string>();

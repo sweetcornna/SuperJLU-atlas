@@ -1,6 +1,8 @@
 // 浏览器开发/测试/截图用的内存宿主（不联网）。通过 URL 参数模拟各平台：
 //   ?platform=ios|android|macos|windows|linux|web-dev &scheme=light|dark &reduceMotion=1 &safe=59,0,34,0 &caps=widgets,haptics
 // window.__mockHost 暴露调用记录与 emit()，供 e2e 测试注入宿主事件（back、deepLink、command…）。
+// FakeApp 开关 __SJ_FAKE__.storageReset（见 fake/index.ts）：模拟宿主启动时发现本机数据无法解密并已重置——
+// 与真实宿主一样把 storageReset 缓冲到 ui.ready 之后再派发（PROTOCOL §3），FakeApp 那边同时以空数据启动。
 import type { AppInfo, Capability, HostBridge, HostEvent, Platform } from '../types.ts';
 import { HostCallError, type UiFailedExt } from './rpc.ts';
 
@@ -49,6 +51,8 @@ export function createMockHost(params: URLSearchParams = new URLSearchParams(loc
   const caps = (params.get('caps')?.split(',').filter(Boolean) as Capability[] | undefined) ?? CAPS[platform] ?? ['file-save'];
   const store = new Map<string, unknown>(), prefs = new Map<string, unknown>(readPrefs());
   const listeners = new Set<(e: HostEvent) => void>();
+  const reset = (globalThis as { __SJ_FAKE__?: { storageReset?: 'key-missing' | 'corrupt' } }).__SJ_FAKE__?.storageReset;
+  const untilReady: HostEvent[] = reset ? [{ type: 'storageReset', reason: reset }] : [];
   const calls: MockHost['calls'] = [];
   const rec = (op: string, ...args: unknown[]) => { calls.push({ op, args, at: performance.now() }); };
   const clone = <T>(v: T): T => (v === undefined ? v : JSON.parse(JSON.stringify(v)));
@@ -114,7 +118,7 @@ export function createMockHost(params: URLSearchParams = new URLSearchParams(loc
       async setChrome(c) { rec('ui.setChrome', c); },
       async haptic(k) { rec('ui.haptic', k); },
       async setBadge(n) { rec('ui.setBadge', n); },
-      async ready() { rec('ui.ready'); },
+      async ready() { rec('ui.ready'); for (const e of untilReady.splice(0)) host.emit(e); },
       async failed(code, reason) { rec('ui.failed', code, reason); },
     },
     on(l) { listeners.add(l); return () => { listeners.delete(l); }; },

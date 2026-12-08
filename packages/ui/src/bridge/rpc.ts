@@ -39,7 +39,8 @@ export function decodeInbound(raw: unknown): { reply: Reply } | { event: HostEve
   return { reply: { id: o.id, ok: false, error: { code, message: typeof e.message === 'string' ? e.message : String(e.message ?? code) } } };
 }
 
-const EVENT_TYPES = new Set(['resume', 'pause', 'network', 'colorScheme', 'deepLink', 'command', 'back']);
+// v1.3 新增 storeChanged / storageReset：不在名单里的事件会被丢掉，所以契约每加一种事件都要同步这里（bridge.test.ts 覆盖）
+const EVENT_TYPES = new Set(['resume', 'pause', 'network', 'colorScheme', 'deepLink', 'command', 'back', 'storeChanged', 'storageReset']);
 export function isHostEvent(e: unknown): e is HostEvent {
   if (!e || typeof e !== 'object') return false;
   const t = (e as { type?: unknown }).type;
@@ -49,6 +50,8 @@ export function isHostEvent(e: unknown): e is HostEvent {
   if (t === 'colorScheme') return o.value === 'light' || o.value === 'dark';
   if (t === 'deepLink') return typeof o.url === 'string';
   if (t === 'command') return typeof o.name === 'string';
+  if (t === 'storeChanged') return Array.isArray(o.names) && o.names.every(n => typeof n === 'string');
+  if (t === 'storageReset') return o.reason === 'key-missing' || o.reason === 'corrupt';
   return true;
 }
 

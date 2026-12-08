@@ -43,11 +43,15 @@ window.dispatchEvent(new CustomEvent('superjlu:safe-area', { detail: { top, righ
 原生用 `evaluateJavaScript` / `callAsyncJavaScript` / `webkit_web_view_evaluate_javascript` / `ExecuteScript` 执行即可（这些 API 不受页面 CSP 限制）。
 Android 与 WebView2 也可以走消息通道发 `{ event: HostEvent }`。
 
-- **在 `ui.ready` 之前产生的事件请缓冲**，ready 后按序派发（同类 `network`/`colorScheme`/`pause`/`resume` 只保留最后一个）；冷启动的 `deepLink` 必须保留。
+- **在 `ui.ready` 之前产生的事件请缓冲**，ready 后按序派发（同类 `network`/`colorScheme`/`pause`/`resume` 只保留最后一个）；冷启动的 `deepLink` 与 `storageReset` 必须保留。
 - `back`（Android 返回键）：JS 处理后调用 `back.handled(true|false)`。`false` 表示 UI 已在根页面，原生自行退到后台/退出。
   JS 的处理顺序：关闭最上层浮层（sheet/对话框/菜单）→ 当前 tab 的栈出栈 → 非课表 tab 回到课表 → 未处理。
 - `command`：见 §6。
 - `deepLink`：`superjlu://tab/<id>`、`superjlu://schedule/week/<n>`、`superjlu://schedule/today`，其余忽略。
+- `storageReset`（契约 v1.3）：`{ type: 'storageReset', reason: 'key-missing' | 'corrupt' }`。宿主在启动时发现主密钥缺失（换机、从备份恢复）或密文损坏、已隔离旧密文并以空存储启动时发**一次**（缓冲到 `ui.ready` 之后）。
+  UI 显示一次性错误提示「本机数据无法解密，已重置，请重新登录」（带「重新登录」按钮，15 秒，不会被随后的普通提示顶掉）；同一次运行里重复派发只提示一次。`reason` 只能是这两个值，其他值整条事件被丢弃。
+- `storeChanged`（契约 v1.3）：`{ type: 'storeChanged', names: string[] }`，JS 侧桥接按原样转给核心（UI 本身不处理）；`names` 必须是字符串数组。
+- 不认识的 `type` 或字段形状不对的事件会被 JS 丢弃（`bridge/rpc.ts` 的 `isHostEvent`），契约新增事件时要同步那里的名单。
 
 ## 4. Tab / 路由 id（稳定，原生菜单与快捷键可用）
 

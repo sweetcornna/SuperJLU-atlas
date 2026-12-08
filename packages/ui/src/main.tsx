@@ -8,13 +8,14 @@ import './pages/schedule/schedule.css';
 import type { FakeSeed } from './fake/index.ts';
 import type { AppInfo, HostBridge, HostEvent } from './types.ts';
 import { detectHostKind, createHost } from './bridge/index.ts';
-import { bindApp, info, viewport, startClock, setNowSource, ctx } from './app/context.ts';
+import { bindApp, info, state, viewport, startClock, setNowSource, ctx } from './app/context.ts';
 import { startTheme, systemScheme } from './app/theme.ts';
 import { startKeys, runCommand } from './app/keys.ts';
 import { back, nav, openDeepLink, currentHash, goTab } from './app/nav.ts';
 import { closeTop } from './app/overlay.ts';
 import { Shell } from './app/Shell.tsx';
 import { showBootError, type BootPhase } from './app/bootError.ts';
+import { noticeStorageReset } from './app/storageReset.ts';
 
 const root = document.documentElement;
 
@@ -36,6 +37,7 @@ function onHostEvent(host: HostBridge, e: HostEvent, tick: () => void) {
     case 'command': void runCommand(e.name); break;
     case 'colorScheme': systemScheme.value = e.value; break;
     case 'resume': tick(); break;
+    case 'storageReset': noticeStorageReset(!!state.value.account); break; // v1.3：本机数据无法解密、已重置 → 一次性提示
     default: break;
   }
 }
