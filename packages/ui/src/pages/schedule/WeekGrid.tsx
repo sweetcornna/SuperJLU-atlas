@@ -17,7 +17,7 @@ export function WeekGrid(p: WeekGridProps) {
   const ref = useRef<HTMLDivElement>(null), track = useRef<HTMLDivElement>(null);
   const g = useRef<{ id: number; x: number; y: number; t: number; type: string; cell: HTMLElement | null; axis: 'x' | 'y' | null; timer: ReturnType<typeof setTimeout> | undefined; fired: boolean } | null>(null);
   const lastTap = useRef<{ key: string; t: number } | null>(null);
-  const wheel = useRef({ acc: 0, last: 0, flip: 0 });
+  const wheel = useRef({ acc: 0, last: 0, flip: -Infinity });
   // 触摸打开表单后吞掉这次触摸合成的 click（否则会落在刚弹出的 sheet 遮罩上把它关掉）
   const swallow = useRef(false);
   const [hint, setHint] = useState<string | null>(null);

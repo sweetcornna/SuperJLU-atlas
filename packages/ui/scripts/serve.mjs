@@ -21,6 +21,6 @@ export function serve(root, { port = 0, headers = {} } = {}) {
   });
   return new Promise(resolve => srv.listen(port, '127.0.0.1', () => {
     const a = srv.address();
-    resolve({ url: `http://127.0.0.1:${typeof a === 'object' && a ? a.port : port}/`, close: () => new Promise(r => srv.close(r)) });
+    resolve({ url: `http://127.0.0.1:${typeof a === 'object' && a ? a.port : port}/`, close: () => new Promise(r => { srv.close(r); srv.closeAllConnections(); }) });
   }));
 }

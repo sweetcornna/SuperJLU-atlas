@@ -16,8 +16,8 @@ function TabView({ id, active, stack }: { id: TabId; active: boolean; stack: Rou
   const [err, setErr] = useState<unknown>(null);
   useEffect(() => { if (!mod) Promise.resolve(loadTab(id)).then(setMod, setErr); }, [id]);
   const label = TABS.find(t => t.id === id)!.label;
-  if (err) return <section class="tabview" hidden={!active}><div class="page"><Banner title="页面加载失败" action={{ label: '重试', run: () => { setErr(null); Promise.resolve(loadTab(id)).then(setMod, setErr); } }}>请重试；如果一直失败，请重新打开 SuperJLU。</Banner></div></section>;
-  if (!mod) return <section class="tabview" hidden={!active} aria-busy="true"><div class="page"><div class="page-head"><Skeleton w={96} h={28} /></div><Skeleton h={120} r={12} /></div></section>;
+  if (err) return <section class="tabview" hidden={!active} data-tab={id}><div class="page"><Banner title="页面加载失败" action={{ label: '重试', run: () => { setErr(null); Promise.resolve(loadTab(id)).then(setMod, setErr); } }}>请重试；如果一直失败，请重新打开 SuperJLU。</Banner></div></section>;
+  if (!mod) return <section class="tabview" hidden={!active} data-tab={id} aria-busy="true"><div class="page"><div class="page-head"><Skeleton w={96} h={28} /></div><Skeleton h={120} r={12} /></div></section>;
   const Root = mod.default;
   return (
     <section class="tabview" hidden={!active} data-tab={id} aria-label={label}>

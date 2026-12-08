@@ -72,14 +72,15 @@ export default function SchedulePage({ active }: PageProps) {
 
   // 跨周/跨天且用户没手动翻过：跟随今天
   useEffect(() => { if (follow && inTerm && curWeek !== week) setWeek(curWeek!); }, [curWeek, follow]);
-  // 深链：superjlu://schedule/week/5、superjlu://schedule/today
+  // 深链：superjlu://schedule/week/5、superjlu://schedule/today（渲染时读取 intent 以订阅它）
+  const pending = intent.value;
   useEffect(() => {
-    const d = intent.value;
+    const d = pending;
     if (!d || d.tab !== 'schedule') return;
     intent.value = null;
     if (d.path[0] === 'week' && /^\d+$/.test(d.path[1] ?? '')) go(clampWeek(+d.path[1]!, total), false);
     else if (d.path[0] === 'today' && inTerm) go(curWeek!, true);
-  }, [intent.value]);
+  }, [pending]);
 
   const go = useCallback((n: number, followToday: boolean) => {
     const w = clampWeek(n, total);

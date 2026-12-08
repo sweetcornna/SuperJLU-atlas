@@ -1,6 +1,6 @@
 // 浮层：移动端底部 sheet（可下拉关闭）、桌面居中对话框、确认框、锚定菜单。统一由 OverlayHost 渲染在根部。
 import type { ComponentChildren } from 'preact';
-import { useEffect, useRef } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import { overlays, openOverlay, closeOverlay, type OverlayItem } from '../app/overlay.ts';
 import { isMobile } from '../app/context.ts';
 import type { IconName } from '../tokens.ts';
@@ -118,11 +118,9 @@ function Layer({ o, top }: { o: OverlayItem; top: boolean }) {
 export function OverlayHost() {
   const list = overlays.value;
   const live = list.filter(o => !o.closing);
-  // 有模态浮层时让背景 inert（读屏与 Tab 都进不去）
-  useEffect(() => {
-    const root = document.getElementById('shell');
-    if (!root) return;
-    if (live.some(o => o.kind !== 'menu') || live.length) root.setAttribute('inert', ''); else root.removeAttribute('inert');
+  // 有浮层（含菜单）时让背景 inert：读屏、Tab 与指针都进不去背景
+  useLayoutEffect(() => {
+    document.getElementById('shell')?.toggleAttribute('inert', live.length > 0);
   }, [live.length]);
   if (!list.length) return null;
   return <div class="overlays">{list.map((o, i) => <Layer key={o.id} o={o} top={i === list.length - 1} />)}</div>;

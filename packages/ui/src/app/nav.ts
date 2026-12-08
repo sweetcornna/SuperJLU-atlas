@@ -5,7 +5,7 @@ import { initialNav, navBack, navReduce, parseDeepLink, toHash, type DeepLink, t
 export const nav = signal(initialNav());
 /** 页面意图：深链里 tab 之后的部分（如 schedule/week/5），由对应页面消费后清空。 */
 export const intent = signal<DeepLink | null>(null);
-/** 最近若干次 tab 切换耗时（ms，从点击到下一帧），供 e2e 与诊断读取。 */
+/** 最近若干次 tab 切换耗时（ms，从点击到下一帧回调；含 vsync 等待，60Hz 下天然接近 16.7），供诊断读取。纯主线程耗时见 e2e shell.test。 */
 export const perf = { tabSwitch: [] as number[] };
 
 export function dispatch(a: NavAction) {
