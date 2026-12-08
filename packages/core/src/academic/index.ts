@@ -1,6 +1,8 @@
 import type { SuperJLU } from '../api.ts';
 import { NetworkError, ParseError, SessionExpiredError } from '../internal.ts';
 import type { Clock, SchoolClient } from '../internal.ts';
+import { academicRecalculate } from '../net/emap-policy.ts';
+import type { TransportOptions } from '../net/transport.ts';
 import { fieldString, requireRows } from '../rooms/emap.ts';
 import type { Row } from '../rooms/emap.ts';
 
@@ -21,8 +23,11 @@ interface Context {
 }
 
 export function createAcademicModule({ client, clock, onCalculated, sessionEpoch }: Context): SuperJLU['academic'] {
-  const jobs = new Map<string, Job>();
+  const jobs = new Map<string, { epoch: number | undefined; result: Job }>();
   let active: string | undefined;
+  function update(id: string, result: Job) {
+    jobs.set(id, { epoch: jobs.get(id)?.epoch, result });
+  }
   let seq = 0;
 
   async function summary(): Promise<Row> {
@@ -31,25 +36,29 @@ export function createAcademicModule({ client, clock, onCalculated, sessionEpoch
   }
 
   function finish(id: string, result: Job) {
-    jobs.set(id, result);
+    update(id, result);
     if (active === id) active = undefined;
   }
 
   async function post(endpoint: 'bysc' | 'byscjd', form: Record<string, string>, timeout: number): Promise<unknown> {
     const write = endpoint === 'bysc';
-    const r = await client.request('POST', root + path + endpoint + '.do', {
+    const options: TransportOptions = {
       site: 'jwxt', headers: {
         'X-Requested-With': 'XMLHttpRequest', Origin: 'https://iedu.jlu.edu.cn', Referer: root + '*default/index.do',
-      }, form, idempotent: false, ...(write ? { followRedirects: false } : {}), timeoutMs: timeout,
-    });
+      }, form, idempotent: false, ...(write ? { followRedirects: false, emapScope: academicRecalculate } : {}), timeoutMs: timeout,
+    };
+    const r = await client.request('POST', root + path + endpoint + '.do', options);
     if (r.status !== 200) throw new NetworkError('http', '教务学业重算请求失败', r.status);
-    return r.json();
+    try { return r.json(); } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      throw new ParseError('academic-response', '教务学业重算返回的内容不是 JSON。');
+    }
   }
 
   async function run(id: string) {
     let submitted = false;
     let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
-    const epoch = sessionEpoch?.();
+    const epoch = jobs.get(id)?.epoch;
     function requireSameSession() {
       if (sessionEpoch?.() !== epoch) throw new SessionExpiredError('jwxt', '账号或连接方式已切换');
     }
@@ -70,13 +79,14 @@ export function createAcademicModule({ client, clock, onCalculated, sessionEpoch
       requireSameSession();
       submitted = true;
       const reply = await post('bysc', { XH, PYFADM, BYNJDM: '-', SCLBDM: '04' }, 12_000) as { code?: unknown };
+      requireSameSession();
       if (String(reply.code) !== '0') throw new ParseError('academic', '教务未接受重算请求');
 
       const deadline = clock.now().getTime() + timeoutMs;
       deadlineTimer = setTimeout(() => {
-        finish(id, { ...jobs.get(id), state: 'error', message: unconfirmed });
+        finish(id, { ...jobs.get(id)?.result, state: 'error', message: unconfirmed });
       }, timeoutMs);
-      jobs.set(id, { state: 'running', message: '教务正在重新计算，请稍候。' });
+      update(id, { state: 'running', message: '教务正在重新计算，请稍候。' });
       while (active === id) {
         await new Promise<void>(resolve => setTimeout(resolve, pollMs));
         const remaining = deadline - clock.now().getTime();
@@ -91,7 +101,7 @@ export function createAcademicModule({ client, clock, onCalculated, sessionEpoch
         const total = Number(totalRaw), done = Number(doneRaw);
         if (!totalRaw || !doneRaw || !Number.isFinite(total) || !Number.isFinite(done) || total < 0 || done < 0) continue;
         if (done < total) {
-          jobs.set(id, { state: 'running', progress: Math.floor(done * 100 / total), message: '教务正在重新计算，请稍候。' });
+          update(id, { state: 'running', progress: Math.floor(done * 100 / total), message: '教务正在重新计算，请稍候。' });
           continue;
         }
         const latest = await summary();
@@ -101,34 +111,39 @@ export function createAcademicModule({ client, clock, onCalculated, sessionEpoch
         if (fieldString(latest, 'XH') !== XH) throw new SessionExpiredError('jwxt', '账号已切换');
         if (fieldString(latest, 'PYFADM') !== PYFADM || !stamp || stamp === fieldString(before, 'CZSJ')) continue;
         clearTimeout(deadlineTimer);
-        jobs.set(id, { state: 'running', progress: 100, message: '教务已完成计算，正在更新学业数据。' });
+        update(id, { state: 'running', progress: 100, message: '教务已完成计算，正在更新学业数据。' });
         await onCalculated?.({ epoch, studentId: XH });
         requireSameSession();
         finish(id, { state: 'done', progress: 100, message: '教务已重新计算。' });
         return;
       }
-    } catch {
+    } catch (error) {
       if (active === id) finish(id, {
-        ...jobs.get(id), state: 'error', message: submitted ? unconfirmed : '暂时无法请求计算，请检查登录与网络。',
+        ...jobs.get(id)?.result, state: 'error', message: submitted
+          ? (error instanceof ParseError && error.where === 'academic-response' ? error.message + unconfirmed : unconfirmed)
+          : '暂时无法请求计算，请检查登录与网络。',
       });
     } finally {
       clearTimeout(deadlineTimer);
-      if (active === id) finish(id, { ...jobs.get(id), state: 'error', message: unconfirmed });
+      if (active === id) finish(id, { ...jobs.get(id)?.result, state: 'error', message: unconfirmed });
     }
   }
 
   return {
     async recalculate(confirm) {
       if (confirm !== true) throw new ParseError('academic', '请确认请求教务重新计算学业');
-      if (active) return { jobId: active };
+      const epoch = sessionEpoch?.();
+      if (active && jobs.get(active)?.epoch === epoch) return { jobId: active };
       const id = String(++seq);
       active = id;
-      jobs.set(id, { state: 'running', message: '正在请求教务重新计算。' });
+      jobs.set(id, { epoch, result: { state: 'running', message: '正在请求教务重新计算。' } });
       void run(id);
       return { jobId: id };
     },
     async job(id) {
-      return jobs.get(id) ?? { state: 'error', message: '本地没有这次重算任务' };
+      const job = jobs.get(id);
+      if (!job) return { state: 'error', message: '本地没有这次重算任务' };
+      return job.epoch === sessionEpoch?.() ? job.result : { state: 'error', message: '账号或连接方式已切换，重算结果已过期' };
     },
   };
 }

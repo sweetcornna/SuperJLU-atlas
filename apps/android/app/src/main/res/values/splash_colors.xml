@@ -1,4 +1,4 @@
 <resources>
-    <color name="splash_surface">#FAF9F5</color>
+    <color name="splash_surface">@color/sj_bg</color>
     <bool name="splash_light">true</bool>
 </resources>

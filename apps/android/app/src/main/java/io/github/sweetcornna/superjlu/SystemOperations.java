@@ -41,9 +41,12 @@ final class SystemOperations {
         clipboard = activity.getSystemService(ClipboardManager.class);
     }
 
-    static JSONObject decodeGray(String encoded) throws HostFailure {
+    static JSONObject decodeGray(String encoded, JSONObject options) throws HostFailure {
         byte[] bytes = WireJson.bytes(encoded);
-        var bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+        boolean mask = options != null && options.optString("mask").equals("rgb-lt-50");
+        var decoding = new BitmapFactory.Options();
+        decoding.inPremultiplied = false;
+        var bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, decoding);
         if (bitmap == null) throw new HostFailure("io", "无法解码图片");
         try {
             int width = bitmap.getWidth(), height = bitmap.getHeight();
@@ -54,7 +57,8 @@ final class SystemOperations {
                 for (int x = 0; x < width; x++) {
                     int color = row[x];
                     int r = (color >>> 16) & 255, g = (color >>> 8) & 255, b = color & 255;
-                    gray[y * width + x] = (byte) ((299 * r + 587 * g + 114 * b + 500) / 1000);
+                    gray[y * width + x] = (byte) (mask ? (r < 50 && g < 50 && b < 50 ? 0 : 255)
+                            : (299 * r + 587 * g + 114 * b + 500) / 1000);
                 }
             }
             return WireJson.object("width", width, "height", height, "pixels", WireJson.base64(gray));
@@ -63,7 +67,7 @@ final class SystemOperations {
         }
     }
 
-    void open(String url) throws Exception {
+    void open(String url) throws HostFailure, java.net.URISyntaxException {
         URI target = new URI(url);
         String scheme = target.getScheme();
         if (scheme == null || target.getHost() == null || target.getRawUserInfo() != null

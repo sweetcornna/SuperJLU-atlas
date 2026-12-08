@@ -1,9 +1,10 @@
+import { SessionExpiredError } from '../internal.ts';
 import type { ModuleId, ModuleStatus, NoticeItem, Room, SuperJLU } from '../api.ts';
 import { CliError, int, oneOf, parseArgs, value } from './args.ts';
 import type { Definitions, Options } from './args.ts';
 import { login, loginOptions, needsLogin } from './account.ts';
 import type { CliIo } from './account.ts';
-import { countdowns, currentDate, dateMs, dayOf, gpa, noticeRows, planCourses, range, showList, sourceId } from './views.ts';
+import { countdowns, currentDate, dateMs, dayOf, gpa, noticeRows, planCourses, range, showList, sourceId, terminalText } from './views.ts';
 
 type Output = { data: unknown; display: string; code?: number; raw?: boolean };
 type Context = { app: SuperJLU; options: Options; words: string[]; io: CliIo; emit(output: Output): void };
@@ -167,7 +168,7 @@ const commandDefinitions: Record<string, Command> = {
     },
   },
   sessions: {
-    synopsis: '[list | check [jwxt] | keepalive | clear [jwxt]]', help: '查看、检查或续期会话。clear 退出账号并清除该账号的同步缓存。',
+    synopsis: '[list | check [jwxt] | keepalive | clear [jwxt]]', help: '查看、检查或续期会话。clear 退出账号并清除关联会话，已同步的资料会保留。',
     words: 2, options: { 'forget-password': flag },
     async run({ app, options, words }) {
       const [raw = 'list', site] = words;
@@ -176,7 +177,7 @@ const commandDefinitions: Record<string, Command> = {
       if (action === 'list') return localStatus(app);
       if (action === 'check' || action === 'keepalive') return checkedStatus(app);
       await app.auth.logout(options['forget-password'] ? { forgetPassword: true } : undefined);
-      return out({ cleared: true }, '已退出教务，并清除关联的校园会话和账号同步缓存。');
+      return out({ cleared: true }, '已退出教务，关联会话已清除，已同步的资料会保留。');
     },
   },
   campus: {
@@ -355,8 +356,9 @@ function splitCommand(argv: string[]) {
 export async function runCli(app: SuperJLU, argv: string[], io: CliIo): Promise<number> {
   const { name, rest } = splitCommand(argv);
   const json = rest.slice(0, rest.includes('--') ? rest.indexOf('--') : undefined).includes('--json');
+  // F-5：人读输出统一去除控制字符（防终端转义注入）；raw（ICS）与 JSON 保持原值
   const emit = (output: Output) => io.out(json ? JSON.stringify(output.data) + '\n'
-    : output.display + (output.raw ? '' : '\n'));
+    : output.raw ? output.display : terminalText(output.display) + '\n');
   try {
     const key = name === 'fetch' ? 'sync' : name;
     const command = key ? commands.get(key) : undefined;
@@ -378,12 +380,12 @@ export async function runCli(app: SuperJLU, argv: string[], io: CliIo): Promise<
     if (result) emit(result);
     return result?.code ?? 0;
   } catch (error) {
-    const expired = error instanceof Error && error.constructor.name === 'SessionExpiredError'
+    const expired = error instanceof SessionExpiredError
       || typeof error === 'object' && error !== null && 'code' in error && error.code === 'session-expired';
     const code = error instanceof CliError ? error.code : expired ? 3 : 1;
     const message = error instanceof Error ? error.message : expired ? loginHint : '操作失败。';
     if (json) emit(out({ error: { code, message } }, message));
-    else io.err(message + '\n');
+    else io.err(terminalText(message) + '\n');
     return code;
   }
 }

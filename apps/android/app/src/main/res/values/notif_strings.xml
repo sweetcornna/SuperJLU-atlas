@@ -1,4 +1,16 @@
 <resources>
-    <string name="notif_reminders">课表与考试提醒</string>
+    <string name="notif_reminders">上课提醒</string>
+    <string name="notif_notices">通知更新</string>
     <string name="notif_next_class">下一节课</string>
+    <string name="background_title">小组件与后台设置</string>
+    <string name="background_open">打开后台设置</string>
+    <string name="background_exact">准时提醒</string>
+    <string name="background_exact_hint">允许「闹钟和提醒」后，上课提醒可按设定时间发出。未开启时，系统省电可能推迟提醒。</string>
+    <string name="background_android">在应用信息中点「电池」，允许 SuperJLU 在后台运行。</string>
+    <string name="background_miui">在手机管家中允许 SuperJLU 自启动，把应用省电策略设为「无限制」。如有需要，在最近任务中给 SuperJLU 加锁。</string>
+    <string name="background_huawei">在手机管家的「应用启动管理」中，把 SuperJLU 改为手动管理，允许自启动、关联启动和后台活动。</string>
+    <string name="background_oppo">在手机管家或应用管理中允许 SuperJLU 自启动及后台运行。如有需要，在最近任务中给 SuperJLU 加锁。</string>
+    <string name="background_vivo">在 i 管家中允许 SuperJLU 自启动，再到电池设置中允许后台高耗电。</string>
+    <string name="background_samsung">在「电池 › 后台使用限制」中，将 SuperJLU 加到「从不休眠的应用」。</string>
+    <string name="background_meizu">在手机管家中允许 SuperJLU 自启动和后台运行。</string>
 </resources>

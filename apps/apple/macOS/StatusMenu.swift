@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 @MainActor
 final class StatusMenu {
@@ -13,22 +14,41 @@ final class StatusMenu {
         let snapshot = SnapshotStore(root: appDataDirectory(test: BridgeTestMode.active)).read()
         let next = snapshot?.currentOrNext(at: now)
         let today = snapshot?.today(at: now) ?? []
-        item.button?.title = next.map { "SuperJLU · " + $0.title } ?? "SuperJLU"
+        let remaining = today.count { $0.end > now }
+        NSApp.dockTile.badgeLabel = remaining > 0 ? String(remaining) : nil
+        let caption = next.map { $0.start <= now ? WidgetWords["now"] : WidgetWords["next"] }
+        let empty = WidgetWords.empty(snapshot, today: today)
+        let symbol = NSImage(systemSymbolName: "calendar", accessibilityDescription: "SuperJLU")
+        symbol?.isTemplate = true
+        item.button?.image = symbol
+        item.button?.imagePosition = .imageLeading
+        item.button?.attributedTitle = NSAttributedString(
+            string: next.map { String($0.title.prefix(18)) } ?? "",
+            attributes: [.font: NSFont.menuBarFont(ofSize: SJType.Desktop.caption.size)]
+        )
+        item.button?.toolTip = next.map { "\(caption!) · \($0.title)" } ?? "SuperJLU · " + empty
 
         let menu = NSMenu()
+        let summary = NSHostingView(rootView: NextClassSummary(label: caption, next: next, empty: empty))
+        summary.frame.size = summary.fittingSize
+        let heading = NSMenuItem()
+        heading.view = summary
+        menu.addItem(heading)
+        menu.addItem(.separator())
+        if !today.isEmpty {
+            for session in today {
+                let row = NSMenuItem()
+                row.attributedTitle = NSAttributedString(
+                    string: "\(session.start.formatted(WidgetWords.clock))  \(session.title)  \(session.place)",
+                    attributes: [.font: NSFont.menuFont(ofSize: SJType.Desktop.callout.size)]
+                )
+                menu.addItem(row)
+            }
+            menu.addItem(.separator())
+        }
         menu.addItem(target.commandItem("打开 SuperJLU", command: "open-tab:schedule"))
         menu.addItem(target.commandItem("同步", command: "sync"))
-        menu.addItem(.separator())
-        let time = DateFormatter()
-        time.locale = Locale(identifier: "zh_CN")
-        time.timeZone = SchoolTime.zone
-        time.dateFormat = "M/d HH:mm"
-        if let next { menu.addItem(NSMenuItem(title: "\(next.start <= now ? "上课中" : "下一节") · \(time.string(from: next.start)) \(next.title)", action: nil, keyEquivalent: "")) }
-        menu.addItem(NSMenuItem(title: "今日课程", action: nil, keyEquivalent: ""))
-        for session in today {
-            menu.addItem(NSMenuItem(title: "\(time.string(from: session.start))  \(session.title)  \(session.place)", action: nil, keyEquivalent: ""))
-        }
-        if today.isEmpty { menu.addItem(NSMenuItem(title: "暂无课程", action: nil, keyEquivalent: "")) }
+        menu.addItem(target.commandItem("设置…", command: "settings"))
         menu.addItem(.separator())
         menu.addItem(withTitle: "退出 SuperJLU", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
         item.menu = menu
@@ -42,5 +62,28 @@ final class StatusMenu {
         }
         RunLoop.main.add(timer, forMode: .common)
         tick = timer
+    }
+}
+
+private struct NextClassSummary: View {
+    let label: String?
+    let next: ScheduleSnapshot.Session?
+    let empty: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: SJSpace.s1) {
+            if let next, let label {
+                Text(label).font(SJType.Desktop.caption.font).foregroundStyle(SJColor.accent.color)
+                Text(next.title).font(SJType.Desktop.title3.font).foregroundStyle(SJColor.ink.color).lineLimit(2)
+                Text(next.start.formatted(WidgetWords.clock) + " · " + next.place)
+                    .font(SJType.Desktop.callout.font).foregroundStyle(SJColor.ink2.color).lineLimit(1)
+            } else {
+                Text(empty).font(SJType.Desktop.body.font).foregroundStyle(SJColor.ink.color)
+            }
+        }
+        .padding(SJSpace.s3)
+        .frame(width: SJLayout.sidebar, alignment: .leading)
+        .background(SJColor.surface.color, in: RoundedRectangle(cornerRadius: SJRadius.md))
+        .padding(.horizontal, SJSpace.s1)
     }
 }

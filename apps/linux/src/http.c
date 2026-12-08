@@ -2,10 +2,8 @@
 #include "allowlist.h"
 #include <string.h>
 
-static gboolean host_allowed(const char *name, gboolean debug)
+static gboolean host_allowed(const char *name)
 {
-    if (debug && g_str_equal(name, "127.0.0.1"))
-        return TRUE;
     for (guint i = 0; i < G_N_ELEMENTS(allowed_hosts); i++) {
         const char *rule = allowed_hosts[i];
         if (rule[0] == '*' ? (strlen(name) > strlen(rule + 1) && g_str_has_suffix(name, rule + 1))
@@ -15,7 +13,7 @@ static gboolean host_allowed(const char *name, gboolean debug)
     return FALSE;
 }
 
-gboolean http_url_allowed(const char *url, gboolean debug)
+static gboolean http_url_allowed(Host *host G_GNUC_UNUSED, const char *url)
 {
     g_autoptr(GUri) uri = url ? g_uri_parse(url, G_URI_FLAGS_ENCODED, NULL) : NULL;
     if (!uri || !g_uri_get_host(uri) || g_uri_get_userinfo(uri))
@@ -24,12 +22,20 @@ gboolean http_url_allowed(const char *url, gboolean debug)
     if (!g_str_equal(scheme, "http") && !g_str_equal(scheme, "https"))
         return FALSE;
     g_autofree char *name = g_ascii_strdown(g_uri_get_host(uri), -1);
-    return host_allowed(name, debug);
+#if APP_DEBUG
+    if (host->simulator_base && g_str_equal(name, "127.0.0.1"))
+        return g_str_equal(scheme, "http") && g_uri_get_port(uri) == host->simulator_port;
+#endif
+    return host_allowed(name);
 }
 
 typedef struct {
     SoupMessage *message;
     GCancellable *cancel;
+    GInputStream *stream;
+    GMemoryOutputStream *body;
+    guint64 limit;
+    guint8 buffer[16384];
     guint timer;
     gint64 start;
     gint64 headers;
@@ -51,21 +57,22 @@ static void got_headers(SoupMessage *message G_GNUC_UNUSED, Http *http)
     http->headers = g_get_monotonic_time();
 }
 
-static void finished(GObject *session, GAsyncResult *result, gpointer data)
+static void complete(Http *http, GError *error)
 {
-    g_autofree Http *http = data;
-    g_autoptr(GError) error = NULL;
-    g_autoptr(GBytes) body = soup_session_send_and_read_finish(SOUP_SESSION(session), result, &error);
     if (http->timer)
         g_source_remove(http->timer);
-    if (!body) {
+    if (error) {
         HostCode code = NETWORK;
         if (g_cancellable_is_cancelled(http->cancel) || g_error_matches(error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT))
             code = TIMEOUT;
         else if (error->domain == G_TLS_ERROR)
             code = TLS;
+        else if (g_error_matches(error, HOST_ERROR, IO))
+            code = IO;
         host_fail(http->reply, http->data, code, error->message);
     } else {
+        g_output_stream_close(G_OUTPUT_STREAM(http->body), NULL, NULL);
+        g_autoptr(GBytes) body = g_memory_output_stream_steal_as_bytes(http->body);
         JsonObject *response = json_object_new();
         json_object_set_int_member(response, "status", soup_message_get_status(http->message));
         json_object_set_string_member(response, "url", http->url);
@@ -91,9 +98,52 @@ static void finished(GObject *session, GAsyncResult *result, gpointer data)
         g_autoptr(JsonNode) node = json_object_node(response);
         http->reply(node, NULL, http->data);
     }
+    g_clear_object(&http->stream);
+    g_clear_object(&http->body);
     g_object_unref(http->message);
     g_object_unref(http->cancel);
     g_free(http->url);
+    g_free(http);
+}
+
+static void read_body(Http *http);
+
+static void body_read(GObject *source, GAsyncResult *result, gpointer data)
+{
+    Http *http = data;
+    g_autoptr(GError) error = NULL;
+    gssize size = g_input_stream_read_finish(G_INPUT_STREAM(source), result, &error);
+    if (size <= 0) {
+        complete(http, error);
+    } else if ((gsize)size > http->limit - g_memory_output_stream_get_data_size(http->body)) {
+        g_set_error_literal(&error, HOST_ERROR, IO, "HTTP response exceeds maxBytes after decompression");
+        complete(http, error);
+    } else {
+        if (g_output_stream_write(G_OUTPUT_STREAM(http->body), http->buffer, size, NULL, &error) < 0) {
+            g_autoptr(GError) io = g_error_new_literal(HOST_ERROR, IO, error->message);
+            complete(http, io);
+        } else {
+            read_body(http);
+        }
+    }
+}
+
+static void read_body(Http *http)
+{
+    gsize request = MIN(sizeof(http->buffer), http->limit - g_memory_output_stream_get_data_size(http->body) + 1);
+    g_input_stream_read_async(http->stream, http->buffer, request, G_PRIORITY_DEFAULT, http->cancel,
+        body_read, http);
+}
+
+static void stream_opened(GObject *session, GAsyncResult *result, gpointer data)
+{
+    Http *http = data;
+    g_autoptr(GError) error = NULL;
+    http->stream = soup_session_send_finish(SOUP_SESSION(session), result, &error);
+    if (!http->stream)
+        complete(http, error);
+    else
+        read_body(http);
 }
 
 void http_request(Host *host, JsonObject *req, HostReply reply, gpointer data)
@@ -101,11 +151,17 @@ void http_request(Host *host, JsonObject *req, HostReply reply, gpointer data)
     const char *url = node_string(member(req, "url"));
     const char *method = node_string(member(req, "method"));
     gint64 timeout = node_int(member(req, "timeoutMs"));
+    JsonNode *max_bytes = member(req, "maxBytes");
+    gint64 limit = max_bytes ? node_int(max_bytes) : 24 * 1024 * 1024;
     JsonArray *headers = node_array(member(req, "headers"));
-    if (!http_url_allowed(url, APP_DEBUG) || !method ||
+    if (!http_url_allowed(host, url) || !method ||
         !(g_str_equal(method, "GET") || g_str_equal(method, "HEAD") || g_str_equal(method, "POST")) ||
         !headers || timeout <= 0 || timeout > G_MAXUINT) {
         host_fail(reply, data, DENIED, "Invalid or disallowed HTTP request");
+        return;
+    }
+    if ((max_bytes && json_node_get_value_type(max_bytes) != G_TYPE_INT64) || limit < 0) {
+        host_fail(reply, data, DENIED, "Invalid HTTP maxBytes");
         return;
     }
     g_autoptr(SoupMessage) message = soup_message_new(method, url);
@@ -134,10 +190,16 @@ void http_request(Host *host, JsonObject *req, HostReply reply, gpointer data)
     if (!host->session)
         host->session = g_object_new(SOUP_TYPE_SESSION, "timeout", 0, NULL);
     Http *http = g_new0(Http, 1);
-    *http = (Http){.message = g_steal_pointer(&message), .cancel = g_cancellable_new(),
-        .start = g_get_monotonic_time(), .url = g_strdup(url), .reply = reply, .data = data};
+    http->message = g_steal_pointer(&message);
+    http->cancel = g_cancellable_new();
+    http->body = G_MEMORY_OUTPUT_STREAM(g_memory_output_stream_new_resizable());
+    http->limit = (guint64)limit;
+    http->start = g_get_monotonic_time();
+    http->url = g_strdup(url);
+    http->reply = reply;
+    http->data = data;
     http->timer = g_timeout_add((guint)timeout, deadline, http);
     g_signal_connect(http->message, "got-headers", G_CALLBACK(got_headers), http);
-    soup_session_send_and_read_async(host->session, http->message, G_PRIORITY_DEFAULT,
-                                     http->cancel, finished, http);
+    soup_session_send_async(host->session, http->message, G_PRIORITY_DEFAULT, http->cancel,
+        stream_opened, http);
 }

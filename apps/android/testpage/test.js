@@ -3,7 +3,7 @@ const output = document.querySelector('#results');
 const status = document.querySelector('#status');
 const tests = [];
 const portReady = new Promise(resolve => addEventListener('message', event => {
-  if (event.data === 'superjlu:android' && event.ports.length === 1 && event.source === null) resolve(event.ports[0]);
+  if (event.data === 'superjlu:port' && event.ports.length === 1 && event.source === null) resolve(event.ports[0]);
 }));
 const pending = new Map(), listeners = [];
 let id = 0;
@@ -51,7 +51,7 @@ function snapshot() {
 let sample;
 test('info + secure context', async () => {
   const info = await call('info');
-  expect(isSecureContext && info.platform === 'android' && info.debug);
+  expect(isSecureContext && info.platform === 'android' && info.debug && navigator.userAgent.includes('SuperJLU-Android'));
   expect(['widgets','notifications','schedule-notifications','file-save','file-pick','share','haptics']
     .every(c => info.capabilities.includes(c)));
   expect(info.safeArea.top >= 0 && ['light', 'dark'].includes(info.colorScheme));
@@ -73,6 +73,7 @@ test('sandboxed HTML stays on the local page', async () => {
   }
 });
 test('ui.ready + ui.setChrome + ui.haptic', async () => {
+  expect(listeners.length === 0, 'Host events arrived before ui.ready');
   await call('ui.ready');
   await call('ui.setChrome', {colorScheme: 'light', background: '#FAF9F5', statusBar: 'dark'});
   await call('ui.haptic', 'selection');
@@ -100,6 +101,18 @@ test('image.decodeGray', async () => {
   const value = await call('image.decodeGray', canvas.toDataURL().split(',')[1]);
   expect(value.width === 1 && value.height === 1 && atob(value.pixels).charCodeAt(0) === 76);
 });
+test('image.decodeGray rgb-lt-50 at each channel boundary', async () => {
+  const canvas = document.createElement('canvas');
+  canvas.width = 5;
+  canvas.height = 1;
+  const ctx = canvas.getContext('2d');
+  ['#313131', '#323131', '#313231', '#313132', '#0000ff'].forEach((color, x) => {
+    ctx.fillStyle = color;
+    ctx.fillRect(x, 0, 1, 1);
+  });
+  const value = await call('image.decodeGray', canvas.toDataURL().split(',')[1], {mask: 'rgb-lt-50'});
+  expect(value.width === 5 && value.height === 1 && [...atob(value.pixels)].map(c => c.charCodeAt(0)).join() === '0,255,255,255,255');
+});
 test('clipboard.write/read/clear and expiry', async () => {
   await call('clipboard.write', '仅测试', {sensitive: true, expireSeconds: 0.25});
   expect(await call('clipboard.read') === '仅测试');
@@ -122,12 +135,20 @@ test('http.request repeat-order, cookie, redirect, POST, HEAD and allowlist', as
   expect(echoed.status === 200 && atob(echoed.body) === 'local');
   expect((await request('/head', {method: 'HEAD'})).body === '');
   await denied('http.request', 'denied', {method: 'GET', url: 'https://blocked.invalid/', headers: [], timeoutMs: 500});
+  await denied('http.request', 'denied', {method: 'GET', url: 'http://127.0.0.1:18765/', headers: [], timeoutMs: 500});
 });
 test('http.request concurrent + overall timeout', async () => {
   const slow = request('/slow', {timeoutMs: 300}).then(() => 'unexpected', e => e.code);
   const fast = await request('/echo');
   expect(fast.status === 200);
   expect(await slow === 'timeout');
+});
+test('http.request rejects oversized decoded bodies and accepts the boundary', async () => {
+  for (const path of ['/limit', '/gzip-limit']) {
+    await denied('http.request', 'io', {method: 'GET', url: endpoint + path, headers: [], timeoutMs: 3000, maxBytes: 4095});
+    expect(atob((await request(path, {maxBytes: 4096})).body) === 'a'.repeat(4096));
+  }
+  await denied('http.request', 'io', {method: 'GET', url: endpoint + '/default-limit', headers: [], timeoutMs: 3000});
 });
 test('on network/resume/deepLink + unsupported methods', async () => {
   expect(listeners.some(e => e.type === 'network') && listeners.some(e => e.type === 'resume'));

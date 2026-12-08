@@ -1,5 +1,5 @@
 import type { CourseSlot, OverlayOp } from '../api.ts';
-import { carryOccurrences, slotFrom } from './index.ts';
+import { carryOccurrences, isCourseColor, slotFrom } from './index.ts';
 import type { TimetableSlot } from './index.ts';
 
 interface LegacyCourse {
@@ -17,6 +17,10 @@ type LegacyOp =
   | (Target & { op: 'edit'; set: Partial<Omit<LegacyCourse, 'weeks' | 'jxbid' | 'kch'>> });
 export interface OverlayDoc { version: 2; terms: Record<string, LegacyOp[]> }
 
+type Fields = Record<string, unknown>;
+const courseFields = ['name', 'teacher', 'location', 'weekday', 'start', 'end', 'color', 'note'];
+const targetFields = ['id', 'op', 'target', 'jxbid', 'quiet', 'weeks', 'base'];
+const targetPattern = /\|([1-7])\|([1-9]|1\d|20)-([1-9]|1\d|20)$/;
 const keyFor = (slot: CourseSlot) => `${slot.name}|${slot.weekday}|${slot.periods.join('-')}`;
 const datesEqual = (a: number[], b: number[]) => a.length === b.length && a.every((week, i) => week === b[i]);
 const uniqueWeeks = (weeks: number[]) => [...new Set(weeks.filter(week => Number.isInteger(week) && week > 0 && week <= 30))].sort((a, b) => a - b);
@@ -45,29 +49,133 @@ function fromLegacy(course: LegacyCourse, id: string): TimetableSlot {
     source: 'user', color: course.color, note: course.note });
 }
 
+const isObject = (value: unknown): value is Fields => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+function fields(input: unknown, label: string, keys: string[]): Fields {
+  if (!isObject(input)) throw new Error(label + '应为对象');
+  if (Object.keys(input).some(key => !keys.includes(key))) throw new Error(label + '含有未知字段');
+  return input;
+}
+
+function stringField(value: unknown, label: string, max: number, nonempty = false): string {
+  if (typeof value !== 'string' || value.length > max || (nonempty && !value.trim())) {
+    throw new Error(label + (nonempty ? '须为非空文本' : '须为文本') + '，最多 ' + max + ' 个字符');
+  }
+  return value;
+}
+
+const inRange = (value: unknown, max: number): value is number =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= max;
+
+function weekField(value: unknown): number[] {
+  if (!Array.isArray(value) || !value.length || value.some(week => !inRange(week, 30))) {
+    throw new Error('周次须为 1–30 的非空整数列表');
+  }
+  return uniqueWeeks(value);
+}
+
+function editFields(input: Fields) {
+  const { name, teacher, location, weekday, start, end, color, note } = input;
+  if (weekday !== undefined && !inRange(weekday, 7)) throw new Error('星期须为 1–7 的整数');
+  if ([start, end].some(period => period !== undefined && !inRange(period, 20))) throw new Error('节次须为 1–20 的整数');
+  if (color !== undefined && !isCourseColor(color)) throw new Error('颜色须为 c0–c11 或核心课程颜色');
+  return {
+    name: name === undefined ? undefined : stringField(name, '课程名', 60, true),
+    teacher: teacher === undefined ? undefined : stringField(teacher, '教师', 40),
+    location: location === undefined ? undefined : stringField(location, '教室', 60),
+    weekday: weekday as CourseSlot['weekday'] | undefined, start: start as number | undefined, end: end as number | undefined,
+    color, note: note === undefined ? undefined : stringField(note, '备注', 512),
+  };
+}
+
+function decodeOp(input: unknown): LegacyOp {
+  if (!isObject(input)) throw new Error('课表修改须为对象');
+  const id = stringField(input.id, '修改 ID', 128, true);
+  const { op } = input;
+  if (op === 'add') {
+    fields(input, '新增课程', ['id', 'op', 'course', 'origins']);
+    const raw = fields(input.course, '课程', [...courseFields, 'weeks', 'jxbid', 'kch', 'adj']);
+    const { name, teacher = '', location = '待定', weekday, start, end, color, note } = editFields(raw);
+    if (name === undefined) throw new Error('缺少课程名');
+    if (weekday === undefined) throw new Error('缺少星期');
+    if (start === undefined || end === undefined || start > end) throw new Error('起止节次有误');
+    const jxbid = raw.jxbid === undefined ? undefined : stringField(raw.jxbid, '教学班 ID', 128);
+    const kch = raw.kch === undefined ? undefined : stringField(raw.kch, '课程号', 128);
+    if (raw.adj !== undefined) stringField(raw.adj, '旧版调课说明', 512);
+    let origins: TimetableSlot['origins'];
+    if (input.origins !== undefined) {
+      if (!isObject(input.origins)) throw new Error('课次来源须为对象');
+      origins = {};
+      for (const [key, value] of Object.entries(input.origins)) {
+        if (!/^(?:[1-9]|[12]\d|30)$/.test(key)) throw new Error('课次来源的周次须为 1–30');
+        origins[Number(key)] = stringField(value, '课次来源', 1024, true);
+      }
+    }
+    return { id, op, course: { name, teacher, location, weekday, start, end, weeks: weekField(raw.weeks), color, note, jxbid, kch }, origins };
+  }
+  if (op !== 'hide' && op !== 'edit') throw new Error('未知的课表修改操作');
+  fields(input, '课表修改', op === 'edit' ? [...targetFields, 'set'] : targetFields);
+  const target = stringField(input.target, '目标课程', 512, true);
+  const match = targetPattern.exec(target);
+  if (!match || !match.index || Number(match[2]) > Number(match[3])) throw new Error('目标课程的星期或节次有误');
+  const jxbid = input.jxbid === undefined ? undefined : stringField(input.jxbid, '教学班 ID', 128);
+  const { quiet } = input;
+  if (quiet !== undefined && typeof quiet !== 'boolean') throw new Error('静默标记须为布尔值');
+  const weeks = input.weeks === undefined || input.weeks === null ? null : weekField(input.weeks);
+  let base: Target['base'];
+  if (input.base !== undefined) {
+    const raw = fields(input.base, '教务课表原记录', ['weeks', 'location', 'teacher']);
+    base = { weeks: weekField(raw.weeks), location: stringField(raw.location, '原教室', 60), teacher: stringField(raw.teacher, '原教师', 40) };
+  }
+  const scope = { id, target, jxbid, quiet, weeks, base };
+  if (op === 'hide') return { ...scope, op };
+  const raw = fields(input.set, '修改内容', courseFields);
+  if (!Object.keys(raw).length) throw new Error('没有要修改的内容');
+  const set = editFields(raw);
+  if ((set.start ?? Number(match[2])) > (set.end ?? Number(match[3]))) throw new Error('起止节次有误');
+  return { ...scope, op, set };
+}
+
+function readOps(ops: unknown[], term?: string): LegacyOp[] {
+  const result: LegacyOp[] = [];
+  for (const [i, op] of ops.entries()) {
+    try { result.push(decodeOp(op)); } catch (error) {
+      if (term !== undefined && error instanceof Error) throw new Error((term ? '学期 ' + term + '，' : '') + '第 ' + (i + 1) + ' 条课表修改：' + error.message);
+      if (term !== undefined) throw error;
+    }
+  }
+  return result;
+}
+
+export function cleanSavedOverlay(input: unknown): OverlayDoc {
+  const terms = isObject(input) && isObject(input.terms) ? Object.entries(input.terms) : [];
+  return { version: 2, terms: Object.fromEntries(terms.flatMap(([term, ops]) =>
+    term.length <= 64 && Array.isArray(ops) ? [[term, readOps(ops)]] : [])) };
+}
+
 export function readOverlay(json: string, term: string): OverlayDoc {
-  const input = JSON.parse(json);
+  let input: unknown;
+  try { input = JSON.parse(json); } catch { throw new Error('课表修改备份文件不是有效的 JSON'); }
   const invalid = () => new Error('这不是 SuperJLU 课表修改备份文件');
-  if (!input || typeof input !== 'object' || Array.isArray(input)) throw invalid();
+  if (!isObject(input) || (input.version !== undefined && input.version !== 1 && input.version !== 2)) throw invalid();
   let entries: [string, unknown][];
-  if (input.terms && typeof input.terms === 'object' && !Array.isArray(input.terms)) entries = Object.entries(input.terms);
-  else if (Array.isArray(input.ops)) entries = [['', input.ops]];
+  if (isObject(input.terms)) {
+    fields(input, '课表备份', ['version', 'terms']);
+    entries = Object.entries(input.terms);
+  } else if (Array.isArray(input.ops)) {
+    fields(input, '课表备份', ['version', 'ops']);
+    entries = [['', input.ops]];
+  }
   else throw invalid();
   // v1 appends the operations of the unknown term after explicitly dated operations.
   entries.sort(([a], [b]) => Number(a === '') - Number(b === ''));
   const terms = new Map<string, LegacyOp[]>();
   for (const [id, raw] of entries) {
-    const ops = raw && typeof raw === 'object' && 'ops' in raw ? raw.ops : raw;
+    const ops = isObject(raw) ? fields(raw, '学期备份', ['ops']).ops : raw;
     if (!Array.isArray(ops)) throw invalid();
     if (!ops.length) continue;
-    const key = id || term;
-    terms.set(key, [...(terms.get(key) ?? []), ...ops.map((op: LegacyOp & { op: 'add' }) => {
-      // v1 exported numeric form fields as numbers. Older hand-edited backups also use strings.
-      return op?.op === 'add' && op.course ? { ...op, course: {
-        ...op.course, weekday: Number(op.course.weekday), start: Number(op.course.start), end: Number(op.course.end),
-        weeks: Array.isArray(op.course.weeks) ? op.course.weeks.map(Number) : [],
-      } } : op;
-    })] as LegacyOp[]);
+    const key = stringField(id || term, '学期', 64);
+    terms.set(key, [...(terms.get(key) ?? []), ...readOps(ops, key)]);
   }
   return { version: 2, terms: Object.fromEntries(terms) };
 }
@@ -151,5 +259,6 @@ export function changeOverlay(ops: LegacyOp[], slots: TimetableSlot[], action: E
 }
 
 export function termOverlay(doc: OverlayDoc, term: string): LegacyOp[] {
-  return Object.hasOwnProperty.call(doc.terms, term) ? doc.terms[term]! : [];
+  const ops = doc?.terms && Object.prototype.hasOwnProperty.call(doc.terms, term) ? doc.terms[term] : undefined;
+  return Array.isArray(ops) ? cleanSavedOverlay({ terms: { [term]: ops } }).terms[term] ?? [] : [];
 }

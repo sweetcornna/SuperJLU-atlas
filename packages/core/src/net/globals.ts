@@ -1,6 +1,5 @@
-// esbuild injects these bindings into the headless IIFE. No global is overwritten.
-import { base64Bytes, decodeUtf8, utf16 } from './bytes.ts';
-import { decodeGb18030 } from './csv.ts';
+// All three bundles use these local bindings when the host lacks browser globals.
+import { base64Bytes, decodeUtf8, utf16 } from '../import/bytes.ts';
 
 class PortableEncoder {
   encode(value = '') {
@@ -18,13 +17,12 @@ class PortableEncoder {
 }
 
 class PortableDecoder {
-  private readonly kind: 'utf8' | 'gb' | 'utf16le' | 'utf16be';
+  private readonly kind: 'utf8' | 'utf16le' | 'utf16be';
   private readonly options: TextDecoderOptions;
   constructor(encoding = 'utf-8', options: TextDecoderOptions = {}) {
     this.options = options;
     const label = encoding.trim().toLowerCase();
     if (/^(?:utf-?8|unicode-1-1-utf-8)$/.test(label)) this.kind = 'utf8';
-    else if (/^(?:gb18030|gbk|gb2312|x-gbk)$/.test(label)) this.kind = 'gb';
     else if (label === 'utf-16' || label === 'utf-16le') this.kind = 'utf16le';
     else if (label === 'utf-16be') this.kind = 'utf16be';
     else throw new RangeError('不支持的字符编码');
@@ -32,13 +30,6 @@ class PortableDecoder {
 
   decode(bytes = new Uint8Array()): string {
     if (this.kind === 'utf8') return decodeUtf8(bytes, this.options.fatal, this.options.ignoreBOM);
-    if (this.kind === 'gb') {
-      try { return decodeGb18030(bytes); }
-      catch (error) {
-        if (this.options.fatal) throw error;
-        return decodeUtf8(bytes);
-      }
-    }
     const text = utf16(bytes, this.kind === 'utf16le');
     return this.options.ignoreBOM ? text : text.replace(/^\ufeff/, '');
   }
@@ -79,7 +70,7 @@ function decodeForm(value: string): string {
   return decodeUtf8(Uint8Array.from(bytes), false, true);
 }
 
-class PortableSearchParams {
+export class PortableSearchParams {
   private readonly items: [string, string][];
   constructor(query = '') {
     this.items = query.replace(/^\?/, '').split('&').filter(Boolean).map(pair => {
@@ -91,6 +82,7 @@ class PortableSearchParams {
   get(key: string) { return this.items.find(([name]) => name === key)?.[1] ?? null; }
   getAll(key: string) { return this.items.filter(([name]) => name === key).map(([, value]) => value); }
   *keys() { for (const [key] of this.items) yield key; }
+  *[Symbol.iterator]() { yield* this.items; }
   toString() { return this.items.map(pair => pair.map(encodeForm).join('=')).join('&'); }
 }
 export const URLSearchParams = globalThis.URLSearchParams ?? PortableSearchParams;
@@ -133,7 +125,7 @@ class PortableHttpURL {
     if (scheme && scheme !== 'http:' && scheme !== 'https:' || !scheme && !previous) throw new TypeError('无效的 HTTP URL');
     this.protocol = scheme ?? previous!.protocol;
     const absolute = scheme || main.startsWith('//');
-    const spec = /^(?:\/\/([^/?#]*))?([^?#]*)(\?[^#]*)?(#.*)?$/.exec(source.slice(scheme?.length ?? 0))!;
+    const spec = /^(?:\/\/([^/?#]*))?([^?#]*)(\?[^#]*)?(#[\s\S]*)?$/.exec(source.slice(scheme?.length ?? 0))!;
     const path = spec[2]!;
     if (absolute) {
       const authority = /^(([^@]*)(?:@))?([a-z\d.-]+|\[[a-f\d:.]+\])(?::(\d*))?$/i.exec(spec[1] ?? '');
@@ -150,7 +142,8 @@ class PortableHttpURL {
       this.port = previous!.port;
       this.username = previous!.username;
       this.password = previous!.password;
-      this.pathname = !path ? previous!.pathname : urlPath(path.startsWith('/') ? path : previous!.pathname.replace(/[^/]*$/, '') + path);
+      const priorPath = previous!.pathname;
+      this.pathname = !path ? priorPath : urlPath(path.startsWith('/') ? path : priorPath.slice(0, priorPath.lastIndexOf('/') + 1) + path);
     }
     this.search = escapeUrl(spec[3] ?? (!absolute && !path ? previous!.search : ''));
     this.hash = escapeUrl(spec[4] ?? '');

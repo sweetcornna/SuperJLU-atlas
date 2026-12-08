@@ -44,6 +44,7 @@ export interface WidgetSnapshot {
   generatedAt: string;               // ISO
   timezone: 'Asia/Shanghai';
   termStart: string | null;          // 第 1 周周一 YYYY-MM-DD
+  termBoundary?: string | null;      // v1.2：本学期结束后的第一天 YYYY-MM-DD，供宿主预约跨学期刷新
   // 未来 14 天的课程实例（已合并调课与个人修改），按开始时间排序；原生只做筛选与排版，不做业务计算
   sessions: { start: string; end: string; title: string; place: string; teacher?: string; periods: [number, number]; color: string; week: number }[];
   exams: { start: string; end: string; title: string; place: string }[];
@@ -86,7 +87,9 @@ export interface HostBridge {
   clipboard: { write(text: string, opts?: { sensitive?: boolean; expireSeconds?: number }): Promise<void>; read?(): Promise<string>; clear(): Promise<void> };
   notify: {
     permission(request?: boolean): Promise<'granted' | 'denied' | 'default'>;
-    schedule(list: NotificationSpec[]): Promise<void>;   // 整体替换语义：取消旧的、登记新的（iOS 上限 64 条，原生截断最早的）
+    // 整体替换语义：取消旧的、登记新的（iOS 上限 64 条，原生保存完整计划并在前台/后台刷新时续排）
+    // v1.2：可返回实际登记覆盖情况（coveredThrough 为已登记的最晚提醒时间，ISO 本地时间）；旧宿主返回 void
+    schedule(list: NotificationSpec[]): Promise<void | { coveredThrough: string | null; scheduled: number; remaining: number }>;
     show(n: Omit<NotificationSpec, 'at'>): Promise<void>;
   };
   widget: { publish(s: WidgetSnapshot): Promise<void> };  // 也供托盘/菜单栏/锁屏常驻通知使用

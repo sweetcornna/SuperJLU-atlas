@@ -16,6 +16,11 @@ typedef struct {
     gboolean dark;
     gboolean testpage;
     gint64 started;
+#if APP_DEBUG
+    const char *simulator_base;
+    int simulator_port;
+    gboolean test_online;
+#endif
 } Host;
 
 typedef enum { DENIED, NOT_FOUND, TIMEOUT, NETWORK, TLS, CANCELLED, UNSUPPORTED,
@@ -40,7 +45,6 @@ JsonNode *arg(JsonArray *, guint);
 void reply_string(HostReply, gpointer, const char *);
 void reply_bytes(HostReply, gpointer, GBytes *);
 void http_request(Host *, JsonObject *, HostReply, gpointer);
-gboolean http_url_allowed(const char *url, gboolean debug);
 JsonNode *storage_run(const char *, JsonArray *, GError **);
 void desktop_info(Desktop *, JsonArray *capabilities, JsonObject *info);
 void desktop_dispatch(Host *, const char *, JsonArray *, HostReply, gpointer);

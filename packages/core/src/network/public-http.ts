@@ -69,7 +69,7 @@ export async function anonymousGet(
     const target = new URL(url);
     target.hash = '';
     const wire = simulation ? simulation.href.replace(/\/$/, '') + '/' + target.hostname + target.pathname + target.search : target.href;
-    const r = await host.http.request({ method: 'GET', url: wire, headers, timeoutMs: remaining });
+    const r = await host.http.request({ method: 'GET', url: wire, headers, timeoutMs: remaining, ...(maxBytes === undefined ? {} : { maxBytes }) });
     if (maxBytes !== undefined) enforceBodyLimit(r, maxBytes);
     const location = r.headers.find(([k]) => k.toLowerCase() === 'location')?.[1];
     if (!allowRedirect || !redirects.has(r.status) || !location) return r;
