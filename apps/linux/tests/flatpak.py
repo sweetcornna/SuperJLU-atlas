@@ -7,7 +7,7 @@ import time
 
 exe, output = (Path(arg).resolve() for arg in sys.argv[1:])
 app = 'io.github.sweetcornna.SuperJLU'
-run = ['flatpak', 'run', '--user', '--log-session-bus']
+run = ['flatpak', 'run', '--user', '--log-session-bus', '--die-with-parent']
 private_store = 'org.freedesktop.impl.portal.PermissionStore'
 lookup = ['gdbus', 'call', '--session', '--dest', private_store,
     '--object-path', '/org/freedesktop/impl/portal/PermissionStore',
@@ -31,7 +31,7 @@ with subprocess.Popen([sys.executable, Path(__file__).with_name('mock.py'), outp
         assert "'yes'" in subprocess.check_output(lookup, text=True, timeout=15)
         blocked = subprocess.run([*run, '--command=gdbus', app, *lookup[1:]],
             capture_output=True, text=True, timeout=15)
-        assert blocked.returncode and private_store in blocked.stderr, blocked
+        assert blocked.returncode and private_store in blocked.stdout, blocked
         for scenario in ('yes', 'rejected'):
             case.write_text(scenario)
             log = output / f'flatpak-{scenario}.log'
