@@ -53,8 +53,8 @@ const utf8 = data => new TextDecoder().decode(Uint8Array.from(atob(data), c => c
 const isoShanghai = time => new Date(time + 8 * 3600 * 1000).toISOString().slice(0, 19);
 const port = new URLSearchParams(location.search).get('port');
 const local = `http://127.0.0.1:${port}`;
-const http = (path, headers = [], method = 'GET', body = null) =>
-  call('http.request', { method, url: local + path, headers, body, timeoutMs: 5000 });
+const http = (path, headers = [], method = 'GET', body = null, maxBytes) =>
+  call('http.request', { method, url: local + path, headers, body, maxBytes, timeoutMs: 5000 });
 let info;
 
 async function run() {
@@ -63,7 +63,7 @@ async function run() {
     check(info.platform === 'windows' && info.debug, '宿主标识错误');
     check(['tray', 'notifications', 'schedule-notifications', 'file-save', 'file-pick', 'legacy-import']
       .every(item => info.capabilities.includes(item)), '能力声明不完整');
-    check(!info.capabilities.includes('widgets'), '台历使用 Windows 托盘');
+    check(info.capabilities.includes('widgets'), '托盘需要启用课表快照发布');
   });
   await test('ui.setChrome', () => call('ui.setChrome', {
     colorScheme: info?.colorScheme ?? 'light', background: info?.colorScheme === 'dark' ? '#262624' : '#faf9f5'
@@ -86,6 +86,13 @@ async function run() {
     const head = await http('/inspect', [], 'HEAD');
     check(utf8(post.body) === 'atlas' && head.status === 200 && head.body === '', '请求方法或请求体错误');
   });
+  await test('REV2-9 解压后响应上限', async () => {
+    const args = { method: 'GET', url: local + '/gzip', headers: [], timeoutMs: 5000 };
+    const response = await http('/gzip', [], 'GET', null, 65536);
+    check(atob(response.body) === 'a'.repeat(65536), '刚好达到上限的 gzip 响应应完整解压');
+    await errorCode('io', 'http.request', { ...args, maxBytes: 65535 });
+    await errorCode('io', 'http.request', { ...args, url: local + '/gzip-over-default' });
+  });
   await test('WinHTTP 并发', async () => {
     const responses = await Promise.all([http('/parallel'), http('/parallel')]);
     check(responses.every(response => response.status === 200), '两个请求未并发抵达模拟器');
@@ -93,6 +100,9 @@ async function run() {
   await test('HTTP 白名单、网页 CSP', async () => {
     await errorCode('denied', 'http.request', {
       method: 'GET', url: 'http://example.invalid/', headers: [], timeoutMs: 1000
+    });
+    await errorCode('denied', 'http.request', {
+      method: 'GET', url: 'http://127.0.0.1:1/', headers: [], timeoutMs: 1000
     });
     let blocked = false;
     try { await fetch(local + '/page-must-not-fetch'); } catch { blocked = true; }
@@ -131,6 +141,18 @@ async function run() {
     const png = canvas.toDataURL('image/png').split(',')[1];
     const gray = await call('image.decodeGray', png);
     check(gray.width === 2 && gray.height === 1 && gray.pixels === 'AP8=', '灰度像素错误');
+  });
+  await test('REV1-10 原始 RGB 通道阈值', async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 4;
+    canvas.height = 1;
+    const ctx = canvas.getContext('2d');
+    const rgba = ctx.createImageData(4, 1);
+    rgba.data.set([49, 49, 49, 255, 50, 0, 0, 255, 0, 50, 0, 255, 0, 0, 50, 255]);
+    ctx.putImageData(rgba, 0, 0);
+    const png = canvas.toDataURL('image/png').split(',')[1];
+    const mask = await call('image.decodeGray', png, { mask: 'rgb-lt-50' });
+    check(mask.width === 4 && mask.height === 1 && mask.pixels === 'AP///w==', '必须检查三个通道，且 50 为白');
   });
   await test('clipboard.write / read / clear', async () => {
     await call('clipboard.write', '测试 🔐', { sensitive: true });

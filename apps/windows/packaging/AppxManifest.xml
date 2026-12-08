@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
          xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+         xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
          xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-         IgnorableNamespaces="uap rescap">
-  <Identity Name="SuperJLU.Atlas.Placeholder" Publisher="CN=SuperJLU Atlas Development"
+         IgnorableNamespaces="uap desktop rescap">
+  <Identity Name="SuperJLU.Atlas" Publisher="CN=SuperJLU Atlas Development"
             Version="2.0.0.0" ProcessorArchitecture="x64"/>
   <Properties>
     <DisplayName>SuperJLU Atlas</DisplayName>
@@ -20,11 +21,15 @@
   <Applications>
     <Application Id="SuperJLU" Executable="superjlu.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements DisplayName="SuperJLU Atlas" Description="SuperJLU Atlas"
-          BackgroundColor="#FAF9F5" Square150x150Logo="Assets\Square150.png" Square44x44Logo="Assets\Square44.png"/>
+          BackgroundColor="transparent" Square150x150Logo="Assets\Square150.png" Square44x44Logo="Assets\Square44.png"/>
       <Extensions>
         <uap:Extension Category="windows.protocol">
           <uap:Protocol Name="superjlu"/>
         </uap:Extension>
+        <desktop:Extension Category="windows.startupTask" Executable="superjlu.exe"
+                           EntryPoint="Windows.FullTrustApplication">
+          <desktop:StartupTask TaskId="SuperJLUAtlas" Enabled="false" DisplayName="SuperJLU Atlas"/>
+        </desktop:Extension>
       </Extensions>
     </Application>
   </Applications>
