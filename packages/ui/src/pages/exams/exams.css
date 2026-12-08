@@ -1,0 +1,30 @@
+/* 考试页（按页懒加载：dist/pages/exams.css） */
+.exams .exam-sec{display:flex;align-items:center;gap:var(--sp-1);margin:var(--sp-5) 0 var(--sp-2);padding:0 var(--sp-1);color:var(--ink2);font-weight:600}
+.exams .page-head+.exam-sec,.exams section:first-of-type .exam-sec{margin-top:var(--sp-2)}
+.exam-list{display:flex;flex-direction:column;gap:var(--sp-2)}
+.exam{display:flex;align-items:center;gap:var(--sp-3);padding:var(--sp-3) var(--sp-2) var(--sp-3) var(--sp-3);background:var(--surface);border:var(--bw-hairline) solid var(--line);border-radius:var(--r-lg)}
+.exam-cd{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;width:68px;min-height:60px;flex:none;padding:var(--sp-1);border-radius:var(--r-md);background:var(--bg-sunken);color:var(--ink2);text-align:center}
+.exam-big{font:500 24px/1.05 var(--font-serif);color:var(--ink);letter-spacing:-.01em}
+.exam-big.word{font:600 var(--fs-callout)/1.2 var(--font-sans);letter-spacing:0}
+.exam-unit{font-size:var(--fs-caption);line-height:var(--lh-caption);white-space:nowrap}
+.exam[data-soon] .exam-cd{background:var(--accent-soft)}
+.exam[data-soon] .exam-big,.exam[data-soon] .exam-unit{color:var(--accent)}
+.exam[data-phase=ongoing]{border-color:transparent;background:var(--accent-soft)}
+.exam[data-phase=ongoing] .exam-cd{background:var(--accent-fill)}
+.exam[data-phase=ongoing] .exam-big,.exam[data-phase=ongoing] .exam-unit{color:var(--on-accent)}
+.exam[data-phase=finished] .exam-big{color:var(--ink3)}
+.exam[data-phase=finished] .exam-title{color:var(--ink2);font-weight:500}
+.exam-main{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
+.exam-name{display:flex;align-items:center;flex-wrap:wrap;gap:var(--sp-1) var(--sp-2);font-weight:600}
+.exam-title{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.exam-when{color:var(--ink2)}
+.exam-where{display:flex;align-items:center;gap:4px;color:var(--ink3);min-width:0}
+.exam-where .icon{flex:none}
+.exam-syncing{display:flex;align-items:center;gap:var(--sp-2);margin:0 var(--sp-1) var(--sp-2)}
+.exam-next{color:var(--ink2)}
+.exam-done>summary{list-style:none;cursor:pointer;border-radius:var(--r-sm);min-height:32px}
+.exam-done>summary::-webkit-details-marker{display:none}
+.exam-done>summary:hover{color:var(--ink)}
+.exam-chev{transition:transform var(--dur-fast) var(--ease-standard)}
+.exam-done[open] .exam-chev{transform:rotate(90deg)}
+html[data-form=desktop] .exam{padding:var(--sp-3) var(--sp-3) var(--sp-3) var(--sp-4)}
