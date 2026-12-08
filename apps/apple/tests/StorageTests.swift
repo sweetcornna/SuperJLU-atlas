@@ -273,8 +273,15 @@ struct IsolatedStorage {
         var keychain: SecKeychain?
         let password = UUID().uuidString
         let path = root.appendingPathComponent("test.keychain").path
+        // Tests must never show a Keychain password prompt: fail fast instead of asking the user.
+        _ = SecKeychainSetUserInteractionAllowed(false)
         let status = SecKeychainCreate(path, UInt32(password.utf8.count), password, false, nil, &keychain)
         guard status == errSecSuccess, let keychain else { throw HostFailure("crypto", "test Keychain \(status)") }
+        // Keep the throwaway keychain unlocked for the whole run (no idle or sleep lock).
+        var settings = SecKeychainSettings(version: UInt32(SEC_KEYCHAIN_SETTINGS_VERS1), lockOnSleep: false,
+                                           useLockInterval: false, lockInterval: UInt32.max)
+        _ = SecKeychainSetSettings(keychain, &settings)
+        _ = SecKeychainUnlock(keychain, UInt32(password.utf8.count), password, true)
         keys = Keychain(service: appID + ".tests", keychain: keychain)
         #else
         keys = Keychain(service: appID + ".tests." + UUID().uuidString)
