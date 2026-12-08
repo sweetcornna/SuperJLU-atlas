@@ -1,7 +1,7 @@
 // 更多：账号（登录 / 验证教务会话 / 退出）、校园服务一键直达、网络与连接、提醒与小组件、外观、数据（导出/导入课表修改、iCal）、
 // 演示模式、检查更新、关于（原作者署名与原仓库链接、开源许可、非官方声明）、隐私说明。
 // 进入本页不发任何网络请求；所有联网动作都由用户点击触发，失败只给出提示、不抛到外层。
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { CampusLink, Prefs } from '../../types.ts';
 import { state, ctx, navMode, info, hasCap, today } from '../../app/context.ts';
 import { goTab, push, intent } from '../../app/nav.ts';
@@ -12,7 +12,7 @@ import { adoptCss } from '../login/css.ts';
 import { classify } from '../login/errors.ts';
 import sharedCss from '../login/shared.css' with { type: 'text' };
 import css from './more.css' with { type: 'text' };
-import { accountLine, b64ToUtf8, fileName, networkVerdict, REMINDER_OPTIONS, reminderLabel, utf8ToB64, widgetGuide, type NetItem } from './logic.ts';
+import { accountLine, b64ToUtf8, fileName, networkVerdict, overlayCount, previewBackup, REMINDER_OPTIONS, reminderLabel, utf8ToB64, widgetGuide, type BackupTerm, type NetItem } from './logic.ts';
 
 adoptCss('pages-b', sharedCss as string);
 adoptCss('more', css as string);
@@ -159,8 +159,21 @@ async function saveText(name: string, mime: string, text: string) {
     }
   } catch (e) { fail(e); }
 }
+/** 课表修改备份：文件名沿用 v1 的 superjlu-schedule-edits 前缀，旧版用户一眼认得。 */
+function overlayDoc(): string | null {
+  try {
+    const doc = ctx.app.schedule.exportOverlay();
+    if (!overlayCount(doc)) { toast('还没有个人课表修改：手动添加、修改或隐藏课程后再导出'); return null; }
+    return doc;
+  } catch (e) { fail(e); return null; }
+}
 function exportOverlay() {
-  try { void saveText(fileName('课表修改', today.value, 'json'), 'application/json', ctx.app.schedule.exportOverlay()); } catch (e) { fail(e); }
+  const doc = overlayDoc();
+  if (doc) void saveText(`superjlu-schedule-edits-${today.value.replace(/-/g, '')}.json`, 'application/json', doc);
+}
+function copyOverlay() {
+  const doc = overlayDoc();
+  if (doc) void ctx.host.clipboard.write(doc).then(() => toast('备份文本已复制，可以粘贴到另一台设备的「导入课表修改」', { kind: 'ok' }), fail);
 }
 function exportIcs() {
   const st = state.value;
@@ -171,38 +184,61 @@ function exportIcs() {
   } catch (e) { fail(e); }
 }
 function openImport() { openSheet({ title: '导入课表修改', content: close => <ImportForm close={() => close()} /> }); }
+const termLabel = (t: BackupTerm) => (t.current ? (state.value.calendar?.termName || t.term) + '（当前学期）' : '学期 ' + t.term);
 function ImportForm({ close }: { close(): void }) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [result, setResult] = useState<{ applied: number; issues: string[] } | null>(null);
   const canPick = hasCap('file-pick') && typeof ctx.host.file.pick === 'function';
+  const preview = useMemo(() => {
+    if (!text.trim()) return null;
+    let mine = '';
+    try { mine = ctx.app.schedule.exportOverlay(); } catch { /* 读不到本机修改时按"没有已有修改"预览 */ }
+    return previewBackup(text, mine, state.value.calendar?.termId ?? null);
+  }, [text]);
   async function pick() {
     try {
-      const f = await ctx.host.file.pick!({ accept: ['.json', 'application/json'], maxBytes: 2_000_000 });
-      if (f) { setText(b64ToUtf8(f.data)); setErr(''); }
+      const f = await ctx.host.file.pick!({ accept: ['.json', 'application/json', 'text/plain'], maxBytes: 2_000_000 });
+      if (f) { setText(b64ToUtf8(f.data)); setErr(''); setResult(null); }
     } catch (e) { fail(e); }
   }
   async function run() {
     const t = text.trim();
     if (!t) { setErr('请先选择备份文件，或把备份内容粘贴到这里'); return; }
+    if (preview && 'error' in preview) { setErr(preview.error); return; }
     setBusy(true); setErr(''); setResult(null);
     try {
       const r = await ctx.app.schedule.importOverlay(t);
-      if (r.applied && !r.issues.length) { close(); toast(`已导入 ${r.applied} 项课表修改`, { kind: 'ok' }); return; }
+      if (r.applied && !r.issues.length) {
+        close();
+        toast(`已导入 ${r.applied} 项课表修改`, { kind: 'ok', action: { label: '撤销', run: () => void ctx.app.schedule.overlay({ op: 'undo' }).then(() => toast('已撤销这次导入'), fail) } });
+        return;
+      }
       setResult(r);
     } catch (e) { setErr(classify(e).text); } finally { setBusy(false); }
   }
+  const ok = preview && !('error' in preview) ? preview : null;
+  const replaced = ok ? ok.terms.filter(t => t.existing > 0) : [];
   return (
     <div class="stack">
-      <p class="t-callout ink2">导入之前从「导出课表修改」保存的备份。导入的修改会叠加在当前课表上，可以在课表里撤销。</p>
+      <p class="t-callout ink2">导入旧版或其他设备上「导出课表修改」得到的备份（superjlu-schedule-edits.json，或旧版复制的备份文本）。</p>
       {canPick && <Button icon="file" onClick={pick}>选择备份文件</Button>}
       <label class="field" for="import-text">
         <span class="field-label t-footnote">{canPick ? '或粘贴备份内容' : '粘贴备份内容'}</span>
-        <textarea id="import-text" class="field-input" value={text} spellcheck={false} aria-invalid={err ? 'true' : undefined} aria-describedby={err ? 'import-err' : undefined}
-          onInput={e => { setText((e.currentTarget as HTMLTextAreaElement).value); setErr(''); }} />
-        {err && <span id="import-err" class="field-msg t-footnote" role="alert">{err}</span>}
+        <textarea id="import-text" class="field-input" value={text} spellcheck={false} aria-invalid={err || (preview && 'error' in preview) ? 'true' : undefined} aria-describedby="import-msg"
+          onInput={e => { setText((e.currentTarget as HTMLTextAreaElement).value); setErr(''); setResult(null); }} />
+        <span id="import-msg" class="field-msg t-footnote" role={err || (preview && 'error' in preview) ? 'alert' : undefined}>{err || (preview && 'error' in preview ? preview.error : '')}</span>
       </label>
+      {ok && !result && (
+        <Banner kind={replaced.length ? 'warn' : 'info'} title={`将导入 ${ok.total} 项修改`}>
+          <span class="sub">{[ok.adds && `新增课程 ${ok.adds}`, ok.edits && `修改 ${ok.edits}`, ok.hides && `隐藏 ${ok.hides}`, ok.other && `其他 ${ok.other}`].filter(Boolean).join(' · ')}</span>
+          <ul class="import-issues">
+            {ok.terms.map(t => <li key={t.term}>{termLabel(t)}：{t.count} 项{t.existing ? `；本机这个学期已有 ${t.existing} 项修改，导入后以备份为准替换` : '；本机这个学期没有修改，直接加入'}</li>)}
+          </ul>
+          <span class="sub">其他学期的修改不受影响。导入后可以撤销一次。</span>
+        </Banner>
+      )}
       {result && (
         <Banner kind={result.applied ? 'warn' : 'error'} title={result.applied ? `已导入 ${result.applied} 项，${result.issues.length} 项没有导入` : '没有导入任何修改'}>
           {result.issues.length ? <ul class="import-issues">{result.issues.slice(0, 5).map((x, i) => <li key={i}>{x}</li>)}{result.issues.length > 5 && <li>另有 {result.issues.length - 5} 项</li>}</ul> : '备份里没有可导入的修改。'}
@@ -210,7 +246,7 @@ function ImportForm({ close }: { close(): void }) {
       )}
       <div class="actions">
         <Button onClick={close}>{result?.applied ? '完成' : '取消'}</Button>
-        <Button variant="primary" icon="download" loading={busy} onClick={run}>导入</Button>
+        <Button variant="primary" icon="download" loading={busy} disabled={!ok || !!result} onClick={run}>{ok ? `导入 ${ok.total} 项` : '导入'}</Button>
       </div>
     </div>
   );
@@ -299,9 +335,14 @@ function MorePage(_: PageProps) {
             options={[{ value: 'system', label: '跟随系统', icon: 'monitor' }, { value: 'light', label: '浅色', icon: 'sun' }, { value: 'dark', label: '深色', icon: 'moon' }]} />
         </div>
       </ListGroup>
-      <ListGroup header="数据" footer="课表修改指手动添加、修改、隐藏的课程；导出的备份可以在别的设备上导入。">
-        <ListRow icon="share" title="导出课表修改" subtitle="保存为 JSON 备份" onClick={exportOverlay} />
-        <ListRow icon="download" title="导入课表修改" chevron onClick={openImport} />
+      <ListGroup header="数据与备份" footer={<>
+        <span class="sub">课表修改指手动添加、修改、隐藏的课程；导出的备份可以在别的设备上导入。</span>
+        <span class="sub" id="more-migrate">从旧版迁移：在旧版导出课表修改后在此导入；成绩、课表等会在登录后重新同步，旧版的登录需要重新完成一次。</span>
+        {hasCap('legacy-import') && <span class="sub">桌面版首次启动时会自动读取旧版数据目录里的课表修改与设置。</span>}
+      </>}>
+        <ListRow icon="share" title="导出课表修改" subtitle={hasCap('file-save') ? '保存为 JSON 备份文件' : '复制 JSON 备份到剪贴板'} onClick={exportOverlay} />
+        <ListRow icon="copy" title="复制备份文本" subtitle="在另一台设备上粘贴导入" onClick={copyOverlay} />
+        <ListRow icon="download" title="导入课表修改" subtitle={hasCap('file-pick') && typeof ctx.host.file.pick === 'function' ? '选择备份文件或粘贴备份文本' : '粘贴备份文本'} chevron onClick={openImport} />
         <ListRow icon="schedule" title="导出到日历（iCal）" subtitle={st.prefs.classReminderMinutes ? `整个学期的课程，含提前 ${st.prefs.classReminderMinutes} 分钟提醒` : '整个学期的课程，可导入系统日历'} onClick={exportIcs} />
         {st.demo
           ? <ListRow icon="close" title="退出演示模式" onClick={() => void ctx.app.demo.exit().catch(fail)} />

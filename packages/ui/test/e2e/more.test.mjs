@@ -115,26 +115,67 @@ test('检测连接：校外时建议切换到 WebVPN 并生效；检测失败可
   await clean(d.diag, d.ctx);
 });
 
-test('数据：导出课表修改（JSON）与 iCal 走宿主 file.save；导入无效内容给出原因；空课表不能导出 iCal', async () => {
+// v1（含 Android 旧包 cn.superjlu.app）「我的课表修改」导出的 superjlu-schedule-edits.json：{version, terms: {学期: [ops]}}，ops 为 v1 形状
+const V1_BACKUP = JSON.stringify({ version: 2, terms: { '2026-2027-1': [
+  { id: 'a1', op: 'add', course: { name: '自习', teacher: '', location: '图书馆', weekday: 7, start: 1, end: 2, weeks: [8, 9] } },
+  { id: 'h1', op: 'hide', target: '数据结构|1|1-2', weeks: [8] },
+  { id: 'e1', op: 'edit', target: '计算机网络|5|5-6', set: { location: '逸夫楼C301' } },
+] } }, null, 1);
+
+test('老用户迁移：v1 备份文件 / 粘贴文本 → 导入前预览条数与冲突处理 → 导入、可撤销；导出走 file.save、复制备份文本；无效内容不能导入', async () => {
   const { page, ctx, diag } = await open(browser, srv.url, { platform: 'macos' });
-  await page.evaluate(() => { HTMLAnchorElement.prototype.click = function () {}; }); // mock 宿主的下载不真的触发
+  await page.evaluate(() => {
+    HTMLAnchorElement.prototype.click = function () {}; // mock 宿主的下载不真的触发
+    const save = window.__mockHost.file.save; window.__saved = [];
+    window.__mockHost.file.save = f => { window.__saved.push(f); return save(f); };
+    const write = window.__mockHost.clipboard.write; window.__clip = [];
+    window.__mockHost.clipboard.write = (t, o) => { window.__clip.push(t); return write(t, o); };
+  });
   await more(page);
+  assert.match(await page.locator('#more-migrate').innerText(), /从旧版迁移：在旧版导出课表修改后在此导入；成绩、课表等会在登录后重新同步，旧版的登录需要重新完成一次/);
   await page.getByRole('button', { name: /导出课表修改/ }).click();
-  await page.getByRole('button', { name: /导出到日历/ }).click();
-  await page.waitForFunction(() => window.__mockHost.calls.filter(c => c.op === 'file.save').length === 2);
-  const saves = await calls(page, 'file.save');
-  assert.match(saves[0][0], /^SuperJLU-课表修改-2026\d{4}\.json$/);
-  assert.equal(saves[0][1], 'application/json');
-  assert.match(saves[1][0], /\.ics$/);
-  assert.equal(saves[1][1], 'text/calendar');
+  await page.locator('.toast', { hasText: '还没有个人课表修改' }).waitFor();
+  // 文件选择入口（有 file-pick 能力）
+  await page.evaluate(b => { window.__mockHost.file.pick = async () => ({ name: 'superjlu-schedule-edits.json', mime: 'application/json', data: btoa(String.fromCharCode(...new TextEncoder().encode(b))) }); }, V1_BACKUP);
+  await page.getByRole('button', { name: /导入课表修改/ }).click();
+  await page.getByRole('button', { name: '选择备份文件', exact: true }).click();
+  const pv = page.locator('.panel .banner', { hasText: '将导入 3 项修改' });
+  await pv.waitFor();
+  assert.match(await pv.innerText(), /新增课程 1 · 修改 1 · 隐藏 1[\s\S]*第一学期（当前学期）：3 项；本机这个学期没有修改，直接加入[\s\S]*其他学期的修改不受影响/);
+  await page.getByRole('button', { name: '导入 3 项' }).click();
+  await page.locator('.toast', { hasText: '已导入 3 项课表修改' }).waitFor();
+  // 再导入一次：预览提示会替换已有修改
+  await page.getByRole('button', { name: /导入课表修改/ }).click();
+  await page.locator('#import-text').fill(JSON.stringify({ ops: [{ id: 'a2', op: 'add', course: { name: '讨论课', teacher: '', location: '图书馆', weekday: 6, start: 3, end: 4, weeks: [9] } }] }));
+  await page.locator('.panel .banner', { hasText: '将导入 1 项修改' }).waitFor();
+  assert.match(await page.locator('.panel .banner').innerText(), /本机这个学期已有 3 项修改，导入后以备份为准替换/);
+  await page.getByRole('button', { name: '导入 1 项' }).click();
+  await page.locator('.toast', { hasText: '已导入 1 项课表修改' }).locator('button', { hasText: '撤销' }).click();
+  await page.locator('.toast', { hasText: '已撤销这次导入' }).waitFor();
+  // 导出：文件名沿用 v1 前缀，内容是撤销后的 3 项
+  await page.getByRole('button', { name: /导出课表修改/ }).click();
+  await page.waitForFunction(() => window.__mockHost.calls.some(c => c.op === 'file.save'));
+  const [name, mime] = (await calls(page, 'file.save'))[0];
+  assert.match(name, /^superjlu-schedule-edits-2026\d{4}\.json$/);
+  assert.equal(mime, 'application/json');
+  const doc = JSON.parse(Buffer.from(await page.evaluate(() => window.__saved[0].data), 'base64').toString('utf8'));
+  assert.equal(doc.terms?.['2026-2027-1']?.length, 3, '撤销后回到第一次导入的 3 项：' + JSON.stringify(doc).slice(0, 300));
+  await page.getByRole('button', { name: /复制备份文本/ }).click();
+  await page.locator('.toast', { hasText: '备份文本已复制' }).waitFor();
+  assert.equal(JSON.parse(await page.evaluate(() => window.__clip.at(-1))).terms['2026-2027-1'].length, 3);
+  // 无效内容：预览直接给原因，导入按钮不可用
   await page.getByRole('button', { name: /导入课表修改/ }).click();
   await page.locator('#import-text').fill('not json');
-  await page.locator('.panel .btn-primary', { hasText: '导入' }).click();
-  await page.locator('.panel .banner', { hasText: '没有导入任何修改' }).waitFor();
-  assert.match(await page.locator('.panel .banner').innerText(), /不是课表修改备份/);
-  await page.locator('#import-text').fill(JSON.stringify({ format: 'superjlu-schedule-edits', version: 2, ops: [{ op: 'add', slot: { name: '自习', teacher: '', place: '图书馆', weekday: 7, periods: [1, 2], weeks: [8] } }] }));
-  await page.locator('.panel .btn-primary', { hasText: '导入' }).click();
-  await page.locator('.toast', { hasText: '已导入 1 项课表修改' }).waitFor();
+  assert.match(await page.locator('#import-msg').innerText(), /不是有效的 JSON/);
+  assert.equal(await page.locator('.panel .btn-primary', { hasText: '导入' }).isDisabled(), true);
+  await page.locator('#import-text').fill(JSON.stringify({ format: 'x', ops: [] }));
+  assert.match(await page.locator('#import-msg').innerText(), /这不是 SuperJLU 课表修改备份/);
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: /导出到日历/ }).click();
+  await page.waitForFunction(() => window.__mockHost.calls.filter(c => c.op === 'file.save').length === 2);
+  const ics = (await calls(page, 'file.save'))[1];
+  assert.match(ics[0], /\.ics$/);
+  assert.equal(ics[1], 'text/calendar');
   await clean(diag, ctx);
   const e = await open(browser, srv.url, { platform: 'macos', seed: 'empty' });
   await more(e.page);
@@ -142,6 +183,23 @@ test('数据：导出课表修改（JSON）与 iCal 走宿主 file.save；导入
   await e.page.locator('.toast', { hasText: '还没有课表' }).waitFor();
   assert.equal((await calls(e.page, 'file.save')).length, 0);
   await clean(e.diag, e.ctx);
+});
+
+test('迁移：没有文件选择能力的平台只给粘贴入口；导入部分失败时列出原因', async () => {
+  const { page, ctx, diag } = await open(browser, srv.url, { platform: 'android' }, VIEW.pixel);
+  await page.evaluate(() => { window.__mockHost.file.pick = undefined; });
+  await more(page);
+  await page.getByRole('button', { name: /导入课表修改/ }).click();
+  assert.equal(await page.getByRole('button', { name: '选择备份文件', exact: true }).count(), 0);
+  await page.locator('#import-text').fill(JSON.stringify({ version: 1, ops: [
+    { id: 'h1', op: 'hide', target: '不存在的课|1|1-2' },
+    { id: 'a1', op: 'add', course: { name: '自习', teacher: '', location: '图书馆', weekday: 7, start: 1, end: 2, weeks: [8] } },
+  ] }));
+  await page.getByRole('button', { name: '导入 2 项' }).click();
+  const b = page.locator('.panel .banner', { hasText: '已导入 1 项，1 项没有导入' });
+  await b.waitFor();
+  assert.match(await b.innerText(), /第 1 条课表修改：找不到对应的课程「不存在的课」/);
+  await clean(diag, ctx);
 });
 
 test('R1：检查更新发现新版本 → 前往 Atlas 发布页；失败只提示；iOS 不显示检查更新', async () => {

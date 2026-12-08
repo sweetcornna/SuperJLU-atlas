@@ -1,7 +1,7 @@
 // 更多页纯逻辑（node --test）。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { accountLine, b64ToUtf8, fileName, networkVerdict, reminderLabel, utf8ToB64, widgetGuide } from '../../src/pages/more/logic.ts';
+import { accountLine, b64ToUtf8, fileName, networkVerdict, reminderLabel, utf8ToB64, widgetGuide, previewBackup, overlayCount } from '../../src/pages/more/logic.ts';
 import { rng } from './prng.ts';
 
 test('UTF-8 ↔ base64 往返：中文、emoji、超长文本（分块不爆栈）', () => {
@@ -52,4 +52,24 @@ test('小组件说明：移动端与 macOS 有小组件、Windows/Linux 走托�
   assert.match(widgetGuide('windows', ['tray'])!.title, /托盘/);
   assert.equal(widgetGuide('windows', []), null);
   assert.equal(widgetGuide('web-dev', ['file-save']), null);
+});
+
+test('课表修改备份预览：v1 / Atlas 两种形状、按学期统计、已有修改的替换提示、无效内容', () => {
+  const mine = JSON.stringify({ version: 2, terms: { '2026-2027-1': [{ op: 'add' }, { op: 'hide' }], '2025-2026-2': [{ op: 'add' }] } });
+  const v1 = JSON.stringify({ version: 2, terms: { '2026-2027-1': [{ op: 'add' }, { op: 'edit' }, { op: 'hide' }], '2025-2026-1': { ops: [{ op: 'add' }] }, '2024-2025-1': [] } });
+  const p = previewBackup(v1, mine, '2026-2027-1');
+  assert.ok(!('error' in p));
+  assert.deepEqual([p.total, p.adds, p.edits, p.hides, p.other], [4, 2, 1, 1, 0]);
+  assert.deepEqual(p.terms, [{ term: '2026-2027-1', count: 3, existing: 2, current: true }, { term: '2025-2026-1', count: 1, existing: 0, current: false }], '空学期不列出');
+  const legacy = previewBackup(JSON.stringify({ ops: [{ op: 'add' }, { op: 'x' }] }), mine, '2026-2027-1');
+  assert.ok(!('error' in legacy));
+  assert.deepEqual([legacy.total, legacy.other, legacy.terms[0]!.existing, legacy.terms[0]!.current], [2, 1, 2, true], '只有 ops 的旧格式归当前学期');
+  assert.match((previewBackup('{', mine, null) as { error: string }).error, /不是有效的 JSON/);
+  assert.match((previewBackup('[]', mine, null) as { error: string }).error, /不是 SuperJLU/);
+  assert.match((previewBackup('{"version":3,"ops":[]}', mine, null) as { error: string }).error, /不是 SuperJLU/);
+  assert.match((previewBackup('{"format":"x","ops":[{"op":"add"}]}', mine, null) as { error: string }).error, /不是 SuperJLU/, '与核心一致：未知顶层字段拒绝');
+  assert.match((previewBackup('{"terms":{}}', mine, null) as { error: string }).error, /没有课表修改/);
+  assert.equal(overlayCount(mine), 3);
+  assert.equal(overlayCount('{}'), 0);
+  assert.equal(overlayCount('garbage'), 0);
 });

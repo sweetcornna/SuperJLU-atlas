@@ -9,7 +9,8 @@ import { push, pop, goTab, intent } from '../../app/nav.ts';
 import { registerKeys } from '../../app/keys.ts';
 import { toast } from '../../app/toast.ts';
 import type { PageProps } from '../../app/tabs.tsx';
-import { PageHeader, IconButton, Button, Card, ListGroup, ListRow, EmptyState, Skeleton, Banner, Badge, Icon, SearchField, Segmented, Switch, TextField, SafeHtml } from '../../components/index.ts';
+import { PageHeader, IconButton, Button, Card, ListGroup, ListRow, EmptyState, Skeleton, Banner, Badge, Icon, SearchField, Segmented, Switch, TextField } from '../../components/index.ts';
+import { SafeHtml } from '../../components/SafeHtml.tsx'; // 直接引用：经组件出口引用会把 SafeHtml 拉进首屏共享块
 import { adoptCss } from '../login/css.ts';
 import { classify, type Friendly } from '../login/errors.ts';
 import sharedCss from '../login/shared.css' with { type: 'text' };

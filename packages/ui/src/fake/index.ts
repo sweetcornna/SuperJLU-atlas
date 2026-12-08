@@ -57,6 +57,8 @@ export function createSuperJLU(host: HostBridge, opts: FakeOptions = {}): SuperJ
   let overlayLog: OverlayOp[] = [];
   let history: CourseSlot[][] = [];
   let hidden = new Map<string, Set<number> | 'all'>();
+  let importUndo: { log: OverlayOp[]; slots: CourseSlot[]; hidden: typeof hidden } | null = null; // 与核心 overlayUndo 一致：导入后可整体撤销一次
+  let importing = false;
   const readIds = new Set<string>();
 
   const syncOk = (at: string | null): Record<ModuleId, ModuleStatus> => Object.fromEntries(MODULES.map(m => [m, { status: at ? 'ok' : 'idle', at }])) as Record<ModuleId, ModuleStatus>;
@@ -150,7 +152,12 @@ export function createSuperJLU(host: HostBridge, opts: FakeOptions = {}): SuperJ
   // ---------- 课表修改（overlay） ----------
   async function overlay(op: OverlayOp) {
     const slots = state.get().slots;
-    if (op.op === 'undo') {
+    if (op.op !== 'undo' && !importing) importUndo = null;
+    if (op.op === 'undo' && importUndo) {
+      overlayLog = importUndo.log; hidden = importUndo.hidden;
+      set({ slots: importUndo.slots });
+      importUndo = null;
+    } else if (op.op === 'undo') {
       const prev = history.pop();
       if (!prev) throw err('internal', '没有可撤销的修改');
       overlayLog = overlayLog.slice(0, -1);
@@ -285,12 +292,38 @@ export function createSuperJLU(host: HostBridge, opts: FakeOptions = {}): SuperJ
       weekOf, currentWeek, week, next,
       day(date) { return week(weekOf(date)).filter(s => s.date === date); },
       overlay,
-      exportOverlay() { return JSON.stringify({ format: 'superjlu-schedule-edits', version: 2, ops: overlayLog }, null, 2); },
+      // 格式与核心一致：{version: 2, terms: {学期: ops}}（FakeApp 的 ops 用 API 形状；导入另外接受 v1 的 {op, course/target} 形状）
+      exportOverlay() { const t = state.get().calendar?.termId ?? D.TERM.termId; return JSON.stringify({ version: 2, terms: overlayLog.length ? { [t]: overlayLog } : {} }, null, 2); },
       async importOverlay(json) {
-        let ops: OverlayOp[] = [];
-        try { const j = JSON.parse(json); ops = Array.isArray(j?.ops) ? j.ops : []; } catch { return { applied: 0, issues: ['这不是课表修改备份'] }; }
+        let j: Record<string, unknown>;
+        try { j = JSON.parse(json); } catch { throw err('parse', '课表修改备份文件不是有效的 JSON'); }
+        const bad = () => err('parse', '这不是 SuperJLU 课表修改备份文件');
+        if (!j || typeof j !== 'object' || (j.version !== undefined && j.version !== 1 && j.version !== 2)) throw bad();
+        const term = state.get().calendar?.termId ?? D.TERM.termId;
+        const terms = j.terms && typeof j.terms === 'object' ? j.terms as Record<string, unknown> : Array.isArray(j.ops) ? { [term]: j.ops } : null;
+        if (!terms) throw bad();
+        const raw = terms[term] ?? terms[''];
+        const ops = (Array.isArray(raw) ? raw : (raw as { ops?: unknown[] } | undefined)?.ops ?? []) as Record<string, any>[];
+        // 按学期整体替换：先回到教务原始课表，再逐条应用
+        const snap = { log: overlayLog, slots: state.get().slots, hidden };
+        overlayLog = []; hidden = new Map(); set({ slots: [...schoolSlots] });
         let applied = 0; const issues: string[] = [];
-        for (const op of ops) { try { await overlay(op); applied++; } catch (e) { issues.push((e as UserError).message ?? String(e)); } }
+        importing = true;
+        try {
+          for (const [i, o] of ops.entries()) {
+            try {
+              let op: OverlayOp;
+              if (o.op === 'add' && o.course) op = { op: 'add', slot: { name: String(o.course.name ?? ''), teacher: String(o.course.teacher ?? ''), place: String(o.course.location ?? ''), weekday: o.course.weekday, periods: [o.course.start, o.course.end], weeks: o.course.weeks ?? [] } };
+              else if ((o.op === 'edit' || o.op === 'hide') && typeof o.target === 'string') {
+                const hit = state.get().slots.find(s => `${s.name}|${s.weekday}|${s.periods.join('-')}` === o.target);
+                if (!hit) throw new Error('找不到对应的课程「' + o.target.split('|')[0] + '」');
+                op = o.op === 'hide' ? { op: 'hide', id: hit.id, ...(o.weeks?.length ? { weeks: o.weeks } : {}) } : { op: 'edit', id: hit.id, patch: { ...(o.set?.location ? { place: o.set.location } : {}), ...(o.set?.teacher ? { teacher: o.set.teacher } : {}), ...(o.set?.name ? { name: o.set.name } : {}) } };
+              } else op = o as OverlayOp;
+              await overlay(op); applied++;
+            } catch (e) { issues.push(`第 ${i + 1} 条课表修改：` + ((e as Error).message || String(e))); }
+          }
+        } finally { importing = false; }
+        importUndo = snap;
         return { applied, issues };
       },
       async setTermStart(date) {

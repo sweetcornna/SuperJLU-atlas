@@ -60,3 +60,64 @@ export function widgetGuide(p: Platform, caps: readonly Capability[]): WidgetGui
   if (caps.includes('tray')) return { title: p === 'windows' ? 'Windows 托盘' : '系统托盘', steps: ['SuperJLU 运行时会在系统托盘显示图标，悬停可以看到下一节课。', '右键托盘图标可以同步、打开设置或退出。', p === 'windows' ? '图标被收起时，点任务栏右侧的「^」把它拖到常显区域。' : '如果看不到托盘图标，请确认桌面环境支持 StatusNotifier 托盘。'] };
   return null;
 }
+
+// ---------- 课表修改备份（v1 superjlu-schedule-edits.json 与 Atlas 导出共用格式） ----------
+// 与核心 readOverlay 一致：顶层只允许 {version?, terms} 或 {version?, ops}；terms 的值是 ops 数组或 {ops}；version 只能是 1 / 2 / 缺省。
+// 核心没有"预览"接口，这里只做结构统计，真正的校验与应用以 importOverlay 的结果为准。
+export interface BackupTerm { term: string; count: number; existing: number; current: boolean }
+export interface BackupPreview { total: number; adds: number; edits: number; hides: number; other: number; terms: BackupTerm[] }
+
+type Counted = Map<string, { count: number; adds: number; edits: number; hides: number; other: number }>;
+function countOps(text: string, strict: boolean): Counted | string {
+  let j: unknown;
+  try { j = JSON.parse(text); } catch { return '内容不是有效的 JSON，请确认备份文本复制完整'; }
+  const bad = '这不是 SuperJLU 课表修改备份（应为旧版「导出课表修改」或本应用导出的 JSON）';
+  if (!j || typeof j !== 'object' || Array.isArray(j)) return bad;
+  const o = j as Record<string, unknown>;
+  if (o.version !== undefined && o.version !== 1 && o.version !== 2) return bad;
+  let entries: [string, unknown][];
+  if (o.terms && typeof o.terms === 'object' && !Array.isArray(o.terms)) entries = Object.entries(o.terms as Record<string, unknown>);
+  else if (Array.isArray(o.ops)) entries = [['', o.ops]];
+  else return bad;
+  if (strict && Object.keys(o).some(k => k !== 'version' && k !== (Array.isArray(o.ops) && !o.terms ? 'ops' : 'terms'))) return bad;
+  const out: Counted = new Map();
+  for (const [term, raw] of entries) {
+    const ops = Array.isArray(raw) ? raw : raw && typeof raw === 'object' && Array.isArray((raw as { ops?: unknown }).ops) ? (raw as { ops: unknown[] }).ops : null;
+    if (!ops) { if (strict) return bad; continue; }
+    const c = out.get(term) ?? { count: 0, adds: 0, edits: 0, hides: 0, other: 0 };
+    for (const op of ops) {
+      const k = op && typeof op === 'object' ? (op as { op?: unknown }).op : undefined;
+      c.count++;
+      if (k === 'add') c.adds++; else if (k === 'edit') c.edits++; else if (k === 'hide') c.hides++; else c.other++;
+    }
+    out.set(term, c);
+  }
+  return out;
+}
+
+/** 导入前的预览：多少条、属于哪个学期、会替换本机该学期的多少条已有修改（核心按学期整体替换，其他学期不动）。 */
+export function previewBackup(text: string, currentDoc: string, currentTerm: string | null): BackupPreview | { error: string } {
+  const got = countOps(text.trim(), true);
+  if (typeof got === 'string') return { error: got };
+  const mine = countOps(currentDoc, false);
+  const existing = (term: string) => {
+    if (typeof mine === 'string') return 0;
+    const key = term || currentTerm || '';
+    return (mine.get(key)?.count ?? 0) + (key === currentTerm || !term ? mine.get('')?.count ?? 0 : 0);
+  };
+  const p: BackupPreview = { total: 0, adds: 0, edits: 0, hides: 0, other: 0, terms: [] };
+  for (const [term, c] of got) {
+    if (!c.count) continue;
+    p.total += c.count; p.adds += c.adds; p.edits += c.edits; p.hides += c.hides; p.other += c.other;
+    const name = term || currentTerm || '当前学期';
+    p.terms.push({ term: name, count: c.count, existing: existing(term), current: !term || term === currentTerm });
+  }
+  if (!p.total) return { error: '备份里没有课表修改' };
+  return p;
+}
+
+/** 本机已有的课表修改条数（导出前判断是否为空）。 */
+export function overlayCount(doc: string): number {
+  const c = countOps(doc, false);
+  return typeof c === 'string' ? 0 : [...c.values()].reduce((s, x) => s + x.count, 0);
+}
