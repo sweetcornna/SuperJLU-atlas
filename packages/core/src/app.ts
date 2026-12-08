@@ -21,7 +21,7 @@ import { createRoomsModule } from './rooms/index.ts';
 import { createAcademicModule } from './academic/index.ts';
 import type { AcademicSession } from './academic/index.ts';
 import { createCampusModule } from './campus/index.ts';
-import { createNetworkModule } from './network/index.ts';
+import { campusReachable, createNetworkModule } from './network/index.ts';
 import { createUpdateModule } from './update/index.ts';
 import type { createMcpHandler } from './mcp/index.ts'; // MCP/CLI 按需加载：浏览器包不含（ESM 拆块，IIFE/CJS 内联）
 import { encodeVpnUrl } from './vpn/route.ts';
@@ -29,6 +29,7 @@ import { classNotifications } from './notify/index.ts';
 import { blankSaved, createPersist, createState, createStateWriter, initialSession, moduleIds, normalizeSaved, restoreStatuses, STATE_KEY, waitForStateWrites } from './state.ts';
 import type { CoreState, SavedState, StateArchive } from './state.ts';
 import { applyAdjustments, datedAdjustments, hashText, mergePeriods, sessionsForDay, sessionsForWeek, termSessions, weekOf, currentWeek } from './timetable/index.ts';
+import { attending } from './timetable/attendance.ts';
 import type { TimetableSlot } from './timetable/index.ts';
 import { applyOverlay, changeOverlay, readOverlay, termOverlay } from './timetable/overlay.ts';
 import { addDays, localISO, mondayOf, normalizedLocal, validDay } from './timetable/time.ts';
@@ -175,10 +176,11 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
     const school = record.schoolCalendar?.termId === record.term || !record.term ? record.schoolCalendar : null;
     const termStart = Object.hasOwnProperty.call(record.termStarts, record.term) ? record.termStarts[record.term] : null;
     if (!record.term && !termStart && !school) return null;
-    const weeks = school?.weeks || record.schoolSlots.reduce((max, slot) => slot.weeks.reduce((last, week) => Math.max(last, week), max), 0);
+    const weeks = Math.max(school?.weeks ?? 0, lastClassWeek(record.schoolSlots));
     return { termId: record.term || school?.termId || '', termName: school?.termName || record.term,
       termStart: termStart || school?.termStart || null, weeks, source: termStart ? 'user' : school?.source ?? 'default' };
   };
+  const lastClassWeek = (slots: TimetableSlot[]) => slots.reduce((max, slot) => Math.max(max, ...slot.weeks), 0);
   function scheduleState(record: SavedState): Partial<AppState> {
     const dates = calendar(record);
     const items = record.adjustments.term === record.term ? record.adjustments.items : [];
@@ -186,8 +188,9 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
     baseSlots = adjusted.slots;
     cancelled = adjusted.cancelled;
     upcoming = undefined;
-    return { calendar: dates, periods: mergePeriods(record.periods), adjustments: datedAdjustments(items, dates),
-      slots: applyOverlay(baseSlots, termOverlay(record.overlay, record.term)).slots };
+    const slots = applyOverlay(baseSlots, termOverlay(record.overlay, record.term)).slots;
+    if (dates) dates.weeks = Math.max(dates.weeks, lastClassWeek(slots));
+    return { calendar: dates, periods: mergePeriods(record.periods), adjustments: datedAdjustments(items, dates), slots };
   }
   function gradesState(record: SavedState): Partial<AppState> {
     return {
@@ -224,7 +227,7 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
   function publish(refreshRealReminders = false) {
     const task = effects.catch(() => {}).then(async () => {
       const capabilities = (await info()).capabilities;
-      const current = store.get(), instant = clock.now();
+      const current = store.get(), instant = clock.now(), revision = epoch;
       if (!capabilities.includes('widgets') && !capabilities.includes('schedule-notifications')) return;
       const date = localISO(instant).slice(0, 10);
       const from = date + 'T00:00:00', to = addDays(date, 14) + 'T00:00:00';
@@ -235,6 +238,10 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
         capabilities.includes('schedule-notifications') && (!current.demo || refreshRealReminders) ? host.notify.schedule(classNotifications(
           current.demo ? realSessions(from, to) : sessions, (current.demo ? saved.prefs : current.prefs).classReminderMinutes, instant)) : undefined,
       ]);
+      const reminders = published[1];
+      if (revision === epoch && reminders?.status === 'fulfilled' && reminders.value) {
+        patch({ classReminderCoveredThrough: reminders.value.coveredThrough?.slice(0, 10) ?? null });
+      }
       const failed = published.find(result => result.status === 'rejected');
       if (failed) throw failed.reason;
     });
@@ -251,6 +258,7 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
 
   function invalidate() {
     epoch++;
+    if (store.get().classReminderCoveredThrough !== undefined) patch({ classReminderCoveredThrough: undefined });
     running.clear();
     checking = undefined;
     termRequests.clear();
@@ -408,7 +416,7 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
     const result = Promise.resolve().then(async () => {
       const term = await batch.term(requested[0]!).then(value => ({ value }), (error: unknown) => ({ error }));
       if (revision !== epoch) return staleSync(requested);
-      if ('value' in term && requested.includes('schedule') && (!selectedTerm || selectedTerm.order < order)) selectedTerm = { term: term.value, order };
+      if ('value' in term && (!selectedTerm || selectedTerm.order < order)) selectedTerm = { term: term.value, order };
       function load<K extends TermModule>(key: K): Promise<TermResult<K> | undefined> {
         if (!requested.includes(key)) return Promise.resolve(undefined);
         if ('error' in term) return Promise.resolve({ error: term.error });
@@ -428,10 +436,9 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
         return staleSync(requested);
       }
       const record = { ...saved, sync: { ...saved.sync } };
-      const currentTerm = (slots && 'value' in slots ? slots.value.term : '') || record.term ||
-        (dates && 'value' in dates ? dates.value.termId : '') ||
-        (adjustments && 'value' in adjustments ? adjustments.value.term : '') ||
-        ('value' in term && exams && 'value' in exams ? term.value : '');
+      const receivedTerm = 'value' in term && [slots, dates, adjustments, exams].some(response => response && 'value' in response)
+        ? term.value : '';
+      const currentTerm = slots && 'error' in slots && record.term ? record.term : receivedTerm || record.term;
       if (record.term !== currentTerm) {
         setTerm(record, currentTerm);
         record.schoolSlots = [];
@@ -772,6 +779,19 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
     currentWeek: () => currentWeek(now().slice(0, 10), store.get().calendar),
     week: n => sessionsForWeek(store.get().slots, cancelled, store.get().calendar, store.get().periods, n),
     day: date => sessionsForDay(store.get().slots, cancelled, store.get().calendar, store.get().periods, date),
+    attendance(query) {
+      if ('date' in query) return { date: query.date, items: attending(schedule.day(query.date)) };
+      const { slots, calendar: dates, periods } = store.get();
+      const { week, weekday } = query;
+      const start = dates?.termStart;
+      const date = start && weekday !== undefined ? addDays(start, (week - 1) * 7 + weekday - 1) : null;
+      const selected: TimetableSlot[] = weekday === undefined ? slots : slots.filter(slot => slot.weekday === weekday);
+      if (start) return { date, items: sessionsForWeek(selected, [], dates, periods, week) };
+      const items = selected.filter(slot => slot.weeks.includes(week)).slice().sort((a, b) =>
+        a.weekday - b.weekday || a.periods[0] - b.periods[0]).map(({ id, name, place, teacher, periods, color, adjusted }) =>
+        ({ slotId: id, name, place, teacher, periods, color, ...(adjusted && { adjusted }), week, date: null, start: '', end: '' }));
+      return { date, items };
+    },
     next(value = now()) {
       const at = normalizedLocal(value);
       let current: Session | null = null;
@@ -829,7 +849,7 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
     exportIcs(opts) {
       const active = store.get();
       if (!active.calendar?.termStart) throw new Error('请先设置开学日期');
-      return exportIcs(allSessions(), clock.now(), opts?.reminderMinutes, active.calendar.termId);
+      return exportIcs(allSessions(), clock.now(), opts?.reminderMinutes, active.calendar.termId, opts?.onSkipped);
     },
   };
 
@@ -1006,7 +1026,7 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
         const revision = epoch;
         const result = !demo && modules.network ? await modules.network.check() : { items: [] };
         if (revision !== epoch) throw new SessionExpiredError('jwxt', '账号或模式已切换，检查结果已过期');
-        if (result.items.length) patch({ network: { online: store.get().network.online, campus: result.items.some(item => item.ok), lastCheck: now() } });
+        if (result.items.length) patch({ network: { online: store.get().network.online, campus: campusReachable(result.items), lastCheck: now() } });
         return result;
       },
       setRoute: route => setSetting('route', route),

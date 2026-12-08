@@ -1,4 +1,4 @@
-import type { Completion, CompletionGroup, Exam, SuperJLU } from '../api.ts';
+import type { Completion, CompletionGroup, SuperJLU } from '../api.ts';
 import { flag, integer, shape, ToolError } from './schema.ts';
 import type { Fields } from './schema.ts';
 
@@ -18,7 +18,7 @@ export const paging = {
   limit: integer('每页最多几条，默认 20，最大 50', 20, 1, pageSize),
 };
 
-export const past = flag('包含已结束及尚未安排时间的考试');
+export const past = flag('同时显示已结束的考试');
 
 export function pageOf(item: Fields, extra: Fields = {}) {
   return shape({ ...extra, items: { ...array(item), maxItems: pageSize }, total: int, nextOffset: either(int, nil) });
@@ -77,27 +77,6 @@ export function periodRange(value: string): [number, number] {
   const first = Number(match?.[1]), last = Number(match?.[2] ?? match?.[1]);
   if (!match || first < 1 || last < first || last > 14) throw new ToolError('节次应为 1 到 14，如 3-4。');
   return [first, last];
-}
-
-function examTime(exam: Exam, value: string | null) {
-  if (!value) return NaN;
-  const local = value.includes('T') ? value : `${exam.date}T${value}`;
-  return Date.parse(/(?:Z|[+-]\d{2}:?\d{2})$/.test(local) ? local : local + '+08:00');
-}
-
-export function examRows(exams: Exam[], includePast: boolean) {
-  const now = Date.now();
-  return exams.map(exam => ({ exam, start: examTime(exam, exam.start), end: examTime(exam, exam.end) }))
-    .filter(({ start, end }) => includePast || (Number.isFinite(end) ? end : start) >= now)
-    .sort((a, b) => (Number.isFinite(a.start) ? a.start : Infinity) - (Number.isFinite(b.start) ? b.start : Infinity))
-    .map(({ exam, start, end }) => {
-      const minutesUntil = Number.isFinite(start) && start >= now ? Math.ceil((start - now) / 60_000) : null;
-      const status = !Number.isFinite(start) ? 'unscheduled' : start > now ? 'upcoming' : end > now ? 'ongoing' : 'finished';
-      const countdown = minutesUntil !== null
-        ? `${Math.floor(minutesUntil / 1440)} 天 ${Math.floor(minutesUntil / 60) % 24} 小时 ${minutesUntil % 60} 分钟`
-        : !Number.isFinite(start) ? '时间待定' : end > now ? '考试进行中' : '已结束';
-      return { ...exam, status, minutesUntil, countdown };
-    });
 }
 
 export function completion(app: SuperJLU) {

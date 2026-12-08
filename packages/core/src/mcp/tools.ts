@@ -1,7 +1,9 @@
 import type { GpaRuleId, NoticeItem, SuperJLU } from '../api.ts';
 import { checkArguments, choice, flag, integer, required, shape, string, strings, ToolError } from './schema.ts';
 import type { Fields, Tool } from './schema.ts';
-import { array, bool, completion, dateForWeek, dateValue, either, examRows, groupsOf, int, nil, num, page, pageOf, paging, past, periodRange, shanghaiDate, sliceText, str } from './views.ts';
+import { attendance } from '../timetable/attendance.ts';
+import { examRows } from '../jwxt/exams-view.ts';
+import { array, bool, completion, dateForWeek, dateValue, either, groupsOf, int, nil, num, page, pageOf, paging, past, periodRange, shanghaiDate, sliceText, str } from './views.ts';
 
 const text = (a: Fields, name: string, fallback = '') => (a[name] as string | undefined) ?? fallback;
 const number = (a: Fields, name: string, fallback = 0) => (a[name] as number | undefined) ?? fallback;
@@ -14,7 +16,7 @@ const rule = choice('换算规则，auto 按入学年级选用，省略则使用
 const campus = required(string('校区代码，可用 list_campuses 查看', '01'));
 const keyword = string('标题或单位关键词', '图书馆');
 const refresh = flag('是否显式联网刷新 App 当前关注的栏目，默认只读缓存');
-const session = shape({ slotId: str, date: str, start: str, end: str, week: int, name: str, place: str,
+const session = shape({ slotId: str, date: either(str, nil), start: str, end: str, week: int, name: str, place: str,
   teacher: str, periods: array(int), color: str, adjusted: shape({ kind: str, detail: str }) }, ['adjusted']);
 const grade = shape({ key: str, legacyKey: str, term: str, name: str, code: str, nature: str, category: str,
   credit: num, scoreText: str, score: either(num, nil), reportedPoint: either(num, nil), passFail: bool,
@@ -73,23 +75,26 @@ export function toolsFor(app: SuperJLU): Map<string, Tool> {
   function add(name: string, description: string, properties: Tool['properties'], outputSchema: Fields, run: Tool['run'], openWorld = false) {
     entries.push({ name, description, properties, outputSchema, run, openWorld });
   }
-  const day = (date: string, args: Fields) => ({ date, ...page(app.schedule.day(date), args) });
+  const day = (query: Parameters<typeof attendance>[1], args: Fields) => {
+    const { date, items } = attendance(app, query);
+    return { date, ...page(items, args) };
+  };
   add('courses_today', '查询北京时间今天的课表。 Today’s classes.', paging, pageOf(session, { date: str }),
-    a => day(shanghaiDate(), a));
+    a => day({ date: shanghaiDate() }, a));
   add('courses_on_day', '按日期或教学周和星期查询课表。 Classes on a given day.',
-    { date: string('北京时间的日期', '2026-09-09', 10), week, weekday, ...paging }, pageOf(session, { date: str }), a => {
+    { date: string('北京时间的日期', '2026-09-09', 10), week, weekday, ...paging }, pageOf(session, { date: either(str, nil) }), a => {
       if (a.date !== undefined) {
         if (a.week !== undefined || a.weekday !== undefined) throw new ToolError('日期和教学周查询方式任选一个。');
         dateValue(text(a, 'date'));
-        return day(text(a, 'date'), a);
+        return day({ date: text(a, 'date') }, a);
       }
       if (a.week === undefined || a.weekday === undefined) throw new ToolError('请提供日期，或同时提供 week 和 weekday。');
-      return day(dateForWeek(app, number(a, 'week'), number(a, 'weekday')), a);
+      return day({ week: number(a, 'week'), weekday: number(a, 'weekday') }, a);
     });
   add('courses_in_week', '查询指定教学周，默认本周。 Weekly timetable.', { week, ...paging },
     pageOf(session, { week: either(int, nil) }), a => {
       const n = a.week as number | undefined ?? app.schedule.currentWeek();
-      return { week: n, ...page(n === null ? [] : app.schedule.week(n), a) };
+      return { week: n, ...page(n === null ? [] : attendance(app, { week: n }).items, a) };
     });
   add('next_class', '查询下一节课。 Next class.', {}, shape({ session: either(session, nil) }),
     () => ({ session: page([app.schedule.next()]).items[0] ?? null }));

@@ -204,3 +204,35 @@ test('选项与节次解析可往返，错误输入有明确信息', () => {
     }));
   assert.throws(() => parseArgs(['--unknown'], { json: 'flag' }), /未知选项/u);
 });
+
+test('R3-8：按日 CLI 与 MCP 共同排除停课', async () => {
+  const { app } = fakeSuperJLU();
+  const [row] = app.schedule.day('2026-09-09');
+  app.schedule.day = () => [{ ...row, adjusted: { kind: 'cancelled', detail: '停课' } }];
+  assert.deepEqual((await json(app, ['today', '--date', '2026-09-09'])).items, []);
+  const { toolsFor } = await import('../../src/mcp/tools.ts');
+  const result = await toolsFor(app).get('courses_on_day').run({ date: '2026-09-09' });
+  assert.deepEqual(result.items, []);
+});
+
+test('R3-12：无校历时 CLI 与 MCP 都能按周次查课', async () => {
+  const { makeHost, makeSchool } = await import('../app/fake.ts');
+  const { createSuperJLU } = await import('../../src/index.ts');
+  const { toolsFor } = await import('../../src/mcp/tools.ts');
+  const app = createSuperJLU(makeHost().host, { client: makeSchool().client });
+  await app.sync.module('schedule');
+  const result = await json(app, ['today', '--week', '1', '--weekday', '1']);
+  assert.equal(result.date, null);
+  assert.equal(result.items[0].name, '数学');
+  const mcp = await toolsFor(app).get('courses_on_day').run({ week: 1, weekday: 1 });
+  assert.deepEqual(mcp.items, result.items);
+});
+
+test('R3-15：CLI 与 MCP 默认显示待定考试', async () => {
+  const { app, state } = fakeSuperJLU();
+  state.exams = [{ name: '待定考试', id: 'x', date: null, start: null, end: null, place: '', status: 'unscheduled' }];
+  assert.equal((await json(app, ['exams']))[0]?.name, '待定考试');
+  const { toolsFor } = await import('../../src/mcp/tools.ts');
+  const result = await toolsFor(app).get('exams').run({});
+  assert.equal(result.items[0]?.name, '待定考试');
+});

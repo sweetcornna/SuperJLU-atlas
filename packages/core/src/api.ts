@@ -17,6 +17,7 @@ export interface Session {                 // 具体某一天的一次课（已�
   slotId: string; date: string; start: string; end: string; week: number; name: string; place: string; teacher: string;
   periods: [number, number]; color: string; adjusted?: { kind: 'moved' | 'cancelled' | 'added'; detail: string };
 }
+export type AttendanceSession = Omit<Session, 'date'> & { date: string | null };
 export interface Adjustment { id: string; kind: 'moved' | 'cancelled' | 'added' | 'teacher' | 'place'; course: string; detail: string; from?: { date: string; periods: [number, number] }; to?: { date: string; periods: [number, number]; place?: string }; }
 export type OverlayOp =
   | { op: 'add'; slot: Omit<CourseSlot, 'id' | 'source' | 'color'> & { color?: string } }
@@ -115,6 +116,7 @@ export interface AppState {
   notices: NoticeItem[]; subscriptions: Subscription[];
   sync: Record<ModuleId, ModuleStatus>;
   update: { latest: string; url: string; notes: string } | null;
+  classReminderCoveredThrough?: string | null; // 宿主实际登记的最晚提醒日期 YYYY-MM-DD
   persistence?: { state: 'saved' | 'pending' | 'error'; message?: string }; // v1.1：本地写盘状态，error 时 UI 提示"未保存"，pause 会重试
 }
 
@@ -133,9 +135,10 @@ export interface SuperJLU {
   schedule: {
     weekOf(date: string): number; currentWeek(): number | null;
     week(n: number): Session[]; day(date: string): Session[]; next(now?: string): Session | null;
+    attendance?(query: { date: string } | { week: number; weekday?: number }): { date: string | null; items: AttendanceSession[] };
     overlay(op: OverlayOp): Promise<void>; exportOverlay(): string; importOverlay(json: string): Promise<{ applied: number; issues: string[] }>;
     setTermStart(date: string | null): Promise<void>;
-    exportIcs(opts?: { reminderMinutes?: number }): string;
+    exportIcs(opts?: { reminderMinutes?: number; onSkipped?: (session: Session) => void }): string;
   };
   grades: {
     rules(): GpaRuleInfo[]; effectiveRule(): GpaRuleId;

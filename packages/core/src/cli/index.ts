@@ -4,7 +4,9 @@ import { CliError, int, oneOf, parseArgs, value } from './args.ts';
 import type { Definitions, Options } from './args.ts';
 import { login, loginOptions, needsLogin } from './account.ts';
 import type { CliIo } from './account.ts';
-import { countdowns, currentDate, dateMs, dayOf, gpa, noticeRows, planCourses, range, showList, sourceId, terminalText } from './views.ts';
+import { attendance } from '../timetable/attendance.ts';
+import { examRows } from '../jwxt/exams-view.ts';
+import { currentDate, dateMs, dayOf, gpa, noticeRows, planCourses, range, showList, sourceId, terminalText } from './views.ts';
 
 type Output = { data: unknown; display: string; code?: number; raw?: boolean };
 type Context = { app: SuperJLU; options: Options; words: string[]; io: CliIo; emit(output: Output): void };
@@ -247,11 +249,12 @@ const commandDefinitions: Record<string, Command> = {
     run({ app, options }) {
       const byWeek = options.week !== undefined || options.weekday !== undefined;
       if (byWeek && (options.date || !options.week || !options.weekday)) throw new CliError('--date 与 --week 加 --weekday 任选一种。');
-      const date = byWeek ? dayOf(app, int(value(options, 'week'), '教学周', 1, 53), int(value(options, 'weekday'), '星期', 1, 7))
-        : value(options, 'date', currentDate());
-      dateMs(date);
-      const items = app.schedule.day(date);
-      return out({ date, items }, `${date}\n${showList(items, item => `第 ${item.periods.join('-')} 节  ${item.name}  ${item.place}`, '当天无课。')}`);
+      const week = byWeek ? int(value(options, 'week'), '教学周', 1, 53) : null;
+      const day = value(options, 'date', currentDate());
+      if (week === null) dateMs(day);
+      const { date, items } = attendance(app, week === null ? { date: day } :
+        { week, weekday: int(value(options, 'weekday'), '星期', 1, 7) });
+      return out({ date, items }, `${date ?? '第 ' + week + ' 周'}\n${showList(items, item => `第 ${item.periods.join('-')} 节  ${item.name}  ${item.place}`, '当天无课。')}`);
     },
   },
   sync: {
@@ -263,7 +266,7 @@ const commandDefinitions: Record<string, Command> = {
     run({ app, options }) {
       const state = app.state.get();
       if (state.exams.length === 0 && state.sync.exams.status !== 'ok') throw new CliError('本地暂无考试数据，请先同步。');
-      const items = countdowns(state.exams, Boolean(options.all));
+      const items = examRows(state.exams, Boolean(options.all));
       return out(items, showList(items, item => [item.countdown, item.name, item.start, item.place, item.seat].filter(Boolean).join('  '), '暂无符合条件的考试。'));
     },
   },

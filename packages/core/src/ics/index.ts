@@ -20,7 +20,7 @@ function fold(line: string): string {
   return result;
 }
 
-export function exportIcs(sessions: Session[], now: Date, reminderMinutes = 15, term = ''): string {
+export function exportIcs(sessions: Session[], now: Date, reminderMinutes = 15, term = '', onSkipped?: (session: Session) => void): string {
   if (!Number.isInteger(reminderMinutes) || reminderMinutes < 0) throw new Error('请填写有效的提醒分钟数');
   const stamp = timestamp(now.toISOString().replace(/\.\d+Z$/, 'Z'));
   const lines = [
@@ -31,7 +31,7 @@ export function exportIcs(sessions: Session[], now: Date, reminderMinutes = 15, 
   const occurrences = new Map<string, number>();
   for (const session of sessions) {
     if (session.adjusted?.kind === 'cancelled') continue;
-    if (!session.start || !session.end) throw new Error(`${session.name}缺少节次时间，无法导出课表`);
+    if (!session.start || !session.end) { onSkipped?.(session); continue; }
     const identity = sessionKey(session);
     const ordinal = (occurrences.get(identity) ?? 0) + 1;
     occurrences.set(identity, ordinal);

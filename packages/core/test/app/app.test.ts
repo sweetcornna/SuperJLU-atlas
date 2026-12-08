@@ -348,3 +348,36 @@ test('R3-2：空培养方案同步失败并保留上次课程和课组', async (
   assert.equal((await app.sync.module('plan')).status, 'error');
   assert.deepEqual(app.state.get().completion?.groups, groups);
 });
+
+test('R3-6：跨学期先同步校历与考试，再同步课表', async () => {
+  const { host } = makeHost();
+  const school = makeSchool();
+  const options = { client: school.client };
+  const app = createSuperJLU(host, options);
+  await app.sync.all();
+  school.responses.dqxnxq = [{ DM: '2026-2027-2' }];
+  school.responses.cxxljc = [{ XQKSRQ: '2027-03-01', ZZC: 20 }];
+  school.responses.cxxsksap = [{ KCM: '新学期考试' }];
+  assert.equal((await app.sync.module('calendar')).status, 'ok');
+  assert.equal((await app.sync.module('exams')).status, 'ok');
+  assert.equal(app.state.get().calendar?.termStart, '2027-03-01');
+  assert.equal(app.state.get().slots.length, 0);
+  const reopened = createSuperJLU(host, options);
+  await reopened.sync.module('schedule');
+  assert.equal(reopened.schedule.week(1)[0]?.date, '2027-03-01');
+  assert.equal(reopened.state.get().exams[0]?.name, '新学期考试');
+});
+
+test('R3-13 / 宿主 v1.2：第 21 周课程、学期边界和实际提醒覆盖日期', async () => {
+  const { host, record } = makeHost();
+  const school = makeSchool();
+  school.responses.cxxszhxqkb![0]!.SKZC = '0'.repeat(20) + '1';
+  host.notify.schedule = async () => ({ coveredThrough: '2027-01-25T07:45:00', scheduled: 1, remaining: 0 });
+  const app = createSuperJLU(host, { client: school.client, now: () => new Date('2027-01-24T23:00:00Z') });
+  await app.sync.all();
+  await app.widgets.publish();
+  assert.equal(app.schedule.currentWeek(), 21);
+  assert.equal(app.state.get().calendar?.weeks, 21);
+  assert.equal(app.state.get().classReminderCoveredThrough, '2027-01-25');
+  assert.equal(record.widgets.at(-1)?.termBoundary, '2027-02-01');
+});

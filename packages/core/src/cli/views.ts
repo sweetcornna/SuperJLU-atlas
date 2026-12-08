@@ -1,4 +1,4 @@
-import type { CompletionGroup, Exam, GpaRuleId, NoticeItem, NoticeSource, SuperJLU } from '../api.ts';
+import type { CompletionGroup, GpaRuleId, NoticeItem, NoticeSource, SuperJLU } from '../api.ts';
 import { CliError, int, oneOf, value } from './args.ts';
 import type { Options } from './args.ts';
 
@@ -58,26 +58,6 @@ export function gpa(app: SuperJLU, options: Options) {
   }
   const terms = value(options, 'term').split(',').map(t => t.trim()).filter(Boolean);
   return app.grades.compute({ scheme: scheme.id, rule: applied, terms: terms.length ? terms : undefined });
-}
-
-function examMs(exam: Exam, value: string | null) {
-  if (!value) return NaN;
-  const local = value.includes('T') ? value : `${exam.date}T${value}`;
-  return Date.parse(/(?:Z|[+-]\d{2}:?\d{2})$/.test(local) ? local : local + '+08:00');
-}
-
-export function countdowns(exams: Exam[], all: boolean) {
-  const now = Date.now();
-  return exams.map(exam => ({ exam, start: examMs(exam, exam.start), end: examMs(exam, exam.end) }))
-    .filter(({ start, end }) => all || (Number.isFinite(end) ? end : start) >= now)
-    .sort((a, b) => (Number.isFinite(a.start) ? a.start : Infinity) - (Number.isFinite(b.start) ? b.start : Infinity))
-    .map(({ exam, start, end }) => {
-      const minutesUntil = Number.isFinite(start) && start >= now ? Math.ceil((start - now) / 60_000) : null;
-      const countdown = minutesUntil !== null
-        ? `${Math.floor(minutesUntil / 1440)} 天 ${Math.floor(minutesUntil / 60) % 24} 小时 ${minutesUntil % 60} 分钟`
-        : !Number.isFinite(start) ? '时间待定' : end > now ? '考试进行中' : '已结束';
-      return { ...exam, minutesUntil, countdown };
-    });
 }
 
 export function planCourses(groups: CompletionGroup[]) {
