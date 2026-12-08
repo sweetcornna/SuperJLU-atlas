@@ -126,7 +126,10 @@ export function createRpcHost(transport: Transport, opts: { setTimeout?: typeof 
   const host: RpcHost = {
     info: c<AppInfo>('info') as HostBridge['info'],
     http: { request: c('http.request') as HostBridge['http']['request'] },
-    store: { get: c('store.get'), set: c('store.set') as HostBridge['store']['set'], delete: c('store.delete') as HostBridge['store']['delete'], list: c('store.list') as HostBridge['store']['list'] },
+    store: { get: c('store.get'), set: c('store.set') as HostBridge['store']['set'], delete: c('store.delete') as HostBridge['store']['delete'], list: c('store.list') as HostBridge['store']['list'],
+      // v1.3：宿主声明能力 'store-cas' 时核心才会调用（packages/core/src/app.ts hasCas）
+      getVersioned: c('store.getVersioned') as NonNullable<HostBridge['store']['getVersioned']>,
+      compareAndSet: c('store.compareAndSet') as NonNullable<HostBridge['store']['compareAndSet']> },
     prefs: { get: c('prefs.get'), set: c('prefs.set') as HostBridge['prefs']['set'] },
     legacy: { list: c('legacy.list') as () => Promise<string[]>, read: c('legacy.read') as (p: string) => Promise<string | null> },
     image: { decodeGray: c('image.decodeGray') as HostBridge['image']['decodeGray'] },

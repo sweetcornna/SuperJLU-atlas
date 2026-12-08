@@ -11,7 +11,7 @@ JS → 原生   { id: number, op: string, args: unknown[] }
 原生 → JS   { event: HostEvent }            // 仅 Android 端口 / WebView2 通道；见 §3
 ```
 
-- `op` = HostBridge 上的方法路径：`info`、`http.request`、`store.get|set|delete|list`、`prefs.get|set`、`legacy.list|read`、
+- `op` = HostBridge 上的方法路径：`info`、`http.request`、`store.get|set|delete|list|getVersioned|compareAndSet`（后两个为契约 v1.3，仅声明能力 `store-cas` 的宿主实现，核心按能力调用）、`prefs.get|set`、`legacy.list|read`、
   `image.decodeGray`、`open.url`、`file.save|pick`、`clipboard.write|read|clear`、`notify.permission|schedule|show`、
   `widget.publish`、`ui.setChrome|haptic|setBadge|ready|failed`、`back.handled`。
   其中 `ui.failed` 已在契约 v1.3 写入 host.ts（`HostBridge.ui.failed?`，可选；见 §5「启动失败」）。
