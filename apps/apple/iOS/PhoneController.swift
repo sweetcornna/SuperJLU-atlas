@@ -12,7 +12,7 @@ final class PhoneController: UIViewController, HostUI, UIDocumentPickerDelegate 
     lazy var shell = WebShell(bridge: bridge, directory: appPageDirectory(), elapsed: superjlu_launch_elapsed_ms)
     private let launchCover = UIView()
     private let startupError = UILabel()
-    lazy var notifications = Notifications(store: bridge.store, test: BridgeTestMode.active)
+    var notifications: Notifications { bridge.notifications }
     private var pickerReply: CheckedContinuation<URL?, Never>?
     private var statusStyle: UIStatusBarStyle = .default
     private lazy var pasteboard = BridgeTestMode.active ? UIPasteboard.withUniqueName() : .general

@@ -182,7 +182,7 @@ final class CoreRuntime {
         globalThis.HostBridge = {
             info: native('info'),
             http: group('http', ['request']),
-            store: group('store', ['get', 'set', 'delete', 'list', 'getVersioned', 'compareAndSet']),
+            store: group('store', ['get', 'set', 'delete', 'list', 'getVersioned', 'compareAndSet', 'clearAll']),
             prefs: group('prefs', ['get', 'set']),
             legacy: group('legacy', ['list', 'read']),
             image: group('image', ['decodeGray']),

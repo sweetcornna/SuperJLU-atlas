@@ -23,21 +23,25 @@ final class AppleHost {
     var startupFailed: ((String, String?) -> Void)?
     private let bundle: Bundle
     private let snapshots: SnapshotStore
+    private let testNotifications: Bool
+    lazy var notifications = Notifications(store: store, test: testNotifications)
     private var storeObserver: Int32 = 0
     private var directoryObservers: [URL: (inode: ino_t, source: DispatchSourceFileSystemObject)] = [:]
     private var canReceiveReset = false
     private var deliveredReset: ResetNotice?
+    private var observedClear: Int?
     #if os(macOS)
     private let legacy: LegacyStore
     #endif
 
     init(platform: String, store: DiskStore, bundle: Bundle = .main,
          snapshots: SnapshotStore, legacyRoot: URL? = nil, loopbackPort: Int? = nil,
-         legacyKeys: Keychain? = nil) {
+         legacyKeys: Keychain? = nil, testNotifications: Bool = true) {
         self.platform = platform
         self.store = store
         self.bundle = bundle
         self.snapshots = snapshots
+        self.testNotifications = testNotifications
         http = HTTP(loopbackPort: loopbackPort)
         #if os(macOS)
         legacy = legacyRoot.map { LegacyStore(root: $0, keys: legacyKeys ?? Keychain(service: "jlu-toolkit")) } ?? LegacyStore.userStore()
@@ -87,9 +91,17 @@ final class AppleHost {
     private func storeDidChange() async {
         watchStoreDirectories()
         do {
-            let names = try await store.changedNames()
+            var names = try await store.changedNames()
+            let cleared = try await store.lastClearGeneration()
+            let reset = cleared != observedClear
+            observedClear = cleared
+            if reset && !names.contains("core_state") {
+                names.append("core_state")
+                names.sort()
+            }
             try await deliverReset()
             if !names.isEmpty { try await event?(["type": "storeChanged", "names": names]) }
+            if reset, ui != nil { try await notifications.resumeSchedule() }
         } catch {
             Logger(subsystem: appID, category: "store").error("Could not read store changes")
         }
@@ -113,7 +125,7 @@ final class AppleHost {
         let mcp = platform == "headless" && CommandLine.arguments.dropFirst().elementsEqual(["mcp"])
         let store = DiskStore(root: root, keys: keys, recoverOnRead: !mcp)
         return AppleHost(platform: platform, store: store, bundle: bundle, snapshots: snapshots,
-                         legacyRoot: legacy, loopbackPort: test ? 18091 : nil)
+                         legacyRoot: legacy, loopbackPort: test ? 18091 : nil, testNotifications: test)
     }
 
     func reply(_ message: Any) async -> [String: Any] {
@@ -156,17 +168,21 @@ final class AppleHost {
         deliveredReset = reset
         do {
             try snapshots.clear()
-            #if os(macOS)
-            DistributedNotificationCenter.default().postNotificationName(snapshotChangedNotification, object: nil,
-                                                                          userInfo: nil, deliverImmediately: true)
-            #else
-            ui?.snapshotChanged()
-            #endif
+            snapshotChanged()
             try await event(["type": "storageReset", "reason": reset.reason.rawValue])
         } catch {
             if deliveredReset == reset { deliveredReset = nil }
             throw error
         }
+    }
+
+    private func snapshotChanged() {
+        #if os(macOS)
+        DistributedNotificationCenter.default().postNotificationName(snapshotChangedNotification, object: nil,
+                                                                      userInfo: nil, deliverImmediately: true)
+        #else
+        ui?.snapshotChanged()
+        #endif
     }
 
     private func perform(_ op: String, _ values: [Any]) async throws -> Any {
@@ -190,6 +206,13 @@ final class AppleHost {
             try await store.delete(args.require(0))
         case "store.list":
             return try await store.list()
+        case "store.clearAll":
+            if ui != nil {
+                try await notifications.clearArchive(snapshots: snapshots)
+            } else {
+                try await store.clearAll(snapshots: snapshots)
+            }
+            snapshotChanged()
         #if os(macOS)
         case "legacy.list":
             return try await legacy.list()
@@ -206,13 +229,8 @@ final class AppleHost {
             let snapshot = try encodedJSON(args.require(0, [String: Any].self))
             do { _ = try ScheduleSnapshot.decode(snapshot) }
             catch { throw HostFailure.invalid("WidgetSnapshot v2") }
-            try snapshots.write(snapshot)
-            #if os(macOS)
-            DistributedNotificationCenter.default().postNotificationName(snapshotChangedNotification, object: nil,
-                                                                          userInfo: nil, deliverImmediately: true)
-            #else
-            ui?.snapshotChanged()
-            #endif
+            try await store.publishSnapshot(snapshot, to: snapshots)
+            snapshotChanged()
         case "ui.ready" where platform == "headless":
             break
         case "ui.failed":

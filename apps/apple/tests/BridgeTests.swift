@@ -1,8 +1,104 @@
 import Foundation
+import Security
 import XCTest
 import zlib
 
 final class BridgeTests: XCTestCase {
+    @MainActor
+    func testClearAllLeavesKeysAndInvalidatesCASWhenArchiveCannotBeOpened() async throws {
+        let fixture = try IsolatedStorage()
+        defer { fixture.remove() }
+        #if os(iOS)
+        let snapshots = SnapshotStore(service: fixture.keys.service)
+        #else
+        let snapshots = SnapshotStore(root: fixture.root)
+        #endif
+        let disk = DiskStore(root: fixture.root, keys: fixture.keys)
+        let host = AppleHost(platform: "test", store: disk, snapshots: snapshots)
+        let firstKey = Data(0..<32)
+        try fixture.keys.add(firstKey)
+        try await disk.set("core_state", "old", encrypted: true)
+        try await disk.set("notification-plan", [], encrypted: true)
+        let prior = try await disk.getVersioned("core_state")
+        let absent = try await disk.getVersioned("other")
+        let oldRevision = try XCTUnwrap(prior["rev"] as? Int)
+        let absentRevision = try XCTUnwrap(absent["rev"] as? Int)
+        let quarantine = fixture.root.appendingPathComponent("quarantine-1-corrupt-test")
+        try privateDirectory(quarantine)
+        let state = fixture.root.appendingPathComponent("store-state.json")
+        try encodedJSON(["generation": 0, "pending": ["generation": 0, "reason": "corrupt"]]).write(to: state)
+        _ = try await host.call("widget.publish", [["v": 2, "timezone": "Asia/Shanghai", "sessions": [],
+                                                   "strings": [:], "theme": ["light": [:], "dark": [:]]]])
+        XCTAssertNotNil(snapshots.read())
+        #if os(iOS)
+        let secondKey = Data(repeating: 42, count: 32)
+        try fixture.keys.sharedItem.add(secondKey)
+        try JLUT1.seal(Data("true".utf8), name: "shared", key: secondKey)
+            .write(to: disk.directory.appendingPathComponent("shared.enc"))
+        #else
+        XCTAssertEqual(SecKeychainSetUserInteractionAllowed(false), errSecSuccess)
+        XCTAssertEqual(SecKeychainLock(try XCTUnwrap(fixture.keys.keychain)), errSecSuccess)
+        #endif
+
+        let reopen = DiskStore(root: fixture.root, keys: fixture.keys)
+        let reset = AppleHost(platform: "test", store: reopen, snapshots: snapshots)
+        #if os(iOS)
+        let ui = TestUI()
+        reset.ui = ui
+        #endif
+        let blocked = await reset.reply(["id": 1, "op": "store.getVersioned", "args": ["core_state"]])
+        XCTAssertEqual((blocked["error"] as? [String: String])?["code"], "crypto")
+        let changed = XCTestExpectation(description: "The other host sees both removed records")
+        host.event = { payload in
+            if (payload["names"] as? [String])?.contains("core_state") == true { changed.fulfill() }
+        }
+        let clearStarted = ContinuousClock.now
+        let cleared = await reset.reply(["id": 2, "op": "store.clearAll", "args": []])
+        print("R6P-2 bridge clearAll: \(clearStarted.duration(to: .now))")
+        XCTAssertEqual(cleared["ok"] as? Bool, true, "\(cleared)")
+        guard cleared["ok"] as? Bool == true else { return }
+        await fulfillment(of: [changed], timeout: 5)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: quarantine.path))
+        XCTAssertNil(snapshots.read())
+        #if os(iOS)
+        XCTAssertEqual(ui.snapshotChanges, 1)
+        #endif
+        let notice = try await reopen.pendingReset()
+        XCTAssertNil(notice)
+        let names = try await reset.call("store.list", []) as? [String]
+        XCTAssertEqual(names, [])
+        for (name, revision) in [("core_state", oldRevision), ("other", absentRevision)] {
+            let stale = try await reset.call("store.compareAndSet", [name, revision, "stale"])
+            XCTAssertTrue(stale is NSNull)
+        }
+        let before = try await reopen.getVersioned("core_state")
+        let emptyChanged = XCTestExpectation(description: "The empty archive also changed generation")
+        host.event = { payload in
+            if payload["names"] as? [String] == ["core_state"] { emptyChanged.fulfill() }
+        }
+        _ = try await reset.call("store.clearAll", [])
+        await fulfillment(of: [emptyChanged], timeout: 5)
+        let after = try await reopen.getVersioned("core_state")
+        XCTAssertEqual(after["rev"] as? Int, try XCTUnwrap(before["rev"] as? Int) + (1 << 32))
+        #if os(macOS)
+        try fixture.unlock()
+        #else
+        XCTAssertEqual(try fixture.keys.sharedItem.read(), secondKey)
+        #endif
+        XCTAssertEqual(try fixture.keys.read(), firstKey)
+        try await reopen.set("core_state", "fresh", encrypted: true)
+        let fresh = try await reopen.get("core_state", encrypted: true)
+        XCTAssertEqual(fresh as? String, "fresh")
+
+        // The snapshot is cleared before the new generation is committed.
+        try encodedJSON(["generation": 3, "clearing": true, "lastClear": 3]).write(to: state, options: .atomic)
+        let resumed = DiskStore(root: fixture.root, keys: fixture.keys)
+        let result = try await resumed.getVersioned("core_state")
+        XCTAssertTrue(result["value"] is NSNull)
+        XCTAssertEqual(result["rev"] as? Int, 3 << 32)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: resumed.directory.path))
+    }
+
     @MainActor
     func testBridgeEnvelopesAndOperations() async throws {
         let fixture = try IsolatedStorage()

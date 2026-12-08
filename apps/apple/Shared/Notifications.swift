@@ -89,6 +89,13 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    func clearArchive(snapshots: SnapshotStore) async throws {
+        _ = try await enqueue {
+            try await self.store.clearAll(snapshots: snapshots)
+            return try await self.apply([])
+        }
+    }
+
     private func enqueue(_ work: @escaping @MainActor () async throws -> [String: Any]) async throws -> [String: Any] {
         let previous = replacement
         let task = Task { @MainActor in
@@ -137,10 +144,9 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
             guard let list = try await self.store.get("notification-plan", encrypted: true) as? [[String: Any]] else {
                 #if os(macOS)
                 // The preceding host version did not persist its registered plan.
-                return Self.coverage([], total: 0)
-                #else
-                return try await self.apply([])
+                if try await self.store.lastClearGeneration() == nil { return Self.coverage([], total: 0) }
                 #endif
+                return try await self.apply([])
             }
             let requests = try Self.scheduleRequests(list, now: .now, prefix: self.schedulePrefix, limit: .max)
             return try await self.apply(requests)

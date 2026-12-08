@@ -30,6 +30,10 @@ globalThis.SuperJLUCore = {
             io.out(JSON.stringify(await host.store.getVersioned(args[1])) + '\n');
             return 0;
           }
+          if (args[0] === 'clear') {
+            await host.store.clearAll();
+            return 0;
+          }
           if (args[0] === 'prompt') {
             io.out(await io.prompt('fixture? ') + '\n');
             return 0;
