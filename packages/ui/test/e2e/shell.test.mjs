@@ -139,7 +139,9 @@ test('iOS：子页从左边缘右滑返回；短距离拖动弹回', async () =>
   await page.locator('.tab', { hasText: '更多' }).click();
   await page.getByRole('button', { name: /关于 SuperJLU/ }).click();
   await page.waitForSelector('.stack-page.pushed');
-  await touchPath(page, [[6, 400], [30, 402], [60, 404]]);
+  // 短距离且慢（54px，约 400ms，速度 < 0.5px/ms）：既不到 1/3 宽也不算快划 → 弹回。
+  // 原写法不加间隔，三个触摸事件的间隔取决于 CDP 往返：本机慢（≥108ms）弹回，CI 快就被当成"快划"出栈——测的是机器速度不是逻辑。
+  await touchPath(page, [[6, 400], [30, 402, 200], [60, 404, 200]]);
   await page.waitForTimeout(300);
   assert.equal(await page.locator('.stack-page.pushed').count(), 1, '拖动不够远：弹回');
   await touchPath(page, [[6, 400], [60, 402], [140, 404], [220, 405]]);

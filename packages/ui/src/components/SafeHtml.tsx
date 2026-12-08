@@ -6,7 +6,7 @@
 // - 链接：框内 <a> 一律去掉 href（框内永远不发生导航），改成 data-href；Blink 里点击框内链接交给 onLink；
 //   WebKit 对禁用脚本的框不派发任何 JS 监听器（实测），所以框下方另列「文中链接」按钮，两种内核都能打开（只放行 http/https）。
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { DROP_TAGS, FRAME_SANDBOX, frameCss, safeLink, srcdocFor } from './safehtml.ts';
+import { DROP_TAGS, FRAME_SANDBOX, NEUTRAL_PREFIX, frameCss, neutralizeAttrs, safeLink, srcdocFor } from './safehtml.ts';
 import { scheme } from '../app/theme.ts';
 
 export interface SafeHtmlProps {
@@ -25,13 +25,14 @@ function b64Blob(mime: string, data: string): Blob {
 
 export interface SafeLinkItem { href: string; text: string }
 /** 一律删除的属性（除 img 的 src 经 srcFor 映射、a 的 href 转 data-href 外）：事件、样式、所有可能触发加载或导航的 URL 属性。 */
-const STRIP_ATTRS = new Set(['style', 'data-sj-style', 'src', 'srcset', 'href', 'xlink:href', 'action', 'formaction', 'background', 'ping', 'poster', 'srcdoc', 'data', 'codebase', 'cite', 'longdesc', 'lowsrc', 'dynsrc', 'usemap', 'manifest', 'icon', 'target', 'download', 'rel', 'http-equiv']);
+const STRIP_ATTRS = new Set(['style', 'src', 'srcset', 'href', 'xlink:href', 'action', 'formaction', 'background', 'ping', 'poster', 'srcdoc', 'data', 'codebase', 'cite', 'longdesc', 'lowsrc', 'dynsrc', 'usemap', 'manifest', 'icon', 'target', 'download', 'rel', 'http-equiv']);
 export function sanitize(html: string, srcFor: (src: string) => string | null): { html: string; links: SafeLinkItem[] } {
   const links: SafeLinkItem[] = [];
-  // <template> 内容是惰性的（不加载图片、不跑脚本）。WebKit 在父页上下文里解析任何 style="" 都会按父页 CSP 上报
-  // style-src-attr 违规（DOMParser / createHTMLDocument / template 实测都一样），所以先把标签里的 style 属性改名，再整体删除。
+  // <template> 内容是惰性的（不加载图片、不跑脚本）。但在父页上下文里解析时，WebKit 会对 style="" 上报 style-src-attr、
+  // Chrome 稳定版会对 on* 上报 script-src-attr 违规（DOMParser / createHTMLDocument / template 实测都一样），
+  // 所以先把标签里的 on* / style 属性改名为 data-sj-*（neutralizeAttrs），解析后整体删除。
   const tpl = document.createElement('template');
-  tpl.innerHTML = html.replace(/(<[a-z][^<>]*?[\s/])style(\s*=)/gi, '$1data-sj-style$2');
+  tpl.innerHTML = neutralizeAttrs(html);
   const doc = { body: tpl.content };
   for (const el of [...doc.body.querySelectorAll(DROP_TAGS.join(','))]) el.remove();
   for (const el of [...doc.body.querySelectorAll('*')]) {
@@ -39,7 +40,7 @@ export function sanitize(html: string, srcFor: (src: string) => string | null): 
     const href = el.tagName === 'A' ? el.getAttribute('href') : null;
     for (const a of [...el.attributes]) {
       const n = a.name.toLowerCase();
-      if (n.startsWith('on') || STRIP_ATTRS.has(n) || n.endsWith(':href')) el.removeAttribute(a.name);
+      if (n.startsWith('on') || n.startsWith(NEUTRAL_PREFIX) || STRIP_ATTRS.has(n) || n.endsWith(':href')) el.removeAttribute(a.name);
     }
     if (img !== null) {
       const s = srcFor(img);

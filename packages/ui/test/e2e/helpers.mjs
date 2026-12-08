@@ -14,7 +14,9 @@ export const VIEW = {
 
 export async function launch(kind = 'chromium') {
   const type = kind === 'webkit' ? webkit : chromium;
-  try { return await type.launch(); } catch (e) {
+  // SJ_CHROMIUM_CHANNEL=chrome：用系统 Google Chrome 跑（CI 没装 Playwright 内核时 ubuntu runner 走的就是它），本机可复现 CI 的内核差异
+  const channel = kind === 'chromium' ? process.env.SJ_CHROMIUM_CHANNEL : undefined;
+  try { return await type.launch(channel ? { channel } : {}); } catch (e) {
     if (kind === 'chromium' && /Executable doesn't exist|install/i.test(String(e))) return chromium.launch({ channel: 'chrome' });
     throw e;
   }
