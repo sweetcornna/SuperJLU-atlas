@@ -78,7 +78,8 @@ void serve_resource(ICoreWebView2Environment* environment, ICoreWebView2WebResou
                 DECOMPRESSOR_HANDLE handle{};
                 check_win(CreateDecompressor(COMPRESS_ALGORITHM_LZMS, nullptr, &handle),
                           L"io", L"初始化内嵌资源解压失败");
-                const std::unique_ptr<void, decltype(&CloseDecompressor)> close(handle, CloseDecompressor);
+                const std::unique_ptr<std::remove_pointer_t<DECOMPRESSOR_HANDLE>, decltype(&CloseDecompressor)>
+                    close(handle, CloseDecompressor);
                 Bytes unpacked(item->expanded);
                 SIZE_T written = 0;
                 check_win(Decompress(handle, body, size, unpacked.data(), unpacked.size(), &written),
