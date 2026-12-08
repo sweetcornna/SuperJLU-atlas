@@ -4,7 +4,6 @@ on:
   push:
   pull_request:
   workflow_dispatch:
-  workflow_call:
 
 permissions:
   contents: read
@@ -22,6 +21,7 @@ jobs:
       - run: npm run typecheck --workspace packages/core
       - run: npm test --workspace packages/core
       - run: npm run build --workspace packages/core
+      - run: node --test scripts/release/release.test.mjs
 
   ui:
     runs-on: ubuntu-latest
@@ -76,6 +76,8 @@ jobs:
 
   wechat:
     runs-on: ubuntu-latest
+    env:
+      JLU_TOOLKIT_NO_KEYRING: '1'
     defaults:
       run:
         working-directory: wechat

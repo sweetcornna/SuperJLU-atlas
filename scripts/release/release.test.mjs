@@ -1,0 +1,78 @@
+import { deepStrictEqual, match, ok, strictEqual } from 'node:assert/strict';
+import { createHash, generateKeyPairSync, verify } from 'node:crypto';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { createAscClient } from './asc.mjs';
+import { configureBuild, findBuild } from './asc-build.mjs';
+import { writeRelease } from './release-notes.mjs';
+
+test('TestFlight selects the exact build and configures an external group without a review submission', async ({ mock }) => {
+  const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const calls = [];
+  const app = { id: 'atlas-app' };
+  const build = { id: 'atlas-build' };
+  mock.method(globalThis, 'fetch', async (url, options) => {
+    strictEqual(url.hostname, 'api.appstoreconnect.apple.com');
+    const [header, claims, signature] = options.headers.Authorization.slice(7).split('.');
+    deepStrictEqual(JSON.parse(Buffer.from(header, 'base64url')), { alg: 'ES256', kid: 'test-key', typ: 'JWT' });
+    strictEqual(JSON.parse(Buffer.from(claims, 'base64url')).aud, 'appstoreconnect-v1');
+    ok(verify('sha256', Buffer.from(`${header}.${claims}`),
+      { key: publicKey, dsaEncoding: 'ieee-p1363' }, Buffer.from(signature, 'base64url')));
+    calls.push([options.method, url.pathname, options.body && JSON.parse(options.body)]);
+    switch (url.pathname) {
+      case '/v1/builds':
+        deepStrictEqual(Object.fromEntries(url.searchParams), {
+          'filter[app]': app.id, 'filter[version]': '42',
+          'filter[preReleaseVersion.version]': '2.0.0', 'filter[preReleaseVersion.platform]': 'IOS',
+        });
+        return Response.json({ data: [build] });
+      case '/v1/betaGroups':
+        if (options.method === 'GET') return Response.json({ data: [] });
+        return Response.json({ data: { id: 'public', attributes: {} } });
+      case '/v1/betaGroups/public':
+        return Response.json({ data: { attributes: { publicLink: 'https://testflight.apple.com/join/example' } } });
+      default:
+        return new Response(null, { status: 204 });
+    }
+  });
+  const request = createAscClient({
+    ASC_KEY_ID: 'test-key', ASC_ISSUER_ID: 'test-issuer',
+    ASC_KEY_P8_BASE64: Buffer.from(privateKey.export({ type: 'pkcs8', format: 'pem' })).toString('base64'),
+  });
+  deepStrictEqual(await findBuild(request, app, '2.0.0', '42'), build);
+  strictEqual(await configureBuild(request, app, build, false), 'https://testflight.apple.com/join/example');
+  deepStrictEqual(calls.map(([verb, path]) => [verb, path]), [
+    ['GET', '/v1/builds'], ['PATCH', '/v1/builds/atlas-build'], ['GET', '/v1/betaGroups'],
+    ['POST', '/v1/betaGroups'], ['POST', '/v1/betaGroups/public/relationships/builds'], ['PATCH', '/v1/betaGroups/public'],
+  ]);
+  deepStrictEqual(calls[1][2].data.attributes, { usesNonExemptEncryption: false });
+  deepStrictEqual(calls[3][2].data.attributes, { name: 'Public Beta', isInternalGroup: false });
+  deepStrictEqual(calls[4][2].data, [{ type: 'builds', id: build.id }]);
+  deepStrictEqual(calls[5][2].data.attributes, { publicLinkEnabled: true });
+});
+
+test('release assets have a checksum and a download row for each file', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'atlas-release-test-'));
+  try {
+    const files = ['mac.dmg', 'win.exe', 'win.msix', 'linux.deb', 'linux.rpm', 'linux.AppImage', 'android.apk'];
+    await Promise.all(files.map((name) => writeFile(join(directory, name), name)));
+    const notes = join(directory, 'notes.md');
+    await writeRelease(directory, notes, {
+      GITHUB_REPOSITORY: 'atlas/repo', GITHUB_REF_NAME: 'v2.0.0',
+      IOS_STATUS: 'TestFlight', MACOS_STATUS: '公证', WINDOWS_STATUS: '未签名，请核对 sha256', ANDROID_STATUS: '签名',
+    });
+    const checksums = await readFile(join(directory, 'SHA256SUMS'), 'utf8');
+    const markdown = await readFile(notes, 'utf8');
+    for (const file of files) {
+      const hash = createHash('sha256').update(file).digest('hex');
+      ok(checksums.includes(`${hash}  ${file}\n`));
+      ok(markdown.includes(`https://github.com/atlas/repo/releases/download/v2.0.0/${file}`));
+    }
+    match(markdown, /未签名，请核对 sha256/);
+    match(markdown, /TestFlight · Public Beta/);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});

@@ -2,7 +2,6 @@ name: Windows v1 vs Atlas benchmark
 
 on:
   workflow_dispatch:
-  workflow_call:
 
 permissions:
   contents: read

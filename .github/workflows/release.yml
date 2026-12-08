@@ -9,11 +9,6 @@ on:
         description: '只构建，不签名、不上传、不发布'
         type: boolean
         default: true
-  workflow_call:
-    inputs:
-      dry_run:
-        type: boolean
-        default: true
 
 permissions:
   contents: read
