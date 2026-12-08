@@ -1,5 +1,5 @@
 import type { SessionState } from '../api.ts';
-import type { RequestOptions, Response, Route, SchoolClient } from '../internal.ts';
+import type { Response, Route, SchoolClient } from '../internal.ts';
 import { NetworkError, ParseError, SessionExpiredError } from '../internal.ts';
 import type { Sessions } from '../auth/sessions.ts';
 import { readLoginPage, schoolFault } from '../auth/html.ts';
@@ -8,6 +8,7 @@ import type { CookieJar } from './cookies.ts';
 import { CAS_SERVICE, IEDU_ORIGIN, PORTAL, casLoginUrl, emapIndex, looksLikeLogin, siteFor } from './sites.ts';
 import { CasRedirect, mayReplay, Transport } from './transport.ts';
 import type { TransportOptions } from './transport.ts';
+import { requireEmapPermission } from './emap-policy.ts';
 import { parseUrl } from './url.ts';
 
 export class NetworkClient implements SchoolClient {
@@ -30,7 +31,7 @@ export class NetworkClient implements SchoolClient {
     return this.#request(method, url, opts);
   }
 
-  async #request(method: 'GET' | 'POST', url: string, opts: RequestOptions, prepare?: () => Promise<void>): Promise<Response> {
+  async #request(method: 'GET' | 'POST', url: string, opts: TransportOptions, prepare?: () => Promise<void>): Promise<Response> {
     const route = this.route;
     const epoch = this.#sessions.epoch;
     const jar = this.#sessions.jar(route);
@@ -109,7 +110,8 @@ export class NetworkClient implements SchoolClient {
 
   async #openApp(app: string, route: Route): Promise<void> {
     const entry = emapIndex(app);
-    const opts = { site: 'jwxt' as const, headers: { Referer: PORTAL, 'Upgrade-Insecure-Requests': '1' } };
+    const emapScope = app === 'kxjas' ? 'rooms-entry' as const : undefined;
+    const opts = { site: 'jwxt' as const, emapScope, headers: { Referer: PORTAL, 'Upgrade-Insecure-Requests': '1' } };
     const result = await this.#request('GET', entry, opts);
     if (result.status !== 200 || new URL(result.url).origin !== IEDU_ORIGIN) {
       throw new NetworkError('http', `打开教务应用入口 HTTP ${result.status}`, result.status);
@@ -117,7 +119,7 @@ export class NetworkClient implements SchoolClient {
     const current = this.#sessions.jar(route);
     if (!current.get('_WEU', routeUrl(entry, route))) {
       await this.#transport.request(current, route, 'GET', PORTAL, {
-        site: 'jwxt', headers: { Referer: entry, Accept: 'text/html,*/*' },
+        site: 'jwxt', emapScope, stopAtCas: emapScope !== undefined, headers: { Referer: entry, Accept: 'text/html,*/*' },
       });
     }
   }
@@ -147,11 +149,14 @@ export class NetworkClient implements SchoolClient {
     if (target.origin !== IEDU_ORIGIN || !target.pathname.startsWith('/jwapp/sys/')) {
       throw new ParseError('emap', '教务模块路径无效');
     }
+    const scope = app === 'kxjas' ? 'rooms' as const : undefined;
+    requireEmapPermission('POST', target, scope);
     const epoch = this.#sessions.epoch;
     await this.#enterApp(app);
     if (epoch !== this.#sessions.epoch) throw new SessionExpiredError('jwxt');
     const reply = await this.#request('POST', target.href, {
       form,
+      emapScope: scope,
       site: 'jwxt',
       idempotent: true, // Read-only module calls may resume after an expired session was replaced.
       headers: {
@@ -184,7 +189,7 @@ export class NetworkClient implements SchoolClient {
       if (epoch === this.#sessions.epoch) await this.#sessions.refreshed(route, this.#sessions.jar(route));
     } catch (error) {
       if (epoch === this.#sessions.epoch && error instanceof SessionExpiredError) await this.#sessions.markExpired(route);
-      else if (!(error instanceof NetworkError)) throw error;
+      else throw error;
     }
     return this.#sessions.state;
   }

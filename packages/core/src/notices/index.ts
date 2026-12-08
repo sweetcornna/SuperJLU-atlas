@@ -9,6 +9,7 @@ import { collegeChannels, parseCollegeDetail, parseCollegeList, restoreCollegeId
 import { cachedOaTime, isOaImage, OA_BASE, OA_CHANNEL, OA_LIST, oaDetailUrl, oaNeedsLogin, parseOaDetail, parseOaList,
   safeOaAttachment, safeOaUrl, shanghaiTime } from './oa.ts';
 import { upgradeSchoolUrl } from '../allowlist.ts';
+import { portableGbDecoder } from '../net/response.ts';
 import type { TransportOptions } from '../net/transport.ts';
 
 interface Context {
@@ -16,9 +17,12 @@ interface Context {
   /** The integrating core supplies the current preference on each refresh. */
   noticeChannels?: () => NoticeSource[];
   simulatorBase?: string;
+  requireCurrent?: () => void;
+  readCache?: () => Promise<NoticeCache | null>;
+  writeCache?: (cache: NoticeCache, refresh: boolean) => Promise<void>;
 }
 
-interface Cache {
+export interface NoticeCache {
   items: NoticeItem[];
   subscriptions: Subscription[];
   details: Record<string, CachedArticle>;
@@ -60,11 +64,11 @@ function noticeOrder(a: NoticeItem, b: NoticeItem) {
   return descending(a.id, b.id);
 }
 
-function pageText(bytes: Uint8Array, type = ''): string {
+async function pageText(bytes: Uint8Array, type = ''): Promise<string> {
   const utf8 = new TextDecoder().decode(bytes);
   const charset = /charset\s*=\s*["']?([\w-]+)/i.exec(type + ';' + utf8.slice(0, 2048))?.[1] ?? '';
   return /^(gb18030|gbk|gb2312)$/i.test(charset) || !charset && utf8.includes('\ufffd')
-    ? new TextDecoder('gb18030').decode(bytes) : utf8;
+    ? (await portableGbDecoder('gb18030'))(bytes) : utf8;
 }
 
 function requireOk(status: number) {
@@ -89,7 +93,7 @@ function imageMime(b: Uint8Array): string {
 }
 
 export function createNoticesModule(ctx: Context) {
-  let cache: Cache = { items: [], subscriptions: [], details: Object.create(null), pins_verified: {}, oaChannelById: {}, nextSubscription: 1 };
+  let cache: NoticeCache = { items: [], subscriptions: [], details: Object.create(null), pins_verified: {}, oaChannelById: {}, nextSubscription: 1 };
   let load: Promise<void> | undefined;
   let lastSave = Promise.resolve();
   let page = 0;
@@ -99,10 +103,10 @@ export function createNoticesModule(ctx: Context) {
   const pendingDetails = new Map<string, Promise<CachedArticle>>();
 
   function init(): Promise<void> {
-    return load ??= ctx.persist.get<Cache>(cacheKey).then(saved => {
+    return load ??= (ctx.readCache?.() ?? ctx.persist.get<NoticeCache>(cacheKey)).then(saved => {
       if (!saved) return;
       const items = new Map<string, NoticeItem>();
-      const details: Cache['details'] = Object.create(null);
+      const details: NoticeCache['details'] = Object.create(null);
       for (const old of saved.items) {
         const identity = restoreCollegeIdentity(old);
         // Keep the public ID copied into older app-state snapshots. Match and store by stable identity.
@@ -118,16 +122,16 @@ export function createNoticesModule(ctx: Context) {
     });
   }
 
-  function save() {
+  function save(refresh = false) {
+    ctx.requireCurrent?.();
     const snapshot = cache;
-    lastSave = lastSave.then(
-      () => ctx.persist.set(cacheKey, snapshot),
-      () => ctx.persist.set(cacheKey, snapshot),
-    );
+    const write = () => ctx.writeCache?.(snapshot, refresh) ?? ctx.persist.set(cacheKey, snapshot);
+    lastSave = lastSave.then(write, write);
     return lastSave;
   }
 
   async function oaGet(url: string, image = false): Promise<Response> {
+    ctx.requireCurrent?.();
     const raw = httpUrl(url, OA_BASE);
     if (!raw) throw new ParseError('notice.oa', 'OA 请求地址无效');
     const start = upgradeSchoolUrl(raw);
@@ -150,12 +154,13 @@ export function createNoticesModule(ctx: Context) {
 
   async function oaPage(url: string): Promise<string> {
     const response = await oaGet(url);
-    const html = pageText(response.bytes(), response.headers.get('content-type')?.[0]);
+    const html = await pageText(response.bytes(), response.headers.get('content-type')?.[0]);
     if (oaNeedsLogin(new URL(response.url), html)) throw new SessionExpiredError('oa');
     return html;
   }
 
   async function readCollege(url: string, timeout: number) {
+    ctx.requireCurrent?.();
     const target = upgradeSchoolUrl(new URL(url));
     const r = await anonymousGet(ctx.host, target.href, accept, timeout,
       u => u.protocol === 'https:' && u.origin === target.origin, ctx.simulatorBase, COLLEGE_MAX_BYTES);
@@ -239,9 +244,9 @@ export function createNoticesModule(ctx: Context) {
       if (!c || c.parser === 'link' || more) return;
       const r = await readCollege(c.url, 10_000);
       const type = r.headers.find(([k]) => k === 'content-type')?.[1];
-      merge(source, parseCollegeList(pageText(decodeBase64(r.body), type), source));
+      merge(source, parseCollegeList(await pageText(decodeBase64(r.body), type), source));
     }));
-    await save();
+    await save(true);
     const error = result.find(r => r.status === 'rejected');
     if (error?.status === 'rejected') throw error.reason;
   }
@@ -265,7 +270,7 @@ export function createNoticesModule(ctx: Context) {
       found = parseOaDetail(await oaPage(url));
     } else {
       const r = await readCollege(item.url, 15_000);
-      found = parseCollegeDetail(pageText(decodeBase64(r.body), r.headers.find(([k]) => k === 'content-type')?.[1]), item.url);
+      found = parseCollegeDetail(await pageText(decodeBase64(r.body), r.headers.find(([k]) => k === 'content-type')?.[1]), item.url);
     }
     const attachments = mergeAttachments(found.attachments, previous?.attachments ?? []);
     const detail: CachedArticle = { html: found.html || previous?.html || '', text: found.text || previous?.text || '',
@@ -331,8 +336,10 @@ export function createNoticesModule(ctx: Context) {
       await init();
       const existing = cache.subscriptions.find(s => s.keyword === keyword && JSON.stringify(s.sources) === JSON.stringify(sources));
       if (existing) return existing;
-      const s: Subscription = { id: String(cache.nextSubscription), keyword, sources, createdAt: shanghaiTime(ctx.clock.now()) };
-      cache = { ...cache, nextSubscription: cache.nextSubscription + 1, subscriptions: [...cache.subscriptions, s] };
+      let next = cache.nextSubscription;
+    while (cache.subscriptions.some(item => item.id === String(next))) next++;
+    const s: Subscription = { id: String(next), keyword, sources, createdAt: shanghaiTime(ctx.clock.now()) };
+      cache = { ...cache, nextSubscription: next + 1, subscriptions: [...cache.subscriptions, s] };
       await save();
       return s;
     },
@@ -354,7 +361,7 @@ export function createNoticesModule(ctx: Context) {
     async importLegacyOa(legacy: LegacyOa) {
       await init();
       const byId = new Map(cache.items.map(i => [i.id, i]));
-      const details: Cache['details'] = Object.assign(Object.create(null), cache.details);
+      const details: NoticeCache['details'] = Object.assign(Object.create(null), cache.details);
       const channelIds = { ...cache.oaChannelById };
       for (const [channel, rows] of Object.entries(legacy.channels_items ?? {})) for (const row of rows) {
         if (!/^\d+$/.test(row.id) || byId.has(row.id)) continue;

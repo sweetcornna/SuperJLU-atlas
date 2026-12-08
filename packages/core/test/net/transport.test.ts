@@ -102,7 +102,7 @@ test('only an eligible single HTTPS hop retries and credentials are never replay
   for (const [method, url] of [
     ['POST', cas], ['GET', cas.replace('/login', '/recheckcode')], ['GET', cas.replace('/login', '/mobilecode')],
     ['GET', iedu + '/?TiCkEt=ST-opaque'], ['GET', cas.replace('/login', '/logout')],
-    ['POST', iedu + '/jwapp/sys/xywccx/modules/xywccx/bysc.do'], ['GET', 'https://api.github.com/'],
+    ['POST', iedu + '/fixture/read.do'], ['GET', 'https://api.github.com/'],
   ] as const) {
     const failure = stub(() => { throw { code: 'network', message: 'Synthetic disconnection' }; });
     await assert.rejects(failure.transport.request(failure.jar, 'direct', method, url, { idempotent: true }), NetworkError);

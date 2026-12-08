@@ -84,11 +84,11 @@ test('教室全局字典沿用 kxjas 会话，走 /jwapp/code 而非应用模块
   const original = ctx.client.emap;
   ctx.client.emap = async <T>(app: string, path: string, form?: Record<string, string | number>) => {
     if (path !== 'modules/kxjscx.do') return original<T>(app, path, form);
-    return { ...rawMeta, dicts: { ...rawMeta.dicts, JXLDM: '/jwapp/code/abc-jxl.do' } } as T;
+    return { ...rawMeta, dicts: { ...rawMeta.dicts, JXLDM: '/jwapp/code/82101c45-a7d3-414d-988b-24744db9f5ea.do' } } as T;
   };
   ctx.client.request = async (method, url, options) => {
     assert.equal(method, 'POST');
-    assert.equal(url, 'https://iedu.jlu.edu.cn/jwapp/code/abc-jxl.do');
+    assert.equal(url, 'https://iedu.jlu.edu.cn/jwapp/code/82101c45-a7d3-414d-988b-24744db9f5ea.do');
     assert.equal(options?.headers?.Referer, 'https://iedu.jlu.edu.cn/jwapp/sys/kxjas/*default/index.do');
     return response('[{"id":"B1","name":"某楼","XXXQDM":"01"}]', url);
   };
