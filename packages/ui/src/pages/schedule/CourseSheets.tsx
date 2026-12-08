@@ -63,7 +63,7 @@ export function openCourseDetail(s: Session, week: number) {
 }
 
 const ALL_WD = [1, 2, 3, 4, 5, 6, 7] as const;
-interface FormInit { slot?: CourseSlot; seed?: { weekday: number; periods: [number, number]; weeks: number[] }; week: number }
+export interface FormInit { slot?: CourseSlot; seed?: { weekday: number; periods: [number, number]; weeks: number[] }; week: number }
 
 function Form({ init, close }: { init: FormInit; close: () => void }) {
   const st = state.value, total = st.calendar?.weeks ?? 16, maxP = Math.max(11, st.periods.length);

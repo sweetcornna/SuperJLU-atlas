@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { readFileSync, readdirSync } from 'node:fs';
 import { build } from 'esbuild';
 import { serve } from './serve.mjs';
-import { UI, DIST, options } from './build.mjs';
+import { UI, DIST, BUDGET, options } from './build.mjs';
 
 const size = JSON.parse(readFileSync(join(UI, 'dist/size.json'), 'utf8'));
 if (size.coreKind !== 'real') { console.error('dist 不是用 --core=real 构建的'); process.exit(1); }
@@ -79,5 +79,9 @@ for (const platform of ['ios', 'windows']) {
   if (new Set(n.map(x => x.split('=')[1])).size > 1) problems.push(platform + ': 各内核演示课块数不一致 ' + n.join(' '));
 }
 for (const r of rows) console.log(typeof r === 'string' ? r : JSON.stringify(r));
-console.log(`核心块 ${(size.core / 1024).toFixed(1)} KB，首屏 ${(size.initial / 1024).toFixed(1)} KB，总计 ${(size.total / 1024).toFixed(1)} KB（brotli）`);
+const kb = n => (n / 1024).toFixed(1) + ' KB';
+console.log(`启动必需 ${kb(size.startup)}（不含 index.html ${kb(size.startupNoHtml)}；首屏 ${kb(size.initial)} + 核心·启动 ${kb(size.coreBoot)}），目标 ${kb(BUDGET.startup)}，回归上限 ${kb(BUDGET.startupCeiling)}；核心·按需 ${kb(size.coreLazy)}，总计 ${kb(size.total)}（brotli）`);
+// UI4-P2-4：启动必需字节 = 首屏 JS/CSS/HTML + #core 入口块及其静态闭包（真实核心）。超过回归上限即失败；超过目标只提示
+if (size.startup > BUDGET.startupCeiling) problems.push(`启动必需 ${kb(size.startup)} 超过回归上限 ${kb(BUDGET.startupCeiling)}`);
+else if (size.startup > BUDGET.startup) console.log(`注意：启动必需比目标多 ${kb(size.startup - BUDGET.startup)}（主要是核心启动闭包，见 FE-R4 核心请求）`);
 if (problems.length) { console.error('问题：\n  ' + problems.join('\n  ')); process.exitCode = 1; } else console.log('真实核心冒烟通过');

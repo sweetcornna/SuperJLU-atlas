@@ -1,6 +1,6 @@
 // 课表页纯逻辑（无 DOM、无 JSX）：node --test 直接跑。
 import type { Calendar, CourseSlot, Period, Session } from '../../types.ts';
-import { COURSE_KEYS, course, type CourseKey } from '../../tokens.ts';
+import { COURSE_KEYS, COURSE_HUES, type CourseKey } from '../../tokens.ts';
 import { addDays, diffDays, hm, isoMs, shDate, toMinutes, weekdayLabel, weekdayOf } from '../../app/time.ts';
 
 // ---------- 翻周手势 ----------
@@ -181,7 +181,7 @@ export function courseKey(color: string | undefined | null, fallback = ''): Cour
   const hue = oklabHue(c);
   if (hue && hue.c > 0.03) {
     let best = 0, bd = 999;
-    course.forEach((k, i) => { const d = Math.min(Math.abs(k.hue - hue.h), 360 - Math.abs(k.hue - hue.h)); if (d < bd) { bd = d; best = i; } });
+    COURSE_HUES.forEach((h, i) => { const d = Math.min(Math.abs(h - hue.h), 360 - Math.abs(h - hue.h)); if (d < bd) { bd = d; best = i; } });
     return COURSE_KEYS[best]!;
   }
   return COURSE_KEYS[hashIndex(c || fallback, COURSE_KEYS.length)]!;

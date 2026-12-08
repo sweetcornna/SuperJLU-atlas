@@ -264,6 +264,9 @@ export function genTs(t, icons, mark) {
 export const color = ${JSON.stringify(t.color)} as const;
 export const course = ${JSON.stringify(t.course.light.map((c, i) => ({ hue: c.hue, light: { bg: c.bg, ink: c.ink, bar: c.bar }, dark: { bg: t.course.dark[i].bg, ink: t.course.dark[i].ink, bar: t.course.dark[i].bar } })))} as const;
 export const COURSE_KEYS = ${JSON.stringify(t.course.light.map((_, i) => 'c' + i))} as const;
+/** 只要色相 / 页面底色时用这两个小表，免得把整张 course / color 表打进首屏（UI4-P2-4）。 */
+export const COURSE_HUES = ${JSON.stringify(t.course.light.map(c => c.hue))} as const;
+export const background = ${JSON.stringify({ light: t.color.light.bg, dark: t.color.dark.bg })} as const;
 export type CourseKey = (typeof COURSE_KEYS)[number];
 export const layout = ${JSON.stringify(t.layout)} as const;
 export const motion = ${JSON.stringify(t.motion.duration)} as const;

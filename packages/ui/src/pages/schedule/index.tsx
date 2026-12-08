@@ -9,9 +9,15 @@ import type { PageProps } from '../../app/tabs.tsx';
 import type { Session } from '../../types.ts';
 import { PageHeader, IconButton, Button, Card, EmptyState, Skeleton, Banner, Progress, Icon, openMenu, openSheet, TextField } from '../../components/index.ts';
 import { WeekGrid } from './WeekGrid.tsx';
-import { openCourseDetail, openCourseForm } from './CourseSheets.tsx';
+import type { FormInit } from './CourseSheets.tsx';
 import { clampWeek, maxPeriod, nowInfo, weekCount, weekDates, weekOfDate } from './logic.ts';
 import { safeFileName } from '../../app/files.ts';
+
+// 课程详情 / 添加修改表单只在点课块或「添加」时才需要：按需加载，不进首屏（UI4-P2-4，约 2.5 KB br）
+const sheets = () => import('./CourseSheets.tsx');
+const sheetFail = (e: unknown) => toast(errorText(e, '没能打开课程窗口，请重试'), { kind: 'error' });
+function openCourseDetail(s: Session, week: number) { sheets().then(m => m.openCourseDetail(s, week), sheetFail); }
+function openCourseForm(init: FormInit) { sheets().then(m => m.openCourseForm(init), sheetFail); }
 
 /** 登录页按需加载（不进首屏）。 */
 const openLoginLazy = (o?: { reason?: 'expired' }) => { import('../login/index.tsx').then(m => m.openLogin(o), e => toast(errorText(e, '登录页加载失败，请重试'), { kind: 'error' })); };
