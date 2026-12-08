@@ -213,6 +213,7 @@ int headless_run(Host *host, int argc, char **argv)
     g_autoptr(JSCContext) context = jsc_context_new();
     g_autoptr(GMainLoop) loop = g_main_loop_new(NULL, FALSE);
     gboolean mcp = g_str_equal(argv[0], "mcp");
+    host->mcp = mcp;
     g_autoptr(GInputStream) stream = mcp ? g_unix_input_stream_new(STDIN_FILENO, FALSE) : NULL;
     g_autoptr(GDataInputStream) input = stream ? g_data_input_stream_new(stream) : NULL;
     g_autoptr(GHashTable) timers = g_hash_table_new_full(g_direct_hash, g_direct_equal, NULL, timer_source_free);

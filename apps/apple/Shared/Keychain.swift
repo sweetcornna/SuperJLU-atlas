@@ -90,8 +90,12 @@ struct Keychain {
         guard status == errSecSuccess || status == errSecItemNotFound else { throw KeychainFailure(status: status) }
     }
 
+    var sharedItem: Keychain {
+        Keychain(service: service, account: account, accessGroup: Self.widgetGroup)
+    }
+
     func migrateFromSharedGroup() throws {
-        let old = Keychain(service: service, account: account, accessGroup: Self.widgetGroup)
+        let old = sharedItem
         guard let key = try old.read() else { return }
         _ = try add(key)
         try old.delete()

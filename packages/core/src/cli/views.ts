@@ -1,4 +1,4 @@
-import type { GpaRuleId, SuperJLU } from '../api.ts';
+import type { GradeApp } from '../grades/index.ts';
 import { CliError, int, oneOf, value } from './args.ts';
 import type { Options } from './args.ts';
 
@@ -33,7 +33,7 @@ export function showList<T>(rows: readonly T[], display: (row: T) => string, emp
   return terminalText(rows.length ? rows.map(display).join('\n') : empty);
 }
 
-export function gpa(app: SuperJLU, options: Options) {
+export function gpa(app: GradeApp, options: Options) {
   const { prefs, schemes, grades, sync, gradeSource } = app.state.get();
   if (!grades.length && sync.grades.status !== 'ok' && gradeSource === 'school') throw new CliError('本地暂无成绩，请先同步。');
   const name = value(options, 'scheme', prefs.defaultScheme);
@@ -41,15 +41,6 @@ export function gpa(app: SuperJLU, options: Options) {
   if (!scheme) throw new CliError('找不到绩点方案，请用 gpa --list-schemes 查看方案。');
 
   const rule = options.rule ? oneOf(value(options, 'rule'), ['auto', 'jlu-2016', 'jlu-new', 'reported'], '绩点规则') : undefined;
-  let applied: GpaRuleId | undefined;
-  if (rule === 'auto') {
-    const cohorts = app.grades.rules().find(r => r.id === 'jlu-new')?.cohorts;
-    applied = prefs.gpaRule === 'auto' ? app.grades.effectiveRule()
-      : cohorts && prefs.cohort !== null && prefs.cohort >= (cohorts.from ?? -Infinity) && prefs.cohort <= (cohorts.to ?? Infinity)
-        ? 'jlu-new' : 'jlu-2016';
-  } else {
-    applied = rule;
-  }
   const terms = value(options, 'term').split(',').map(t => t.trim()).filter(Boolean);
-  return app.grades.compute({ scheme: scheme.id, rule: applied, terms: terms.length ? terms : undefined });
+  return app.grades.compute({ scheme: scheme.id, rule, terms: terms.length ? terms : undefined });
 }

@@ -1,4 +1,5 @@
-import type { AppState, Completion, Grade, LoginStep, ModuleId, ModuleStatus, NoticeDetail, Session, SuperJLU } from '../../src/api.ts';
+import type { AppState, Completion, Grade, LoginStep, ModuleId, ModuleStatus, NoticeDetail, Session } from '../../src/api.ts';
+import type { GradeApp } from '../../src/grades/index.ts';
 
 const modules: ModuleId[] = ['schedule', 'grades', 'exams', 'calendar', 'periods', 'officialGpa', 'completion', 'plan', 'adjustments', 'notices'];
 const ok: ModuleStatus = { status: 'ok', at: '2026-09-09T11:00:00' };
@@ -61,7 +62,7 @@ export function fakeSuperJLU() {
     verify: record(name + '.verify', async (): Promise<LoginStep> => ({ step: 'success', username: 'student' })),
     cancel: record(name + '.cancel', () => {}),
   });
-  const app: SuperJLU = {
+  const app: GradeApp = {
     state: { get: () => state, subscribe: () => () => {} },
     init: record('init', async () => { state.ready = true; }),
     auth: { ...auth('auth'), check: record('auth.check', async () => state.session.jwxt),
@@ -77,7 +78,7 @@ export function fakeSuperJLU() {
     grades: {
       rules: () => [], effectiveRule: () => 'jlu-2016', pointOf: g => g.reportedPoint,
       compute: record('grades.compute', ({ scheme, rule, terms }) => ({
-        rule: rule ?? 'jlu-new', scheme, terms: terms ?? 'all', credits: 3, courses: 1,
+        rule: rule && rule !== 'auto' ? rule : 'jlu-new', scheme, terms: terms ?? 'all', credits: 3, courses: 1,
         weightedScore: 90, gpa: rule === 'reported' ? 3.9 : 4, estimatedPoints: 0, warnings: [],
         excluded: [{ key: 'pass', reason: 'pass-fail' }],
       })),

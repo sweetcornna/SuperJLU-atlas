@@ -1,4 +1,5 @@
-import type { AppState, Calendar, CsvInputs, CsvKind, Exam, Grade, SuperJLU } from '../api.ts';
+import type { AppState, Calendar, CsvInputs, CsvKind, Exam, Grade, GradeTotals, SuperJLU } from '../api.ts';
+import type { GradeApp, GradeQuery } from '../grades/index.ts';
 import type { TimetableSlot } from '../timetable/index.ts';
 import { currentWeek, sessionsForWeek, sessionsForDay, termSessions, weekOf } from '../timetable/index.ts';
 import { slotAttendance } from '../timetable/attendance.ts';
@@ -40,9 +41,8 @@ export function encodeCsv(kind: CsvKind, data: { schedule: TimetableSlot[]; grad
   return '\uFEFF' + [columns[kind], ...rows].map(row => row.map(field).join(',')).join('\r\n') + '\r\n';
 }
 
-export function csvView(app: SuperJLU, inputs: CsvInputs, firstMonday: string | undefined,
-  clock: () => Date, today: () => string, compute: (grades: Grade[], query: Parameters<SuperJLU['grades']['compute']>[0]) =>
-  ReturnType<SuperJLU['grades']['compute']>): SuperJLU {
+export function csvView(app: GradeApp, inputs: CsvInputs, firstMonday: string | undefined,
+  clock: () => Date, today: () => string, compute: (grades: Grade[], query: GradeQuery) => GradeTotals): GradeApp {
   const read = (data: string) => decodeCsv(base64Bytes(data));
   const slots = inputs.schedule === undefined ? undefined : scheduleCsv(read(inputs.schedule));
   const grades = inputs.grades === undefined ? undefined : gradesCsv(read(inputs.grades));

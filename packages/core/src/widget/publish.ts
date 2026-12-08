@@ -2,6 +2,7 @@ import { settleAll } from '../compat.ts';
 import type { AppState, Calendar } from '../api.ts';
 import type { HostBridge } from '../host.ts';
 import { classNotifications } from '../notify/index.ts';
+import { normalizeSaved } from '../state.ts';
 import type { createStateWriter, SavedState } from '../state.ts';
 import { applyAdjustments, mergePeriods, termSessions } from '../timetable/index.ts';
 import { applyOverlay, termOverlay } from '../timetable/overlay.ts';
@@ -34,14 +35,16 @@ export function createPublisher(host: HostBridge, context: {
           lastWidget = undefined;
           lastReminders = undefined;
         }
-        const real = writer.archiveAt(head).active;
+        const instant = context.now();
+        const real = normalizeSaved(writer.archiveAt(head).active, instant.toISOString());
         const mode = context.demo(), record = mode ?? real;
-        const dates = calendar(record), instant = context.now();
+        const dates = calendar(record);
+        const confirmedWeeks = mode || record.termSyncedAt?.schedule ? dates?.weeks : undefined;
         const sessions = effectSessions(record, dates);
         const published = await settleAll([
           widgets && (async () => {
             const snapshot = widgetSnapshot(instant, dates, sessions, context.exams(record),
-              !!mode || record.sync.schedule.status === 'ok', context.style);
+              confirmedWeeks, context.style);
             const { generatedAt, ...content } = snapshot;
             const key = JSON.stringify([generatedAt.slice(0, 10), content]);
             if (key === lastWidget) return;

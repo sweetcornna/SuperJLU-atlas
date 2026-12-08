@@ -193,6 +193,8 @@ struct Options {
     std::wstring local_test;
     JsonArray argv;
     std::wstring link;
+
+    bool mcp() const { return headless && argv.Size() && argv.GetStringAt(0) == L"mcp"; }
 };
 
 COLORREF parse_color(std::wstring_view text) {
@@ -260,8 +262,10 @@ public:
     int run(HINSTANCE instance) {
         const auto name = options_.test_dir.empty() ? class_name : test_class;
         if (!options_.headless && !claim_window(name)) return 0;
-        storage_.recover();
-        store_changes_.emplace(root_);
+        if (!options_.mcp()) {
+            storage_.recover();
+            store_changes_.emplace(root_);
+        }
         emit_link();
         WNDCLASSEXW wc{sizeof(wc)};
         wc.lpfnWndProc = window_proc;
@@ -318,12 +322,14 @@ public:
                 }));
         }
 
-        const HANDLE changes = store_changes_->event();
+        const DWORD handles = store_changes_ ? 1 : 0;
+        const HANDLE changes = store_changes_ ? store_changes_->event() : nullptr;
         for (;;) {
-            const auto result = MsgWaitForMultipleObjectsEx(1, &changes, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
-            if (result == WAIT_OBJECT_0) emit_store_changes();
+            const auto result = MsgWaitForMultipleObjectsEx(handles, handles ? &changes : nullptr,
+                INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            if (handles && result == WAIT_OBJECT_0) emit_store_changes();
             else {
-                check_win(result == WAIT_OBJECT_0 + 1, L"io", L"Windows 消息循环失败");
+                check_win(result == WAIT_OBJECT_0 + handles, L"io", L"Windows 消息循环失败");
                 MSG message{};
                 while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
                     if (message.message == WM_QUIT) return static_cast<int>(message.wParam);
@@ -367,7 +373,9 @@ private:
         webview_stage_ = L"Environment";
         webview_starting_ = true;
         webview_started_ = utc_now();
-        const auto profile = root_ / L"webview2";
+        // Reuse the headless browser cache without writing into the app data directory.
+        const auto profile = options_.headless ? local_data().parent_path() / L"EBWebView-headless" :
+            root_ / L"webview2";
         const auto callback = Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
             [this](HRESULT status, ICoreWebView2Environment* environment) {
                 if (FAILED(status) || !environment) {
@@ -560,7 +568,8 @@ private:
             ? std::wstring(L"SuperJLU Atlas 需要安装 Microsoft Edge WebView2 Runtime。是否打开 Evergreen Bootstrapper 下载链接？\n") + installer
             : L"无法启动 WebView2。请更新 WebView2 Runtime 后重试。错误码 " +
               std::to_wstring(static_cast<uint32_t>(error_code_)) + L"（" + webview_stage_ + L"）";
-        atomic_write(root_ / (options_.headless ? L"error-headless.txt" : L"error.txt"), winrt::to_string(message));
+        if (!options_.mcp())
+            atomic_write(root_ / (options_.headless ? L"error-headless.txt" : L"error.txt"), winrt::to_string(message));
         if (options_.headless) {
             Console::write(STD_ERROR_HANDLE, message + L"\n");
         } else if (options_.test_dir.empty()) {

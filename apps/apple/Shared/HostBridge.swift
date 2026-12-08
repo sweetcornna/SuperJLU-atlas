@@ -68,7 +68,9 @@ final class AppleHost {
         let snapshots = SnapshotStore(root: root)
         #endif
         let legacy = profile == appID ? nil : root.appendingPathComponent("legacy")
-        return AppleHost(platform: platform, store: DiskStore(root: root, keys: keys), bundle: bundle, snapshots: snapshots,
+        let mcp = platform == "headless" && CommandLine.arguments.dropFirst().elementsEqual(["mcp"])
+        let store = DiskStore(root: root, keys: keys, recoverOnRead: !mcp)
+        return AppleHost(platform: platform, store: store, bundle: bundle, snapshots: snapshots,
                          legacyRoot: legacy, loopbackPort: test ? 18091 : nil)
     }
 

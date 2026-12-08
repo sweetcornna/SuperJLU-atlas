@@ -16,6 +16,7 @@ typedef struct {
     SoupSession *session;
     gboolean dark;
     gboolean testpage;
+    gboolean mcp;
     gboolean storage_checked;
     HostEvent storage_event;
     gpointer storage_event_data;
@@ -51,6 +52,7 @@ void reply_string(HostReply, gpointer, const char *);
 void reply_bytes(HostReply, gpointer, GBytes *);
 GUri *http_request_uri(Host *, const char *);
 void http_request(Host *, JsonObject *, HostReply, gpointer);
+/* Passing NULL for reset disables recovery during reads. */
 JsonNode *storage_run(const char *, JsonArray *, gboolean *checked, const char **reset, GError **);
 guint storage_watch(GDBusConnection *, HostEvent, gpointer);
 void desktop_info(Desktop *, JsonArray *capabilities, JsonObject *info);

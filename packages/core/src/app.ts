@@ -5,7 +5,7 @@ import type { Clock, Persist, Route, SchoolClient } from './internal.ts';
 import { NetworkError, ParseError, SessionExpiredError } from './internal.ts';
 import type { createDemo } from './demo/index.ts';
 import { builtinSchemes, computeGrades, createGradeRules, fillGradeNatures, saveScheme } from './grades/index.ts';
-import type { NewGpaRule } from './grades/index.ts';
+import type { GradeApp, GradeQuery, NewGpaRule } from './grades/index.ts';
 import { exportIcs } from './ics/index.ts';
 import type { createJwxtBatch } from './jwxt/index.ts';
 import type { JwxtModule, JwxtResult, TermSelection } from './jwxt/index.ts';
@@ -29,7 +29,7 @@ import type { createUpdateModule } from './update/index.ts';
 import type { createMcpHandler } from './mcp/index.ts'; // MCP/CLI 按需加载：浏览器包不含（ESM 拆块，IIFE/CJS 内联）
 import { encodeVpnUrl } from './vpn/route.ts';
 import { blankSaved, createPersist, createState, createStateWriter, initialSession, moduleIds, normalizeSaved, replayCredentials, restoreStatuses, STATE_KEY, stateWriterId, staleWrite, waitForStateWrites } from './state.ts';
-import type { ArchivedTerm, CoreState, SavedState, StateArchive, StateGuard } from './state.ts';
+import type { ArchivedTerm, CoreState, SavedState, StateArchive, StateGuard, TermSyncTimes } from './state.ts';
 import { applyAdjustments, datedAdjustments, hashText, mergePeriods, sessionsForDay, sessionsForWeek, termSessions, weekOf, currentWeek } from './timetable/index.ts';
 import { attending, slotAttendance } from './timetable/attendance.ts';
 import type { TimetableSlot } from './timetable/index.ts';
@@ -98,7 +98,7 @@ export interface SyncDiagnostics {
   /** Calls to SchoolClient.emap per module; shared calls are attributed to their initiator. */
   emap: Partial<Record<ModuleId, number>>;
 }
-export type CoreApp = Omit<SuperJLU, 'state'> & { state: Store<CoreState>; syncDiagnostics(): SyncDiagnostics };
+export type CoreApp = Omit<GradeApp, 'state'> & { state: Store<CoreState>; syncDiagnostics(): SyncDiagnostics };
 
 const termModules = ['schedule', 'calendar', 'adjustments', 'exams'] as const;
 type TermModule = typeof termModules[number];
@@ -484,6 +484,27 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     record.term = term;
   }
 
+  function saveTermHistory(record: SavedState, term: string, updates: ArchivedTerm, syncedAt: TermSyncTimes) {
+    const previous = record.history?.[term];
+    record.history = { ...record.history, [term]: { ...previous, ...updates, syncedAt: { ...previous?.syncedAt, ...syncedAt } } };
+  }
+
+  function applyTermData(record: SavedState, updates: ArchivedTerm) {
+    const { term } = record;
+    if (updates.schedule) {
+      record.schoolSlots = updates.schedule.slots;
+      if (term && termOverlay(record.overlay, '').length) record.overlay = readOverlay(JSON.stringify(record.overlay), term);
+    }
+    if (updates.calendar?.termId === term) record.schoolCalendar = updates.calendar;
+    if (updates.adjustments?.term === term) record.adjustments = updates.adjustments;
+    if (updates.exams) record.exams = updates.exams;
+  }
+
+  function termState(record: SavedState) {
+    return { ...scheduleState(record), sync: record.sync, exams: refreshedExams(record),
+      completion: renderCompletion(record.completion, record.plan, record.schoolGrades, record.schoolSlots) };
+  }
+
   function applyResult<K extends Exclude<JwxtModule, TermModule>>(record: SavedState, module: K, value: JwxtResult[K]): Partial<AppState> {
     switch (module) {
       case 'grades': record.schoolGrades = value as JwxtResult['grades']; return gradesState(record);
@@ -606,14 +627,26 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
         load('schedule'), load('calendar'), load('adjustments'), load('exams'),
       ]);
       const at = now();
+      const responses = [['schedule', slots], ['calendar', dates], ['adjustments', adjustments], ['exams', exams]] as const;
+      const responseTerm = (value: JwxtResult[TermModule]) => 'termId' in value ? value.termId
+        : 'term' in value ? value.term : 'value' in term ? term.value : '';
+      const archiveUpdates = (target: string) => {
+        const updates: ArchivedTerm = {}, syncedAt: TermSyncTimes = {};
+        for (const [key, response] of responses) {
+          if (!response || 'error' in response || responseTerm(response.value) !== target) continue;
+          Object.assign(updates, { [key]: response.value });
+          if ('value' in term && !term.unconfirmed) syncedAt[key] = at;
+        }
+        return { updates, syncedAt };
+      };
       if (revision === epoch && termRevision !== externalTermRevision && (!('value' in term) || term.value !== saved.term)) {
         if ('value' in term) {
-          const updates = { ...(slots && 'value' in slots && { schedule: slots.value }),
-            ...(dates && 'value' in dates && { calendar: dates.value }),
-            ...(adjustments && 'value' in adjustments && { adjustments: adjustments.value }),
-            ...(exams && 'value' in exams && { exams: exams.value }) };
-          if (Object.keys(updates).length) await commit({ ...saved,
-            history: { ...saved.history, [term.value]: { ...saved.history?.[term.value], ...updates } } }, {}, !!syncing, batch.guard).catch(staleSyncWrite);
+          const { updates, syncedAt } = archiveUpdates(term.value);
+          if (Object.keys(updates).length) {
+            const record = { ...saved };
+            saveTermHistory(record, term.value, updates, syncedAt);
+            await commit(record, {}, !!syncing, batch.guard).catch(staleSyncWrite);
+          }
         }
         return staleSync(requested);
       }
@@ -625,52 +658,51 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
         ? term.value : '';
       const currentTerm = slots && 'error' in slots && record.term ? record.term : receivedTerm || record.term;
       if (receivedTerm && currentTerm !== receivedTerm) {
-        record.history = { ...record.history, [receivedTerm]: { ...record.history?.[receivedTerm],
-          ...(dates && 'value' in dates && { calendar: dates.value }),
-          ...(adjustments && 'value' in adjustments && { adjustments: adjustments.value }),
-          ...(exams && 'value' in exams && { exams: exams.value }),
-        } };
+        const { updates, syncedAt } = archiveUpdates(receivedTerm);
+        saveTermHistory(record, receivedTerm, updates, syncedAt);
       }
       if (record.term !== currentTerm) {
         const archived = record.history?.[currentTerm];
-        if (record.term) record.history = { ...record.history, [record.term]: {
-          ...record.history?.[record.term],
-          ...(record.sync.schedule.at && { schedule: { term: record.term, slots: record.schoolSlots } }),
+        if (record.term) saveTermHistory(record, record.term, {
+          ...((record.termSyncedAt?.schedule || record.schoolSlots.length) && { schedule: { term: record.term, slots: record.schoolSlots } }),
           ...(record.schoolCalendar && { calendar: record.schoolCalendar }),
           ...(record.adjustments.term === record.term && { adjustments: record.adjustments }),
-          ...(record.sync.exams.at && { exams: record.exams }),
-        } };
+          ...((record.termSyncedAt?.exams || record.exams.length) && { exams: record.exams }),
+        }, record.termSyncedAt ?? {});
         setTerm(record, currentTerm);
         record.schoolSlots = archived?.schedule?.slots ?? [];
         record.schoolCalendar = archived?.calendar ?? null;
         record.adjustments = archived?.adjustments ?? { term: '', items: [] };
         record.exams = archived?.exams ?? [];
-        for (const key of termModules) record.sync[key] = { status: archived?.[key] !== undefined ? 'ok' : 'stale',
-          at: archived?.[key] !== undefined ? at : record.sync[key].at };
+        record.termSyncedAt = archived?.syncedAt ?? {};
+        for (const key of termModules) {
+          const syncedAt = record.termSyncedAt[key];
+          record.sync[key] = { status: syncedAt ? 'ok' : 'stale', at: syncedAt ?? null };
+        }
       }
+      record.termSyncedAt = { ...record.termSyncedAt };
       let session = store.get().session;
-      for (const [key, response] of [['schedule', slots], ['calendar', dates], ['adjustments', adjustments], ['exams', exams]] as const) {
+      for (const [key, response] of responses) {
         if (!response) continue;
         if ('error' in response) {
           record.sync[key] = { status: 'error', at, error: errorFor(response.error) };
           session = expiredSession(session, response.error, at);
         } else {
-          const actual = 'termId' in response.value ? response.value.termId
-            : 'term' in response.value ? response.value.term : 'value' in term ? term.value : '';
+          const actual = responseTerm(response.value);
           const unconfirmed = 'unconfirmed' in term && term.unconfirmed;
-          record.sync[key] = { status: actual === currentTerm && !unconfirmed ? 'ok' : 'stale', at,
+          const confirmed = actual === currentTerm && !unconfirmed;
+          if (confirmed) record.termSyncedAt[key] = at;
+          record.sync[key] = { status: confirmed ? 'ok' : 'stale', at,
             ...(unconfirmed && { error: { code: 'school-down', message: '当前学期未确认，已按上次学期刷新' } }) };
         }
       }
-      if (slots && 'value' in slots) {
-        record.schoolSlots = slots.value.slots;
-        if (currentTerm && termOverlay(record.overlay, '').length) record.overlay = readOverlay(JSON.stringify(record.overlay), currentTerm);
-      }
-      if (dates && 'value' in dates && dates.value.termId === currentTerm) record.schoolCalendar = dates.value;
-      if (adjustments && 'value' in adjustments && adjustments.value.term === currentTerm) record.adjustments = adjustments.value;
-      if (exams && 'value' in exams && receivedTerm === currentTerm) record.exams = exams.value;
-      const changes = { ...scheduleState(record), sync: record.sync, session, exams: refreshedExams(record),
-        completion: renderCompletion(record.completion, record.plan, record.schoolGrades, record.schoolSlots) };
+      applyTermData(record, {
+        ...(slots && 'value' in slots && { schedule: slots.value }),
+        ...(dates && 'value' in dates && { calendar: dates.value }),
+        ...(adjustments && 'value' in adjustments && { adjustments: adjustments.value }),
+        ...(exams && 'value' in exams && receivedTerm === currentTerm && { exams: exams.value }),
+      });
+      const changes = { ...termState(record), session };
       const writing = commit(record, changes, !!syncing, batch.guard);
       await (syncing ? writing : publishAfter(writing)).catch(staleSyncWrite);
       return revision === epoch && batch.guard() && currentTerm === saved.term ? record.sync : staleSync(requested);
@@ -730,19 +762,31 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
   }
   async function archiveTerm(term: string, requested: readonly TermModule[], batch: SyncBatch) {
     const generation = epoch, statuses: Partial<AppState['sync']> = {};
-    const updates: ArchivedTerm = {};
+    const updates: ArchivedTerm = {}, syncedAt: TermSyncTimes = {};
     await Promise.all(requested.map(async key => {
       try {
         const result = await batch.fetch[key]();
         Object.assign(updates, { [key]: result });
-        statuses[key] = { status: 'ok', at: now() };
+        const at = now();
+        syncedAt[key] = at;
+        statuses[key] = { status: 'ok', at };
       } catch (error) {
         statuses[key] = { status: 'error', at: now(), error: errorFor(error) };
       }
     }));
     if (generation !== epoch || !batch.guard()) return staleSync(requested);
-    if (Object.keys(updates).length) await commit({ ...saved,
-      history: { ...saved.history, [term]: { ...saved.history?.[term], ...updates } } }, {}, false, batch.guard).catch(staleSyncWrite);
+    if (Object.keys(updates).length) {
+      const record = { ...saved };
+      if (term === record.term) {
+        applyTermData(record, updates);
+        record.termSyncedAt = { ...record.termSyncedAt, ...syncedAt };
+        record.sync = { ...record.sync, ...statuses };
+        await publishAfter(commit(record, termState(record), false, batch.guard)).catch(staleSyncWrite);
+      } else {
+        saveTermHistory(record, term, updates, syncedAt);
+        await commit(record, {}, false, batch.guard).catch(staleSyncWrite);
+      }
+    }
     return generation === epoch && batch.guard() ? { ...saved.sync, ...statuses } : staleSync(requested);
   }
 
@@ -1202,11 +1246,13 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     return Object.keys(input).length ? view.data!.csvView(input) : view;
   }
 
-  function calculate(grades: AppState['grades'], opts: Parameters<SuperJLU['grades']['compute']>[0]) {
+  function calculate(grades: AppState['grades'], opts: GradeQuery) {
     const state = store.get();
     const scheme = state.schemes.find(item => item.id === opts.scheme);
     if (!scheme) throw new Error('找不到所选成绩方案');
-    return computeGrades(grades, scheme, opts.rule ?? app.grades.effectiveRule(), rules, state.prefs.cohort, opts.terms);
+    const { cohort, gpaRule } = state.prefs;
+    const rule = opts.rule && opts.rule !== 'auto' ? opts.rule : rules.effective(opts.rule ?? gpaRule, cohort);
+    return computeGrades(grades, scheme, rule, rules, cohort, opts.terms);
   }
   const app: CoreApp = {
     state: store,
@@ -1303,14 +1349,13 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
         await init();
         const { encodeCsv } = await import('./import/csv-workflow.ts');
         const record = source(), state = store.get();
-        const archived = term ? record.history?.[term] : undefined;
-        const historical = term !== undefined && term !== record.term;
-        const slots = term !== undefined && (historical || archived?.schedule || archived?.adjustments)
-          ? applyOverlay(applyAdjustments(archived?.schedule?.slots ?? (historical ? [] : record.schoolSlots),
-            record.prefs.applyAdjustments ? archived?.adjustments?.items ?? (historical ? [] : record.adjustments.items) : []).slots,
-          termOverlay(record.overlay, term)).slots : state.slots;
+        const requested = term ?? record.term;
+        const current = requested === record.term;
+        const archived = current ? undefined : record.history?.[requested];
+        const slots = current ? state.slots : applyOverlay(applyAdjustments(archived?.schedule?.slots ?? [],
+          record.prefs.applyAdjustments ? archived?.adjustments?.items ?? [] : []).slots, termOverlay(record.overlay, requested)).slots;
         return encodeCsv(kind, { schedule: slots, grades: record.schoolGrades,
-          exams: archived?.exams ?? (historical ? [] : state.exams) }, term ?? record.term);
+          exams: current ? state.exams : archived?.exams ?? [] }, requested);
       },
     },
     schedule,

@@ -60,9 +60,9 @@
       }
       return null;
     }
-    await core.init?.();
-    await host.ui.ready();
     if (argv[0] !== 'mcp') {
+      await core.init?.();
+      await host.ui.ready();
       let writes = Promise.resolve();
       const write = (stream, value) => { writes = writes.then(() => call(stream, String(value))); };
       const status = await core.cli.run(argv, {

@@ -24,7 +24,9 @@ export const defaultPrefs = (): Prefs => ({
   noticeChannels: ['oa'], updateChannel: 'stable',
 });
 
-export type ArchivedTerm = Partial<Pick<JwxtResult, 'schedule' | 'calendar' | 'exams' | 'adjustments'>>;
+type TermData = Pick<JwxtResult, 'schedule' | 'calendar' | 'exams' | 'adjustments'>;
+export type TermSyncTimes = Partial<Record<keyof TermData, string>>;
+export type ArchivedTerm = Partial<TermData> & { syncedAt?: TermSyncTimes };
 export interface SavedState {
   version: 1;
   account: AppState['account'];
@@ -34,6 +36,7 @@ export interface SavedState {
   edited?: string[];
   noticeMeta?: Omit<NoticeCache, 'items' | 'subscriptions'>;
   term: string;
+  termSyncedAt?: TermSyncTimes;
   termStart?: string | null; // Old single-account snapshots.
   termStarts: Record<string, string | null>;
   schoolCalendar: Calendar | null;
@@ -172,9 +175,23 @@ export interface StateArchive {
 
 export function normalizeSaved(record: SavedState, at: string): SavedState {
   const { termStart, ...rest } = record;
-  return { ...blankSaved(), ...rest, term: record.term || record.schoolCalendar?.termId || '', prefs: { ...defaultPrefs(), ...record.prefs },
-    termStarts: { ...(termStart ? { [record.term || record.schoolCalendar?.termId || '']: termStart } : {}), ...record.termStarts },
-    sync: restoreStatuses(record.sync, at),
+  const term = record.term || record.schoolCalendar?.termId || '';
+  const sync = restoreStatuses(record.sync, at);
+  // Earlier snapshots could say 'ok' for an empty timetable never fetched for this term.
+  const termSyncedAt = record.termSyncedAt ?? {};
+  if (!record.termSyncedAt && term) {
+    for (const [key, hasData] of [
+      ['schedule', !!record.schoolSlots?.length], ['calendar', record.schoolCalendar?.termId === term],
+      ['adjustments', record.adjustments?.term === term && !!record.adjustments.items.length], ['exams', !!record.exams?.length],
+    ] as const) {
+      const status = sync[key];
+      if (status.status !== 'ok') continue;
+      if (hasData && status.at) termSyncedAt[key] = status.at;
+      else sync[key] = { status: 'stale', at: null };
+    }
+  }
+  return { ...blankSaved(), ...rest, term, termSyncedAt, prefs: { ...defaultPrefs(), ...record.prefs },
+    termStarts: { ...(termStart ? { [term]: termStart } : {}), ...record.termStarts }, sync,
     // F-3：已持久化的个人课表修改与撤销快照在加载时清洗，备份导出与撤销都读取清洗后的记录
     overlay: cleanSavedOverlay(record.overlay ?? blankSaved().overlay),
     ...(record.overlayUndo ? { overlayUndo: { term: record.overlayUndo.term, before: cleanSavedOverlay(record.overlayUndo.before) } } : {}) };

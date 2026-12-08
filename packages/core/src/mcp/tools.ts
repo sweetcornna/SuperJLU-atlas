@@ -1,4 +1,5 @@
-import type { GpaRuleId, NoticeItem, RoomSort, SuperJLU } from '../api.ts';
+import type { NoticeItem, Prefs, RoomSort, SuperJLU } from '../api.ts';
+import type { GradeApp } from '../grades/index.ts';
 import { checkArguments, choice, flag, integer, required, shape, string, stringMap, strings, ToolError } from './schema.ts';
 import type { Fields, Tool } from './schema.ts';
 import { queryNotices, resolveNoticeChannel } from '../notices/channels.ts';
@@ -49,7 +50,7 @@ function requireGrades(app: SuperJLU) {
   return snapshot;
 }
 
-function compute(app: SuperJLU, a: Fields) {
+function compute(app: GradeApp, a: Fields) {
   const { prefs, schemes } = requireGrades(app);
   const selected = text(a, 'scheme', prefs.defaultScheme);
   const id = schemes.find(s => s.id === selected)?.id ?? schemes.find(s => s.name === selected)?.id
@@ -57,14 +58,7 @@ function compute(app: SuperJLU, a: Fields) {
   if (!id) throw new ToolError('找不到绩点方案，请用 gpa_schemes 查看可用的方案。');
   if (a.term && a.terms) throw new ToolError('term 和 terms 任选一个。');
   const terms = a.terms as string[] | undefined ?? (a.term ? [text(a, 'term')] : undefined);
-  const range = a.rule === 'auto' ? app.grades.rules().find(r => r.id === 'jlu-new')?.cohorts : undefined;
-  let applied = a.rule as GpaRuleId | undefined;
-  if (a.rule === 'auto') {
-    applied = prefs.gpaRule === 'auto' ? app.grades.effectiveRule()
-      : range && prefs.cohort !== null && prefs.cohort >= (range.from ?? -Infinity) && prefs.cohort <= (range.to ?? Infinity)
-        ? 'jlu-new' : 'jlu-2016';
-  }
-  const result = app.grades.compute({ scheme: id, rule: applied, terms });
+  const result = app.grades.compute({ scheme: id, rule: a.rule as Prefs['gpaRule'] | undefined, terms });
   const warnings = page(result.warnings, { limit: 10 });
   return { ...result, warnings: warnings.items, warningsTruncated: warnings.nextOffset !== null, excluded: page(result.excluded, a) };
 }

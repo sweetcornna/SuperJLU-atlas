@@ -1195,9 +1195,10 @@ test('R4-5：合并或重读开学日期与提醒后发布最终计划', async (
   await reminder;
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(record.notifications.at(-1)?.[0]?.at, '2026-09-14T07:50:00');
+  const beforeReread = record.notifications.length;
   await second.init();
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(record.notifications.at(-1)?.[0]?.at, '2026-09-14T07:50:00');
+  assert.deepEqual(record.notifications.slice(beforeReread).map(plan => plan[0]?.at), ['2026-09-14T07:50:00']);
 });
 
 test('R4-6：双实例监视只认领一次同项命中并保留独立命中', async () => {
