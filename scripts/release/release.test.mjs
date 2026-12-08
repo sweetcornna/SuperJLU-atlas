@@ -1,8 +1,9 @@
 import { deepStrictEqual, match, ok, strictEqual } from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, verify } from 'node:crypto';
-import { mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { machine, tmpdir } from 'node:os';
+import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { createAscClient } from './asc.mjs';
 import { configureBuild, findBuild } from './asc-build.mjs';
@@ -82,6 +83,40 @@ test('release assets have a checksum and a download row for each file', async ()
     await writeRelease(directory, notes, { ...env, DRY_RUN: 'true', IOS_STATUS: '未签名' });
     match(await readFile(notes, 'utf8'), /\[SuperJLU-iOS\.xcarchive\.zip\]\(\.\/SuperJLU-iOS\.xcarchive\.zip\)/);
     match(await readFile(join(directory, 'SHA256SUMS'), 'utf8'), /  SuperJLU-iOS\.xcarchive\.zip\n/);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('R5L-10 the release job forwards the tag and verifies the assembled Linux packages', async () => {
+  const workflow = await readFile(new URL('../../.github/workflows/release.yml', import.meta.url), 'utf8');
+  const linux = workflow.split('\n  linux:')[1].split('\n  assemble:')[0];
+  const assemble = workflow.split('\n  assemble:')[1].split('\n  publish:')[0];
+  match(linux, /RELEASE_VERSION: \$\{\{ needs\.version\.outputs\.version \}\}/);
+  match(assemble, /build-linux\.sh --verify dist\/release "\$RELEASE_VERSION"/);
+});
+
+
+test('R5L-10 a filename matching the release tag cannot hide a stale Debian version', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'atlas-linux-version-'));
+  try {
+    const bin = join(directory, 'bin');
+    await mkdir(bin);
+    await writeFile(join(bin, 'dpkg'), '#!/bin/sh\nprintf amd64\n', { mode: 0o755 });
+    await writeFile(join(bin, 'dpkg-deb'), '#!/bin/sh\ncat "$2"\n', { mode: 0o755 });
+    const tag = '2.0.1-rc.1';
+    const deb = `superjlu-atlas_${tag}_amd64.deb`;
+    await Promise.all([
+      deb, `superjlu-atlas-${tag}-1.${machine()}.rpm`,
+      `SuperJLU-${tag}-${machine()}-system-webkit.AppImage`, `SuperJLU-${tag}-${machine()}.flatpak`,
+    ].map(name => writeFile(join(directory, name), '2.0.0')));
+    const script = new URL('./build-linux.sh', import.meta.url);
+    const result = spawnSync('bash', [decodeURIComponent(script.pathname), '--verify', directory, tag], {
+      env: { ...process.env, PATH: bin + delimiter + process.env.PATH },
+      encoding: 'utf8',
+    });
+    strictEqual(result.status, 1, result.stderr);
+    match(result.stderr, /package version 2\.0\.0, expected 2\.0\.1~rc\.1/);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
