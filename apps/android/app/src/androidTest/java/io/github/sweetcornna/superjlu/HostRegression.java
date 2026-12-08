@@ -62,6 +62,8 @@ public final class HostRegression extends Instrumentation {
                 case "R5A-4" -> updateNoticeOncePerCoverage();
                 case "R5A-5" -> resetSurvivesUnacknowledgedPage();
                 case "R5A-5-restart" -> resetReachesCoreOnRestart();
+                case "S3" -> staleCasCannotCrossAReset();
+                case "S7" -> silentFileChangesReachPage();
                 case "v13-ui-failed-reload" -> failedPageCanReloadAndReconnect();
                 case "v13-store-cas" -> versionedStoreBridge();
                 case "v13-store-cas-multiprocess" -> interleavedUpdatesAcrossProcesses();
@@ -154,6 +156,80 @@ public final class HostRegression extends Instrumentation {
                 + ".then(() => document.body.dataset.wrote = 'yes'); true");
         waitFor(() -> "\"yes\"".equals(webValue("document.body.dataset.wrote")));
         check("false".equals(webValue("fixtureEvents.some(e => e.names?.includes('v13-self'))")), "self notification");
+    }
+
+    private void staleCasCannotCrossAReset() throws Exception {
+        var fixture = storeFixture();
+        var writer = new HostStore(fixture);
+        var reader = new HostStore(fixture);
+        writer.set("sample", "old", null);
+        long stale = reader.getVersioned("sample").rev();
+        long staleMissing = reader.getVersioned("unused").rev();
+        var record = new File(fixture.getFilesDir(), "store/sample.enc");
+        byte[] damaged = Files.readAllBytes(record.toPath());
+        damaged[damaged.length - 1] ^= 1;
+        Files.write(record.toPath(), damaged);
+        check(writer.get("sample") == JSONObject.NULL, "record was not quarantined");
+        writer.set("sample", "new", null);
+        check(reader.compareAndSet("sample", stale, "stale", null) == null, "old CAS overwrote the new record");
+        check(reader.compareAndSet("unused", staleMissing, "stale", null) == null, "old missing-record CAS wrote");
+        check("new".equals(reader.get("sample")) && reader.getVersioned("sample").rev() > stale, "revision was reused");
+
+        writer.clearQuarantines();
+        writer = new HostStore(fixture);
+        long previous = writer.getVersioned("sample").rev();
+        writer.resetLocal();
+        writer.set("sample", "fresh", null);
+        check(reader.compareAndSet("sample", previous, "stale", null) == null, "old CAS survived manual reset");
+        check(reader.getVersioned("sample").rev() > previous, "manual reset reused a revision");
+    }
+
+    private void silentFileChangesReachPage() throws Exception {
+        var fixture = storeFixture();
+        var writer = new HostStore(fixture);
+        app().store = writer;
+        writer.set("before", "initial", null);
+        var parent = fixture.getFilesDir();
+        var directory = new File(parent, "store");
+        var before = new File(directory, "before.enc");
+        byte[] initial = Files.readAllBytes(before.toPath());
+        launch();
+        waitFor(() -> "\"function\"".equals(webValue("typeof fixtureCall")));
+        webValue("fixtureCall('ui.ready'); true");
+        waitFor(this::pageVisible);
+
+        var staged = new File(directory, "silent.enc.new");
+        var committed = new File(directory, "silent.enc");
+        Files.write(staged.toPath(), initial);
+        long started = SystemClock.elapsedRealtime();
+        silentMove(staged, committed);
+        waitFor(() -> storeEventIncludes("silent"));
+        long replaceMs = SystemClock.elapsedRealtime() - started;
+        webValue("fixtureEvents.length = 0; true");
+
+        var moved = new File(parent, "isolated");
+        started = SystemClock.elapsedRealtime();
+        silentMove(directory, moved);
+        waitFor(() -> storeEventIncludes("before") && storeEventIncludes("silent"));
+        long moveMs = SystemClock.elapsedRealtime() - started;
+        webValue("fixtureEvents.length = 0; true");
+
+        check(directory.mkdir(), "recreate store directory");
+        staged = new File(directory, "reborn.enc.new");
+        Files.write(staged.toPath(), initial);
+        silentMove(staged, new File(directory, "reborn.enc"));
+        waitFor(() -> storeEventIncludes("reborn"));
+        android.util.Log.i("SuperJLUStoreWatch", "replace_ms=" + replaceMs + " directory_move_ms=" + moveMs);
+    }
+
+    private boolean storeEventIncludes(String key) throws Exception {
+        return "true".equals(webValue("fixtureEvents.some(e => e.type === 'storeChanged' && e.names.includes('" + key + "'))"));
+    }
+
+    private void silentMove(File from, File to) throws Exception {
+        // run-as performs the rename in a separate process that exits without sending a broadcast.
+        shell("run-as " + app().getPackageName() + " mv " + from + " " + to);
+        check(!from.exists() && to.exists(), "silent rename failed: " + from);
     }
 
     private void interleavedUpdatesAcrossProcesses() throws Exception {
