@@ -2,6 +2,7 @@ name: Atlas CI
 
 on:
   push:
+    branches: ['**']   # 标签只走 release.yml（plat-7.3.5：同一标签不再重复编译 Windows 发布产物）
   pull_request:
   workflow_dispatch:
 
