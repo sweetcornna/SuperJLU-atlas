@@ -76,7 +76,7 @@ export interface SyncDiagnostics {
 export type CoreApp = SuperJLU & { syncDiagnostics(): SyncDiagnostics };
 
 const zeroStats = () => ({ requests: 0, totalMs: 0 });
-const pendingFeature = async (): Promise<never> => { throw new NetworkError('need-vpn', '本版本尚未装配此模块'); };
+const pendingFeature = async (): Promise<never> => { throw new Error('本版本尚未装配此模块'); };
 function errorFor(error: unknown): UserError {
   if (error instanceof SessionExpiredError) return { code: 'session-expired', message: error.message };
   if (error instanceof ParseError) return { code: 'parse', message: error.message };
@@ -290,6 +290,13 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
           changes = applyResult(saved, module, result);
           if (module === 'schedule' || module === 'grades' || module === 'plan' || module === 'completion') {
             changes.completion = renderCompletion(saved.completion, saved.plan, saved.schoolGrades, saved.schoolSlots);
+          }
+          const { studentId, name } = batch.student();
+          const account = saved.account;
+          if (account && (studentId && account.studentId !== studentId || name && account.name !== name)) {
+            saved.account = { ...account, studentId: studentId ?? account.studentId, name: name ?? account.name };
+            if (!saved.explicitCohort) saved.prefs = { ...saved.prefs, cohort: inferredCohort(saved.account.studentId ?? account.username) };
+            changes = { ...changes, account: saved.account, prefs: saved.prefs };
           }
           shouldPublish = module === 'exams' || !!changes.slots;
         }

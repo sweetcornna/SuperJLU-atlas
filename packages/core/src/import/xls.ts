@@ -230,5 +230,8 @@ export function* readXls(file: Uint8Array): Generator<{ name: string; rows: unkn
     }
   }
   if (!sheets.length) throw badFile('XLS 未找到工作表');
-  for (const sheet of sheets) yield { name: sheet.name, rows: readSheet(data, sheet.offset, strings) };
+  const starts = [...new Set(sheets.map(sheet => sheet.offset))].sort((a, b) => a - b);
+  if (starts.length !== sheets.length || starts[0]! <= globals[globals.length - 1]!.offset) throw invalid();
+  const ends = new Map(starts.map((start, index) => [start, starts[index + 1] ?? data.length]));
+  for (const sheet of sheets) yield { name: sheet.name, rows: readSheet(data.subarray(0, ends.get(sheet.offset)!), sheet.offset, strings) };
 }

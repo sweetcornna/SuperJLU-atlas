@@ -70,13 +70,21 @@ export function createJwxtBatch(client: SchoolClient, persist: Persist, clock: C
   const completionSummary = (owner: ModuleId) => completionRequest ??= optional(
     load(owner, 'xywccx', 'modules/xywccx/cxxsscfa', 'cxxsscfa', { SCLBDM: '04', '*order': '-CZSJ' }), empty)
     .then(response => response.rows[0] ?? {});
+  let student: { studentId?: string; name?: string } = {};
   async function context(owner: ModuleId, details: boolean) {
-    const [summary, plan, info, schoolPlan] = await Promise.all([completionSummary(owner), personPlan(owner),
-      details ? optional(load(owner, 'xywccx', 'modules/xywccx/cxxsjbxx', 'cxxsjbxx', bio), empty) : empty,
-      details ? optional(load(owner, 'xywccx', 'modules/xywccx/cxscfa', 'cxscfa', bio), empty) : empty]);
-    const rows = [plan, info.rows[0], schoolPlan.rows[0], summary];
-    const get = (key: string) => rows.map(row => s(row?.[key])).find(Boolean) ?? '';
-    return { summary, plan, xh: get('XH') || cached.studentId || '', planCode: get('PYFADM'), year: get('BYNJDM') || '-', kind: get('SCLBDM') || '04' };
+    const [summary, plan] = await Promise.all([completionSummary(owner), personPlan(owner)]);
+    const rows: Row[] = details ? [plan, summary] : [summary, plan];
+    const get = (key: string) => rows.map(row => s(row[key])).find(Boolean) ?? '';
+    if (details && (!get('XH') || !get('PYFADM') || !get('BYNJDM'))) {
+      const [info, schoolPlan] = await Promise.all([
+        optional(load(owner, 'xywccx', 'modules/xywccx/cxxsjbxx', 'cxxsjbxx', bio), empty),
+        optional(load(owner, 'xywccx', 'modules/xywccx/cxscfa', 'cxscfa', bio), empty),
+      ]);
+      rows.splice(1, 0, info.rows[0] ?? {}, schoolPlan.rows[0] ?? {});
+    }
+    const studentId = get('XH'), name = get('XM');
+    student = { studentId: studentId || student.studentId, name: name || student.name };
+    return { summary, plan, xh: studentId || cached.studentId || '', planCode: get('PYFADM'), year: get('BYNJDM') || '-', kind: get('SCLBDM') || '04' };
   }
   async function pages(owner: ModuleId, app: string, action: string, key: string, args: Record<string, string | number>, pageSize = 200): Promise<Row[]> {
     const first = await load(owner, app, action, key, { ...args, pageSize, pageNumber: 1 });
@@ -164,5 +172,5 @@ export function createJwxtBatch(client: SchoolClient, persist: Persist, clock: C
       return { term: value, items: data.rows.map(parseAdjustment).filter(present) };
     },
   };
-  return { fetch, calls };
+  return { fetch, calls, student: () => student };
 }

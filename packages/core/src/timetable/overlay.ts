@@ -49,12 +49,15 @@ export function readOverlay(json: string, term: string): OverlayDoc {
   const input = JSON.parse(json);
   const invalid = () => new Error('这不是 SuperJLU 课表修改备份文件');
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw invalid();
-  const entries: [string, unknown][] = input.version === 2 && input.terms && typeof input.terms === 'object' &&
-    !Array.isArray(input.terms) ? Object.entries(input.terms) :
-    (input.version === undefined || input.version === 1) && Array.isArray(input.ops) ? [['', input.ops]] : [];
-  if (!entries.length && !(input.version === 2 && input.terms && Object.keys(input.terms).length === 0 && !Array.isArray(input.terms))) throw invalid();
+  let entries: [string, unknown][];
+  if (input.terms && typeof input.terms === 'object' && !Array.isArray(input.terms)) entries = Object.entries(input.terms);
+  else if (Array.isArray(input.ops)) entries = [['', input.ops]];
+  else throw invalid();
+  // v1 appends the operations of the unknown term after explicitly dated operations.
+  entries.sort(([a], [b]) => Number(a === '') - Number(b === ''));
   const terms = new Map<string, LegacyOp[]>();
-  for (const [id, ops] of entries) {
+  for (const [id, raw] of entries) {
+    const ops = raw && typeof raw === 'object' && 'ops' in raw ? raw.ops : raw;
     if (!Array.isArray(ops)) throw invalid();
     if (!ops.length) continue;
     const key = id || term;
@@ -82,7 +85,7 @@ export function applyOverlay(base: TimetableSlot[], ops: LegacyOp[]) {
         continue;
       }
       if (operation.op !== 'edit' && operation.op !== 'hide') throw new Error();
-      const subset = operation.weeks == null ? null : uniqueWeeks(operation.weeks.map(Number));
+      const subset = operation.weeks?.length ? uniqueWeeks(operation.weeks.map(Number)) : null;
       const match = /\|(\d+)\|(\d+)-(\d+)$/.exec(operation.target);
       let hits = 0;
       let changed = false;
@@ -124,6 +127,12 @@ export function changeOverlay(ops: LegacyOp[], slots: TimetableSlot[], action: E
   if (action.op === 'add') return [...ops, { id, op: 'add', course: checked(toLegacy(action.slot)) }];
   const slot = slots.find(item => item.id === action.id);
   if (!slot) throw new Error('找不到要修改的课程，请刷新后重试');
+  const addition = ops.find(operation => operation.op === 'add' && slot.id === 'user:' + operation.id);
+  if (addition?.op === 'add') {
+    const course = action.op === 'edit' ? checked({ ...addition.course, ...toLegacy({ ...slot, ...action.patch }) }) :
+      { ...addition.course, weeks: action.weeks ? slot.weeks.filter(week => !action.weeks!.includes(week)) : [] };
+    return ops.flatMap(operation => operation !== addition ? [operation] : course.weeks.length ? [{ ...addition, course }] : []);
+  }
   const base = { weeks: slot.weeks, location: slot.place, teacher: slot.teacher };
   const target = { id, target: keyFor(slot), jxbid: slot.classId, base, weeks: null };
   if (action.op === 'hide') {

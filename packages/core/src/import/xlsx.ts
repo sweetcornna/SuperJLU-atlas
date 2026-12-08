@@ -89,8 +89,11 @@ export function* readXlsx(data: Uint8Array): Generator<{ name: string; rows: unk
   const strings = [...parts(xml(shared), 'si')].map(match => textNodes(match[1]));
   const sheets = [...parts(xml(workbook), 'sheet')];
   if (!sheets.length) throw badFile('XLSX 未找到工作表');
+  const read = new Set<string>();
   for (const [attributes] of sheets) {
     const target = relations.get(attr(attributes, '[\\w.-]+:id'));
-    if (target) yield { name: attr(attributes, 'name'), rows: worksheet(xml(target), strings) };
+    if (!target || read.has(target)) continue;
+    read.add(target);
+    yield { name: attr(attributes, 'name'), rows: worksheet(xml(target), strings) };
   }
 }
