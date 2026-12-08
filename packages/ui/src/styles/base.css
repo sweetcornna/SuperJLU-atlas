@@ -1,0 +1,58 @@
+/* 基础层：重置、排版、焦点、平台差异的全局变量。颜色/尺寸一律来自 tokens.css（packages/design 生成）。 */
+*,*::before,*::after{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%;height:100%;background:var(--bg);
+  --safe-top:max(env(safe-area-inset-top,0px),var(--host-safe-top,0px));
+  --safe-bottom:max(env(safe-area-inset-bottom,0px),var(--host-safe-bottom,0px));
+  --safe-left:max(env(safe-area-inset-left,0px),var(--host-safe-left,0px));
+  --safe-right:max(env(safe-area-inset-right,0px),var(--host-safe-right,0px));
+  --hit:var(--l-hit-target);--pad:var(--sp-4);--tabbar-h:var(--l-tab-bar-ios)}
+html[data-platform=android]{--hit:var(--l-hit-target-android);--tabbar-h:var(--l-tab-bar-android)}
+html[data-form=desktop]{--hit:32px;--pad:var(--sp-6)}
+body{margin:0;min-height:100%;background:var(--bg);color:var(--ink);font-family:var(--font-sans);font-size:var(--fs-body);line-height:var(--lh-body);
+  -webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;font-feature-settings:"tnum" 0;overflow:hidden;overscroll-behavior:none;
+  -webkit-tap-highlight-color:transparent}
+html[data-form=mobile] body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+input,textarea,select,button{font:inherit;color:inherit}
+button{background:none;border:0;padding:0;margin:0;cursor:pointer;text-align:inherit;-webkit-user-select:none;user-select:none}
+button:disabled{cursor:default}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline;text-underline-offset:2px}
+h1,h2,h3,h4,p,ul,ol,figure{margin:0;padding:0}
+ul,ol{list-style:none}
+::selection{background:var(--accent-soft);color:var(--ink)}
+:focus{outline:none}
+:focus-visible{outline:var(--bw-focus) solid var(--focus);outline-offset:var(--bw-focus-offset);border-radius:var(--r-sm)}
+[hidden]{display:none!important}
+.sj-sprite{position:absolute;width:0;height:0;overflow:hidden}
+.vh{position:absolute!important;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+
+/* 字阶：.t-* 对应 tokens.type */
+.t-large-title{font:var(--fw-large-title) var(--fs-large-title)/var(--lh-large-title) var(--ff-large-title);letter-spacing:-.01em}
+.t-title1{font:var(--fw-title1) var(--fs-title1)/var(--lh-title1) var(--ff-title1);letter-spacing:-.005em}
+.t-title2{font:var(--fw-title2) var(--fs-title2)/var(--lh-title2) var(--ff-title2)}
+.t-title3{font:var(--fw-title3) var(--fs-title3)/var(--lh-title3) var(--ff-title3)}
+.t-body{font:var(--fw-body) var(--fs-body)/var(--lh-body) var(--ff-body)}
+.t-callout{font:var(--fw-callout) var(--fs-callout)/var(--lh-callout) var(--ff-callout)}
+.t-subhead{font:var(--fw-subhead) var(--fs-subhead)/var(--lh-subhead) var(--ff-subhead)}
+.t-footnote{font:var(--fw-footnote) var(--fs-footnote)/var(--lh-footnote) var(--ff-footnote)}
+.t-caption{font:var(--fw-caption) var(--fs-caption)/var(--lh-caption) var(--ff-caption);letter-spacing:.01em}
+.ink2{color:var(--ink2)}.ink3{color:var(--ink3)}.accent{color:var(--accent)}
+.num{font-variant-numeric:tabular-nums}
+
+.icon{width:var(--icon);height:var(--icon);flex:none;fill:none;stroke:currentColor;stroke-width:var(--icon-stroke);stroke-linecap:round;stroke-linejoin:round;vertical-align:middle}
+.icon.sm{width:var(--icon-sm);height:var(--icon-sm)}
+.icon.lg{width:var(--icon-lg);height:var(--icon-lg)}
+
+/* 滚动条：细、暖灰，只在桌面显示 */
+html[data-form=desktop] ::-webkit-scrollbar{width:10px;height:10px}
+html[data-form=desktop] ::-webkit-scrollbar-thumb{background:var(--line-strong);border-radius:10px;border:3px solid transparent;background-clip:content-box}
+html[data-form=desktop] ::-webkit-scrollbar-track{background:transparent}
+
+/* 启动首帧（JS 之前）：只有底色，避免白闪 */
+#app:empty{min-height:100vh;background:var(--bg)}
+
+@keyframes sj-fade-in{from{opacity:0}to{opacity:1}}
+@keyframes sj-rise{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@keyframes sj-spin{to{transform:rotate(360deg)}}
+@keyframes sj-shimmer{from{background-position:150% 0}to{background-position:-50% 0}}
+@keyframes sj-indeterminate{from{transform:translateX(-100%)}to{transform:translateX(250%)}}

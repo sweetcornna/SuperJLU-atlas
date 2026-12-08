@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 由 packages/design/scripts/gen.mjs 从 tokens.json 生成，勿手改。 -->
+<resources>
+    <dimen name="sj_space_0">0dp</dimen>
+    <dimen name="sj_space_1">4dp</dimen>
+    <dimen name="sj_space_2">8dp</dimen>
+    <dimen name="sj_space_3">12dp</dimen>
+    <dimen name="sj_space_4">16dp</dimen>
+    <dimen name="sj_space_5">20dp</dimen>
+    <dimen name="sj_space_6">24dp</dimen>
+    <dimen name="sj_space_8">32dp</dimen>
+    <dimen name="sj_space_10">40dp</dimen>
+    <dimen name="sj_space_12">48dp</dimen>
+    <dimen name="sj_space_16">64dp</dimen>
+    <dimen name="sj_space_0_5">2dp</dimen>
+    <dimen name="sj_space_1_5">6dp</dimen>
+    <dimen name="sj_radius_xs">4dp</dimen>
+    <dimen name="sj_radius_sm">6dp</dimen>
+    <dimen name="sj_radius_md">8dp</dimen>
+    <dimen name="sj_radius_field">10dp</dimen>
+    <dimen name="sj_radius_lg">12dp</dimen>
+    <dimen name="sj_radius_xl">16dp</dimen>
+    <dimen name="sj_radius_sheet">22dp</dimen>
+    <dimen name="sj_radius_pill">999dp</dimen>
+    <dimen name="sj_text_large_title">30sp</dimen>
+    <dimen name="sj_text_title1">24sp</dimen>
+    <dimen name="sj_text_title2">20sp</dimen>
+    <dimen name="sj_text_title3">17sp</dimen>
+    <dimen name="sj_text_body">15sp</dimen>
+    <dimen name="sj_text_callout">14sp</dimen>
+    <dimen name="sj_text_subhead">13sp</dimen>
+    <dimen name="sj_text_footnote">12sp</dimen>
+    <dimen name="sj_text_caption">11sp</dimen>
+    <integer name="sj_duration_instant">80</integer>
+    <integer name="sj_duration_fast">140</integer>
+    <integer name="sj_duration_base">200</integer>
+    <integer name="sj_duration_slow">280</integer>
+    <integer name="sj_duration_page">320</integer>
+    <integer name="sj_duration_sheet">380</integer>
+</resources>
