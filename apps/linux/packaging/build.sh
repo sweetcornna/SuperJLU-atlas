@@ -20,7 +20,7 @@ Version: $version
 Architecture: $arch
 Maintainer: SuperJLU contributors
 Installed-Size: $size
-Depends: libc6 (>= 2.38), libglib2.0-0t64 (>= 2.80), libgtk-4-1 (>= 4.12), libwebkitgtk-6.0-4 (>= 2.42), libjavascriptcoregtk-6.0-1 (>= 2.42), libsoup-3.0-0, libsecret-1-0, libjson-glib-1.0-0, libgnutls30t64, libgdk-pixbuf-2.0-0, librsvg2-common, glib-networking, tzdata
+Depends: libc6 (>= 2.38), libglib2.0-0t64 (>= 2.80), libgtk-4-1 (>= 4.12), libwebkitgtk-6.0-4 (>= 2.42), libjavascriptcoregtk-6.0-1 (>= 2.42), libsoup-3.0-0, libsecret-1-0, libjson-glib-1.0-0, libgnutls30t64, libgdk-pixbuf-2.0-0, glib-networking, tzdata
 Recommends: gnome-keyring | kwalletmanager
 Section: education
 Priority: optional
@@ -40,8 +40,8 @@ fi
 if [ "${APPIMAGETOOL:-}" ]; then
     install -m 755 "$here/AppRun" "$stage/AppRun"
     ln -s "usr/share/applications/$app_id.desktop" "$stage/$app_id.desktop"
-    ln -s "usr/share/icons/hicolor/scalable/apps/$app_id.svg" "$stage/$app_id.svg"
-    ln -s "$app_id.svg" "$stage/.DirIcon"
+    ln -s "usr/share/icons/hicolor/48x48/apps/$app_id.png" "$stage/$app_id.png"
+    ln -s "$app_id.png" "$stage/.DirIcon"
     ln -s "$app_id.metainfo.xml" "$stage/usr/share/metainfo/$app_id.appdata.xml"
     APPIMAGE_EXTRACT_AND_RUN=1 ARCH=$(uname -m) "$APPIMAGETOOL" --runtime-file "$APPIMAGE_RUNTIME" \
         "$stage" "$out/SuperJLU-${version}-$(uname -m)-system-webkit.AppImage"

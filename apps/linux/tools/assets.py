@@ -25,8 +25,10 @@ with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
     if mode == 'debug':
         shutil.copytree(source / 'testpage', work / 'testpage')
         shutil.copyfile(source / 'tests/online.js', work / 'online.js')
-    shutil.copytree(source / 'data/ui', work / 'desktop')
-    shutil.copyfile(output.parent / 'io.github.sweetcornna.SuperJLU.svg', work / 'desktop/io.github.sweetcornna.SuperJLU.svg')
+    (work / 'desktop').mkdir()
+    shutil.copyfile(source / 'data/ui/desktop.ini', work / 'desktop/desktop.ini')
+    icon = output.parent / 'io.github.sweetcornna.SuperJLU.png'
+    shutil.copyfile(icon, work / 'desktop' / icon.name)
     design = root / 'packages/design/generated'
     strings = json.loads((design / 'widget-strings.json').read_text())
     (work / 'desktop/widget.ini').write_text('[Widget]\n' + ''.join(f'{key}={value}\n' for key, value in strings.items()))
@@ -47,8 +49,7 @@ with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
     if not output.exists() or output.read_bytes() != generated:
         output.write_bytes(generated)
 
-inputs = [root / 'package-lock.json', root / 'package.json', ui_builder,
-          output.parent / 'io.github.sweetcornna.SuperJLU.svg']
+inputs = [root / 'package-lock.json', root / 'package.json', ui_builder, icon]
 inputs += [source / 'src/headless.js', source / 'src/transport.js']
 for path in [source / 'data/ui', root / 'packages/core/src', root / 'packages/core/scripts',
              root / 'packages/ui/src', root / 'packages/ui/scripts', root / 'packages/design',

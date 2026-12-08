@@ -8,7 +8,6 @@ Requires:       gtk4 >= 4.12
 Requires:       webkitgtk6.0 >= 2.42
 Requires:       libsecret
 Requires:       glib-networking
-Requires:       librsvg2
 Requires:       tzdata
 Recommends:     gnome-keyring
 %global debug_package %{nil}
@@ -24,4 +23,4 @@ cp -a "%{stage_dir}/." "%{buildroot}/"
 /usr/bin/superjlu
 /usr/share/applications/io.github.sweetcornna.SuperJLU.desktop
 /usr/share/metainfo/io.github.sweetcornna.SuperJLU.metainfo.xml
-/usr/share/icons/hicolor/scalable/apps/io.github.sweetcornna.SuperJLU.svg
+/usr/share/icons/hicolor/48x48/apps/io.github.sweetcornna.SuperJLU.png

@@ -14,16 +14,20 @@ root = meson.current_source_dir() / '../..'
 design = root / 'packages/design/generated'
 if get_option('prepared_assets')
   assets = files('packaging/prepared-assets.c')
+  icon = files('packaging/io.github.sweetcornna.SuperJLU.png')
 else
   npm = find_program('npm')
+  thumbnailer = find_program('gdk-pixbuf-thumbnailer')
+  vector = configure_file(input: [design / 'brand-mark.svg', design / 'widget-theme.json', root / 'packages/design/tokens.json'],
+    output: 'io.github.sweetcornna.SuperJLU.svg', command: [python, files('tools/brand.py'), '@INPUT@', '@OUTPUT@'])
+  icon = configure_file(input: vector, output: 'io.github.sweetcornna.SuperJLU.png',
+    command: [thumbnailer, '-s', '48', '@INPUT@', '@OUTPUT@'])
   assets = custom_target('assets', output: 'assets.c', depfile: 'assets.d', command: [python,
     files('tools/assets.py'), meson.current_source_dir(), glib_compile_resources, npm, '@OUTPUT@', '@DEPFILE@',
     get_option('debug_bridge') ? 'debug' : 'release'])
 endif
 allowlist = custom_target('allowlist', input: files('../../packages/core/src/allowlist.ts'), output: 'allowlist.h',
   command: [python, files('tools/allowlist.py'), '@INPUT@', '@OUTPUT@'])
-icon = configure_file(input: [design / 'brand-mark.svg', design / 'widget-theme.json', root / 'packages/design/tokens.json'],
-  output: 'io.github.sweetcornna.SuperJLU.svg', command: [python, files('tools/brand.py'), '@INPUT@', '@OUTPUT@'])
 
 gio = dependency('gio-2.0', version: '>=2.80')
 json = dependency('json-glib-1.0')
@@ -37,7 +41,7 @@ executable('superjlu', 'src/main.c', 'src/host.c', 'src/desktop.c', 'src/tray.c'
     dependency('libsoup-3.0'), dependency('gdk-pixbuf-2.0')], install: true)
 install_data('data/io.github.sweetcornna.SuperJLU.desktop', install_dir: get_option('datadir') / 'applications')
 install_data('data/io.github.sweetcornna.SuperJLU.metainfo.xml', install_dir: get_option('datadir') / 'metainfo')
-install_data(icon, install_dir: get_option('datadir') / 'icons/hicolor/scalable/apps')
+install_data(icon, install_dir: get_option('datadir') / 'icons/hicolor/48x48/apps')
 
 if get_option('debug_bridge')
   crypto_test = executable('crypto-test', 'tests/crypto-test.c', 'src/crypto.c',

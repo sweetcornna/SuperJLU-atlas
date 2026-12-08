@@ -48,7 +48,7 @@ struct Tray {
 static GVariant *icon_pixmap(Tray *tray)
 {
     if (!tray->pixmap) {
-        g_autoptr(GdkPixbuf) icon = gdk_pixbuf_new_from_resource_at_scale(ASSETS "/desktop/" APP_ID ".svg", 24, 24, TRUE, NULL);
+        g_autoptr(GdkPixbuf) icon = gdk_pixbuf_new_from_resource_at_scale(ASSETS "/desktop/" APP_ID ".png", 24, 24, TRUE, NULL);
         GVariantBuilder array;
         g_variant_builder_init(&array, G_VARIANT_TYPE("a(iiay)"));
         if (icon) {

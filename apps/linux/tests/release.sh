@@ -4,6 +4,7 @@ exe=$(realpath "$1")
 resources=$(gresource list "$exe")
 printf '%s\n' "$resources" | grep -qx /superjlu/ui/main.js
 printf '%s\n' "$resources" | grep -qx /superjlu/core.iife.js
+printf '%s\n' "$resources" | grep -qx /superjlu/desktop/io.github.sweetcornna.SuperJLU.png
 if printf '%s\n' "$resources" | grep -Eq '^/superjlu/(testpage/|online\.js$)'; then
     echo 'Release contains synthetic test pages' >&2
     exit 1

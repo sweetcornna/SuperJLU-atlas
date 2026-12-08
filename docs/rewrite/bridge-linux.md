@@ -39,7 +39,7 @@ meson test -C build-linux --print-errorlogs
 apps/linux/tests/run.sh build-linux/superjlu /tmp/superjlu-linux-results
 ```
 
-构建需要 Node 24 或更新版本。Meson 资源目标在仓库根执行 `npm ci`、`npm run build -w @superjlu/core`，然后用同一套 UI 构建配置编译真实核心版本。Linux 适配器为托盘提供小组件快照，为调试版传递模拟器地址。资源内嵌 `packages/ui/dist/` 和正式的 `packages/core/dist/core.iife.js`。构建日志报告 UI 的 Brotli 体积。
+构建需要 Node 24 或更新版本和 GdkPixbuf 的 SVG 构建加载器（Ubuntu 包 `librsvg2-common`）。Meson 资源目标在仓库根执行 `npm ci`、`npm run build -w @superjlu/core`，然后用同一套 UI 构建配置编译真实核心版本。Linux 适配器为托盘提供小组件快照，为调试版传递模拟器地址。资源内嵌 `packages/ui/dist/` 和正式的 `packages/core/dist/core.iife.js`。构建日志报告 UI 的 Brotli 体积。图标在构建时转换为 PNG，运行期使用已有的 GdkPixbuf。
 
 `superjlu mcp` 使用换行分隔的 JSON-RPC，持续读取 stdin 以便转发取消通知。stdin 结束后等待已接收的结果，再退出。其他参数通过 `globalThis.SuperJLUCore.createSuperJLU` 进入真实 CLI。无界面宿主使用 JavaScriptCore 和 GLib 定时器，交互输入 EOF 返回 130。`--help`、`--version` 和 MCP `ping` 可以直接运行，登录和同步等持久化操作需要会话总线和已解锁的 Secret Service。
 
