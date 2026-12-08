@@ -56,7 +56,11 @@ targets:
   SuperJLU-iOS:
     templates: [App]
     platform: iOS
-    sources: [Shared, iOS]
+    sources:
+      - Shared
+      - iOS
+      - ../../packages/design/generated/apple/SJTheme.swift
+      - ../../packages/design/generated/widget-strings.json
     dependencies:
       - target: SuperJLUWidget
     info:
@@ -67,6 +71,8 @@ targets:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleURLTypes:
           - CFBundleURLSchemes: [superjlu]
+        BGTaskSchedulerPermittedIdentifiers: [io.github.sweetcornna.superjlu.reminders]
+        UIBackgroundModes: [fetch]
         LSRequiresIPhoneOS: true
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
@@ -83,9 +89,12 @@ targets:
     platform: iOS
     sources:
       - Widget
+      - ../../packages/design/generated/apple/SJTheme.swift
+      - ../../packages/design/generated/widget-strings.json
       - Shared/Keychain.swift
       - Shared/Snapshot.swift
       - Shared/SnapshotStore.swift
+      - Shared/Theme/WidgetPresentation.swift
       - Shared/Support.swift
     info:
       path: Config/Generated/Widget-Info.plist
@@ -105,7 +114,11 @@ targets:
   SuperJLU-macOS:
     templates: [App]
     platform: macOS
-    sources: [Shared, macOS]
+    sources:
+      - Shared
+      - macOS
+      - ../../packages/design/generated/apple/SJTheme.swift
+      - ../../packages/design/generated/widget-strings.json
     dependencies:
       - target: superjlu
         link: false
@@ -152,6 +165,17 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.sweetcornna.superjlu.tests.ios
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/SuperJLU.app/SuperJLU"
         BUNDLE_LOADER: "$(TEST_HOST)"
+  SimulatorFlow:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [uitests]
+    dependencies:
+      - target: SuperJLU-iOS
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.sweetcornna.superjlu.simtests
+        TEST_TARGET_NAME: SuperJLU-iOS
 
 schemes:
   SuperJLU-iOS:
@@ -170,3 +194,9 @@ schemes:
     build:
       targets:
         superjlu: all
+  SimulatorFlow:
+    build:
+      targets:
+        SuperJLU-iOS: all
+    test:
+      targets: [SimulatorFlow]
