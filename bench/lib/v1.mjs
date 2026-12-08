@@ -17,7 +17,7 @@ export function scratchDir(name) {
 export function runDriver(sim, home, argv, { timeoutMs = 600_000, onLine } = {}) {
   return new Promise((res, rej) => {
     const t0 = performance.now();
-    const env = { ...process.env, SIM_HTTP_PORT: String(sim.httpPort), SIM_HTTPS_PORT: String(sim.httpsPort), SIM_CA: sim.caFile, SIM_HOME: home, PYTHONDONTWRITEBYTECODE: '1', PYTHONPATH: join(ROOT, 'bench/v1') };
+    const env = { ...process.env, SIM_HTTP_PORT: String(sim.httpPort), SIM_HTTPS_PORT: String(sim.httpsPort), SIM_CA: sim.caFile, SIM_HOME: home, PYTHONPATH: join(ROOT, 'bench/v1') };
     const p = spawn('uv', ['run', '--frozen', '--extra', 'captcha', '--project', ROOT, 'python', DRIVER, ...argv], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '', err = '';
     const timer = setTimeout(() => { p.kill('SIGKILL'); rej(new Error('driver 超时 ' + argv.join(' '))); }, timeoutMs);
@@ -35,7 +35,7 @@ export function runDriver(sim, home, argv, { timeoutMs = 600_000, onLine } = {})
 export function startDriver(sim, home, argv) {
   return new Promise((res, rej) => {
     let done = false;
-    const env = { ...process.env, SIM_HTTP_PORT: String(sim.httpPort), SIM_HTTPS_PORT: String(sim.httpsPort), SIM_CA: sim.caFile, SIM_HOME: home, PYTHONDONTWRITEBYTECODE: '1', PYTHONPATH: join(ROOT, 'bench/v1') };
+    const env = { ...process.env, SIM_HTTP_PORT: String(sim.httpPort), SIM_HTTPS_PORT: String(sim.httpsPort), SIM_CA: sim.caFile, SIM_HOME: home, PYTHONPATH: join(ROOT, 'bench/v1') };
     const p = spawn('uv', ['run', '--frozen', '--extra', 'captcha', '--project', ROOT, 'python', DRIVER, ...argv], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
     let err = '';
     p.stderr.on('data', d => { err += d; });

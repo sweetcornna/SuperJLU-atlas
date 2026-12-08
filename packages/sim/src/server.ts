@@ -112,7 +112,7 @@ export class Sim {
     const hostHdr = String(q.headers.host ?? '').replace(/:\d+$/, '').toLowerCase();
     let host: string, rest: string, scheme: 'http' | 'https';
     const seg = /^\/([^/?#]+)(\/[^]*)?$/.exec(target);
-    if (hostHdr && HOST_RE.test(hostHdr) && hostHdr !== 'localhost') { host = hostHdr; rest = target; scheme = listener; }
+    if (hostHdr && HOST_RE.test(hostHdr) && !/^[\d.]+$/.test(hostHdr) && hostHdr !== 'localhost') { host = hostHdr; rest = target; scheme = listener; }
     else if (seg && HOST_RE.test(seg[1]!)) { host = seg[1]!.toLowerCase(); rest = seg[2] ?? '/'; scheme = 'https'; }
     else { r.writeHead(404, { 'content-type': 'text/plain' }); r.end('sim: 未知主机（路径前缀模式请用 /<host>/<path>）'); return; }
     const req = this.makeRequest(q.method ?? 'GET', scheme, host, rest, q.headers, body);

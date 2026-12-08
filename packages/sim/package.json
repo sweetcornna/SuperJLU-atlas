@@ -1,0 +1,22 @@
+{
+  "name": "@superjlu/sim",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "SuperJLU 学校模拟器（零依赖，Node 26）：CAS/教务 EMAP/WebVPN/OA/学院官网/GitHub Releases",
+  "exports": {
+    ".": "./src/server.ts",
+    "./codec": "./src/codec.ts",
+    "./des": "./src/des.ts"
+  },
+  "bin": {
+    "superjlu-sim": "./src/cli.ts"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.ts\"",
+    "start": "node src/cli.ts"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}
