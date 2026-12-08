@@ -18,6 +18,7 @@ type LegacyCookie = Omit<Cookie, 'hostOnly' | 'path' | 'secure' | 'expires'> & {
 const NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 const VALUE = /^(?:"[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]*"|[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]*)$/;
 const DOMAIN = /^(?:[a-z0-9-]+\.)+[a-z0-9-]+$/;
+const HOST = /^(?:[a-z0-9-]+(?:\.[a-z0-9-]+)*|\[[\da-f:.]+\])$/;
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const SUFFIXES = new Set(['edu.cn', 'com.cn', 'net.cn', 'org.cn', 'co.uk', 'githubusercontent.com']);
 
@@ -164,11 +165,12 @@ export class CookieJar {
       if (!entry || typeof entry.name !== 'string' || typeof entry.value !== 'string' ||
           typeof entry.domain !== 'string' || !NAME.test(entry.name) || !VALUE.test(entry.value)) continue;
       const domain = entry.domain.toLowerCase().replace(/^\./, '');
-      if (!DOMAIN.test(domain) || SUFFIXES.has(domain)) continue;
+      const hostOnly = typeof entry.hostOnly === 'boolean' ? entry.hostOnly : !entry.domain.startsWith('.');
+      if (!(hostOnly ? HOST.test(domain) : DOMAIN.test(domain) && !SUFFIXES.has(domain))) continue;
       const path = typeof entry.path === 'string' && entry.path.startsWith('/') ? entry.path : '/';
       this.#put({
         name: entry.name, value: entry.value, domain, path,
-        hostOnly: entry.hostOnly ?? !entry.domain.startsWith('.'),
+        hostOnly,
         secure: entry.secure === true,
         expires: typeof entry.expires === 'number' && Number.isFinite(entry.expires) ? entry.expires : null,
       }, now);

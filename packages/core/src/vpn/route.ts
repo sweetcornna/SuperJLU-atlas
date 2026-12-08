@@ -23,7 +23,7 @@ export function isProxiedHost(host: string): boolean {
 }
 
 export function encodeVpnUrl(url: string | URL): string {
-  const target = new URL(url);
+  const target = typeof url === 'string' ? new URL(url) : url;
   if (isVpnHost(target.hostname)) return target.href;
   if ((target.protocol !== 'https:' && target.protocol !== 'http:') || target.username || target.password) {
     throw new TypeError('WebVPN 只接受 HTTP(S) 地址');
@@ -36,11 +36,11 @@ export function encodeVpnUrl(url: string | URL): string {
   }
   const scheme = target.protocol.slice(0, -1);
   const port = target.port ? '-' + target.port : '';
-  return `${VPN_ORIGIN}/${scheme}${port}/${token}${target.pathname}${target.search}${target.hash}`;
+  return `${VPN_ORIGIN}/${scheme}${port}/${token}${target.href.slice(target.origin.length)}`;
 }
 
 export function canonicalUrl(url: string | URL): URL {
-  const target = new URL(url);
+  const target = typeof url === 'string' ? new URL(url) : url;
   if (!isVpnHost(target.hostname) || target.username || target.password) return target;
   const match = /^\/(https?)(?:-(\d+))?\/([0-9a-f]{34,})(\/.*)?$/i.exec(target.pathname);
   if (!match || match[3]!.length % 2 || match[3]!.length > 538) return target;
@@ -49,7 +49,8 @@ export function canonicalUrl(url: string | URL): URL {
   const decoded = aes128Cfb(bytes.subarray(16), PARAMETER, bytes.subarray(0, 16), true);
   const host = String.fromCharCode(...decoded);
   if (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(host)) return target;
-  return parseUrl(`${scheme}://${host}${port ? ':' + port : ''}${path ?? '/'}${target.search}${target.hash}`) ?? target;
+  const suffix = target.href.slice(target.origin.length + target.pathname.length);
+  return parseUrl(`${scheme}://${host}${port ? ':' + port : ''}${path ?? '/'}${suffix}`) ?? target;
 }
 
 export function routeUrl(url: string | URL, route: Route): URL {

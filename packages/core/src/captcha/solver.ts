@@ -1,21 +1,16 @@
-import source from '../../../../jlu_toolkit/data/digit_templates.json' with { type: 'json' };
+import { decodeBase64 } from '../net/response.ts';
+import { TEMPLATE_DATA } from './template-data.ts';
 
 interface Box { x0: number; x1: number; y0: number; y1: number; }
 
-const { tw, th } = source;
+const tw = 12;
+const th = 16;
 const popcount = Uint8Array.from({ length: 256 }, (_, i) => {
   let count = 0;
   for (; i; i &= i - 1) count++;
   return count;
 });
-let templates: { digit: number; bits: Uint8Array }[] | undefined;
-
-function digitTemplates() {
-  return templates ??= source.items.map(([digit, hex]) => ({
-    digit: Number(digit),
-    bits: Uint8Array.from(hex!.match(/../g)!, byte => Number.parseInt(byte, 16)),
-  }));
-}
+let templates: Uint8Array | undefined;
 
 function components(mask: Uint8Array, width: number, height: number): Box[] {
   const seen = new Uint8Array(mask.length);
@@ -107,10 +102,12 @@ function features(mask: Uint8Array, width: number, height: number, box: Box): Ui
 function predict(feature: Uint8Array): number {
   // Rank by (Hamming distance, digit); keep the five closest templates.
   const top = [Infinity, Infinity, Infinity, Infinity, Infinity];
-  for (const { digit, bits } of digitTemplates()) {
+  const data = templates ??= decodeBase64(TEMPLATE_DATA);
+  const stride = feature.length + 1;
+  for (let offset = 0; offset < data.length; offset += stride) {
     let distance = 0;
-    for (let i = 0; i < bits.length; i++) distance += popcount[feature[i]! ^ bits[i]!]!;
-    const score = distance * 10 + digit;
+    for (let i = 0; i < feature.length; i++) distance += popcount[feature[i]! ^ data[offset + 1 + i]!]!;
+    const score = distance * 10 + data[offset]!;
     const index = top.findIndex(value => score < value);
     if (index < 0) continue;
     top.splice(index, 0, score);
