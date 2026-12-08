@@ -28,6 +28,27 @@ export function makeHost() {
   return { host, record, values, emit: (event: HostEvent) => { for (const listener of listeners) listener(event); } };
 }
 
+export function makeCasHost() {
+  const fixture = makeHost();
+  const { host } = fixture;
+  const revisions = new Map<string, number>();
+  const attempts: { name: string; expected: number; written: number | null }[] = [];
+  const info = host.info, { get, set, delete: remove } = host.store;
+  const rev = (name: string) => revisions.get(name) ?? 0;
+  host.info = async () => { const value = await info(); return { ...value, capabilities: [...value.capabilities, 'store-cas'] }; };
+  const put: HostBridge['store']['set'] = (name, value) => { revisions.set(name, rev(name) + 1); return set(name, value); };
+  host.store.set = put;
+  host.store.delete = name => { revisions.set(name, rev(name) + 1); return remove(name); };
+  host.store.getVersioned = async name => { const current = rev(name); return { value: await get(name), rev: current }; };
+  host.store.compareAndSet = async (name, expected, value) => {
+    const written = rev(name) === expected ? expected + 1 : null;
+    attempts.push({ name, expected, written });
+    if (written !== null) await put(name, value);
+    return written;
+  };
+  return { ...fixture, attempts };
+}
+
 export function makeSchool() {
   const calls: string[] = [];
   const forms: Record<string, Record<string, string | number>> = {};

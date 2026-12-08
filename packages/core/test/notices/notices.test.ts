@@ -11,7 +11,7 @@ import { cleanHtml } from '../../src/notices/article.ts';
 import { collegeChannels, parseCollegeList } from '../../src/notices/college.ts';
 
 import { OA_BASE, parseOaTime } from '../../src/notices/oa.ts';
-import { makeHost } from '../app/fake.ts';
+import { makeCasHost, makeHost } from '../app/fake.ts';
 import { fakeClient, fakeHost, memory, now, response } from '../network/fake.ts';
 import { budget } from '../budget.ts';
 
@@ -334,6 +334,30 @@ test('R2-13：OA 后续页要求登录，刷新和通知同步均发布已取得
   const result = await second.sync.module('notices');
   assert.equal(result.error?.code, 'session-expired');
   assert.deepEqual(second.notices.search('').map(item => item.title), ['首页通知']);
+});
+
+test('FX-R5 / R3W-1：通知同步等待学校响应时，外部订阅先进入内存并保留到落盘', async () => {
+  const { host, emit } = makeCasHost();
+  const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const client = fakeClient({ async request(_, url) {
+    started.resolve();
+    await release.promise;
+    return response(anchors(17, '首页通知') + '共 1 页', url);
+  } });
+  const app = createSuperJLU(host, { client, now });
+  const other = createSuperJLU({ ...host, on: makeHost().host.on }, { now });
+  const syncing = app.sync.module('notices');
+  await started.promise;
+  try {
+    await other.notices.subscribe('外部订阅');
+    emit({ type: 'storeChanged', names: ['core_state'] });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(app.state.get().subscriptions[0]?.keyword, '外部订阅');
+  } finally { release.resolve(); }
+  assert.equal((await syncing).status, 'ok');
+  await other.init();
+  assert.equal(other.notices.search('')[0]?.title, '首页通知');
+  assert.equal(other.state.get().subscriptions[0]?.keyword, '外部订阅');
 });
 
 test('R2-18：学院通知每一跳都把同一响应上限交给宿主', async () => {

@@ -1,4 +1,6 @@
 import type { SavedState, StateArchive } from './state.ts';
+import type { SessionRecord } from './auth/sessions.ts';
+import type { NoticeCache } from './notices/index.ts';
 
 type Fields = Record<string, unknown>;
 const fields = (value: unknown): value is Fields =>
@@ -22,7 +24,7 @@ function replay(base: unknown, local: unknown, latest: unknown, path = ''): unkn
   }
   if (Array.isArray(local) && Array.isArray(latest) && (Array.isArray(base) || base === undefined)) {
     const before = base ?? [];
-    const key = /^(?:overlay\.terms\.|schemes$|notices$|subscriptions$)/.test(path) ? 'id' : undefined;
+    const key = /^(?:overlay\.terms\.|schemes$|notices$|subscriptions$|noticeCache\.(?:items|subscriptions)$)/.test(path) ? 'id' : undefined;
     if (key) {
       const old = members(before, key), changed = members(local, key), next = members(latest, key);
       for (const id of old.keys()) if (!changed.has(id)) next.delete(id);
@@ -32,11 +34,19 @@ function replay(base: unknown, local: unknown, latest: unknown, path = ''): unkn
       }
       return [...next.values()];
     }
-    if (path === 'edited' || path.startsWith('noticeMeta.seen.')) {
+    if (path === 'edited' || /^(?:noticeMeta|noticeCache)\.seen\./.test(path)) {
       return [...new Set([...latest.filter(item => !before.includes(item) || local.includes(item)), ...local])];
     }
   }
   return equal(base, local) ? latest : local;
+}
+
+export function replayNoticeCache(base: NoticeCache, local: NoticeCache, latest: NoticeCache): NoticeCache {
+  return equal(base, latest) ? local : replay(base, local, latest, 'noticeCache') as NoticeCache;
+}
+
+export function replaySession(base: SessionRecord | undefined, local: SessionRecord, latest: SessionRecord | undefined): SessionRecord {
+  return base && latest ? replay(base, local, latest) as SessionRecord : local;
 }
 
 function replayProfile(base: SavedState | undefined, local: SavedState, latest: SavedState | undefined): SavedState {
@@ -72,5 +82,6 @@ export function replayArchive(base: StateArchive, local: StateArchive, latest: S
     auth: local.auth === base.auth ? latest.auth : local.auth,
     legacySessionHandled: local.legacySessionHandled || latest.legacySessionHandled,
     forgotten: [...new Set([...latest.forgotten ?? [], ...local.forgotten ?? []])],
+    storageReset: equal(local.storageReset, base.storageReset) ? latest.storageReset : local.storageReset,
   };
 }

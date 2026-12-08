@@ -22,7 +22,7 @@ interface Context {
   requireCurrent?: () => void;
   readCache?: () => Promise<NoticeCache | null>;
   subscriptionId?: () => string;
-  writeCache?: (cache: NoticeCache, refresh: boolean) => Promise<void>;
+  writeCache?: (cache: NoticeCache, refresh: boolean, previous: NoticeCache) => Promise<void>;
 }
 
 export interface NoticeCache {
@@ -61,7 +61,7 @@ const accept: [string, string][] = [['Accept', 'text/html,image/*,*/*'], ['Accep
 const descending = (a: string, b: string) => a === b ? 0 : a > b ? -1 : 1;
 const articleKey = (item: NoticeItem) => restoreCollegeIdentity(item).id;
 
-function noticeOrder(a: NoticeItem, b: NoticeItem) {
+export function noticeOrder(a: NoticeItem, b: NoticeItem) {
   const byDate = Number(b.pinned) - Number(a.pinned) || descending(a.publishedAt ?? '', b.publishedAt ?? '');
   if (byDate) return byDate;
   const numericId = /^(.*:)?(\d+)$/;
@@ -103,6 +103,7 @@ function imageMime(b: Uint8Array): string {
 
 export function createNoticesModule(ctx: Context) {
   let cache: NoticeCache = { items: [], subscriptions: [], details: Object.create(null), pins_verified: {}, oaChannelById: {}, nextSubscription: 1 };
+  let staged = cache;
   let load: Promise<void> | undefined;
   let lastSave = Promise.resolve();
   const cursors = new Map<string, { page: number; total: number | null; more: boolean }>();
@@ -116,6 +117,7 @@ export function createNoticesModule(ctx: Context) {
   function init(): Promise<void> {
     return load ??= (ctx.readCache?.() ?? ctx.persist.get<NoticeCache>(cacheKey)).then(saved => {
       if (!saved) return;
+      staged = saved;
       const items = new Map<string, NoticeItem>();
       const details: NoticeCache['details'] = Object.create(null);
       for (const old of saved.items) {
@@ -135,8 +137,9 @@ export function createNoticesModule(ctx: Context) {
 
   function save(refresh = false) {
     ctx.requireCurrent?.();
-    const snapshot = cache;
-    const write = () => ctx.writeCache?.(snapshot, refresh) ?? ctx.persist.set(cacheKey, snapshot);
+    const snapshot = cache, previous = staged;
+    staged = snapshot;
+    const write = () => ctx.writeCache?.(snapshot, refresh, previous) ?? ctx.persist.set(cacheKey, snapshot);
     lastSave = lastSave.then(write, write);
     return lastSave;
   }

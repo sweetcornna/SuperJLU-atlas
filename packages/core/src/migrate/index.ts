@@ -66,7 +66,9 @@ function legacyPattern(value: unknown): Pattern | null {
 }
 const noticeSource = (channel: string): NoticeSource => /^\d+$/.test(channel) || !channel ? 'oa' : `college:${channel}`;
 
-export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, persist: Persist, at: string, current?: SavedState | null,
+export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, persist: Persist & {
+  setIfMissing?(name: string, value: unknown): Promise<void>;
+}, at: string, current?: SavedState | null,
   importLegacyOa?: (value: LegacyOaFile) => Promise<void>,
   save?: (state: SavedState) => Promise<void>,
   decisions: { sessionHandled?: boolean; forgotten?: string[] } = {}): Promise<{ state: SavedState; report: MigrationReport } | null> {
@@ -212,7 +214,8 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
     read([data('gpa_endpoint.txt')], async raw => {
       const path = raw.trim();
       if (!gpaPaths.includes(path)) throw new Error('绩点路径无效');
-      if (await persist.get(GPA_ENDPOINT) === null) await persist.set(GPA_ENDPOINT, path);
+      if (persist.setIfMissing) await persist.setIfMissing(GPA_ENDPOINT, path);
+      else if (await persist.get(GPA_ENDPOINT) === null) await persist.set(GPA_ENDPOINT, path);
     }),
     dataJson('schedule_overlay.undo', row => {
       const term = s(row.term) || legacyTerm;
