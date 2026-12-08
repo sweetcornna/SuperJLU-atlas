@@ -1,0 +1,176 @@
+import type { Calendar, Exam, Grade, ModuleId, OfficialGpa, Period } from '../api.ts';
+import type { Clock, Persist, SchoolClient } from '../internal.ts';
+import { ParseError } from '../internal.ts';
+import type { TimetableAdjustment, TimetableSlot } from '../timetable/index.ts';
+import { localISO } from '../timetable/time.ts';
+import { fetchOfficial, unavailable } from './official.ts';
+import type { EmapCall } from './official.ts';
+import { normalizePlan, parseCompletion, planNodes } from './plan.ts';
+import type { CompletionData, PlanData } from './plan.ts';
+import { examStatus, isRow, parseAdjustment, parseCalendar, parseCourse, parseExam, parseGrades, parsePeriods, s } from './rows.ts';
+import type { Row } from './rows.ts';
+
+const path = (app: string, suffix: string) => '/jwapp/sys/' + app + '/' + suffix + '.do';
+const gradeQuery = JSON.stringify([
+  ['SFYX', '是否有效', '1', '是'], ['SHOWMAXCJ', '显示最高成绩', '0', '否'],
+].map(([name, caption, value, value_display]) => ({ name, caption, linkOpt: 'AND', builderList: 'cbl_m_List', builder: 'm_value_equal', value, value_display })));
+const present = <T>(row: T | null): row is T => row !== null;
+const bio = { pageSize: 10, pageNumber: 1 };
+
+interface Block { rows: Row[]; total: number }
+function block(payload: unknown, key: string): Block {
+  const raw = isRow(payload) && isRow(payload.datas) ? payload.datas[key] : null;
+  if (!isRow(raw) || !Array.isArray(raw.rows)) throw new ParseError(key, '教务返回的数据格式无法识别');
+  const rows = raw.rows.filter(isRow);
+  return { rows, total: Number(raw.totalSize ?? raw.totalCount ?? raw.total ?? raw.rows.length) };
+}
+
+export interface JwxtResult {
+  schedule: { term: string; slots: TimetableSlot[] };
+  grades: Grade[];
+  exams: Exam[];
+  calendar: Calendar;
+  periods: Period[];
+  officialGpa: OfficialGpa;
+  completion: CompletionData;
+  plan: PlanData;
+  adjustments: { term: string; items: TimetableAdjustment[] };
+}
+export type JwxtModule = keyof JwxtResult;
+
+export function createJwxtBatch(client: SchoolClient, persist: Persist, clock: Clock, cached: { term?: string; grades?: Grade[]; studentId?: string } = {}) {
+  const calls: Partial<Record<ModuleId, number>> = {};
+  const now = () => localISO(clock.now());
+  const callFor = (owner: ModuleId): EmapCall => (app, endpoint, form) => {
+    calls[owner] = (calls[owner] ?? 0) + 1;
+    return client.emap(app, endpoint, form);
+  };
+  const load = async (owner: ModuleId, app: string, action: string, key: string, form?: Record<string, string | number>) =>
+    block(await callFor(owner)(app, path(app, action), form), key);
+  async function optional<T>(operation: Promise<T>, fallback: T): Promise<T> {
+    try { return await operation; } catch (error) {
+      if (!unavailable(error)) throw error;
+      return fallback;
+    }
+  }
+  const empty: Block = { rows: [], total: 0 };
+  let termRequest: Promise<string> | undefined;
+  function term(owner: ModuleId): Promise<string> {
+    return termRequest ??= (async () => {
+      const list = await optional(load(owner, 'wdkb', 'modules/jshkcb/dqxnxq', 'dqxnxq'), empty);
+      const value = s(list.rows[0]?.DM) || cached.term;
+      if (!value) throw new ParseError('calendar', '教务未返回当前学期');
+      return value;
+    })();
+  }
+
+  let planRequest: Promise<Row> | undefined, completionRequest: Promise<Row> | undefined;
+  const personPlan = (owner: ModuleId) => planRequest ??= optional(load(owner, 'xsfacx', 'modules/pyfacxepg/grpyfacx', 'grpyfacx'), empty)
+    .then(response => response.rows[0] ?? {});
+  const completionSummary = (owner: ModuleId) => completionRequest ??= optional(
+    load(owner, 'xywccx', 'modules/xywccx/cxxsscfa', 'cxxsscfa', { SCLBDM: '04', '*order': '-CZSJ' }), empty)
+    .then(response => response.rows[0] ?? {});
+  let student: { studentId?: string; name?: string } = {};
+  async function context(owner: ModuleId, details: boolean) {
+    const [summary, plan] = await Promise.all([completionSummary(owner), personPlan(owner)]);
+    const rows: Row[] = details ? [plan, summary] : [summary, plan];
+    const get = (key: string) => rows.map(row => s(row[key])).find(Boolean) ?? '';
+    if (details && (!get('XH') || !get('PYFADM') || !get('BYNJDM'))) {
+      const [info, schoolPlan] = await Promise.all([
+        optional(load(owner, 'xywccx', 'modules/xywccx/cxxsjbxx', 'cxxsjbxx', bio), empty),
+        optional(load(owner, 'xywccx', 'modules/xywccx/cxscfa', 'cxscfa', bio), empty),
+      ]);
+      rows.splice(1, 0, info.rows[0] ?? {}, schoolPlan.rows[0] ?? {});
+    }
+    const studentId = get('XH'), name = get('XM');
+    student = { studentId: studentId || student.studentId, name: name || student.name };
+    return { summary, plan, xh: studentId || cached.studentId || '', planCode: get('PYFADM'), year: get('BYNJDM') || '-', kind: get('SCLBDM') || '04' };
+  }
+  async function pages(owner: ModuleId, app: string, action: string, key: string, args: Record<string, string | number>, pageSize = 200): Promise<Row[]> {
+    const first = await load(owner, app, action, key, { ...args, pageSize, pageNumber: 1 });
+    // v1 refuses unfiltered, campus-wide responses.
+    if (!Number.isSafeInteger(first.total) || first.total < 0 || first.total > 2000) throw new ParseError(key, '教务返回的数据量超出个人查询范围');
+    const rows = first.rows.slice();
+    for (let pageNumber = 2; rows.length < first.total; pageNumber++) {
+      const next = await load(owner, app, action, key, { ...args, pageSize, pageNumber });
+      if (!next.rows.length) throw new ParseError(key, '教务返回的分页数据不完整');
+      rows.push(...next.rows);
+    }
+    return rows;
+  }
+
+  let gradeRequest: Promise<Grade[]> | undefined;
+  function grades() {
+    return gradeRequest ??= (async () => {
+      const fields = { '*order': '-XNXQDM,-KCH,-KXH' };
+      const first = await pages('grades', 'cjcx', 'modules/cjcx/xscjcx', 'xscjcx', { ...fields, querySetting: gradeQuery }, 1000);
+      return parseGrades(first.length ? first : await pages('grades', 'cjcx', 'modules/cjcx/xscjcx', 'xscjcx', { ...fields, querySetting: '[]' }, 1000));
+    })();
+  }
+
+  const fetch: { [K in JwxtModule]: () => Promise<JwxtResult[K]> } = {
+    async schedule() {
+      const xnxq = await term('schedule');
+      const data = await load('schedule', 'wdkb', 'modules/xskcb/cxxszhxqkb', 'cxxszhxqkb', { XNXQDM: xnxq });
+      return { term: xnxq, slots: data.rows.map(parseCourse).filter(present) };
+    },
+    grades,
+    async exams() {
+      const xnxq = await term('exams');
+      const params = { XNXQDM: xnxq, '*order': '-KSRQ,-KSSJMS' };
+      const owner = 'exams', app = 'studentWdksapApp';
+      const data = await optional(load(owner, app, 'WdksapController/cxxsksap', 'cxxsksap', { requestParamStr: JSON.stringify(params) }), null) ??
+        await load(owner, app, 'modules/wdksap/wdksap', 'wdksap', params);
+      const at = now();
+      return data.rows.map(parseExam).filter(present).map(exam => ({ ...exam, status: examStatus(exam, at) }));
+    },
+    async calendar() {
+      const value = await term('calendar');
+      const split = value.lastIndexOf('-');
+      const response = await load('calendar', 'wdkb', 'modules/xskcb/cxxljc', 'cxxljc', { XN: value.slice(0, split), XQ: value.slice(split + 1) });
+      const calendar = parseCalendar(response.rows[0] ?? {}, value);
+      if (!calendar) throw new ParseError('calendar', '校历缺少学期开始日期');
+      return calendar;
+    },
+    async periods() {
+      const response = await load('periods', 'wdkb', 'modules/jshkcb/jc', 'jc');
+      const periods = parsePeriods(response.rows);
+      if (!periods.length) throw new ParseError('periods', '节次时间为空或格式无法识别');
+      return periods;
+    },
+    officialGpa: () => fetchOfficial(callFor('officialGpa'), persist, now, async () => {
+      const plan = await personPlan('officialGpa');
+      return { xh: s(plan.XH) || cached.studentId || '', term: cached.term };
+    }, () => gradeRequest ?? Promise.resolve(cached.grades ?? [])),
+    async completion() {
+      const owner = 'completion';
+      const info = await context(owner, false);
+      if (!Object.keys(info.plan).length && !Object.keys(info.summary).length) throw new ParseError(owner, '学业完成与培养方案均为空');
+      const group = info.xh && info.planCode && Object.keys(info.summary).length ? await optional(
+        load(owner, 'xywccx', 'modules/xywccx/cxscfakz', 'cxscfakz', {
+          XH: info.xh, PYFADM: info.planCode, BYNJDM: info.year, SCLBDM: info.kind,
+        }), empty) : empty;
+      return parseCompletion(info.summary, info.plan, group.rows, now());
+    },
+    async plan() {
+      const owner = 'plan', info = await context(owner, true);
+      if (!info.planCode) throw new ParseError(owner, '教务未返回培养方案编号');
+      const querySetting = JSON.stringify([{ name: 'PYFADM', value: info.planCode, linkOpt: 'AND', builder: 'equal' }]);
+      const tree = optional(pages(owner, 'xsfacx', 'modules/pyfacxepg/kzcx', 'kzcx', { querySetting }), []);
+      const courses = async () => {
+        const basic = info.xh ? await optional(pages(owner, 'xywccx', 'modules/xywccx/cxscfakzkc', 'cxscfakzkc', {
+          XH: info.xh, PYFADM: info.planCode, BYNJDM: info.year, SCLBDM: info.kind,
+        }), []) : [];
+        return basic.length ? basic : pages(owner, 'jwpubapp', 'modules/pyfa/kzkccx', 'kzkccx', { PYFADM: info.planCode }, 500);
+      };
+      const [rows, nodes] = await Promise.all([courses(), tree]);
+      return { courses: normalizePlan(rows), nodes: planNodes(nodes), fetchedAt: now() };
+    },
+    async adjustments() {
+      const value = await term('adjustments');
+      const data = await load('adjustments', 'wdkb', 'modules/xskcb/xsdkkc', 'xsdkkc', { XNXQDM: value, '*order': '-SQSJ' });
+      return { term: value, items: data.rows.map(parseAdjustment).filter(present) };
+    },
+  };
+  return { fetch, calls, student: () => student };
+}
