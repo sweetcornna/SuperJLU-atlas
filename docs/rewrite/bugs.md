@@ -79,6 +79,14 @@ R3 的 Android 恢复路径已在模拟器验证，国产 ROM 仍待真机。R4 
 
 `packages/core/test/timetable/overlay-matrix.test.ts` 覆盖 4 种教务形态、6 种操作、6 种教务变化，共 144 格，并验证离线重开、日历 UID（C8-5）及无关课次的提醒 ID。
 
+## 审查第 12 轮（核心第 15 轮修复）
+
+| ID | 修复与回归证据 |
+|---|---|
+| R12-1 | 同班、同教室、同时段的分段课按周次区分，常规课程沿用原 ID。旧修改按保存周次归属，原段不再存在时保留为暂未生效。`packages/core/test/timetable/overlay-matrix.test.ts` 新增 36 格，合计 180 格，另验证换序、离线重开、日历 UID 和提醒 ID。`packages/ui/test/e2e/r7-core.test.mjs` 验证从后段打开详情并修改所有周。 |
+| R12-2 | 全量同步和单独同步考试共用判定。校历已发布时采用实际开学周，校历未发布时用已知学期的切换或通常开学日期。`packages/core/test/app/app.test.ts` 的 18 格验证待考补考、历史过滤和超过六周后的请求范围。已缓存的上学期待考仍会刷新。 |
+| R12-3 | 微信书签第 3 版共用核心的学期交界规则，只带入上学期仍待考的考试，按考试标识去重并保留原学期。`wechat/tests/phone-sync.test.js` 的 9 格从随包书签读到小程序考试页，核对 Safari 计数、导入预览和落盘记录。 |
+
 ## 基线状态汇总
 
 **122 条**，其中 **77 fixed、33 n/a、6 wontfix、6 open**（R3、R5、X3、ui-P1、ui-P5、plat-7.3.7）。台账按 ID 计数，X2 与 core-B57、plat-7.3.8 与 ui-B1/ui-B9 等交叉引用均保留。第 8–10 轮处理量另计。
