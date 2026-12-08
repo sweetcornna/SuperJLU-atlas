@@ -1,7 +1,7 @@
 import type { HostBridge, HttpResponse } from '../host.ts';
 import { NetworkError } from '../internal.ts';
 import { enforceBodyLimit } from '../net/response.ts';
-import { upgradeSchoolUrl } from '../allowlist.ts';
+import { isSimulatorUrl, requireHttps, upgradeSchoolUrl } from '../allowlist.ts';
 
 const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 const base64Index = new Int8Array(128).fill(-1);
@@ -58,8 +58,8 @@ export async function anonymousGet(
   if (simulatorBase) {
     simulation = new URL(simulatorBase);
     const info = await host.info();
-    if (!info.debug || !/^https?:$/.test(simulation.protocol) || simulation.username || simulation.password || simulation.search || simulation.hash) {
-      throw new NetworkError('http', '学校模拟器需要调试构建和有效的 HTTP 地址');
+    if (!info.debug || !isSimulatorUrl(simulation)) {
+      throw new NetworkError('http', '学校模拟器需要调试构建和有效的 HTTPS 或本机 HTTP 地址。');
     }
   }
   const deadline = performance.now() + timeoutMs;
@@ -67,6 +67,7 @@ export async function anonymousGet(
     const remaining = Math.ceil(deadline - performance.now());
     if (remaining <= 0) throw new NetworkError('timeout', '连接超时');
     const target = new URL(url);
+    requireHttps(target);
     target.hash = '';
     const wire = simulation ? simulation.href.replace(/\/$/, '') + '/' + target.hostname + target.pathname + target.search : target.href;
     const r = await host.http.request({ method: 'GET', url: wire, headers, timeoutMs: remaining, ...(maxBytes === undefined ? {} : { maxBytes }) });
