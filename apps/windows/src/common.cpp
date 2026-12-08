@@ -35,7 +35,7 @@ JsonArray array(std::initializer_list<IJsonValue> values) {
 }
 
 IJsonValue arg(const JsonArray& args, uint32_t index) {
-    return index < args.Size() ? args.GetAt(index) : nil();
+    return index < args.Size() ? args.GetAt(index) : IJsonValue(nil());
 }
 
 IJsonValue parse(std::string_view input) {

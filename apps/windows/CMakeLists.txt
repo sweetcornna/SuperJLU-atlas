@@ -41,6 +41,4 @@ if(BUILD_TESTING)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/vectors/jlut1.json" "${generated}/interop")
 endif()
 
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/shell.cmake")
-    include(cmake/shell.cmake)
-endif()
+include(cmake/shell.cmake)

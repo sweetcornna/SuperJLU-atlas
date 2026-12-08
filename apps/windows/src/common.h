@@ -26,7 +26,7 @@ struct HostError {
 [[noreturn]] void fail(const wchar_t* code, std::wstring message);
 void require(bool condition, const wchar_t* code, const wchar_t* message);
 void check_win(bool success, const wchar_t* code, const wchar_t* operation);
-inline IJsonValue nil() { return JsonValue::CreateNullValue(); }
+inline JsonValue nil() { return JsonValue::CreateNullValue(); }
 inline IJsonValue str(std::wstring_view s) { return JsonValue::CreateStringValue(hstring(s)); }
 inline IJsonValue num(double n) { return JsonValue::CreateNumberValue(n); }
 inline IJsonValue boolean(bool b) { return JsonValue::CreateBooleanValue(b); }
