@@ -17,6 +17,7 @@ npm(['run', 'build', '-w', '@superjlu/core']);
 
 const { build } = await import('esbuild');
 const { options, UI } = await import('../../packages/ui/scripts/build.mjs');
+const { guard } = await import('../build-common/guard.mjs');
 const { genIcons, ROOT } = await import('../../packages/design/scripts/gen.mjs');
 const uiOutput = join(output, 'ui');
 mkdirSync(uiOutput, { recursive: true });
@@ -26,7 +27,7 @@ const result = await build({
   outdir: uiOutput,
   absWorkingDir: root,
   define: { ...ui.define, __ATLAS_DEBUG__: String(debug) },
-  plugins: [{
+  plugins: [guard({
     name: 'windows-host',
     setup(builder) {
       builder.onResolve({ filter: /^#core$/ }, () => ({ path: join(root, 'scripts/build-windows/core.ts') }));
@@ -35,7 +36,7 @@ const result = await build({
         contents: 'export function createMockHost() { throw new Error("WebView2 host required"); }',
       }));
     },
-  }],
+  })],
 });
 const html = readFileSync(join(UI, 'src/index.html'), 'utf8');
 writeFileSync(join(uiOutput, 'index.html'), html.replace('<!--SPRITE-->', genIcons(join(ROOT, 'icons')).compact));

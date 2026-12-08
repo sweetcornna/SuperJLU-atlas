@@ -2,11 +2,12 @@ import { build } from 'esbuild';
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { coreEntry, DIST, options, printReport, sizeReport, writeHtml } from '../../packages/ui/scripts/build.mjs';
+import { guard } from '../build-common/guard.mjs';
 
 const debug = process.argv[2] === 'debug';
 const config = options({ core: 'real' });
 config.define.__SJ_DEV__ = String(debug);
-config.plugins.unshift({
+config.plugins.unshift(guard({
   name: 'superjlu-linux',
   setup(builder) {
     builder.onResolve({ filter: /^#core$/ }, () => ({ path: 'core', namespace: 'linux' }));
@@ -35,7 +36,7 @@ config.plugins.unshift({
       }));
     }
   },
-});
+}));
 
 rmSync(DIST, { recursive: true, force: true });
 writeHtml();
