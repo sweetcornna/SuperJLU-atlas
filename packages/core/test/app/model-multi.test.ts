@@ -265,7 +265,9 @@ async function model(atomic: boolean, sequence: Action[]) {
       const profile = (archive?.active.account?.username ?? null) === owner ? archive?.active :
         archive?.inactive.find(([username]) => username === owner)?.[1];
       const actual = profile?.noticeMeta?.oaMembership?.['2000'] ?? [];
-      for (const channel of expected) assert.ok(actual.includes(channel), 'I4 栏目归属丢失');
+      for (const channel of expected) {
+        assert.ok(actual.includes(channel), 'I4 档案 ' + String(owner) + ' 缺少栏目 ' + channel);
+      }
     }
   }
   function signal(side: 0 | 1, event: HostEvent) { events.push({ side, event }); }
@@ -361,13 +363,12 @@ async function model(atomic: boolean, sequence: Action[]) {
           }); break;
           case 'oa': {
             const channel = channels[(arg >> 1) % 2]!, start = generation;
-            let owner: string | null = null;
             await run(async () => {
-              await app.init();
-              owner = app.state.get().account?.username ?? null;
-              return app.notices.list({ channel, refresh: true });
+              const items = await app.notices.list({ channel, refresh: true });
+              return { owner: app.state.get().account?.username ?? null, items };
             }, true, result => {
-              if (start !== generation || !(result as { id: string }[]).some(item => item.id === '2000')) return;
+              const { owner, items } = result as { owner: string | null; items: { id: string }[] };
+              if (start !== generation || !items.some(item => item.id === '2000')) return;
               const expected = memberships.get(owner) ?? new Set<string>();
               expected.add(channel.slice(3));
               memberships.set(owner, expected);
