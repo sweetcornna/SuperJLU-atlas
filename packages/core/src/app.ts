@@ -1279,18 +1279,6 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
   }
 
   let mcpHandler: Promise<ReturnType<typeof createMcpHandler>> | undefined;
-  async function mcpApp(view: CoreApp) {
-    const input: CsvInputs = { ...options.mcpCsv };
-    if (options.mcpFiles) {
-      const files = options.mcpFiles, { csvEnv, csvKinds } = await import('./import/csv-workflow.ts');
-      for (const kind of csvKinds) {
-        const path = files.getEnv(csvEnv[kind]);
-        if (path) input[kind] = await files.readFile(path);
-      }
-    }
-    return Object.keys(input).length ? view.data!.csvView(input) : view;
-  }
-
   function calculate(grades: AppState['grades'], opts: GradeQuery) {
     const state = store.get();
     const scheme = state.schemes.find(item => item.id === opts.scheme);
@@ -1582,15 +1570,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     widgets: { async publish() { await init(); await publish(); } },
     mcp: {
       handle(message) {
-        mcpHandler ??= import('./mcp/index.ts').then(m => {
-          const view = assembleApp(host, options, () => demo);
-          let prepared: ReturnType<typeof mcpApp> | undefined;
-          return m.createMcpHandler(view, async () => {
-            await view.init();
-            prepared ??= mcpApp(view).catch(error => { prepared = undefined; throw error; });
-            return prepared;
-          });
-        });
+        mcpHandler ??= import('./mcp/index.ts').then(m => m.createLocalMcp(assembleApp(host, options, () => demo), options));
         return mcpHandler.then(handle => handle(message));
       },
     },

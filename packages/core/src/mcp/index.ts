@@ -1,4 +1,7 @@
-import type { SuperJLU } from '../api.ts';
+import type { CsvInputs, SuperJLU } from '../api.ts';
+import type { CoreApp, CoreOptions } from '../app.ts';
+import type { GradeApp } from '../grades/index.ts';
+import { csvEnv } from '../import/csv-workflow.ts';
 import { releaseVersion } from '../version.ts';
 import { describeTool, object, ToolError } from './schema.ts';
 import type { Fields } from './schema.ts';
@@ -58,7 +61,7 @@ function requestVersion(meta: Fields) {
   return version;
 }
 
-export function createMcpHandler(app: SuperJLU, load: () => Promise<SuperJLU | void> = async () => { if (!app.state.get().ready) await app.init(); }) {
+export function createMcpHandler(app: SuperJLU, load: (tool: string) => Promise<SuperJLU | void> = async () => { if (!app.state.get().ready) await app.init(); }) {
   const tools = toolsFor(app);
   const descriptions = Array.from(tools.values(), describeTool);
   const legacyDescriptions = descriptions.map(({ outputSchema: _output, ...tool }) => tool);
@@ -74,17 +77,22 @@ export function createMcpHandler(app: SuperJLU, load: () => Promise<SuperJLU | v
   let rateWindow = 0;
   let callsInWindow = 0;
 
-  let prepared: SuperJLU | void, preparedTools = tools;
-  async function prepare() {
+  const preparedTools = new WeakMap<SuperJLU, ReturnType<typeof toolsFor>>();
+  async function prepare(name: string) {
     try {
-      const view = await load();
-      if (view !== prepared) {
-        prepared = view;
-        preparedTools = view && view !== app ? toolsFor(view) : tools;
+      const view = await load(name);
+      if (!view || view === app) return tools.get(name)!;
+      let prepared = preparedTools.get(view);
+      if (!prepared) {
+        prepared = toolsFor(view);
+        preparedTools.set(view, prepared);
       }
-      return preparedTools;
+      return prepared.get(name)!;
     }
-    catch { throw new RpcError(-32603, '钥匙串或本地存储暂不可用，请稍后重试。'); }
+    catch (error) {
+      if (error instanceof RpcError) throw error;
+      throw new RpcError(-32603, '钥匙串或本地存储暂不可用，请稍后重试。');
+    }
   }
 
   function takeToolCall() {
@@ -114,9 +122,9 @@ export function createMcpHandler(app: SuperJLU, load: () => Promise<SuperJLU | v
         const tool = tools.get(params.name);
         if (!tool) invalid('未知工具。');
         if (!takeToolCall()) return toolFailure('调用过于频繁，请稍后再试。');
-        const prepared = await prepare();
+        const prepared = await prepare(tool.name);
         if (cancelled()) return {};
-        const result = await executeTool(prepared.get(params.name)!, (params.arguments ?? {}) as Fields);
+        const result = await executeTool(prepared, (params.arguments ?? {}) as Fields);
         return structured || !('structuredContent' in result) ? result : { content: result.content };
       }
       case 'resources/list':
@@ -128,7 +136,7 @@ export function createMcpHandler(app: SuperJLU, load: () => Promise<SuperJLU | v
         if (typeof uri !== 'string') invalid('缺少资源 URI。');
         const resource = resources.find(r => r.uri === uri);
         if (!resource) throw new RpcError(modern ? -32602 : -32002, 'Resource not found');
-        const tool = (await prepare()).get(resource.tool)!;
+        const tool = await prepare(resource.tool);
         if (cancelled()) return {};
         let value: Fields;
         try {
@@ -224,4 +232,31 @@ export async function handleMcpLine(handle: SuperJLU['mcp']['handle'], line: str
   }
   const response = await handle(value);
   return response === undefined || response === null ? undefined : JSON.stringify(response) + '\n';
+}
+
+const inputs = new Map<string, keyof CsvInputs>([
+  ['courses_today', 'schedule'], ['courses_on_day', 'schedule'], ['courses_in_week', 'schedule'], ['next_class', 'schedule'],
+  ['list_grades', 'grades'], ['compute_gpa', 'grades'], ['compute_gpa_with_scheme', 'grades'], ['exams', 'exams'],
+]);
+
+export function createLocalMcp(view: CoreApp, options: CoreOptions) {
+  const prepared = new Map<keyof CsvInputs, Promise<GradeApp>>();
+  return createMcpHandler(view, async name => {
+    await view.init();
+    const kind = inputs.get(name);
+    if (!kind) return view;
+    let loading = prepared.get(kind);
+    if (!loading) {
+      loading = (async () => {
+        const files = options.mcpFiles, path = files?.getEnv(csvEnv[kind]);
+        const data = path ? await files!.readFile(path) : options.mcpCsv?.[kind];
+        return data === undefined ? view : view.data!.csvView({ [kind]: data });
+      })().catch(() => {
+        prepared.delete(kind);
+        throw new RpcError(-32603, '读取' + { schedule: '课表', grades: '成绩', exams: '考试' }[kind] + ' CSV 失败。');
+      });
+      prepared.set(kind, loading);
+    }
+    return loading;
+  });
 }
