@@ -511,6 +511,29 @@ test('UI4-P2-5 课表表头：大字号只在网格窄时缩写成「一」「26
   await narrow.ctx.close();
 });
 
+// 附带修复（FE-R4 排查 ui-S5 偶发失败时发现）：SafeHtml 给框内 <img> 挂了父页的 load 监听器。框没有 allow-scripts，WebKit 不执行它，
+// 还在控制台报「Blocked script execution in 'about:srcdoc'」；图片晚于 iframe load 才解码完时（并行跑测试时约 1/3）就会出现。
+// 高度本来就由 ResizeObserver 跟随 body 变化，load 监听器多余，删掉。这里在 WebKit 里手动派发一次 load 复现。
+test('SafeHtml 框内图片不挂父页监听器：WebKit 派发 img load 不报 Blocked script execution；高度仍随内容变化（WebKit）', async t => {
+  if (!wk) return t.skip('没有 WebKit');
+  const { page, ctx, diag } = await open(wk, srv.url, { platform: 'macos' });
+  await page.evaluate(() => { location.hash = '#/notices'; });
+  await page.locator('.nrow-btn').first().click();
+  await page.waitForSelector('.stack-page.pushed iframe.safehtml');
+  await page.waitForFunction(() => { const im = document.querySelector('.stack-page.pushed iframe.safehtml')?.contentDocument?.querySelector('img[src^="blob:"]'); return im && im.complete; });
+  await page.waitForTimeout(200);
+  const h0 = await page.evaluate(() => document.querySelector('.stack-page.pushed iframe.safehtml').getBoundingClientRect().height);
+  await page.evaluate(() => {
+    const d = document.querySelector('.stack-page.pushed iframe.safehtml').contentDocument;
+    for (const im of d.images) im.dispatchEvent(new Event('load'));
+    const tall = d.createElement('div'); tall.style.height = '600px'; d.body.append(tall);
+  });
+  await page.waitForFunction(h => document.querySelector('.stack-page.pushed iframe.safehtml').getBoundingClientRect().height >= h + 590, h0);
+  await page.waitForTimeout(200);
+  await clean(diag);
+  await ctx.close();
+});
+
 // 豁免（理由见回复「200% 审计白名单」）：课表网格属于二维时间表（WCAG 1.4.10 例外），课块内名称/地点按格子大小截断，完整信息在课块的可访问名称与点开的课程详情里
 const REFLOW_ALLOW = ['.wk-grid .course'];
 

@@ -110,9 +110,10 @@ export function SafeHtml({ html, images = [], loadImage, onLink, title = '正文
       const h = a && safeLink(a.getAttribute('data-href'));
       if (h) { e.preventDefault(); onLink?.(h); }
     });
+    // 高度跟随 body 尺寸（图片晚到、字号变化都会触发）。不要给框内节点挂监听器：框没有 allow-scripts，
+    // WebKit 不执行父页挂在框内节点上的监听器，还会在控制台报「Blocked script execution」（img load 曾经因此偶发报错）
     const ro = new ResizeObserver(() => setHeight(Math.ceil(doc.documentElement.scrollHeight)));
     ro.observe(doc.body);
-    for (const img of doc.images) img.addEventListener('load', () => setHeight(Math.ceil(doc.documentElement.scrollHeight)));
   }
 
   if (srcdoc === null) return <div class="safehtml-loading" aria-busy="true" />;
