@@ -35,6 +35,9 @@ jobs:
       - name: Run WebView2 bridge and official core CLI/MCP
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: python apps/windows/tests/smoke.py build/windows-debug-bridge/Release/superjlu.exe build/windows-evidence
+      - name: Sign in and synchronize against the school simulator
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: node apps/windows/tests/acceptance.mjs build/windows-debug-bridge/Release/superjlu.exe build/windows-evidence
       - name: Upload Windows test page and logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -45,6 +48,8 @@ jobs:
             build/windows-evidence/**/testpage.png
             build/windows-evidence/**/self-test.json
             build/windows-evidence/**/error.txt
+            build/windows-evidence/real-schedule.png
+            build/windows-evidence/simulator.json
           if-no-files-found: warn
 
   package:
@@ -72,6 +77,23 @@ jobs:
           apps/windows/packaging/package.ps1 -Exe build/windows-release/Release/superjlu.exe -Output build/windows-package
       - name: Measure release startup and test single instance
         run: python apps/windows/tests/release-smoke.py build/windows-package/superjlu.exe
+      - name: Prepare the old shell and official v1.3.4 for comparison
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          git fetch --depth=1 origin 2dad70cba83d2290987e622bd6ad9e4f5de4261e
+          git worktree add --detach .claude/worktrees/windows-before FETCH_HEAD
+          cmake -S .claude/worktrees/windows-before/apps/windows -B build/windows-before -A x64 -DBUILD_TESTING=OFF
+          cmake --build build/windows-before --config Release --parallel
+          Invoke-WebRequest 'https://github.com/Aohpup/SuperJLU/releases/download/v1.3.4/SuperJLU.exe' -OutFile build/SuperJLU-v1.exe
+          $hash = (Get-FileHash -Algorithm SHA256 build/SuperJLU-v1.exe).Hash
+          if ($hash -ne 'a72dfdda42994e616d5da792c28ece549123991ab7fa0078e57462ea180599f9') {
+            throw 'Official v1.3.4 executable checksum mismatch'
+          }
+          python -m pip install psutil websocket-client
+          New-NetFirewallRule -DisplayName 'SuperJLU v1 benchmark loopback only' -Program (Resolve-Path build/SuperJLU-v1.exe).Path -Direction Outbound -Action Block -RemoteAddress '0.0.0.0-126.255.255.255','128.0.0.0-255.255.255.255','::/0' | Out-Null
+      - name: Compare cold starts, memory and tray modes on the same runner
+        run: |
+          python apps/windows/tests/benchmark.py build/SuperJLU-v1.exe build/windows-before/Release/superjlu.exe build/windows-package/superjlu.exe build/windows-package/benchmark.json
       - name: Upload Windows portable executable and MSIX
         uses: actions/upload-artifact@v4
         with:

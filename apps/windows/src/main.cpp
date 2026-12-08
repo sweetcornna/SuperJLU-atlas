@@ -334,6 +334,7 @@ private:
     }
 
     void start_webview() {
+        webview_stage_ = L"Environment";
         webview_starting_ = true;
         webview_started_ = utc_now();
         const auto profile = root_ / L"webview2";
@@ -361,6 +362,7 @@ private:
                         }
                         return S_OK;
                     });
+                webview_stage_ = L"Controller";
                 const auto parent = options_.headless ? HWND_MESSAGE : window_;
                 const auto result = environment->CreateCoreWebView2Controller(parent, callback.Get());
                 if (FAILED(result)) startup_error(result);
@@ -373,13 +375,16 @@ private:
     }
 
     void install(ICoreWebView2Controller* controller) {
+        webview_stage_ = L"CoreWebView2";
         controller_.copy_from(controller);
         controller_ready_ = utc_now();
         winrt::check_hresult(controller->get_CoreWebView2(web_.put()));
         controller2_ = controller_.as<ICoreWebView2Controller2>();
         winrt::check_hresult(controller->put_IsVisible(FALSE));
         apply_color(system_dark_, background_);
+        webview_stage_ = L"Controller bounds";
         resize();
+        webview_stage_ = L"Browser settings";
         winrt::com_ptr<ICoreWebView2Settings> settings;
         winrt::check_hresult(web_->get_Settings(settings.put()));
         winrt::check_hresult(settings->put_AreHostObjectsAllowed(FALSE));
@@ -389,12 +394,15 @@ private:
         winrt::check_hresult(settings->put_IsStatusBarEnabled(FALSE));
         auto settings3 = settings.as<ICoreWebView2Settings3>();
         winrt::check_hresult(settings3->put_AreBrowserAcceleratorKeysEnabled(FALSE));
+        webview_stage_ = L"Autofill";
         const auto settings4 = settings.as<ICoreWebView2Settings4>();
         winrt::check_hresult(settings4->put_IsPasswordAutosaveEnabled(FALSE));
         winrt::check_hresult(settings4->put_IsGeneralAutofillEnabled(FALSE));
         // Only embedded resources load in WebView2. External URLs open in the system browser.
+        webview_stage_ = L"SmartScreen";
         winrt::check_hresult(settings.as<ICoreWebView2Settings8>()->put_IsReputationCheckingRequired(FALSE));
 
+        webview_stage_ = L"Resource filters";
         winrt::check_hresult(web_.as<ICoreWebView2_22>()->AddWebResourceRequestedFilterWithRequestSourceKinds(
             L"*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL));
         EventRegistrationToken token{};
@@ -472,6 +480,7 @@ private:
             if (options_.test_page) url += L"__atlas/test/index.html?port=" + std::to_wstring(*options_.simulator_port);
             else if (options_.simulator_port) url += L"?atlas-simulator=" + std::to_wstring(*options_.simulator_port);
         }
+        webview_stage_ = L"Navigation";
         winrt::check_hresult(web_->Navigate(url.c_str()));
     }
 
@@ -488,15 +497,14 @@ private:
         const auto message = missing
             ? std::wstring(L"SuperJLU Atlas 需要安装 Microsoft Edge WebView2 Runtime。是否打开 Evergreen Bootstrapper 下载链接？\n") + installer
             : L"无法启动 WebView2。请更新 WebView2 Runtime 后重试。错误码 " +
-              std::to_wstring(static_cast<uint32_t>(error_code_));
+              std::to_wstring(static_cast<uint32_t>(error_code_)) + L"（" + webview_stage_ + L"）";
+        atomic_write(root_ / (options_.headless ? L"error-headless.txt" : L"error.txt"), winrt::to_string(message));
         if (options_.headless) {
             Console::write(STD_ERROR_HANDLE, message + L"\n");
         } else if (options_.test_dir.empty()) {
             const auto answer = MessageBoxW(window_, message.c_str(), L"SuperJLU Atlas",
                                              MB_ICONERROR | (missing ? MB_YESNO : MB_OK));
             if (missing && answer == IDYES) open_url(installer);
-        } else {
-            atomic_write(root_ / L"error.txt", winrt::to_string(message));
         }
         quit(1);
     }
@@ -578,8 +586,7 @@ private:
         const auto web = web_.as<ICoreWebView2_19>();
         winrt::check_hresult(web->put_MemoryUsageTargetLevel(visible ?
             COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL : COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW));
-        if (visible) winrt::check_hresult(web->Resume());
-        else if (!pending_workers_ && requests_.empty()) suspend_webview();
+        if (!visible && !pending_workers_ && requests_.empty()) suspend_webview();
     }
 
     void suspend_webview() {
@@ -771,7 +778,7 @@ private:
             require(count >= 0 && count <= INT_MAX && std::trunc(count) == count, L"denied", L"无效的角标数量");
             badge_ = static_cast<int>(count);
             update_badge();
-        } else if (debug_build && !options_.test_dir.empty() && op == L"test.complete") {
+        } else if (debug_build && options_.test_page && op == L"test.complete") {
             complete_test(args.GetObjectAt(0));
         } else fail(L"unsupported", L"此 Windows 宿主不支持该操作");
         return nil();
@@ -926,7 +933,7 @@ private:
             const auto dark = system_dark();
             if (dark != system_dark_) {
                 system_dark_ = dark;
-                apply_color(dark, dark ? dark_background : light_background);
+                if (!ready_) apply_color(dark, dark ? dark_background : light_background);
                 event(object({{L"type", str(L"colorScheme")}, {L"value", str(dark ? L"dark" : L"light")}}));
             }
             break;
@@ -1081,6 +1088,7 @@ private:
     UINT taskbar_created_ = 0;
     UINT taskbar_button_created_ = 0;
     HRESULT error_code_ = E_FAIL;
+    const wchar_t* webview_stage_ = L"Environment";
     uint64_t started_ = 0;
     uint64_t webview_started_ = 0;
     uint64_t environment_ready_ = 0;
