@@ -194,17 +194,18 @@ static void interrupt_at(std::wstring_view step, const std::function<void()>& op
 }
 
 static void test_intent_replay(const fs::path& account, const std::wstring& service) {
-    constexpr auto family = L"SuperJLU.Atlas_Interrupted";
+    constexpr auto family = L"Atlas_Fixture";
     constexpr auto archive = L"store/v-core_state.enc";
     constexpr auto cache = L"tray/store";
     constexpr auto quarantine = L"storage-quarantine/fixture";
     constexpr auto tag = L"{915B6DA8-C575-4303-B658-B641CB1542E0}";
+    unsigned fixture = 0;
     for (const auto step : {L"clear-intent", L"clear-store", L"clear-staged", L"clear-notice",
                             L"clear-cache", L"clear-quarantine", L"clear-private-store",
                             L"clear-private-staged", L"clear-private-notice", L"clear-private-cache",
                             L"clear-private-quarantine", L"msix-migrate", L"msix-store",
                             L"msix-cache", L"msix-quarantine"}) {
-        const auto base = account / step;
+        const auto base = account / std::to_wstring(++fixture);
         const auto shared = base / L"SuperJLU/Atlas";
         const auto source = base / L"Packages" / family / L"LocalCache/Local/SuperJLU/Atlas";
         Storage old_msix(source, {}, service), gui(shared, {}, service);

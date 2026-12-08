@@ -88,19 +88,33 @@ async function resetFromFailure(root, endpoint) {
     await page.getByRole('button', { name: '登录并同步' }).waitFor();
     await assert.rejects(stat(quarantine), { code: 'ENOENT' });
     console.log('PASS S14: the production reset button cleared a truncated archive and reloaded the app');
-    const staleBalloon = await page.evaluate(() => new Promise((resolve, reject) => {
+    const replies = await page.evaluate(async () => {
       const channel = chrome.webview;
-      const id = 'r7-balloon';
-      const receive = ({ data }) => {
-        if (data.id !== id) return;
-        channel.removeEventListener('message', receive);
-        if (data.ok) resolve(data.result);
-        else reject(new Error(data.error.message));
-      };
-      channel.addEventListener('message', receive);
-      channel.postMessage({ id, op: 'test.balloonAfterReset', args: [] });
-    }));
-    assert.equal(staleBalloon, false, 'R7W-6: a timeout callback delivered a queued balloon after reset');
+      let next = 0;
+      const call = (op, ...args) => new Promise(resolve => {
+        const id = `r7-${++next}`;
+        const receive = ({ data }) => {
+          if (data.id !== id) return;
+          channel.removeEventListener('message', receive);
+          resolve(data);
+        };
+        channel.addEventListener('message', receive);
+        channel.postMessage({ id, op, args });
+      });
+      const info = await call('info');
+      const head = (await call('store.getVersioned', 'core_state')).result;
+      const snapshot = { v: 2, timezone: 'Asia/Shanghai', generatedAt: new Date().toISOString(), sessions: [] };
+      const published = await call('widget.publish', snapshot, head.rev);
+      const stale = await call('widget.publish', snapshot, 0);
+      const reminders = await call('notify.schedule', [], 0);
+      const balloon = await call('test.balloonAfterReset');
+      return { info, published, stale, reminders, balloon };
+    });
+    assert(replies.info.result.textScale >= 1, 'Windows host did not provide the system text scale');
+    assert.equal(replies.published.ok, true, JSON.stringify(replies.published));
+    assert.equal(replies.stale.error?.code, 'conflict');
+    assert.equal(replies.reminders.error?.code, 'conflict');
+    assert.equal(replies.balloon.result, false, 'R7W-6: a timeout callback delivered a queued balloon after reset');
     console.log('PASS R7W-6: the timeout callback dropped a queued balloon after reset');
   } finally {
     if (child.exitCode === null) await quit(child).catch(() => child.kill());
