@@ -54,7 +54,7 @@ export interface GradeTotals {
   warnings: string[];
 }
 
-export interface Exam { id: string; name: string; date: string | null; start: string | null; end: string | null; place: string; seat?: string; kind?: string; status: 'upcoming' | 'ongoing' | 'finished' | 'unscheduled'; }
+export interface Exam { id: string; name: string; date: string | null; start: string | null; end: string | null; place: string; seat?: string; kind?: string; term?: string; status: 'upcoming' | 'ongoing' | 'finished' | 'unscheduled'; }
 export interface OfficialGpa { source: string; items: { key: string; label: string; value: string }[]; fetchedAt: string; }
 export interface PlanCourseDetails {
   nature?: string; category?: string; hours?: string; examType?: string; dept?: string; substituteFrom?: string; substituteTo?: string;
@@ -138,6 +138,18 @@ export interface AppState {
 }
 
 // ---------- API ----------
+export type DiagnosticKind = 'explore' | 'gpa' | 'plan' | 'rooms' | 'oa';
+export interface DiagnosticReport {
+  probe: DiagnosticKind; at: string; requests: number; ms: number;
+  checks: { name: string; state: 'ok' | 'session-expired' | 'parse' | 'network' | 'error'; rows?: number; httpStatus?: number }[];
+}
+export type CsvKind = 'schedule' | 'grades' | 'exams';
+export type CsvInputs = Partial<Record<CsvKind, string>>; // 文件内容以 base64 传给核心
+export interface CliFileIo {
+  readFile?(path: string): Promise<string>;   // base64
+  writeFile?(path: string, text: string): Promise<void>; // UTF-8
+}
+
 export interface SuperJLU {
   readonly state: Store<AppState>;
   init(): Promise<void>;                                  // 读加密存储 → state；首次运行做 v1 数据迁移；不联网
@@ -151,7 +163,12 @@ export interface SuperJLU {
   vpn: { start(username: string, password: string, remember: boolean): Promise<LoginStep>; captcha?(terminal?: boolean): Promise<CaptchaChallenge>;
     sendCode(captcha?: string): Promise<LoginStep>; verify(code: string): Promise<LoginStep>; cancel(): void | Promise<void> /* v1.1：可 await 等待取消落盘 */; };
   sessions?: { list(): SiteSession[]; check(site: SessionSite): Promise<SiteSession>; clear(site: SessionSite): Promise<void>; };
-  sync: { all(opts?: { force?: boolean }): Promise<Record<ModuleId, ModuleStatus>>; module(m: ModuleId): Promise<ModuleStatus>; };
+  sync: { all(opts?: { force?: boolean; term?: string }): Promise<Record<ModuleId, ModuleStatus>>; module(m: ModuleId, opts?: { term?: string }): Promise<ModuleStatus>; };
+  diagnostics?: { probe(kind: DiagnosticKind, opts?: { term?: string; channel?: NoticeChannel }): Promise<DiagnosticReport>; };
+  data?: {
+    csvView(input: CsvInputs, firstMonday?: string): Promise<SuperJLU>;
+    exportCsv(kind: CsvKind, term?: string): Promise<string>;
+  };
   schedule: {
     weekOf(date: string): number; currentWeek(): number | null;
     week(n: number): Session[]; day(date: string): Session[]; next(now?: string): Session | null;
@@ -189,7 +206,7 @@ export interface SuperJLU {
   update: { check(): Promise<AppState['update']>; };
   widgets: { publish(): Promise<void> };                  // 重新生成 WidgetSnapshot 并交给宿主（课表变化后核心会自动调用）
   mcp: { handle(message: unknown): Promise<unknown> };    // JSON-RPC 2.0（MCP stdio 由宿主转发）
-  cli: { run(argv: string[], io: { out(s: string): void; err(s: string): void; prompt?(q: string, secret?: boolean): Promise<string> }): Promise<number> };
+  cli: { run(argv: string[], io: { out(s: string): void; err(s: string): void; prompt?(q: string, secret?: boolean): Promise<string> } & CliFileIo): Promise<number> };
 }
 
 export declare function createSuperJLU(host: HostBridge, opts?: { now?: () => Date; simulatorBase?: string /* 仅 debug：把学校主机映射到模拟器 */ }): SuperJLU;

@@ -1,11 +1,12 @@
 import { SessionExpiredError } from '../internal.ts';
-import type { ModuleId, ModuleStatus, NoticeItem, RoomSort, SuperJLU } from '../api.ts';
+import type { CsvKind, DiagnosticKind, ModuleId, ModuleStatus, NoticeItem, RoomSort, SuperJLU } from '../api.ts';
 import { CliError, int, oneOf, parseArgs, value } from './args.ts';
 import type { Definitions, Options } from './args.ts';
 import { login, loginOptions, needsLogin } from './account.ts';
 import type { CliIo } from './account.ts';
 import { sessionSiteIds } from '../auth/sites.ts';
 import { queryNotices, resolveNoticeChannel, splitSubscriptionTerms } from '../notices/channels.ts';
+import { encodeBase64 } from '../network/public-http.ts';
 import { attendance } from '../timetable/attendance.ts';
 import { searchRooms } from '../rooms/search.ts';
 import { selectPlanCourses } from '../jwxt/plan.ts';
@@ -49,6 +50,45 @@ async function checkedStatus(app: SuperJLU) {
   return out(data, `教务  ${sessionLabels[jwxt]}`, data.needs_login ? 3 : 0);
 }
 
+async function inputView({ app, words, io }: Context, kind: CsvKind, firstMonday?: string) {
+  const path = words[0];
+  if (!path && !firstMonday) return app;
+  if (!app.data) throw new CliError('当前核心没有提供 CSV 入口。');
+  if (!path) return app.data.csvView({}, firstMonday);
+  let data: string;
+  if (path === '-' && !io.readFile && io.prompt) {
+    const lines: string[] = [];
+    for (;;) {
+      const line = await io.prompt('').catch(() => null);
+      if (line === null) break;
+      lines.push(line);
+    }
+    data = encodeBase64(new TextEncoder().encode(lines.join('\n')));
+  } else {
+    if (!io.readFile) throw new CliError('当前终端可用 “-” 从标准输入读取 CSV。');
+    data = await io.readFile(path);
+  }
+  return app.data.csvView({ [kind]: data }, firstMonday);
+}
+
+async function writeCliFile(io: CliIo, path: string, text: string) {
+  if (!io.writeFile) throw new CliError('当前终端可指定 “-” 并重定向标准输出到文件。');
+  await io.writeFile(path, text);
+}
+
+async function diagnostic({ app, options, io }: Context, kind: DiagnosticKind) {
+  if (!app.diagnostics) throw new CliError('当前核心未提供诊断入口。');
+  const term = value(options, 'term') || undefined;
+  if (term && !/^\d{4}-\d{4}-[123]$/.test(term)) throw new CliError('学期格式应为 YYYY-YYYY-N，如 2025-2026-2。');
+  const category = value(options, 'category');
+  const result = await app.diagnostics.probe(kind, { term, ...(category && { channel: resolveNoticeChannel(app, category) }) });
+  const text = JSON.stringify(result, null, 2) + '\n';
+  const path = value(options, 'out', '-');
+  if (path === '-') return { data: result, display: text, raw: true };
+  await writeCliFile(io, path, text);
+  return out(result, '已写入 ' + path);
+}
+
 async function sync({ app, options, io }: Context) {
   const target = oneOf(value(options, 'what', 'all'), ['all', ...moduleIds], '同步模块');
   const state = app.state.get();
@@ -57,16 +97,32 @@ async function sync({ app, options, io }: Context) {
     if (!explicitlyLogin && (options.json || !io.prompt)) throw new CliError(loginHint, 3);
     await login(app, options, io);
   }
+  const term = value(options, 'term') || undefined;
+  if (term && !/^\d{4}-\d{4}-[123]$/.test(term)) throw new CliError('学期格式应为 YYYY-YYYY-N，如 2025-2026-2。');
   const result: Partial<Record<ModuleId, ModuleStatus>> = target === 'all'
-    ? await app.sync.all(options.force ? { force: true } : undefined)
-    : { [target]: await app.sync.module(target) };
+    ? await app.sync.all(term || options.force ? { ...(term && { term }), ...(options.force && { force: true }) } : undefined)
+    : { [target]: term ? await app.sync.module(target, { term }) : await app.sync.module(target) };
   const items = Object.entries(result);
   const code = items.some(([, s]) => s.error?.code === 'session-expired') ? 3
     : items.some(([, s]) => s.status !== 'ok') ? 2 : 0;
+  const outputs = (['schedule', 'grades', 'exams'] as const).flatMap(kind => {
+    const path = value(options, kind + '-out');
+    return path ? [{ kind, path }] : [];
+  });
+  if (outputs.some(file => file.path === '-') && outputs.length !== 1) throw new CliError('每次只可把一份 CSV 写到标准输出。');
+  for (const { kind, path } of outputs) {
+    if (!app.data) throw new CliError('当前核心没有提供 CSV 导出入口。');
+    if (result[kind]?.status !== 'ok') continue;
+    const csv = await app.data.exportCsv(kind, term);
+    if (path === '-') return { data: { kind, csv, sync: result }, display: csv, code, raw: true };
+    await writeCliFile(io, path, csv);
+  }
   return out(result, showList(items, ([key, item]) => statusLine(key, item)), code);
 }
 
-async function rooms({ app, options }: Context) {
+async function rooms(context: Context) {
+  const { app, options } = context;
+  if (options.probe) return diagnostic(context, 'rooms');
   const lists = ['list-campuses', 'list-buildings', 'list-types', 'list-fields'].filter(name => options[name]);
   const campusId = value(options, 'campus');
   if (lists.length > 1) throw new CliError('每次只选择一种教室代码列表。');
@@ -105,7 +161,9 @@ async function rooms({ app, options }: Context) {
   return out(result, showList(result.items, room => `${room.building}  ${room.name}  ${room.seats ?? '未知'} 座  ${room.type}`, '没有符合条件的空教室。'));
 }
 
-async function oa({ app, options, words, emit }: Context) {
+async function oa(context: Context) {
+  const { app, options, words, emit } = context;
+  if (options.probe) return diagnostic(context, 'oa');
   const action = oneOf(words[0] ?? 'notices', ['notices', 'detail', 'subscribe', 'watch'], 'OA 操作');
   const category = value(options, 'category');
   const source = resolveNoticeChannel(app, category);
@@ -234,20 +292,32 @@ const commandDefinitions: Record<string, Command> = {
     },
   },
   ics: {
-    synopsis: '[--reminder-minutes 分钟] [> schedule.ics]', help: '把课表以 iCalendar 格式写到标准输出。',
-    options: { 'reminder-minutes': arg },
-    run({ app, options }) {
-      if (!app.state.get().calendar?.termStart) throw new CliError('缺少开学周一，请先同步或设置校历。');
+    synopsis: '[课表.csv | -] [--first-monday 日期] [--reminder-minutes 分钟] [-o 路径]', help: '导出 iCalendar 课表。',
+    words: 1, options: { 'reminder-minutes': arg, 'first-monday': arg, out: arg }, short: { '-o': 'out' },
+    async run(context) {
+      const { options, io } = context;
+      const app = await inputView(context, 'schedule', value(options, 'first-monday') || undefined);
+      if (!app.state.get().calendar?.termStart) throw new CliError('缺少开学周一，请先同步校历或传入 --first-monday。');
       const remind = options['reminder-minutes'];
-      const ics = app.schedule.exportIcs(remind !== undefined ? { reminderMinutes: int(value(options, 'reminder-minutes'), '提醒分钟数', 0) } : undefined);
-      return { data: { ics }, display: ics, raw: true };
+      const skipped = new Set<string>();
+      const ics = app.schedule.exportIcs({ reminderMinutes: remind !== undefined ? int(value(options, 'reminder-minutes'), '提醒分钟数', 0) : undefined,
+        onSkipped: item => skipped.add(item.name) });
+      if (skipped.size) io.err(terminalText('缺节次时间，已跳过：' + [...skipped].join('、')) + '\n');
+      const path = value(options, 'out', '-');
+      if (path === '-') return { data: { ics }, display: ics, raw: true };
+      await writeCliFile(io, path, ics);
+      return out({ path }, '已写入 ' + path);
     },
   },
   gpa: {
-    synopsis: '[--scheme 方案] [--rule 规则] [--term 学期] [--official | --list-schemes | --list-rules]',
+    synopsis: '[成绩.csv | -] [--scheme 方案] [--rule 规则] [--term 学期] [--official | --list-schemes | --list-rules]', words: 1,
     help: '计算加权绩点，或查看教务官方绩点与可用规则。',
-    options: { scheme: arg, rule: arg, term: arg, official: flag, 'list-schemes': flag, 'list-rules': flag },
-    run({ app, options }) {
+    options: { scheme: arg, rule: arg, term: arg, official: flag, 'list-schemes': flag, 'list-rules': flag,
+      probe: flag, out: arg, debug: flag }, short: { '-o': 'out' },
+    async run(context) {
+      const { options } = context;
+      if (options.probe) return diagnostic(context, 'gpa');
+      const app = await inputView(context, 'grades');
       if (['official', 'list-schemes', 'list-rules'].filter(key => options[key]).length > 1) throw new CliError('每次只选择一种绩点查询。');
       if (options.official) {
         const official = app.state.get().officialGpa;
@@ -268,9 +338,11 @@ const commandDefinitions: Record<string, Command> = {
     },
   },
   today: {
-    synopsis: '[--date 日期 | --week 周次 --weekday 星期]', help: '查看北京时间今天或指定日期的课表。',
-    options: { date: arg, week: arg, weekday: arg },
-    run({ app, options }) {
+    synopsis: '[课表.csv | -] [--date 日期 | --week 周次 --weekday 星期]', help: '查看北京时间今天或指定日期的课表。',
+    words: 1, options: { date: arg, week: arg, weekday: arg },
+    async run(context) {
+      const { options } = context;
+      const app = await inputView(context, 'schedule');
       const byWeek = options.week !== undefined || options.weekday !== undefined;
       if (byWeek && (options.date || !options.week || !options.weekday)) throw new CliError('--date 与 --week 加 --weekday 任选一种。');
       const week = byWeek ? int(value(options, 'week'), '教学周', 1, 53) : null;
@@ -281,13 +353,22 @@ const commandDefinitions: Record<string, Command> = {
       return out({ date, items }, `${date ?? '第 ' + week + ' 周'}\n${showList(items, item => `第 ${item.periods.join('-')} 节  ${item.name}  ${item.place}`, '当天无课。')}`);
     },
   },
+  explore: {
+    synopsis: '[--term 学期] [-o 报告路径]', help: '生成教务接口、空教室和 OA 的脱敏诊断报告。',
+    options: { term: arg, out: arg, debug: flag }, short: { '-o': 'out' },
+    run: context => diagnostic(context, 'explore'),
+  },
   sync: {
-    synopsis: '[--what 模块] [--force] [--force-login] [--user 邮箱前缀] [--vpn] [--save-credentials]', help: '同步教务与通知。fetch 可作为别名。',
-    options: { ...loginOptions, what: arg, force: flag, 'force-login': flag }, run: sync,
+    synopsis: '[--what 模块] [--term 学期] [--schedule-out 路径] [--grades-out 路径] [--exams-out 路径] [--force] [--force-login] [--user 邮箱前缀] [--vpn] [--save-credentials]', help: '同步教务与通知。fetch 可作为别名。',
+    options: { ...loginOptions, what: arg, force: flag, 'force-login': flag, term: arg,
+      'schedule-out': arg, 'grades-out': arg, 'exams-out': arg, probe: flag, debug: flag },
+    run: context => context.options.probe ? diagnostic(context, 'explore') : sync(context),
   },
   exams: {
-    synopsis: '[--all]', help: '查看考试及倒计时。', options: { all: flag },
-    run({ app, options }) {
+    synopsis: '[考试.csv | -] [--all]', help: '查看考试及倒计时。', words: 1, options: { all: flag },
+    async run(context) {
+      const { options } = context;
+      const app = await inputView(context, 'exams');
       const state = app.state.get();
       if (state.exams.length === 0 && state.sync.exams.status !== 'ok') throw new CliError('本地暂无考试数据，请先同步。');
       const items = examRows(state.exams, Boolean(options.all));
@@ -298,12 +379,15 @@ const commandDefinitions: Record<string, Command> = {
     synopsis: '[--list-campuses | --list-buildings | --list-types | --list-fields] [--campus 代码] [--date 日期 | --weeks 周范围 --weekday 星期] [--periods 节次] [--building 楼栋] [--type 类型] [--seats 范围] [--exam-seats 范围] [--field 字段=值] [--sort 字段]',
     help: '查询空教室，或查看校区、楼栋和类型代码。',
     options: { 'list-campuses': flag, 'list-buildings': flag, 'list-types': flag, 'list-fields': flag, campus: arg, date: arg, periods: arg,
-      building: arg, type: arg, seats: arg, 'exam-seats': arg, field: 'list', weeks: arg, weekday: arg, sort: arg, 'exclude-special': flag }, run: rooms,
+      building: arg, type: arg, seats: arg, 'exam-seats': arg, field: 'list', weeks: arg, weekday: arg, sort: arg, 'exclude-special': flag, probe: flag, debug: flag, out: arg }, short: { '-o': 'out' }, run: rooms,
   },
   plan: {
     synopsis: '[--refresh] [--status 状态] [--term 学期] [--group 课组] [--nature 性质或类别]', help: '查看培养方案与课程修读情况。',
-    options: { refresh: flag, status: arg, term: arg, group: arg, nature: arg },
-    async run({ app, options }) {
+    options: { refresh: flag, status: arg, term: arg, group: arg, nature: arg, probe: flag, 'debug-known': flag, debug: flag, out: arg },
+    short: { '-o': 'out' },
+    async run(context) {
+      const { app, options } = context;
+      if (options.probe || options['debug-known']) return diagnostic(context, 'plan');
       if (options.refresh) {
         const status = await app.sync.module('plan');
         if (status.status !== 'ok') {
@@ -322,8 +406,8 @@ const commandDefinitions: Record<string, Command> = {
   oa: {
     synopsis: '[notices | detail ID | subscribe [add|list|remove] [ID] | watch [--once]] [--category 栏目] [-k 关键词] [--limit 条数] [--refresh | --more] [--interval 分钟] [--dept 单位]',
     help: '查看 OA 通知、维护订阅和定期检查新通知。',
-    words: 3, options: { ...noticesOptions, keywords: arg, dept: arg, interval: arg, once: flag },
-    short: { '-k': 'keyword', '-n': 'limit' }, run: oa,
+    words: 3, options: { ...noticesOptions, keywords: arg, dept: arg, interval: arg, once: flag, probe: flag, debug: flag, out: arg },
+    short: { '-k': 'keyword', '-n': 'limit', '-o': 'out' }, run: oa,
   },
   adjustments: {
     synopsis: '', help: '查看本学期调课、停课及补课记录。',
@@ -361,7 +445,7 @@ const commandDefinitions: Record<string, Command> = {
 };
 const commands = new Map(Object.entries(commandDefinitions));
 
-const sharedOptions = { help: flag, json: flag, version: flag };
+const sharedOptions = { help: flag, json: flag, version: flag, demo: flag };
 const sharedShort = { '-h': 'help', '-V': 'version' };
 
 function help(name?: string) {
@@ -372,7 +456,7 @@ function help(name?: string) {
 }
 
 function splitCommand(argv: string[]) {
-  const index = argv.findIndex(word => !['--json', '--help', '-h', '--version', '-V'].includes(word));
+  const index = argv.findIndex(word => !['--json', '--help', '-h', '--version', '-V', '--demo'].includes(word));
   if (index < 0 || argv[index]?.startsWith('-')) return { rest: argv };
   return { name: argv[index], rest: [...argv.slice(0, index), ...argv.slice(index + 1)] };
 }
@@ -400,9 +484,15 @@ export async function runCli(app: SuperJLU, argv: string[], io: CliIo): Promise<
     if (!command) throw new CliError(`未知命令 ${name}，请查看 --help。`);
     if (words.length > (command.words ?? 0)) throw new CliError(`参数过多。\n${help(key)}`);
     if (!app.state.get().ready) await app.init();
-    const result = await command.run({ app, options, words, io, emit });
-    if (result) emit(result);
-    return result?.code ?? 0;
+    const useDemo = Boolean(options.demo) && !app.state.get().demo;
+    if (useDemo) await app.demo.enter();
+    try {
+      const result = await command.run({ app, options, words, io, emit });
+      if (result) emit(result);
+      return result?.code ?? 0;
+    } finally {
+      if (useDemo) await app.demo.exit();
+    }
   } catch (error) {
     const expired = error instanceof SessionExpiredError
       || typeof error === 'object' && error !== null && 'code' in error && error.code === 'session-expired';

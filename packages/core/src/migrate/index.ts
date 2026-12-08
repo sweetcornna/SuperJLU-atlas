@@ -1,18 +1,18 @@
-import type { Exam, NoticeSource, OfficialGpa, Period } from '../api.ts';
+import type { NoticeSource, OfficialGpa, Period } from '../api.ts';
 import type { HostBridge } from '../host.ts';
 import type { Persist } from '../internal.ts';
 import { normalizeUsername } from '../auth/credentials.ts';
-import { finite, makeGrades, restoreSchemes } from '../grades/index.ts';
+import { finite, restoreSchemes } from '../grades/index.ts';
 import { base64Bytes, utf8 } from '../import/bytes.ts';
-import { parseCsv } from '../import/csv-rows.ts';
+import { examsCsv, gradeRows, gradesCsv, scheduleCsv } from '../import/legacy-csv.ts';
 import { GPA_ENDPOINT, gpaPaths } from '../jwxt/official.ts';
 import { isRow, normTime, s } from '../jwxt/rows.ts';
 import type { Row } from '../jwxt/rows.ts';
 import type { PlanCourse, PlanNode } from '../jwxt/plan.ts';
 import { blankSaved, defaultPrefs, STATE_KEY } from '../state.ts';
 import type { SavedState } from '../state.ts';
-import { hashText, parseWeeks, slotFrom } from '../timetable/index.ts';
-import type { Pattern, TimetableAdjustment, TimetableSlot } from '../timetable/index.ts';
+import { hashText } from '../timetable/index.ts';
+import type { Pattern, TimetableAdjustment } from '../timetable/index.ts';
 import { readOverlay, termOverlay } from '../timetable/overlay.ts';
 import type { OverlayDoc } from '../timetable/overlay.ts';
 import { mondayOf, validDay } from '../timetable/time.ts';
@@ -45,16 +45,6 @@ const json = (value: string): Row => {
 const arrayRows = (value: unknown): Row[] => Array.isArray(value) ? value.filter(isRow) : [];
 const stringList = (value: unknown): string[] => Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
 const data = (name: string) => 'data/' + name;
-const csvRows = (text: string): Row[] => {
-  const [header, ...rows] = parseCsv(text);
-  if (!header?.includes('课程')) throw new Error('找不到课程列');
-  return rows.flatMap(row => row.some(Boolean) ? [Object.fromEntries(header.map((label, i) => [label, row[i] ?? '']))] : []);
-};
-const gradeRows = (rows: Row[]) => makeGrades(rows.flatMap(row => {
-  const name = s(row.name ?? row.课程);
-  return name ? [{ name, term: s(row.term ?? row.学期), nature: s(row.nature ?? row.课程性质), credit: finite(row.credit ?? row.学分) ?? 0,
-    scoreText: s(row.score ?? row.成绩), reportedPoint: finite(row.jw_point ?? row.教务绩点) }] : [];
-}));
 const legacyNodes = (value: unknown): PlanNode[] => arrayRows(value).flatMap(row => {
   const code = s(row.code);
   return code ? [{ code, name: s(row.name) || code, parent: s(row.parent), required: finite(row.required),
@@ -140,29 +130,14 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
         weeks: finite(row.total_weeks) ?? finite(row.teaching_weeks) ?? 0, source: 'school' as const };
     }),
     dataJson('cache_meta', row => row),
-    read([data('schedule.csv')], text => csvRows(text).flatMap((row): TimetableSlot[] => {
-      const name = s(row.课程), weekday = Number(row.星期) as TimetableSlot['weekday'];
-      const start = Number(row.开始节), end = Number(row.结束节), weeks = parseWeeks(s(row.周次));
-      return name && weekday >= 1 && weekday <= 7 && start > 0 && start <= end && weeks.length ? [slotFrom({
-        name, weekday, periods: [start, end], weeks, teacher: s(row.教师), place: s(row.地点) || '待定',
-        source: 'school', classId: s(row.教学班) || undefined, code: s(row.课程号) || undefined,
-        note: row.教务调课标记 === '是' ? '教务标记有调课或停课' : undefined,
-      })] : [];
-    })),
-    read([data('grades.csv')], text => gradeRows(csvRows(text))),
+    read([data('schedule.csv')], scheduleCsv),
+    read([data('grades.csv')], gradesCsv),
     dataJson('periods', row => Object.entries(row).flatMap(([key, value]): Period[] => {
       if (!Array.isArray(value)) return [];
       const n = Number(key), start = normTime(value[0]), end = normTime(value[1]);
       return Number.isInteger(n) && n > 0 && start && end ? [{ n, start, end }] : [];
     })),
-    read([data('exams.csv')], text => csvRows(text).flatMap((row): Exam[] => {
-      const name = s(row.课程), rawStart = s(row.开始), end = s(row.结束) || null;
-      const date = validDay(rawStart.slice(0, 10)) ? rawStart.slice(0, 10) : null;
-      const start = date && (end || !rawStart.endsWith('T00:00')) ? rawStart : null;
-      const place = s(row.地点), seat = s(row.座位号), kind = s(row.考试名称);
-      return name ? [{ name, start, end, date, place, seat, kind, status: start ? 'upcoming' : 'unscheduled',
-        id: hashText(JSON.stringify([name, date, start, place, seat])) }] : [];
-    })),
+    read([data('exams.csv')], examsCsv),
     dataJson('imported_grades', row => ({ name: s(row.filename), notes: stringList(row.notes), grades: gradeRows(arrayRows(row.grades)) })),
     read([data('schedule_overlay.json')], text => readOverlay(text, '')),
     dataJson('official_gpa', row => ({ source: s(row.source) || 'official', items: arrayRows(row.items).map(item => ({

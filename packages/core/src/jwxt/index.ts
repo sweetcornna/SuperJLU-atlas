@@ -38,7 +38,7 @@ export interface JwxtResult {
 }
 export type JwxtModule = keyof JwxtResult;
 
-export function createJwxtBatch(client: SchoolClient, persist: Persist, clock: Clock, cached: { term?: string; grades?: Grade[]; studentId?: string; shareTerm?: (fetch: () => Promise<string>) => Promise<string> } = {}) {
+export function createJwxtBatch(client: SchoolClient, persist: Persist, clock: Clock, cached: { term?: string; requestedTerm?: string; grades?: Grade[]; studentId?: string; shareTerm?: (fetch: () => Promise<string>) => Promise<string> } = {}) {
   const calls: Partial<Record<ModuleId, number>> = {};
   const now = () => localISO(clock.now());
   const callFor = (owner: ModuleId): EmapCall => (app, endpoint, form) => {
@@ -56,6 +56,7 @@ export function createJwxtBatch(client: SchoolClient, persist: Persist, clock: C
   const empty: Block = { rows: [], total: 0 };
   let termRequest: Promise<string> | undefined;
   function term(owner: ModuleId): Promise<string> {
+    if (cached.requestedTerm) return Promise.resolve(cached.requestedTerm);
     const read = async () => {
       const list = await optional(load(owner, 'wdkb', 'modules/jshkcb/dqxnxq', 'dqxnxq'), empty);
       const value = s(list.rows[0]?.DM) || cached.term;

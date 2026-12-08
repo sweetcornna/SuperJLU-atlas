@@ -26,7 +26,7 @@ test('中文帮助、版本与未知命令，机器输出为一行 JSON', async 
   assert.match((await cli(app, ['--help'])).stdout, /用法.*superjlu/u);
   assert.match((await cli(app, ['sync', '--help'])).stdout, /--force-login/u);
   assert.equal((await json(app, ['--version'])).version, '2.0.0');
-  assert.equal((await json(app, ['explore'], 2)).error.code, 2);
+  assert.equal((await json(app, ['unknown-command'], 2)).error.code, 2);
   assert.equal((await json(app, ['today', '--date'], 2)).error.code, 2);
   assert.equal((await cli(app, ['--json', 'status'])).code, 0);
   assert.equal((await cli(app, ['route', '--json', '--json'])).code, 2);
@@ -144,7 +144,7 @@ test('课表、日历、绩点、考试、培养方案、调课走正常命令�
   assert.equal(calendar.code, 0);
   assert.equal(calendar.stdout, 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n');
   assert.equal((await json(app, ['ics'])).ics, calendar.stdout);
-  assert.deepEqual(calls.find(call => call.method === 'schedule.exportIcs')?.args, [{ reminderMinutes: 15 }]);
+  assert.equal(calls.find(call => call.method === 'schedule.exportIcs')?.args[0]?.reminderMinutes, 15);
   assert.equal((await json(app, ['gpa', '--scheme', '我的方案', '--rule=reported', '--term', '2026-1'])).gpa, 3.9);
   app.grades.rules = () => [{ id: 'jlu-new', label: '新版', summary: '规则待核实', verified: false, cohorts: { from: 2026 } }];
   assert.equal((await json(app, ['gpa', '--rule', 'auto'])).rule, 'jlu-new');
@@ -354,4 +354,73 @@ test('R3-23：按站点列出、检查和清理会话，MCP 只读展示', async
   assert.equal(mcp.sites.find(site => site.id === 'vpn').state, 'none');
   assert.equal(mcp.sites.find(site => site.id === 'jwxt').state, 'ok');
   assert.equal((await tools.get('session_status').run({})).sites, undefined);
+});
+
+test('R3-21：历史学期显式拉取，CSV 读写和 MCP 覆盖共用核心', async () => {
+  const { makeHost, makeSchool } = await import('../app/fake.ts');
+  const { createSuperJLU } = await import('../../src/index.ts');
+  const { host, values } = makeHost();
+  const school = makeSchool();
+  const mk = text => Buffer.from(text).toString('base64');
+  const csv = {
+    schedule: mk('课程,教师,地点,星期,开始节,结束节,周次\n文件课,陈,一教,1,1,2,1'),
+    grades: mk('课程,学分,成绩,学期,教务绩点,课程性质\n文件成绩,2,90,2025-2026-2,3.8,必修'),
+    exams: mk('课程,开始,结束,地点,座位号,考试名称,学期\n文件考试,,,一教,22,期末,2025-2026-2'),
+  };
+  values.set('session', { version: 3, owner: 'student', route: 'direct',
+    direct: { username: 'student', state: 'ok', cookies: [] } });
+  const app = createSuperJLU(host, { client: school.client, mcpCsv: csv });
+  await app.sync.module('schedule');
+  assert.equal(app.state.get().calendar.termId, '2026-2027-1');
+  const output = new Map();
+  const run = async args => {
+    let text = '', error = '';
+    const code = await app.cli.run(args, { out: msg => { text += msg; }, err: msg => { error += msg; },
+      readFile: async path => csv[path.replace('.csv', '')], writeFile: async (path, data) => output.set(path, data) });
+    assert.equal(code, 0, error || text);
+    return text;
+  };
+  await run(['fetch', '--term', '2025-2026-2', '--what', 'schedule', '--schedule-out', 'history.csv']);
+  assert.equal(school.forms['/jwapp/sys/wdkb/modules/xskcb/cxxszhxqkb.do'].XNXQDM, '2025-2026-2');
+  assert.equal(app.state.get().calendar.termId, '2026-2027-1');
+  assert.match(output.get('history.csv'), /数学/);
+  assert.match(await run(['ics', 'schedule.csv', '--first-monday', '2026-09-07']), /SUMMARY:文件课/);
+  assert.match(await run(['today', 'schedule.csv', '--week', '1', '--weekday', '1']), /文件课/);
+  assert.match(await run(['gpa', 'grades.csv', '--json']), /"credits":2/);
+  assert.match(await run(['exams', 'exams.csv']), /文件考试/);
+  const send = (method, params) => app.mcp.handle({ jsonrpc: '2.0', id: 1, method, params });
+  await send('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'fixture', version: '1' } });
+  await app.mcp.handle({ jsonrpc: '2.0', method: 'notifications/initialized' });
+  const result = await send('tools/call', { name: 'list_grades', arguments: {} });
+  assert.equal(result.result.structuredContent.items[0]?.name, '文件成绩');
+});
+
+test('R3-22：各诊断命令输出脱敏报告，演示能够离线运行', async () => {
+  const { makeHost, makeSchool } = await import('../app/fake.ts');
+  const { createSuperJLU } = await import('../../src/index.ts');
+  const { response } = await import('../network/fake.ts');
+  const school = makeSchool();
+  school.responses.xscjcx[0].KCM = '个人信息示例';
+  school.responses.cxxsscfa = [{ XH: '秘密学号', PYFADM: 'P', CZSJ: 'T1' }];
+  school.responses.cxscfakzkc = [{ KCH: 'SECRET', KCM: '个人信息示例', XF: 3 }];
+  school.responses.kzcx = [];
+  const emap = school.client.emap;
+  school.client.emap = async (module, path, form) => path === 'modules/kxjscx.do'
+    ? { search: [{ name: 'SFKT', caption: '空调' }], fields: ['SFKT'] }
+    : emap(module, path, form);
+  school.client.request = async (_, url) => response(
+    '<a href="PortalInformation!jldxList.action?channelId=1234">公告</a><a class=font14 href="getInformation.action?id=9">个人信息示例</a>', url);
+  const app = createSuperJLU(makeHost().host, { client: school.client });
+  for (const args of [['explore'], ['gpa', '--probe'], ['plan', '--probe'], ['rooms', '--probe'], ['oa', 'notices', '--probe']]) {
+    const result = await json(app, args);
+    assert.ok(result.checks.length);
+    assert.doesNotMatch(JSON.stringify(result), /秘密学号|个人信息示例|SECRET|Cookie|Authorization/);
+  }
+  assert.deepEqual(await json(app, ['rooms', '--list-fields']), [{ name: 'SFKT', label: '空调' }]);
+  assert.equal(app.state.get().sync.grades.status, 'idle');
+  assert.doesNotMatch(school.calls.join('\n'), /\/bysc\.do/);
+  const before = school.calls.length;
+  assert.match((await cli(app, ['--demo', 'today', '--week', '1', '--weekday', '1'])).stdout, /第/);
+  assert.equal(school.calls.length, before);
+  assert.equal(app.state.get().demo, false);
 });

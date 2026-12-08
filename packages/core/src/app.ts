@@ -1,4 +1,4 @@
-import type { AppState, Calendar, LoginStep, ModuleId, ModuleStatus, Prefs, Session, Store, SuperJLU, UserError } from './api.ts';
+import type { AppState, Calendar, CsvInputs, LoginStep, ModuleId, ModuleStatus, Prefs, Session, Store, SuperJLU, UserError } from './api.ts';
 import type { HostBridge } from './host.ts';
 import type { Clock, Persist, Route, SchoolClient } from './internal.ts';
 import { NetworkError, ParseError, SessionExpiredError } from './internal.ts';
@@ -29,9 +29,9 @@ import type { createMcpHandler } from './mcp/index.ts'; // MCP/CLI 按需加载�
 import { encodeVpnUrl } from './vpn/route.ts';
 import { classNotifications } from './notify/index.ts';
 import { blankSaved, createPersist, createState, createStateWriter, initialSession, moduleIds, normalizeSaved, restoreStatuses, STATE_KEY, waitForStateWrites } from './state.ts';
-import type { CoreState, SavedState, StateArchive } from './state.ts';
+import type { ArchivedTerm, CoreState, SavedState, StateArchive } from './state.ts';
 import { applyAdjustments, datedAdjustments, hashText, mergePeriods, sessionsForDay, sessionsForWeek, termSessions, weekOf, currentWeek } from './timetable/index.ts';
-import { attending } from './timetable/attendance.ts';
+import { attending, slotAttendance } from './timetable/attendance.ts';
 import type { TimetableSlot } from './timetable/index.ts';
 import { applyOverlay, changeOverlay, overlayEdits, readOverlay, termOverlay } from './timetable/overlay.ts';
 import { addDays, localISO, mondayOf, normalizedLocal, validDay } from './timetable/time.ts';
@@ -86,6 +86,8 @@ export interface CoreOptions {
   dependencies?: CoreDependencies;
   newGpaRule?: NewGpaRule;
   widgetStyle?: WidgetStyle;
+  mcpCsv?: CsvInputs;
+  mcpFiles?: { getEnv(name: string): string | undefined; readFile(path: string): Promise<string>; };
 }
 export interface SyncDiagnostics {
   /** Includes redirects, entering apps, and recovery. Shared HTTP transport has one aggregate counter. */
@@ -321,7 +323,7 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
     syncDiagnosticsValue.http = { requests: after.requests - before.requests, totalMs: after.totalMs - before.totalMs };
     syncDiagnosticsValue.emap = { ...batch.calls };
   }
-  function newBatch() {
+  function newBatch(requestedTerm?: string, readOnly = false) {
     const revision = epoch;
     const requireCurrent = () => {
       if (revision !== epoch) throw new SessionExpiredError('jwxt', '账号或连接方式已切换');
@@ -335,10 +337,10 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
     };
     const cache: Persist = {
       get: name => persist.get(name),
-      async set(name, value) { requireCurrent(); await persist.set(name, value); },
+      async set(name, value) { requireCurrent(); if (!readOnly) await persist.set(name, value); },
       delete: name => persist.delete(name),
     };
-    return createJwxtBatch(scoped, cache, clock, { term: saved.term, grades: saved.schoolGrades,
+    return createJwxtBatch(scoped, cache, clock, { term: requestedTerm ?? saved.term, requestedTerm, grades: saved.schoolGrades,
       studentId: saved.account?.studentId, shareTerm: fetch => {
         requireCurrent();
         if (lookingUpTerm) return lookingUpTerm;
@@ -531,10 +533,37 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
     running.set(module, operation);
     return operation;
   }
+  async function archiveTerm(term: string, requested: readonly TermModule[], batch: ReturnType<typeof createJwxtBatch>) {
+    if (!/^\d{4}-\d{4}-[123]$/.test(term)) throw new ParseError('calendar', '学期格式应为 YYYY-YYYY-N，如 2025-2026-2。');
+    const generation = epoch, statuses: Partial<AppState['sync']> = {};
+    const updates: ArchivedTerm = {};
+    await Promise.all(requested.map(async key => {
+      try {
+        const result = await batch.fetch[key]();
+        Object.assign(updates, { [key]: result });
+        statuses[key] = { status: 'ok', at: now() };
+      } catch (error) {
+        statuses[key] = { status: 'error', at: now(), error: errorFor(error) };
+      }
+    }));
+    if (generation !== epoch) return staleSync(requested);
+    if (Object.keys(updates).length) await commit({ ...saved,
+      history: { ...saved.history, [term]: { ...saved.history?.[term], ...updates } } }, {});
+    return generation === epoch ? { ...saved.sync, ...statuses } : staleSync(requested);
+  }
+
   const sync: SuperJLU['sync'] = {
-    async all() {
+    async all(opts) {
       await init();
       if (demo) return demo.state.sync;
+      if (opts?.term) {
+        const batch = newBatch(opts.term);
+        const [archived, shared] = await Promise.all([
+          archiveTerm(opts.term, termModules, batch),
+          Promise.all(moduleIds.filter(key => !isTermModule(key)).map(async key => [key, await startModule(key, batch)] as const)),
+        ]);
+        return { ...archived, ...Object.fromEntries(shared) };
+      }
       if (syncing) return syncing;
       const revision = epoch;
       const before = client.stats(), batch = newBatch();
@@ -551,9 +580,13 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
       syncing = work;
       return work;
     },
-    async module(module) {
+    async module(module, opts) {
       await init();
       if (demo) return demo.state.sync[module];
+      if (isTermModule(module) && opts?.term) {
+        const requested = module === 'schedule' && saved.prefs.applyAdjustments ? ['schedule', 'adjustments'] as const : [module];
+        return (await archiveTerm(opts.term, requested, newBatch(opts.term)))[module];
+      }
       if (isTermModule(module)) {
         if (syncing) return (await syncing)[module];
         const revision = epoch;
@@ -787,15 +820,7 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
     attendance(query) {
       if ('date' in query) return { date: query.date, items: attending(schedule.day(query.date)) };
       const { slots, calendar: dates, periods } = store.get();
-      const { week, weekday } = query;
-      const start = dates?.termStart;
-      const date = start && weekday !== undefined ? addDays(start, (week - 1) * 7 + weekday - 1) : null;
-      const selected: TimetableSlot[] = weekday === undefined ? slots : slots.filter(slot => slot.weekday === weekday);
-      if (start) return { date, items: sessionsForWeek(selected, [], dates, periods, week) };
-      const items = selected.filter(slot => slot.weeks.includes(week)).slice().sort((a, b) =>
-        a.weekday - b.weekday || a.periods[0] - b.periods[0]).map(({ id, name, place, teacher, periods, color, adjusted }) =>
-        ({ slotId: id, name, place, teacher, periods, color, ...(adjusted && { adjusted }), week, date: null, start: '', end: '' }));
-      return { date, items };
+      return slotAttendance(slots, dates, periods, query);
     },
     next(value = now()) {
       const at = normalizedLocal(value);
@@ -869,6 +894,24 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
   }
 
   let mcpHandler: Promise<ReturnType<typeof createMcpHandler>> | undefined;
+  async function mcpApp() {
+    const input: CsvInputs = { ...options.mcpCsv };
+    if (options.mcpFiles) {
+      const files = options.mcpFiles, { csvEnv, csvKinds } = await import('./import/csv-workflow.ts');
+      for (const kind of csvKinds) {
+        const path = files.getEnv(csvEnv[kind]);
+        if (path) input[kind] = await files.readFile(path);
+      }
+    }
+    return Object.keys(input).length ? app.data!.csvView(input) : app;
+  }
+
+  function calculate(grades: AppState['grades'], opts: Parameters<SuperJLU['grades']['compute']>[0]) {
+    const state = store.get();
+    const scheme = state.schemes.find(item => item.id === opts.scheme);
+    if (!scheme) throw new Error('找不到所选成绩方案');
+    return computeGrades(grades, scheme, opts.rule ?? app.grades.effectiveRule(), rules, state.prefs.cohort, opts.terms);
+  }
   const app: CoreApp = {
     state: store,
     init,
@@ -939,17 +982,37 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
     },
     vpn: loginFor('webvpn'),
     sync,
+    diagnostics: {
+      probe: (kind, query) => live(async () => {
+        const { probe } = await import('./jwxt/diagnostics.ts');
+        const channel = query?.channel ?? 'oa';
+        return probe({ jwxt: newBatch(query?.term, true), rooms: app.rooms.meta, stats: () => client.stats(), now,
+          notices: async () => (await app.notices.list!({ channel, refresh: true, pages: 1 })).length }, kind);
+      }),
+    },
+    data: {
+      async csvView(input, firstMonday) {
+        await init();
+        const { csvView } = await import('./import/csv-workflow.ts');
+        return csvView(app, input, firstMonday, clock.now, () => now().slice(0, 10), calculate);
+      },
+      async exportCsv(kind, term) {
+        await init();
+        const { encodeCsv } = await import('./import/csv-workflow.ts');
+        const record = source(), state = store.get();
+        const archived = term ? record.history?.[term] : undefined;
+        const historical = term !== undefined && (term !== record.term || archived !== undefined);
+        const slots = historical ? applyOverlay(applyAdjustments(archived?.schedule?.slots ?? [],
+          record.prefs.applyAdjustments ? archived?.adjustments?.items ?? [] : []).slots, termOverlay(record.overlay, term)).slots : state.slots;
+        return encodeCsv(kind, { schedule: slots, grades: record.schoolGrades, exams: historical ? archived?.exams ?? [] : state.exams }, term ?? record.term);
+      },
+    },
     schedule,
     grades: {
       rules: () => rules.info,
       effectiveRule: () => rules.effective(source().prefs.gpaRule, source().prefs.cohort),
       pointOf: (grade, rule) => rules.pointOf(grade, rule, source().prefs.cohort),
-      compute(opts) {
-        const state = store.get();
-        const scheme = state.schemes.find(item => item.id === opts.scheme);
-        if (!scheme) throw new Error('找不到所选成绩方案');
-        return computeGrades(state.grades, scheme, opts.rule ?? app.grades.effectiveRule(), rules, state.prefs.cohort, opts.terms);
-      },
+      compute: opts => calculate(store.get().grades, opts),
       async saveScheme(input) {
         await init();
         const record = copySource();
@@ -1101,7 +1164,7 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
     widgets: { publish: () => publish() },
     mcp: {
       handle(message) {
-        mcpHandler ??= import('./mcp/index.ts').then(m => m.createMcpHandler(app));
+        mcpHandler ??= import('./mcp/index.ts').then(async m => m.createMcpHandler(await mcpApp()));
         return mcpHandler.then(handle => handle(message));
       },
     },
