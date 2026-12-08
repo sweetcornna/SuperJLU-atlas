@@ -3,6 +3,24 @@ import Network
 import XCTest
 
 final class HTTPTests: XCTestCase {
+    // REV2-9: gzip is smaller on the wire than the decoded byte limit.
+    func testDecodedResponseLimit() async throws {
+        let server = try await LocalHTTP.start()
+        defer { server.stop() }
+        let http = HTTP()
+        var request: [String: Any] = [
+            "method": "GET", "url": "http://127.0.0.1:\(server.port)/gzip",
+            "headers": [[String]](), "timeoutMs": 3000, "maxBytes": 65
+        ]
+        let reply = try await http.request(request)
+        XCTAssertEqual(reply["body"] as? String, Data(repeating: 65, count: 65).base64EncodedString())
+        request["maxBytes"] = 64
+        do {
+            _ = try await http.request(request)
+            XCTFail("The decoded limit must reject a gzip body over 64 bytes")
+        } catch let error as HostFailure { XCTAssertEqual(error.code, "io") }
+    }
+
     func testSessionPreservesRepeatedHeadersAndDoesNotFollowOrStoreCookies() async throws {
         let server = try await LocalHTTP.start()
         defer { server.stop() }
@@ -114,7 +132,12 @@ final class LocalHTTP: @unchecked Sendable {
             }
             self.hits += 1
             let raw: String
-            if text.hasPrefix("GET /redirect ") {
+            if text.hasPrefix("GET /gzip ") {
+                let body = Data(base64Encoded: "H4sIAAAAAAAAE3N0pBAAAG6u9/xBAAAA")!
+                let header = "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: \(body.count)\r\n\r\n"
+                connection.send(content: Data(header.utf8) + body, completion: .contentProcessed { _ in connection.cancel() })
+                return
+            } else if text.hasPrefix("GET /redirect ") {
                 raw = "HTTP/1.1 302 Found\r\nLocation: /echo\r\nSet-Cookie: first=1; Path=/\r\nX-Order: between\r\n"
                     + "Set-Cookie: second=2; Expires=Wed, 21 Oct 2030 07:28:00 GMT\r\nContent-Length: 0\r\n\r\n"
             } else {

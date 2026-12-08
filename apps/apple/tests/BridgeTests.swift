@@ -47,6 +47,10 @@ final class BridgeTests: XCTestCase {
         XCTAssertEqual(gray?["width"] as? Int, 2)
         XCTAssertEqual(gray?["height"] as? Int, 2)
         XCTAssertEqual(Data(base64Encoded: gray?["pixels"] as? String ?? ""), Data([0, 0, 255, 255]))
+        // REV1-10: test the threshold independently on each raw RGB channel and preserve hidden RGB.
+        let rgba = "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAACddGYaAAAAH0lEQVR4nGMwNDT8b8TA8J/BCIgZGIz+AwUYjAwNGwBcEwbNqMrdKQAAAABJRU5ErkJggg=="
+        let mask = await invoke("image.decodeGray", [rgba, ["mask": "rgb-lt-50"]]) as? [String: Any]
+        XCTAssertEqual(Data(base64Encoded: mask?["pixels"] as? String ?? ""), Data([0, 255, 255, 255, 0, 255]))
 
         let snapshot: [String: Any] = ["v": 2, "timezone": "Asia/Shanghai", "sessions": [],
                                        "strings": [:], "theme": ["light": [:], "dark": [:]]]
@@ -155,9 +159,18 @@ final class BridgeTests: XCTestCase {
              "at": start.addingTimeInterval(Double(hour * 3600)).ISO8601Format()]
         }
         let requests = try Notifications.scheduleRequests(entries, now: start)
+        #if os(iOS)
         XCTAssertEqual(requests.count, 64)
-        XCTAssertTrue(requests.first?.identifier.hasSuffix(".1") == true)
         XCTAssertTrue(requests.last?.identifier.hasSuffix(".64") == true)
+        // REV3-18: after the first reminder fires, the next one can be registered.
+        let resumed = try Notifications.scheduleRequests(entries, now: start.addingTimeInterval(3600))
+        XCTAssertEqual(resumed.count, 64)
+        XCTAssertTrue(resumed.last?.identifier.hasSuffix(".65") == true)
+        #else
+        XCTAssertEqual(requests.count, 70)
+        XCTAssertTrue(requests.last?.identifier.hasSuffix(".70") == true)
+        #endif
+        XCTAssertTrue(requests.first?.identifier.hasSuffix(".1") == true)
     }
 }
 
