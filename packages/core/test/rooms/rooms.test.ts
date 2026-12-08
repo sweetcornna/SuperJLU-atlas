@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import { createRoomsModule, ROOM_PERIODS, ROOM_META_TTL_MS } from '../../src/rooms/index.ts';
+import { fakeClient, memory, now } from '../network/fake.ts';
+
+const fixture = (name: string) => JSON.parse(readFileSync(new URL('../../../../tests/fixtures/replay/' + name, import.meta.url), 'utf8'));
+const rawMeta = fixture('rooms_meta.json');
+const rawRows: Record<string, unknown>[] = fixture('rooms_rows.json');
+function setup() {
+  let time = now().getTime();
+  let metadata = 0;
+  const forms: Record<string, string | number>[] = [];
+  const client = fakeClient({
+    async emap<T>(app: string, path: string, form: Record<string, string | number> = {}) {
+      assert.equal(app, 'kxjas');
+      let reply: unknown;
+      if (path === 'modules/kxjscx.do') { metadata++; reply = rawMeta; }
+      else if (path === 'modules/code/xq.do') reply = [{ id: '01', name: '某校区' }];
+      else if (path === 'modules/code/jxl.do') reply = [{ id: 'B1', name: '某楼', XXXQDM: '01' }];
+      else if (path === 'modules/code/jaslx.do') reply = [{ id: '01', name: '多媒体' }];
+      else {
+        assert.equal(path, 'modules/kxjscx/cxkxjs.do');
+        forms.push(form);
+        const rows = String(form.KSJC) === '13' && String(form.JSJC) === '13' ? rawRows.slice(1) : rawRows;
+        const size = Number(form.pageSize);
+        const start = (Number(form.pageNumber) - 1) * size;
+        reply = { datas: { cxkxjs: { rows: rows.slice(start, start + size), totalSize: rows.length } } };
+      }
+      return reply as T;
+    },
+  });
+  const ctx = { client, persist: memory(), clock: { now: () => new Date(time) } };
+  return { ctx, mod: createRoomsModule(ctx), forms, count: () => metadata, advance: (n: number) => { time += n; } };
+}
+
+test('ui-B15：并发读取共享请求，到期重取，清除后立即重取', async () => {
+  const { mod, count, advance } = setup();
+  const [a, b] = await Promise.all([mod.meta(), mod.meta()]);
+  assert.deepEqual(a, b);
+  assert.deepEqual(a.buildings, [{ id: 'B1', name: '某楼', campusId: '01' }]);
+  assert.equal(count(), 1);
+  advance(ROOM_META_TTL_MS + 1);
+  await mod.meta();
+  assert.equal(count(), 2);
+  await mod.clearMeta();
+  await mod.meta();
+  assert.equal(count(), 3);
+});
+
+test('ui-B16：第 13、14 节可查询，全天用同一范围；翻页完整', async () => {
+  const { mod, forms } = setup();
+  const rows = await mod.query({ date: '2026-10-20', campusId: '01', periods: [13, 14], buildingIds: ['B1'] });
+  assert.equal(rows.length, rawRows.length);
+  assert.ok(forms.length > 1);
+  assert.deepEqual([forms[0]?.KSJC, forms[0]?.JSJC], ['13', '14']);
+  assert.ok(forms.every(f => !('ZC' in f) && !('XQ' in f)));
+  const day = await mod.day('2026-10-20', 'B1');
+  assert.deepEqual(day.find(r => r.roomId === 'R000')?.busy, [13]);
+  assert.ok(forms.some(f => String(f.KSJC) === String(ROOM_PERIODS.at(-1))));
+});
+
+test('ui-B3：超过 2048 字符的收藏可持久化和重新读取', async () => {
+  const { mod, ctx } = setup();
+  const favorites = Array.from({ length: 180 }, (_, i) => '前卫校区敬信教学楼第' + i + '教室');
+  assert.ok(JSON.stringify(favorites).length > 2048);
+  await mod.setFavorites(favorites);
+  assert.deepEqual(await createRoomsModule(ctx).favorites(), favorites);
+});
+
+test('全天查询分页未完成时不把缺失房间判成占用', async () => {
+  const { ctx } = setup();
+  const emap = ctx.client.emap;
+  ctx.client.emap = async <T>(app: string, path: string, form: Record<string, string | number> = {}) => {
+    if (!path.endsWith('/cxkxjs.do')) return emap<T>(app, path, form);
+    return { datas: { cxkxjs: { rows: form.pageNumber === 1 ? rawRows.slice(0, 100) : [], totalSize: 200 } } } as T;
+  };
+  await assert.rejects(createRoomsModule(ctx).day('2026-10-20', 'B1'), /未获取完整/);
+});
