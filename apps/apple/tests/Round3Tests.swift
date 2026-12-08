@@ -11,9 +11,8 @@ final class Round3Tests: XCTestCase {
                                    "generatedAt": "2027-03-01T12:00:00", "termBoundary": "2027-04-01",
                                    "sessions": [], "strings": [:], "theme": [:]]
         let legacy = try ScheduleSnapshot.decode(encodedJSON(json))
-        XCTAssertFalse(legacy.isExpired(at: day.addingTimeInterval(-1)))
         XCTAssertTrue(legacy.isExpired(at: day))
-        XCTAssertTrue(legacy.timelineDates(from: day.addingTimeInterval(-1)).contains(day))
+        XCTAssertTrue(legacy.isExpired(at: day.addingTimeInterval(-1)))
         json["coveredThrough"] = "2027-03-22"
         let covered = try ScheduleSnapshot.decode(encodedJSON(json))
         XCTAssertFalse(covered.isExpired(at: day))
@@ -25,6 +24,12 @@ final class Round3Tests: XCTestCase {
         json["termBoundary"] = NSNull()
         let unknown = try ScheduleSnapshot.decode(encodedJSON(json))
         XCTAssertNil(unknown.expiresAt)
+        XCTAssertTrue(unknown.isExpired(at: day))
+        json["sessions"] = [["start": "2027-03-15T08:00:00", "end": "2027-03-15T09:00:00",
+                             "title": "个人课程", "place": "甲楼"]]
+        let personal = try ScheduleSnapshot.decode(encodedJSON(json))
+        XCTAssertEqual(personal.currentOrNext(at: day)?.title, "个人课程")
+        XCTAssertEqual(personal.today(at: day).map(\.title), ["个人课程"])
     }
 
     #if os(iOS)

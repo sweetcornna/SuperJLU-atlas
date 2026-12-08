@@ -283,7 +283,7 @@ final class BridgeTests: XCTestCase {
 
     func testSnapshotChangesDayWithoutCoursesAndStopsAtExpiry() throws {
         let data = Data("""
-            {"v":2,"generatedAt":"2027-02-01T15:00:00","termStart":"2027-02-22",
+            {"v":2,"generatedAt":"2027-02-01T15:00:00","termStart":"2027-02-22","coveredThrough":"2027-02-14",
              "timezone":"Asia/Shanghai","sessions":[],"strings":{},"theme":{}}
             """.utf8)
         let snapshot = try ScheduleSnapshot.decode(data)
