@@ -1,0 +1,97 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createNetwork } from '../../src/net/index.ts';
+import { SessionExpiredError } from '../../src/internal.ts';
+import { createFixtureServer } from './flow-fixtures.ts';
+
+const root = 'https://iedu.jlu.edu.cn/';
+const modulePath = 'modules/fixture/read.do';
+
+test('debug simulator login with 2FA, persistence, concurrent expiry and manual re-login', async () => {
+  const fake = createFixtureServer();
+  const steps: string[] = [];
+  const options = { simulatorBase: 'http://127.0.0.1:7080/sim', onStep: (_, step) => steps.push(step.step) };
+  let net = createNetwork(fake.host, fake.persist, options);
+  await net.restore();
+  assert.equal(fake.requests.length, 0);
+  fake.acceptedPassword = 'good😀𠮷';
+  assert.deepEqual(await net.auth.start(' student@mail.jlu.edu.cn ', fake.acceptedPassword, true), { step: 'need-second-factor' });
+  const send = net.auth.sendCode();
+  assert.equal(net.auth.sendCode(), send);
+  assert.deepEqual(await send, { step: 'code-sent' });
+  assert.equal(fake.captchaFetches, 2);
+  assert.equal(fake.sends, 2);
+  assert.deepEqual(await net.auth.verify('111111'), { step: 'code-sent', error: '微信验证码不正确或已过期' });
+  assert.deepEqual(await net.auth.verify('123456'), { step: 'success', username: 'student' });
+  assert.equal(net.client.stats().requests, fake.requests.length);
+  assert.equal(net.client.stats().totalMs, fake.requests.length * 0.5);
+  assert.equal(net.session().jwxt, 'ok');
+  assert.deepEqual(steps.slice(-3), ['code-sent', 'verifying', 'success']);
+  assert.ok(fake.requests.every(req => new URL(req.url).host === '127.0.0.1:7080'));
+
+  net = createNetwork(fake.host, fake.persist, options);
+  await net.restore();
+  assert.deepEqual(net.savedAccounts(), ['student']);
+  assert.equal(net.username(), 'student');
+  assert.equal(await net.keepalive(), 'ok');
+  assert.equal((await net.client.emap('wdkb', modulePath)).code, '0');
+
+  fake.invalidateJwxt();
+  const firstExchange = fake.exchanges;
+  const results = await Promise.all([net.client.request('GET', root), net.client.request('GET', root),
+    net.client.emap('wdkb', modulePath)]);
+  assert.equal(results[0].status, 200);
+  assert.equal(results[2].code, '0');
+  assert.equal(fake.exchanges - firstExchange, 1);
+
+  fake.invalidateJwxt();
+  fake.allowCas = false;
+  await assert.rejects(net.client.request('GET', root), SessionExpiredError);
+  assert.equal(net.session().jwxt, 'expired');
+  assert.deepEqual(await net.auth.start('student', '', true), { step: 'need-second-factor' });
+  assert.deepEqual(await net.auth.sendCode(), { step: 'code-sent' });
+  fake.otpSubmissions = 0;
+  assert.deepEqual(await net.auth.verify('123456'), { step: 'success', username: 'student' });
+  assert.equal(await net.auth.check(), 'ok');
+  await net.auth.logout({ forgetPassword: true });
+  assert.equal(net.session().jwxt, 'none');
+  assert.equal(fake.storage.size, 0);
+});
+
+test('core-B25 resumes a read-only academic POST after CAS renewal and re-entry', async () => {
+  const fake = createFixtureServer();
+  fake.requireSecondFactor = false;
+  fake.expiredJwxtAsHtml = true;
+  const net = createNetwork(fake.host, fake.persist);
+  assert.equal((await net.auth.start('student', 'good', false)).step, 'success');
+  assert.equal((await net.client.emap('xywccx', modulePath)).code, '0');
+  fake.invalidateJwxt();
+  assert.equal((await net.client.emap('xywccx', modulePath)).code, '0');
+  assert.equal(fake.exchanges, 1);
+
+  fake.invalidateJwxt();
+  const before = fake.requests.length;
+  await assert.rejects(net.client.emap('xywccx', 'modules/xywccx/bysc.do'), SessionExpiredError);
+  assert.equal(fake.requests.length - before, 1);
+  assert.equal(fake.exchanges, 1);
+});
+
+test('v1 session and standalone CAS records resume with the saved account', async () => {
+  const fake = createFixtureServer();
+  fake.storage.set('session', {
+    username: 'student',
+    cookies: [{ name: 'JSESSIONID', value: 'edu-0', domain: 'iedu.jlu.edu.cn', path: '/', secure: true }],
+  });
+  fake.storage.set('session-cas', {
+    cookies: [{ name: 'CASTGC', value: 'login', domain: 'cas.jlu.edu.cn', path: '/tpass', secure: true }],
+  });
+  const net = createNetwork(fake.host, fake.persist);
+  await net.restore();
+  assert.equal(net.username(), 'student');
+  assert.equal(fake.requests.length, 0);
+  assert.equal(await net.keepalive(), 'ok');
+  fake.invalidateJwxt();
+  assert.equal((await net.client.request('GET', root)).status, 200);
+  assert.equal(fake.exchanges, 1);
+  assert.equal(fake.storage.get('session').version, 2);
+});
