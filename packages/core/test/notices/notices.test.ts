@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createNoticesModule } from '../../src/notices/index.ts';
+import { createNetwork } from '../../src/net/index.ts';
+import { createSuperJLU } from '../../src/app.ts';
+import { cleanHtml } from '../../src/notices/article.ts';
+
 import { OA_BASE, parseOaTime } from '../../src/notices/oa.ts';
+import { makeHost } from '../app/fake.ts';
 import { fakeClient, fakeHost, memory, now, response } from '../network/fake.ts';
 
 const page = (name: string) => readFileSync(new URL('../../../../tests/fixtures/' + name, import.meta.url), 'utf8');
@@ -71,7 +76,7 @@ test('OA 图片经过同一路由，按字节确定类型；学院匿名直连',
       assert.equal(options?.site, 'oa');
       assert.equal(new URL(url).hostname, 'oa.jlu.edu.cn');
       if (url.includes('jldxList')) return response(anchors(5, '图片'), url);
-      if (url.includes('getInformation')) return response('<div class=content_font><img src="upload/a.png"></div>', url);
+      if (url.includes('getInformation')) return response('<div class=content_font><img src="http://oa.jlu.edu.cn/defaultroot/upload/a.png"></div>', url);
       return { ...response('', url), bytes: () => Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10) };
     },
   });
@@ -103,4 +108,183 @@ test('旧缓存中逐个栏目确认置顶，刷新校内通知后保留其它�
   await next.init();
   assert.equal(next.search('校内')[0]?.pinned, false);
   assert.equal(next.search('讲座')[0]?.pinned, true);
+});
+
+test('REV2-4 a later OA outage saves successful pages and resumes at the failed page', async () => {
+  const calls: number[] = [];
+  let outage = true;
+  const client = fakeClient({ async request(_, url) {
+    const n = Number(new URL(url).searchParams.get('startPage'));
+    calls.push(n);
+    if (n === 1) return response(page('oa_live_p1.html').replace(/共\s*\d+\s*页/g, '共 2 页') + '共 2 页', url);
+    return outage ? response('', url, 503) : response(anchors(22, '第二页') + '共 2 页', url);
+  } });
+  const { host } = makeHost();
+  const opts = { client, now };
+  const mod = createSuperJLU(host, opts).notices;
+  await mod.refresh();
+  assert.equal(mod.search('').length, 11);
+  const reopened = createSuperJLU(host, opts);
+  await reopened.init();
+  assert.equal(reopened.notices.search('').length, 11);
+  await assert.rejects(mod.refresh({ more: true }), { status: 503 });
+  outage = false;
+  await mod.refresh({ more: true });
+  assert.deepEqual(calls, [1, 2, 2, 2]);
+  assert.equal(mod.search('第二页').length, 1);
+});
+
+test('REV2-5 OA login pages report site oa and leave the list cursor usable', async () => {
+  for (const useUrl of [false, true]) {
+    let first = true;
+    let requestedPage = '';
+    const client = fakeClient({ async request(_, url) {
+      requestedPage = new URL(url).searchParams.get('startPage') ?? '';
+      if (first) {
+        first = false;
+        return useUrl ? response('登录', OA_BASE + 'login.jsp?access=oa')
+          : response('<form><input type=password></form>', url);
+      }
+      return response(anchors(1, '公告') + '共 1 页', url);
+    } });
+    const mod = createNoticesModule({ client, host: emptyHost, persist: memory(), clock: { now } });
+    await assert.rejects(mod.refresh(), { site: 'oa' });
+    await mod.refresh({ more: true });
+    assert.equal(requestedPage, '1');
+    assert.equal(mod.search('').length, 1);
+  }
+});
+
+test('REV2-6 stale migrated OA bodies remain visible and fetch missing attachments once', async () => {
+  let fails = true;
+  let calls = 0;
+  const client = fakeClient({ async request(_, url) {
+    calls++;
+    return fails ? response('', url, 503) : response(page('oa/detail_71736581.html'), url);
+  } });
+  const persist = memory();
+  const ctx = { client, host: emptyHost, persist, clock: { now } };
+  const mod = createNoticesModule(ctx);
+  const id = '71736581';
+  const legacy = { id, url: 'PortalInformation!getInformation.action?id=' + id + '&channelId=179577',
+    html: '<p>旧正文</p>', text: '旧正文', dv: 1, attachments: [] };
+  await mod.importLegacyOa({ channels_items: { '179577': [legacy] } });
+  assert.match((await mod.detail(id)).html, /旧正文/);
+  assert.equal(calls, 1);
+  fails = false;
+  assert.ok((await mod.detail(id)).attachments.length > 0);
+  const reopened = createNoticesModule(ctx);
+  assert.ok((await reopened.detail(id)).attachments.length > 0);
+  assert.equal(calls, 2);
+});
+
+test('REV2-8 OA details use the article identity and block non-read redirects and image paths', async () => {
+  const paths: string[] = [];
+  let redirect = true;
+  const host = fakeHost(async req => {
+    const url = new URL(req.url);
+    paths.push(url.pathname);
+    if (redirect) {
+      redirect = false;
+      return { status: 302, url: req.url, body: '', headers: [['location', '/defaultroot/changeRecord.action']] };
+    }
+    return { status: 200, url: req.url, headers: [],
+      body: Buffer.from('<div class="content_font">正文<img src="changeRecord.action"></div>').toString('base64') };
+  });
+  const persist = memory();
+  const mod = createNoticesModule({ client: createNetwork(host, persist).client, host, persist, clock: { now } });
+  await mod.importLegacyOa({ channels_items: { '179577': [{ id: '7', url: OA_BASE + 'editRecord.action?id=7' }] } });
+  await assert.rejects(mod.detail('7'), /OA.*地址/);
+  assert.deepEqual(paths, ['/defaultroot/PortalInformation!getInformation.action']);
+  const detail = await mod.detail('7');
+  if (detail.images.length) await assert.rejects(mod.image(detail.images[0]!.id), /OA.*地址/);
+  assert.deepEqual(paths, Array(2).fill('/defaultroot/PortalInformation!getInformation.action'));
+});
+
+test('REV2-9 college lists and details reject responses over 2,000,000 bytes', async () => {
+  let size = 2_000_001;
+  const host = fakeHost(async req => {
+    const content = req.url.includes('/123.htm') ? '<div class="v_news_content">正文</div>'
+      : '<li><a href="/info/1/123.htm">院系公开通知</a></li>';
+    return { status: 200, url: req.url, headers: [], body: Buffer.concat([Buffer.from(content), Buffer.alloc(size - Buffer.byteLength(content), 32)]).toString('base64') };
+  });
+  const mod = createNoticesModule({ client: fakeClient(), host, persist: memory(), clock: { now }, noticeChannels: () => ['college:csw-xytz'] });
+  await assert.rejects(mod.refresh(), /响应.*过大/);
+  size--;
+  await mod.refresh();
+  const item = mod.search('院系公开通知')[0]!;
+  assert.ok(item);
+  size++;
+  await assert.rejects(mod.detail(item.id), /响应.*过大/);
+});
+
+test('REV2-10 a hospital article keeps its id, body and read status after rows reorder', async () => {
+  const items = ['a', 'b'].map(key => `<div class=li><a href="/news/${key}.html#top"><p class=p>文章 ${key}</p></a></div>`);
+  const calls: string[] = [];
+  const host = fakeHost(async req => {
+    const path = new URL(req.url).pathname;
+    calls.push(path);
+    const content = path.startsWith('/news/') ? `<div class=text>正文 ${path}</div>` : items.join('');
+    return { status: 200, url: req.url, headers: [], body: Buffer.from(content).toString('base64') };
+  });
+  const mod = createNoticesModule({ client: fakeClient(), host, persist: memory(), clock: { now }, noticeChannels: () => ['college:zrlyyy-tzgg'] });
+  await mod.refresh();
+  const a = mod.search('文章 a')[0]!;
+  await mod.detail(a.id);
+  mod.markRead(a.id);
+  items.reverse();
+  await mod.refresh();
+  assert.equal(mod.search('文章 a')[0]?.id, a.id);
+  assert.equal(mod.search('文章 a')[0]?.read, true);
+  assert.equal(mod.search('文章 b')[0]?.read, false);
+  assert.match((await mod.detail(a.id)).text, /a\.html/);
+  const b = mod.search('文章 b')[0]!;
+  assert.match((await mod.detail(b.id)).text, /b\.html/);
+  assert.equal(calls.filter(path => path === '/news/a.html').length, 1);
+});
+
+test('REV2-12 duplicate OA pages do not hide later pages', async () => {
+  const pages: number[] = [];
+  const client = fakeClient({ async request(_, url) {
+    const n = Number(new URL(url).searchParams.get('startPage'));
+    pages.push(n);
+    return response(anchors(n < 3 ? 1 : 3, '公告') + (n === 1 ? '共 3 页' : ''), url);
+  } });
+  const mod = createNoticesModule({ client, host: emptyHost, persist: memory(), clock: { now } });
+  await mod.refresh();
+  await mod.refresh({ more: true });
+  assert.deepEqual(pages, [1, 2, 3]);
+  assert.deepEqual(mod.search('').map(item => item.id), ['3', '1']);
+});
+
+test('REV2-10 old row-number caches recover read status by URL and discard ambiguous bodies', async () => {
+  const url = 'https://www.zrlyyy.com/news/a.html';
+  const id = 'zrlyyy-tzgg:1';
+  const cached = { id, url, title: '文章 A', source: 'college:zrlyyy-tzgg', read: true,
+    dept: '', pinned: false, publishedAt: null, matched: [] };
+  const persist = memory({ notices: {
+    items: [cached], subscriptions: [], pins_verified: {}, oaChannelById: {}, nextSubscription: 1,
+    details: { [id]: { html: '<p>另一篇</p>', text: '另一篇', attachments: [], images: [] } },
+  } });
+  const host = fakeHost(async req => {
+    assert.equal(req.url, url);
+    return { status: 200, url: req.url, headers: [], body: Buffer.from('<div class=text>正确正文</div>').toString('base64') };
+  });
+  const mod = createNoticesModule({ client: fakeClient(), host, persist, clock: { now } });
+  await mod.init();
+  const [item] = mod.search('');
+  assert.equal(item?.id, 'zrlyyy-tzgg:' + url);
+  assert.equal(item?.read, true);
+  assert.equal((await mod.detail(item!.id)).text, '正确正文');
+});
+
+test('REV2-13 reject impossible calendar dates and times in all OA date shapes', () => {
+  for (const invalid of ['2026-02-31 25:90', '昨天 70:61', '11-01 23:60', '2026年2月29日', '2026-11-01 10:5']) {
+    assert.equal(parseOaTime(invalid, now()), null, invalid);
+  }
+  assert.equal(parseOaTime('2028-02-29 23:59', now()), '2028-02-29T23:59');
+});
+
+test('REV2-14 images with empty sources do not become requests for the article', () => {
+  assert.equal(cleanHtml('<img alt="未设置"><img src=" ">正文', OA_BASE), '正文');
 });

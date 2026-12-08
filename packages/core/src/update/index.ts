@@ -1,20 +1,20 @@
 import type { AppState, SuperJLU } from '../api.ts';
 import type { HostBridge } from '../host.ts';
-import { NetworkError } from '../internal.ts';
+import { NetworkError, ParseError } from '../internal.ts';
 import { anonymousGet, decodeBase64 } from '../network/public-http.ts';
 
 const repo = 'sweetcornna/SuperJLU-atlas';
 const api = `https://api.github.com/repos/${repo}/releases/latest`;
 const releases = `https://github.com/${repo}/releases/`;
 const number = /^(0|[1-9]\d*)$/;
-const semver = /^[vV]?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*))?(?:\+[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*)?$/;
+const semver = /^[vV]?(0|[1-9]\d*)(?:\.(0|[1-9]\d*)(?:\.(0|[1-9]\d*))?)?(?:-([a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*))?(?:\+[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*)?$/;
 
 function parse(v: string) {
   const m = semver.exec(v.trim());
   if (!m) return null;
   const pre = m[4]?.split('.') ?? [];
   if (pre.some(x => /^\d+$/.test(x) && !number.test(x))) return null;
-  return { core: [m[1]!, m[2]!, m[3]!], pre };
+  return { core: [m[1]!, m[2] ?? '0', m[3] ?? '0'], pre };
 }
 
 const cmp = (a: string | number, b: typeof a) => a === b ? 0 : a < b ? -1 : 1;
@@ -55,10 +55,18 @@ export function createUpdateModule(ctx: { host: HostBridge; channel?: () => 'sta
       if (ctx.channel?.() === 'off') return null;
       const info = await ctx.host.info();
       if (info.platform === 'ios') return null;
-      const r = await anonymousGet(ctx.host, api, [['Accept', 'application/vnd.github+json']], 6000);
+      if (!parse(info.appVersion)) throw new ParseError('update', '无法识别当前应用版本');
+      const r = await anonymousGet(ctx.host, api, [
+        ['Accept', 'application/vnd.github+json'],
+        ['User-Agent', `SuperJLU-Atlas/${info.appVersion}`],
+      ], 6000);
       if (r.status === 404) return null;
       if (r.status !== 200) throw new NetworkError('http', '暂时无法检查新版本', r.status);
-      return summarizeRelease(JSON.parse(new TextDecoder().decode(decodeBase64(r.body))), info.appVersion);
+      const release = JSON.parse(new TextDecoder().decode(decodeBase64(r.body)));
+      if (!release || typeof release.tag_name !== 'string' || !parse(release.tag_name)) {
+        throw new ParseError('update', '无法识别发布版本');
+      }
+      return summarizeRelease(release, info.appVersion);
     },
   };
 }

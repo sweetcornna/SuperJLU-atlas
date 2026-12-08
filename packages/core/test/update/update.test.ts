@@ -25,3 +25,20 @@ test('core-B53：SemVer 预发布、构建元数据和任意长度数字', () =>
   assert.equal(compareVersions('999999999999999999.1.0', '999999999999999998.1.0'), 1);
   assert.equal(compareVersions('1.2.3garbage', '1.2.3'), null);
 });
+
+test('REV2-2 Linux update checks send the Atlas User-Agent with the running version', async () => {
+  const host = fakeHost(async req => {
+    assert.equal(req.headers.find(([name]) => name.toLowerCase() === 'user-agent')?.[1], 'SuperJLU-Atlas/2.0');
+    return { status: 404, url: req.url, headers: [], body: '' };
+  });
+  host.info = async () => ({ platform: 'linux', appVersion: '2.0' }) as Awaited<ReturnType<typeof host.info>>;
+  assert.equal(await createUpdateModule({ host }).check(), null);
+});
+
+test('REV2-15 shorter version cores are padded with zeroes, keeping prerelease precedence', () => {
+  assert.equal(compareVersions('v2.1.0', '2.0'), 1);
+  assert.equal(compareVersions('v2.1', '2'), 1);
+  assert.equal(compareVersions('v2.1-rc.1', '2.1.0'), -1);
+  assert.equal(compareVersions('v2', '2.0.0'), 0);
+  assert.equal(compareVersions('2.0.0.4', '2'), null);
+});

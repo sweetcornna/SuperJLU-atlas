@@ -1,4 +1,5 @@
 import { elements, hasClass, parseHtml, textContent } from '../html/index.ts';
+import { upgradeSchoolUrl } from '../allowlist.ts';
 import type { Element } from '../html/index.ts';
 import type { NoticeItem, NoticeSource } from '../api.ts';
 import { ParseError } from '../internal.ts';
@@ -22,6 +23,7 @@ const skipTitles = new Set(['查看详情', '查看详情+', '更多', '更多+'
 const bodaArticle = /info\/(\d+)\/(\d+)\.htm$/i;
 const contentArticle = /content_(\d+)\.html$/i;
 const eyouArticle = /[?&]c=View(?:&[^&]*)*&aid=(\d+)/i;
+const divliArticle = /\/(\d+)\.html$/i;
 const plain = (s: string) => s.replace(/\s+/g, ' ').trim();
 
 function dateOf(s: string): string | null {
@@ -60,6 +62,23 @@ function innerTitle(el: Element): string {
     || plain(textContent(el, child => child === index));
 }
 
+function divliId(url: URL): string {
+  const numeric = divliArticle.exec(url.pathname)?.[1];
+  if (numeric) return numeric;
+  url.hash = '';
+  return url.href;
+}
+
+/** Older hospital lists used a row number when a URL had no site-issued number. */
+export function restoreCollegeIdentity(item: NoticeItem): NoticeItem {
+  const channel = collegeChannels.get(item.source);
+  if (channel?.parser !== 'divli') return item;
+  const raw = httpUrl(item.url, channel.url);
+  if (!raw || raw.hostname !== new URL(channel.url).hostname) return item;
+  const url = upgradeSchoolUrl(raw);
+  return { ...item, id: `${item.source.slice(8)}:${divliId(url)}`, url: url.href };
+}
+
 export function parseCollegeList(html: string, source: NoticeSource): NoticeItem[] {
   const channel = collegeChannels.get(source);
   if (!channel) throw new ParseError('college', '未知学院栏目');
@@ -70,8 +89,11 @@ export function parseCollegeList(html: string, source: NoticeSource): NoticeItem
   const seen = new Set<string>();
   const articlePrefix = base.pathname.replace(/\/$/, '') + '/';
   function add(href: string | undefined, id: string | undefined, title: string, publishedAt: string | null) {
-    const url = httpUrl(href, channel!.url);
-    if (!url || url.hostname !== base.hostname || !id || !title || seen.has(id)) return;
+    const raw = httpUrl(href, channel!.url);
+    if (!raw || raw.hostname !== base.hostname || !title) return;
+    const url = upgradeSchoolUrl(raw);
+    if (channel!.parser === 'divli') id = divliId(url);
+    if (!id || seen.has(id)) return;
     if (channel!.parser === 'content' && !url.pathname.startsWith(articlePrefix)) return;
     seen.add(id);
     items.push({ id: `${source.slice(8)}:${id}`, source, title, publishedAt, url: url.href, dept: channel!.name,
@@ -95,8 +117,7 @@ export function parseCollegeList(html: string, source: NoticeSource): NoticeItem
       if (!a) continue;
       const p = find(a, c => hasClass(c, 'p'));
       const date = find(a, c => hasClass(c, 'y'));
-      const id = /\/(\d+)\.html/.exec(a.attrs.href ?? '')?.[1] ?? String(items.length + 1);
-      if (p) add(a.attrs.href, id, plain(textContent(p)), date ? dateOf(plain(textContent(date))) : null);
+      if (p) add(a.attrs.href, undefined, plain(textContent(p)), date ? dateOf(plain(textContent(date))) : null);
     } else {
       if (el.tag !== 'a') continue;
       const { href } = el.attrs;

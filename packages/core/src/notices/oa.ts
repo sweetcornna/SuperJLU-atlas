@@ -1,42 +1,54 @@
 import { parseHtml, textContent, tokenize } from '../html/index.ts';
+import { isSchoolHost, upgradeSchoolUrl } from '../allowlist.ts';
+import { hasLoginForm, isCasLogin } from '../net/sites.ts';
 import { encodeBase64 } from '../network/public-http.ts';
 import { attachmentLinks, byClass, cleanHtml, extractArticle, htmlToText, httpUrl, imageLinks, mergeAttachments } from './article.ts';
 import type { Article, Attachment } from './article.ts';
 
 export const OA_BASE = 'https://oa.jlu.edu.cn/defaultroot/';
 export const OA_CHANNEL = '179577';
+export const OA_LIST = OA_BASE + 'PortalInformation!jldxList.action';
+export const OA_DETAIL = OA_BASE + 'PortalInformation!getInformation.action';
+const OA_DOWNLOAD = OA_BASE + 'rd/download/attachdownload.jsp';
 
-const oaHost = new URL(OA_BASE).hostname;
+const oaOrigin = new URL(OA_BASE);
+const oaHost = oaOrigin.hostname;
+const oaDownloadPath = new URL(OA_DOWNLOAD).pathname;
+const encodedSeparator = /[;\\]|%(?:00|2f|3b|3f|5c|25)/i;
 const pad = (n: number | string) => String(n).padStart(2, '0');
 const DAY_MS = 86_400_000;
 const dateOf = (date: Date) => date.toISOString().slice(0, 10);
 export const shanghaiTime = (now: Date) => new Date(now.getTime() + 8 * 3_600_000).toISOString().slice(0, 19);
 
+function validatedTime(date: string, hour?: string, minute?: string, second?: string): string | null {
+  const ms = Date.parse(date);
+  if (!Number.isFinite(ms) || dateOf(new Date(ms)) !== date ||
+      Number(hour ?? 0) > 23 || Number(minute ?? 0) > 59 || Number(second ?? 0) > 59) return null;
+  return hour === undefined ? date : `${date}T${pad(hour)}:${minute}`;
+}
+
 export function parseOaTime(input: string, now: Date): string | null {
   const value = input.replace(/\s+/g, ' ').trim();
-  const absolute = /(\d{4})\D(\d{1,2})\D(\d{1,2})\D*(?:(\d{1,2}):(\d{2}))?/.exec(value);
-  const hours = (h?: string, m?: string) => h ? `T${pad(h)}:${m}` : '';
-  if (absolute) return `${absolute[1]}-${pad(absolute[2]!)}-${pad(absolute[3]!)}${hours(absolute[4], absolute[5])}`;
+  const absolute = /^(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?\s*(?:T?(\d{1,2}):(\d{2})(?::(\d{2}))?)?$/.exec(value);
+  if (absolute) return validatedTime(`${absolute[1]}-${pad(absolute[2]!)}-${pad(absolute[3]!)}`, absolute[4], absolute[5], absolute[6]);
 
   const cn = new Date(now.getTime() + 8 * 3_600_000);
-  const relative = /^(今天|昨天|前天)\s*(?:(\d{1,2}):(\d{2}))?/.exec(value);
+  const relative = /^(今天|昨天|前天)\s*(?:(\d{1,2}):(\d{2}))?$/.exec(value);
   if (relative) {
     const days = ['今天', '昨天', '前天'].indexOf(relative[1]!);
-    return dateOf(new Date(cn.getTime() - days * DAY_MS)) + hours(relative[2], relative[3]);
+    return validatedTime(dateOf(new Date(cn.getTime() - days * DAY_MS)), relative[2], relative[3]);
   }
 
   const short = /^(\d{1,2})[-/月](\d{1,2})日?\s*(?:(\d{1,2}):(\d{2}))?$/.exec(value);
   if (!short) return null;
   const monthDay = `${pad(short[1]!)}-${pad(short[2]!)}`;
   const year = cn.getUTCFullYear() - Number(monthDay > dateOf(cn).slice(5));
-  const specific = `${year}-${monthDay}`;
-  const ms = Date.parse(specific);
-  return Number.isFinite(ms) && dateOf(new Date(ms)) === specific ? specific + hours(short[3], short[4]) : null;
+  return validatedTime(`${year}-${monthDay}`, short[3], short[4]);
 }
 
 export function cachedOaTime(input: string, fetchedAt?: string): string | null {
   if (!input || /^(?:今天|昨天|前天)/.test(input.trim())) return null;
-  if (/^\d{4}-\d{2}-\d{2}/.test(input)) return input.replace(' ', 'T');
+  if (/^\d{4}-\d{2}-\d{2}/.test(input)) return parseOaTime(input, new Date(0));
   if (!fetchedAt) return null;
   const date = new Date(/^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/.test(fetchedAt)
     ? fetchedAt : fetchedAt.replace(' ', 'T') + (fetchedAt.length === 10 ? 'T00:00:00' : '') + '+08:00');
@@ -45,7 +57,33 @@ export function cachedOaTime(input: string, fetchedAt?: string): string | null {
 
 export function safeOaUrl(raw: string | undefined): string {
   const url = httpUrl(raw, OA_BASE);
-  return url?.hostname === oaHost ? url.href : '';
+  return url?.hostname === oaHost ? upgradeSchoolUrl(url).href : '';
+}
+
+export function oaDetailUrl(id: string, channel: string): string {
+  return /^\d+$/.test(id) && /^\d+$/.test(channel) ? `${OA_DETAIL}?id=${id}&channelId=${channel}` : '';
+}
+
+export function oaNeedsLogin(url: URL, html = ''): boolean {
+  const head = html.slice(0, 8192);
+  if (isCasLogin(url)) return true;
+  if (isSchoolHost(url.hostname) && /(^|\.)authserver\.|\/authserver(?:$|\/)/i.test(url.hostname + url.pathname)) return true;
+  return url.hostname === oaHost && (/\/login\.jsp(?:$|\/)|\/CasLogin!login\.action$/i.test(url.pathname) ||
+    !head.includes('font14') && hasLoginForm(head));
+}
+
+export function isOaImage(url: URL): boolean {
+  return /^\/defaultroot\/(?:upload|images|rd)\//i.test(url.pathname) &&
+    /\.(?:png|jpe?g|gif|bmp|webp)$/i.test(url.pathname) && !encodedSeparator.test(url.pathname);
+}
+
+export function safeOaAttachment(raw: string): string {
+  const target = safeOaUrl(raw);
+  if (!target) return '';
+  const url = new URL(target);
+  if (url.origin !== oaOrigin.origin || encodedSeparator.test(url.pathname)) return '';
+  return url.pathname === oaDownloadPath ||
+    /^\/defaultroot\/.+\.(?:pdf|docx?|xlsx?|pptx?|zip|rar|7z|txt|wps|et|jpe?g|png)$/i.test(url.pathname) ? target : '';
 }
 
 export interface OaRow {
@@ -99,7 +137,7 @@ export function oaAttachmentUrl(saveName: string, title: string, id: string): st
   const encoder = new TextEncoder();
   const whir = (s: string) => wrap76(encodeBase64(encoder.encode(s)));
   const token = whir(whir(whir(`${saveName}@${title}@${id}`) + 'whir')).replaceAll('\n', '');
-  return OA_BASE + 'rd/download/attachdownload.jsp?res=' + encodeURIComponent(token);
+  return OA_DOWNLOAD + '?res=' + encodeURIComponent(token);
 }
 
 export function parseOaDetail(source: string): Article & { title: string; timeDept: string } {
