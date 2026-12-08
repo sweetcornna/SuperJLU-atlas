@@ -24,6 +24,7 @@
 #define PLAN_FILE ".store-reminders"
 #define PORTAL_IDS ".store-notification-ids"
 #define GTK_IDS ".store-gtk-notification-ids"
+#define FDO_IDS ".store-fdo-notification-ids"
 #define KEY_RECOVERY "无法确认档案密钥。请恢复并解锁原来的系统钥匙串后重试。"
 
 typedef struct {
@@ -843,7 +844,14 @@ static gboolean remove_cache(const char *root, const char *name, GError **error)
     return FALSE;
 }
 
-static gboolean withdraw_notifications(const char *root, gboolean portal, GError **error)
+static gboolean write_cache(const char *root, const char *name, JsonNode *node, GError **error)
+{
+    g_autofree char *path = g_build_filename(root, name, NULL);
+    g_autofree char *data = json_to_string(node, FALSE);
+    return write_bytes(path, data, strlen(data), error);
+}
+
+static gboolean withdraw_notifications(const char *root, gboolean portal, GHashTable *withdraw, GError **error)
 {
     const char *name = portal ? PORTAL_IDS : GTK_IDS;
     g_autofree char *path = g_build_filename(root, name, NULL);
@@ -857,28 +865,75 @@ static gboolean withdraw_notifications(const char *root, gboolean portal, GError
 #endif
         )
         ids = NULL;
-    if (ids && json_array_get_length(ids)) {
+    gboolean changed = FALSE;
+    for (guint i = 0; ids && i < json_array_get_length(ids);) {
+        const char *id = node_string(arg(ids, i));
+        if (!id || (withdraw && !g_hash_table_contains(withdraw, id))) {
+            i++;
+            continue;
+        }
         g_autoptr(GError) cause = NULL;
         g_autoptr(GDBusConnection) bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, &cause);
-        for (guint i = 0; bus && i < json_array_get_length(ids); i++) {
-            const char *id = node_string(arg(ids, i));
-            if (!id)
-                continue;
-            g_autoptr(GVariant) removed = g_dbus_connection_call_sync(bus,
+        g_autoptr(GVariant) removed = bus ? g_dbus_connection_call_sync(bus,
                 portal ? PORTAL : GTK_NOTIFICATIONS, portal ? PORTAL_PATH : GTK_NOTIFICATIONS_PATH,
                 portal ? PORTAL_NOTIFICATION : GTK_NOTIFICATIONS, "RemoveNotification",
                 portal ? g_variant_new("(s)", id) : g_variant_new("(ss)", app_id, id),
-                G_VARIANT_TYPE_UNIT, G_DBUS_CALL_FLAGS_NONE, 3000, NULL, &cause);
-            if (!removed)
-                break;
-            cleanup_checkpoint("notification-withdrawn");
-        }
-        if (cause) {
+                G_VARIANT_TYPE_UNIT, G_DBUS_CALL_FLAGS_NONE, 3000, NULL, &cause) : NULL;
+        if (!removed && !g_error_matches(cause, G_DBUS_ERROR, G_DBUS_ERROR_SERVICE_UNKNOWN) &&
+            !g_error_matches(cause, G_DBUS_ERROR, G_DBUS_ERROR_NAME_HAS_NO_OWNER)) {
             fail(error, IO, cause->message);
             return FALSE;
         }
+        cleanup_checkpoint("notification-withdrawn");
+        json_array_remove_element(ids, i);
+        changed = TRUE;
     }
+    if (withdraw && !changed)
+        return TRUE;
+    if (withdraw && json_array_get_length(ids))
+        return write_cache(root, name, ledger, error);
     return remove_cache(root, name, error);
+}
+
+static gboolean withdraw_fdo(const char *root, GHashTable *withdraw, GError **error)
+{
+    g_autofree char *path = g_build_filename(root, FDO_IDS, NULL);
+    g_autoptr(JsonNode) ledger = read_cache(path);
+    if (!ledger)
+        return TRUE;
+    JsonObject *state = node_object(ledger);
+    JsonObject *ids = node_object(member(state, "ids"));
+    g_autoptr(GList) keys = ids ? json_object_get_members(ids) : NULL;
+    g_autoptr(GDBusConnection) bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
+    const char *owner = node_string(member(state, "owner"));
+    // Daemon IDs belong to this particular session bus and server instance.
+    if (bus && owner && !g_strcmp0(g_dbus_connection_get_guid(bus), node_string(member(state, "bus")))) {
+        gboolean changed = FALSE;
+        for (GList *entry = keys; entry; entry = entry->next) {
+            const char *id = entry->data;
+            if (withdraw && !g_hash_table_contains(withdraw, id))
+                continue;
+            JsonObject *receipt = node_object(member(ids, id));
+            guint number = (guint)node_int(member(receipt, "number"));
+            // The server may already have closed this notification.
+            g_autoptr(GVariant) result = g_dbus_connection_call_sync(bus, owner,
+                FDO_NOTIFICATIONS_PATH, FDO_NOTIFICATIONS, "CloseNotification", g_variant_new("(u)", number),
+                G_VARIANT_TYPE_UNIT, G_DBUS_CALL_FLAGS_NONE, 3000, NULL, NULL);
+            json_object_remove_member(ids, id);
+            changed = TRUE;
+        }
+        if (withdraw && !changed)
+            return TRUE;
+        if (withdraw && json_object_get_size(ids))
+            return write_cache(root, FDO_IDS, ledger, error);
+    }
+    return remove_cache(root, FDO_IDS, error);
+}
+
+static gboolean withdraw_delivered(const char *root, GHashTable *withdraw, GError **error)
+{
+    return withdraw_notifications(root, TRUE, withdraw, error) &&
+        withdraw_notifications(root, FALSE, withdraw, error) && withdraw_fdo(root, withdraw, error);
 }
 
 static gboolean cleanup_publications(const char *root, gboolean strict, GError **error)
@@ -886,7 +941,7 @@ static gboolean cleanup_publications(const char *root, gboolean strict, GError *
     g_autoptr(GError) cause = NULL;
     // Automatic isolation can still open an empty archive if maintenance is temporarily blocked.
     gboolean removed = remove_cache(root, WIDGET_FILE, &cause) && remove_cache(root, PLAN_FILE, &cause) &&
-        withdraw_notifications(root, TRUE, &cause) && withdraw_notifications(root, FALSE, &cause);
+        withdraw_delivered(root, NULL, &cause);
     if (removed)
         return TRUE;
     if (strict) {
@@ -1025,7 +1080,7 @@ static void maintain_archives(const char *root)
 static void maintain_temporary_files(const char *root, const char *dir)
 {
     const char *const artifacts[] = {".store-profile", HIGH_WATER, CLEAR_INTENT, WIDGET_FILE,
-        PLAN_FILE, PORTAL_IDS, GTK_IDS, NULL};
+        PLAN_FILE, PORTAL_IDS, GTK_IDS, FDO_IDS, NULL};
     const char *const directories[] = {root, dir};
     for (guint i = 0; i < G_N_ELEMENTS(directories); i++) {
         g_autoptr(GError) error = NULL;
@@ -1291,6 +1346,69 @@ gboolean notification_time(JsonObject *spec, GTimeZone *zone, gint64 *when)
     return TRUE;
 }
 
+gboolean notification_expired(JsonObject *spec, GTimeZone *zone, gint64 now)
+{
+    const char *expires_at = node_string(member(spec, "expiresAt"));
+    g_autoptr(GDateTime) expiry = expires_at ? g_date_time_new_from_iso8601(expires_at, zone) : NULL;
+    return expiry && g_date_time_to_unix_usec(expiry) <= now;
+}
+
+static JsonNode *replace_schedule(const DesktopStorage *storage, JsonObject *saved, JsonArray *specs, GError **error)
+{
+    g_autoptr(JsonNode) previous = storage_publication_read(storage, FALSE);
+    JsonObject *state = node_object(previous);
+    JsonObject *delivered = node_object(member(state, "delivered"));
+    JsonArray *pending = node_array(member(state, "content"));
+    g_autoptr(GHashTable) pending_ids = g_hash_table_new(g_str_hash, g_str_equal);
+    // Old cache versions had no record of whether an overdue entry had been sent.
+    for (guint i = 0; delivered && pending && i < json_array_get_length(pending); i++) {
+        const char *id = node_string(member(node_object(arg(pending, i)), "id"));
+        if (id)
+            g_hash_table_add(pending_ids, (gpointer)id);
+    }
+
+    JsonArray *next = json_array_new();
+    JsonObject *retained = json_object_new();
+    json_object_set_array_member(saved, "content", next);
+    json_object_set_object_member(saved, "delivered", retained);
+    g_autoptr(GTimeZone) zone = g_time_zone_new_identifier("Asia/Shanghai");
+    gint64 now = g_get_real_time(), last = G_MININT64;
+    const char *covered = NULL;
+    for (guint i = 0; i < json_array_get_length(specs); i++) {
+        JsonObject *spec = node_object(arg(specs, i));
+        gint64 when;
+        if (!notification_time(spec, zone, &when)) {
+            fail(error, DENIED, "A notification requires an id and ISO timestamp");
+            return NULL;
+        }
+        if (notification_expired(spec, zone, now))
+            continue;
+        const char *id = node_string(member(spec, "id"));
+        if (delivered && json_object_has_member(delivered, id))
+            json_object_set_boolean_member(retained, id, TRUE);
+        if (when <= now && !g_hash_table_contains(pending_ids, id))
+            continue;
+        json_array_add_element(next, json_node_copy(arg(specs, i)));
+        if (when > last) {
+            last = when;
+            covered = node_string(member(spec, "at"));
+        }
+    }
+    g_autoptr(GHashTable) withdraw = g_hash_table_new(g_str_hash, g_str_equal);
+    g_autoptr(GList) ids = delivered ? json_object_get_members(delivered) : NULL;
+    for (GList *entry = ids; entry; entry = entry->next)
+        if (!json_object_has_member(retained, entry->data))
+            g_hash_table_add(withdraw, entry->data);
+    if (g_hash_table_size(withdraw) && !withdraw_delivered(storage->root, withdraw, error))
+        return NULL;
+
+    JsonObject *coverage = json_object_new();
+    json_object_set_int_member(coverage, "scheduled", json_array_get_length(next));
+    json_object_set_int_member(coverage, "remaining", 0);
+    json_object_set_member(coverage, "coveredThrough", covered ? json_string(covered) : json_node_new(JSON_NODE_NULL));
+    return json_object_node(coverage);
+}
+
 static JsonNode *save_publication(const char *root, const char *dir, const char *profile_path,
                                   Profile *profile, gboolean widget, JsonArray *args, GError **error)
 {
@@ -1301,35 +1419,9 @@ static JsonNode *save_publication(const char *root, const char *dir, const char 
             fail(error, DENIED, "Only widget snapshot version 2 is supported");
             return NULL;
         }
-    } else {
-        JsonArray *specs = node_array(content);
-        if (!specs) {
-            fail(error, DENIED, "Expected an array of notifications");
-            return NULL;
-        }
-        g_autoptr(GTimeZone) zone = g_time_zone_new_identifier("Asia/Shanghai");
-        gint64 now = g_get_real_time(), last = now;
-        int scheduled = 0;
-        const char *covered = NULL;
-        for (guint i = 0; i < json_array_get_length(specs); i++) {
-            JsonObject *spec = node_object(arg(specs, i));
-            gint64 when;
-            if (!notification_time(spec, zone, &when)) {
-                fail(error, DENIED, "A notification requires an id and ISO timestamp");
-                return NULL;
-            }
-            scheduled += when > now;
-            if (when > last) {
-                last = when;
-                covered = node_string(member(spec, "at"));
-            }
-        }
-        JsonObject *coverage = json_object_new();
-        json_object_set_int_member(coverage, "scheduled", scheduled);
-        json_object_set_int_member(coverage, "remaining", 0);
-        json_object_set_member(coverage, "coveredThrough",
-            covered ? json_string(covered) : json_node_new(JSON_NODE_NULL));
-        result = json_object_node(coverage);
+    } else if (!node_array(content)) {
+        fail(error, DENIED, "Expected an array of notifications");
+        return NULL;
     }
     if (basis && !JSON_NODE_HOLDS_NULL(basis)) {
         gint64 expected = node_int(basis);
@@ -1360,11 +1452,16 @@ static JsonNode *save_publication(const char *root, const char *dir, const char 
         json_object_set_member(saved, "basis", json_node_copy(basis));
     g_autofree char *token = g_uuid_string_random();
     json_object_set_string_member(saved, "token", token);
-    json_object_set_member(saved, "content", json_node_copy(content));
     g_autoptr(JsonNode) node = json_object_node(saved);
-    g_autofree char *data = json_to_string(node, FALSE);
-    g_autofree char *path = g_build_filename(root, widget ? WIDGET_FILE : PLAN_FILE, NULL);
-    if (!write_bytes(path, data, strlen(data), error))
+    if (widget) {
+        json_object_set_member(saved, "content", json_node_copy(content));
+    } else {
+        DesktopStorage storage = {.root = (char *)root, .generation = profile->generation};
+        result = replace_schedule(&storage, saved, node_array(content), error);
+        if (!result)
+            return NULL;
+    }
+    if (!write_cache(root, widget ? WIDGET_FILE : PLAN_FILE, node, error))
         return NULL;
     return g_steal_pointer(&result);
 }
@@ -1408,6 +1505,11 @@ JsonNode *storage_publication_read(const DesktopStorage *storage, gboolean widge
     return g_steal_pointer(&node);
 }
 
+gboolean storage_plan_write(const DesktopStorage *storage, JsonNode *plan, GError **error)
+{
+    return write_cache(storage->root, PLAN_FILE, plan, error);
+}
+
 gboolean storage_record_notification(const DesktopStorage *storage, const char *app_id,
                                      const char *id, GError **error)
 {
@@ -1417,7 +1519,7 @@ gboolean storage_record_notification(const DesktopStorage *storage, const char *
     JsonObject *state = node_object(ledger);
     if (state && (node_int(member(state, "generation")) != storage->generation ||
                   g_strcmp0(node_string(member(state, "appId")), app_id))) {
-        if (!withdraw_notifications(storage->root, portal, error))
+        if (!withdraw_notifications(storage->root, portal, NULL, error))
             return FALSE;
         g_clear_pointer(&ledger, json_node_unref);
         state = NULL;
@@ -1439,26 +1541,49 @@ gboolean storage_record_notification(const DesktopStorage *storage, const char *
         if (g_strcmp0(node_string(arg(ids, i)), id) == 0)
             return TRUE;
     json_array_add_string_element(ids, id);
-    g_autofree char *data = json_to_string(ledger, FALSE);
-    return write_bytes(path, data, strlen(data), error);
+    return write_cache(storage->root, portal ? PORTAL_IDS : GTK_IDS, ledger, error);
+}
+
+JsonNode *storage_fdo_journal(const DesktopStorage *storage, GDBusConnection *bus, const char *owner)
+{
+    g_autofree char *path = g_build_filename(storage->root, FDO_IDS, NULL);
+    g_autoptr(JsonNode) ledger = read_cache(path);
+    JsonObject *state = node_object(ledger);
+    const char *guid = g_dbus_connection_get_guid(bus);
+    if (state && node_int(member(state, "generation")) == storage->generation &&
+        !g_strcmp0(node_string(member(state, "bus")), guid) &&
+        !g_strcmp0(node_string(member(state, "owner")), owner))
+        return g_steal_pointer(&ledger);
+    state = json_object_new();
+    json_object_set_int_member(state, "generation", storage->generation);
+    json_object_set_string_member(state, "bus", guid);
+    json_object_set_string_member(state, "owner", owner);
+    json_object_set_object_member(state, "ids", json_object_new());
+    return json_object_node(state);
+}
+
+gboolean storage_save_fdo_journal(const DesktopStorage *storage, JsonNode *journal, GError **error)
+{
+    return write_cache(storage->root, FDO_IDS, journal, error);
 }
 
 gboolean storage_withdraw_notifications(const DesktopStorage *storage, GError **error)
 {
-    return withdraw_notifications(storage->root, TRUE, error) &&
-        withdraw_notifications(storage->root, FALSE, error);
+    return withdraw_delivered(storage->root, NULL, error);
 }
 
 void storage_reconcile_notifications(const DesktopStorage *storage)
 {
-    const char *journals[] = {PORTAL_IDS, GTK_IDS};
+    const char *journals[] = {PORTAL_IDS, GTK_IDS, FDO_IDS};
     for (guint i = 0; i < G_N_ELEMENTS(journals); i++) {
         g_autofree char *path = g_build_filename(storage->root, journals[i], NULL);
         g_autoptr(JsonNode) ledger = read_cache(path);
         JsonObject *state = node_object(ledger);
         if (state && node_int(member(state, "generation")) != storage->generation) {
             g_autoptr(GError) error = NULL;
-            if (!withdraw_notifications(storage->root, i == 0, &error))
+            gboolean removed = i == 2 ? withdraw_fdo(storage->root, NULL, &error) :
+                withdraw_notifications(storage->root, i == 0, NULL, &error);
+            if (!removed)
                 g_warning("SuperJLU notification maintenance will retry: %s", error->message);
         }
     }

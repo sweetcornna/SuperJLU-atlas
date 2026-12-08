@@ -136,6 +136,18 @@ if (portalCase === 'clear') {
       { id: 'class-future', at: future, expiresAt, title: '下一节课', body: '' },
     ]), { coveredThrough: future, scheduled: 3, remaining: 0 });
   });
+} else if (portalCase === 'r9-gnome') {
+  await test('L9-1 · schedule notification and open timetable from default action', async () => {
+    await host.ui.ready();
+    const at = new Date(Date.now() + 400).toISOString();
+    const url = 'superjlu://tab/schedule';
+    await host.notify.schedule([{ id: 'gnome-course', at, title: 'GNOME course', deepLink: url }]);
+    for (let i = 0; i < 60 && !events.some(e => e.type === 'deepLink' && e.url === url); i++) await pause(50);
+    equal(events.some(e => e.type === 'deepLink' && e.url === url), true);
+    await host.notify.schedule([]);
+  });
+} else if (portalCase === 'r9-reopen') {
+  await test('S16 · reopen the app with a persisted plan', () => host.ui.ready());
 } else if (portalCase) {
   await test('R6L-4 · portal delivery with unknown permission', async () => {
     equal(await host.notify.permission(true), 'default');
@@ -406,6 +418,19 @@ await test('R5L-8 · null and missing coverage show an update prompt', async () 
     }
     await host.widget.publish({ ...snapshot, coveredThrough: null });
     equal((await tooltip()).includes('示例课表'), true);
+  } finally {
+    await host.widget.publish(snapshot);
+  }
+});
+await test('R9 · a known course beyond the coverage date gets the normal tooltip', async () => {
+  const start = new Date(Date.now() + 2 * 86_400_000).toISOString();
+  const end = new Date(Date.now() + 2 * 86_400_000 + 3_600_000).toISOString();
+  await host.widget.publish({ ...snapshot, coveredThrough: '2000-01-02',
+    sessions: [{ ...snapshot.sessions[0], title: '新学期课程', start, end }] });
+  try {
+    const tooltip = decodeURIComponent(escape(atob((await request('/tray')).body)));
+    equal(tooltip.includes('新学期课程'), true);
+    equal(tooltip.includes('打开 SuperJLU 更新课表'), false);
   } finally {
     await host.widget.publish(snapshot);
   }
