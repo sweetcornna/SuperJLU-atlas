@@ -43,11 +43,11 @@ export function parseCourse(row: Row): TimetableSlot | null {
 export function parseGrades(rows: Row[]): Grade[] {
   return makeGrades(rows.flatMap(row => {
     const name = s(row.KCM), credit = finite(s(row.XF)), scoreText = first(row, 'ZCJ', 'XSZCJMC', 'DJCJMC');
-    if (!name || !scoreText || credit === null || credit <= 0) return [];
     const reportedPoint = ['XFJD', 'JD', 'CJJD', 'KCJD'].map(key => finite(s(row[key]))).find(value => value !== null && value >= 0) ?? null;
-    const attempt = first(row, 'CJLXDM_DISPLAY', 'CJLX_DISPLAY', 'CJLXMC', 'CXLB_DISPLAY', 'CXYY_DISPLAY', 'CXYYMC');
-    const retake = /不及格重修|不通过重修|重修.*不及格/.test(attempt) ? 'failed-retake' as const :
-      /自愿重修|提高重修|刷分/.test(attempt) ? 'voluntary-retake' as const : null;
+    if (!name || (!scoreText && reportedPoint === null) || credit === null || credit <= 0) return [];
+    const attempts = ['CJLXDM_DISPLAY', 'CJLX_DISPLAY', 'CJLXMC', 'CXLB_DISPLAY', 'CXYY_DISPLAY', 'CXYYMC'].map(key => s(row[key]));
+    const retake = attempts.some(label => /不及格重修|不通过重修|重修.*不及格/.test(label)) ? 'failed-retake' as const :
+      attempts.some(label => /自愿重修|提高重修|刷分/.test(label)) ? 'voluntary-retake' as const : null;
     return [{ name, credit, scoreText, reportedPoint, retake, term: s(row.XNXQDM), code: s(row.KCH) || undefined,
       nature: first(row, 'KCXZDM_DISPLAY', 'KCXZMC', 'KCXZ_DISPLAY', 'KCXZ'), category: fields(row, 'KCLBDM', 'KCLB') }];
   }));
