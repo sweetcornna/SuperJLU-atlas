@@ -68,12 +68,25 @@ export function parseDeepLink(url: string): DeepLink | null {
   const path = segs.slice(1);
   if (path.length > 4 || path.some(p => !/^[a-z0-9_-]{1,40}$/i.test(p))) return null;
   const query: Record<string, string> = {};
+  // UI4-P2-3：查询键不能是 Object.prototype 上的名字（__proto__ / constructor / toString / __defineGetter__ …），否则会改原型或遮住方法
+  const unsafe = (k: string) => k in Object.prototype || k === 'prototype';
   for (const kv of queryPart.split('&')) {
     if (!kv) continue;
     const [k = '', v = ''] = kv.split('=', 2);
-    try { const key = decodeURIComponent(k); if (/^[a-z0-9_-]{1,24}$/i.test(key)) query[key] = decodeURIComponent(v).slice(0, 200); } catch { /* 忽略坏编码 */ }
+    try { const key = decodeURIComponent(k); if (/^[a-z0-9_-]{1,24}$/i.test(key) && !unsafe(key)) query[key] = decodeURIComponent(v).slice(0, 200); } catch { /* 忽略坏编码 */ }
   }
   return { tab, path, query };
+}
+
+
+/**
+ * 路由表查找（UI4-P2-3）：只认自有键。`name in routes` 或 `routes[name]` 会沿原型链取到 Object.prototype 上的
+ * toString / constructor / __proto__ …，外部深链 superjlu://more/__proto__ 曾因此白屏。Map 直接用 get。
+ */
+export function lookupRoute<T>(table: Readonly<Record<string, T>> | ReadonlyMap<string, T> | undefined, name: string): T | undefined {
+  if (!table || typeof name !== 'string') return undefined;
+  if (table instanceof Map) return table.get(name);
+  return Object.prototype.hasOwnProperty.call(table, name) ? (table as Readonly<Record<string, T>>)[name] : undefined;
 }
 
 export function toHash(s: NavState): string {

@@ -210,7 +210,8 @@ html[data-platform=macos] .side-brand{display:none}
 .side-sync-btn:hover:not(:disabled){background:var(--hover);color:var(--ink2)}
 .sidebar.compact{align-items:center}
 .sidebar.compact .side-brand{padding:var(--sp-1) 0 var(--sp-3)}
-.sidebar.compact .side-brand-name,.sidebar.compact .side-label,.sidebar.compact .side-kbd{display:none}
+.sidebar.compact .side-brand-name,.sidebar.compact .side-kbd{display:none}
+.sidebar.compact .side-label{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .sidebar.compact .side-item{width:44px;justify-content:center;padding:0}
 .sidebar.compact .side-item .badge-dot{position:absolute;top:7px;right:9px}
 .sidebar.compact .side-sync{flex-direction:column}
@@ -237,3 +238,10 @@ html[data-platform=macos] .nav-sidebar .page-head{padding-top:14px;min-height:va
 .safehtml-link{display:flex;align-items:baseline;justify-content:space-between;gap:var(--sp-3);min-height:var(--hit);padding:var(--sp-1) var(--sp-2);border-radius:var(--r-md);color:var(--accent);text-align:left}
 .safehtml-link:hover{background:var(--hover)}
 .safehtml-link-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+
+/* 错误边界（UI4-P2-3）：页面/子页/浮层渲染失败时的可恢复卡片 */
+.page-crash{display:flex;flex-direction:column;align-items:center;text-align:center;gap:var(--sp-2);max-width:440px;margin:var(--sp-10) auto;padding:var(--sp-6) var(--sp-4)}
+.page-crash.compact{margin:var(--sp-4) auto;padding:var(--sp-4)}
+.page-crash-icon{display:grid;place-items:center;width:3.5rem;height:3.5rem;border-radius:50%;background:var(--bad-soft);color:var(--bad);margin-bottom:var(--sp-1)}
+.page-crash-detail{overflow-wrap:anywhere;font-family:var(--font-mono)}
+.page-crash-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:var(--sp-2);margin-top:var(--sp-2)}

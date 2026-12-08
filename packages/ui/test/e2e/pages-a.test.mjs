@@ -327,11 +327,11 @@ test('写盘失败（AppState.persistence=error）：外壳顶部挂「修改未
   const { page, ctx, diag } = await open(browser, srv.url, { platform: 'ios', fake: { persistence: 'error' } }, VIEW.iphone);
   const pill = page.locator('.save-pill');
   await pill.waitFor();
-  assert.equal(await pill.getAttribute('role'), 'status');
+  assert.equal(await page.locator('.save-pill-row').getAttribute('role'), 'status');
   assert.match(await pill.innerText(), /修改未保存/);
-  assert.equal(await pill.evaluate(e => getComputedStyle(e).pointerEvents), 'none');
-  // 原因与"请先不要清除应用数据"并在胶囊的无障碍详情里；「更多」页不再另挂一条重复横幅
-  assert.match(await pill.textContent(), /磁盘空间不足（FakeApp 模拟）.*请先不要清除应用数据/);
+  // 外层定位容器不挡操作；胶囊本身是按钮，点开看原因与"请先不要清除应用数据"（FE2 遗留，见 r4.test.mjs）。「更多」页不再另挂一条重复横幅
+  assert.equal(await page.locator('.save-pill-row').evaluate(e => getComputedStyle(e).pointerEvents), 'none');
+  assert.equal(await pill.evaluate(e => e.tagName), 'BUTTON');
   await page.locator('button[data-tab="grades"]').first().click();
   await page.waitForSelector('.gr-sum');
   await page.locator('button[data-tab="more"]').first().click();

@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { CampusLink, Prefs } from '../../types.ts';
 import { state, ctx, navMode, info, hasCap, today } from '../../app/context.ts';
 import { goTab, push, intent } from '../../app/nav.ts';
+import { lookupRoute } from '../../app/router.ts';
 import { toast } from '../../app/toast.ts';
 import type { PageProps } from '../../app/tabs.tsx';
 import { PageHeader, ListGroup, ListRow, Segmented, Switch, Card, BrandMark, Button, Banner, Badge, EmptyState, Skeleton, Spinner, Icon, openSheet, openMenu } from '../../components/index.ts';
@@ -289,7 +290,7 @@ function MorePage(_: PageProps) {
     if (!pending || pending.tab !== 'more') return;
     intent.value = null;
     const name = pending.path[0];
-    if (name && name in routes) push({ name });
+    if (name && lookupRoute(routes, name)) push({ name }); // UI4-P2-3：不用 `in`（会命中 __proto__ / toString 等原型成员）；不认识的名字停在首页
   }, [pending]);
   const mobile = navMode.value === 'tabs';
   const guide = widgetGuide(i.platform, i.capabilities);
