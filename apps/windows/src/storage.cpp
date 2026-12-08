@@ -899,9 +899,12 @@ void Storage::revoke_toasts(const std::function<void(std::wstring_view)>& remove
     for (const auto& batch : fs::directory_iterator(history)) {
         if (batch.path().filename() == generation) continue;
         for (const auto& tag : fs::directory_iterator(batch.path())) {
-            remove(tag.path().filename().native());
+            const auto name = tag.path().filename().wstring();
+            if (name.size() == 38) {
+                remove(name);
+                recovery_checkpoint(L"revoke-toast");
+            }
             fs::remove(tag.path());
-            recovery_checkpoint(L"revoke-toast");
         }
         fs::remove(batch.path());
     }

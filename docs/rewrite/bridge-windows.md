@@ -26,7 +26,7 @@ chrome.webview.postMessage({ id: 5, op: 'ui.ready', args: [] })
 
 | 操作 | Windows 行为 |
 | --- | --- |
-| `info` | 报告系统版本、环境、主题、动效偏好和可用能力。桌面为 `windows`，CLI 和 MCP 为 `headless`。 |
+| `info` | 报告系统版本、环境、主题、动效偏好和可用能力。`textScale` 每次读取 Windows `UISettings.TextScaleFactor`，窗口回到前台或系统文字大小变化时，前端重读。桌面为 `windows`，CLI 和 MCP 为 `headless`。 |
 | `http.request` | 系统 WinHTTP 和证书库。关闭 Cookie 管理和自动重定向。WinHTTP 无客户端 HTTP 响应缓存。头名小写，同名头各为一项，保留同名值的顺序。不同名称的头使用 WinHTTP 导出的顺序。整体超时涵盖传输及读取响应体。WinHTTP 解压 gzip/deflate，按解压后字节数检查 `maxBytes`，缺省 24 MiB。Brotli 等未解码响应及超限响应均返回 `io`。 |
 | `store.get/set/delete/list` | 加密 KV，支持 `null`、布尔、字符串、数值、数组和对象。键名按契约校验。 |
 | `store.getVersioned/compareAndSet` | 声明 `store-cas`。初始档案的空键修订号为 0。重置后空键返回新代次的起点。每个键成功写入和删除各递增 1。CAS 失配返回 `null`。删除保留加密空记录和修订号。 |
@@ -43,7 +43,7 @@ chrome.webview.postMessage({ id: 5, op: 'ui.ready', args: [] })
 | `ui.failed` | 撤去启动遮罩并记录阶段和错误短码。页面重新加载时恢复遮罩并重新等待启动结果。 |
 | `ui.haptic`、`back.handled` | 返回 `unsupported`。 |
 
-无窗口模式提供 HTTP、存储、迁移、图像、剪贴板和就绪操作。文件对话框、外链、托盘、通知和任务栏角标只在桌面可用。
+无窗口模式提供 HTTP、存储、迁移、图像、剪贴板和就绪操作。普通 CLI 可保存快照和提醒计划。桌面进程负责托盘和系统投递，并提供文件对话框、外链和任务栏角标。
 
 ## WinHTTP 响应头顺序
 
@@ -72,12 +72,19 @@ chrome.webview.postMessage({ id: 5, op: 'ui.ready', args: [] })
 ### 跨端存储与显示约定
 
 - **S1**　在档案绑定的凭据库中重复确认密钥缺失，或 AES-GCM 返回认证标签不匹配，才启动隔离。Windows 凭据和 BCrypt 调用遇到临时失败时分别退避 20 和 40 毫秒后重试。重试耗尽时返回 `crypto`，用户可从启动失败页重新启动。凭据编码无效和密文格式无效也返回 `crypto`，保留原档案。
-- **S2**　保留包装密钥。迁移密钥时，先用已有密文验证新位置的密钥，再删除旧条目。Windows 旧版迁移只读旧版密钥。恢复时保留已有的有效 Atlas 密钥，确认缺失后才初始化新密钥。用户确认整档清空时，格式无效的凭据可在原条目中重新初始化。
-- **S3**　隔离或清空前原子写入 `storage-generation.json`。修订号的高 21 位是档案代次，低 32 位是单键序号。空键序号为 0。旧版 `SJW1` 修订号仍可读取，首次隔离选择高于现有修订号的代次。旧代次的 CAS 读数失效，包括原来不存在的键。
+- **S2**　保留包装密钥。迁移密钥时，先用已有密文验证新位置的密钥，再删除旧条目。Windows 旧版迁移只读旧版密钥。有效的 Atlas 密钥继续使用。档案清空后，首次需要加密写入时才初始化缺失或格式损坏的主密钥。
+- **S3**　修订号的高 21 位是档案代次，低 32 位是单键序号。空键序号为 0。清空、隔离和忘记账号都推进代次，旧 CAS 读数随之作废。忘记账号时，先验证保留记录原有的认证头，再把它们的逻辑修订号提升到新代次。
 - **S4**　恢复记录保存批次、原因、阶段和待通知状态。隔离将主存储和托盘缓存移到 `storage-quarantine/<代次>/`。GUI、普通 CLI 和仅托盘的隐藏核心都在档案锁内同时读取档案与该代次的待送状态，通过首个读取回复的 `before` 发送重置事件。核心成功持久化提示后，宿主清除待送标记。提示留在核心档案内，直到用户确认。新代次停用旧版迁移。
 - **S5**　隔离批次保留 30 天，在启动和常驻时的每日清理中处理。用户忘记账号或调用 `store.clearAll` 时，一并清除隔离归档。
 - **S6**　`coveredThrough` 为 `null`、缺省或已过期时，托盘展示「打开 SuperJLU 更新课表」，并继续显示快照中的已知课程。只有已确认覆盖的空白日才显示「今天没有课」。
 - **S7**　接收端监视档案根目录，在原子替换、目录移出和恢复完成时比较上一次成功扫描的键与修订号。零字节通知和 `ERROR_NOTIFY_ENUM_DIR` 都触发重新扫描。扫描遇到占用等错误会记录诊断、保留上次结果，并在文件释放后补扫。常驻应用看到新的隔离代次就清空旧课表、提醒和角标，等恢复完成后再加载。 [Windows 目录变化通知](https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-readdirectorychangesw)
+- **S8**　`widget.publish` 和 `notify.schedule` 的 `basis` 使用 `store.getVersioned('core_state')` 返回的宿主修订号。Windows 在同一档案锁内比较修订号，失配返回 `conflict`，匹配才写入加密快照或计划及其 `basis`。GUI 和隐藏 WebView2 保留该错误码。已保存的内容在同代次内继续有效。缺省时沿用 v1.3 的代次检查。启动和目录变更后读取持久计划，在档案锁内设置进程计时器，回调也在锁内重读计划。
+- **S9**　`clearAll` 仅使用文件系统和档案锁。独立的 `storage-generation.watermark` 保存代次及其反码，原子更新。档案元数据损坏时保留为 `storage-generation.invalid`，以可验证的高水位推进代次后继续清理。
+- **S10**　在移动或删除档案前，先落盘阶段、代次和旧 MSIX 包标识。迁移来源另存于 `storage-msix-source`。中途切换为清理时，按该来源清空私有和共享目录。忘记账号先暂存更新后的加密档案，再写清理意图。待撤回的 Toast 标签按代次提前落盘，清理阶段意图生效后旧代次的标签就进入待撤回范围。
+- **S11**　中断续跑在原代次写回完成状态，目录监视器随即发出 `storeChanged`。MSIX Toast 在投递前保存系统标签，撤回成功后才删除标签。Windows 将通知历史限定在包身份内，便携版发起清理时，已运行的 MSIX 实例收到变更后处理标签，未运行时在下次启动处理。 [Windows Toast 撤回接口](https://learn.microsoft.com/en-us/uwp/api/windows.ui.notifications.toastnotificationhistory.remove)
+- **S12**　遗留写入临时文件即使被占用，也允许迁移已提交的主档案。损坏的托盘缓存由隐藏核心重建。过期归档或临时文件清理遇到占用时记录原因，常驻维护会再次处理。显式重置和忘记账号会报告实际删除失败。
+- **S13**　便携版开始显示下一条气泡、MSIX 调用系统 Toast、定时提醒派发和托盘快照刷新时，在档案锁内复核代次。定时提醒还会重读当前持久计划。代次变化时取消旧气泡队列和提醒计时器。
+- **S14**　Windows CI 用 Playwright 打开正式启动失败页，在截断密文的情况下点「重置本地数据…」和「确认重置」，走真实 WebView2 桥的 `store.clearAll`。同一用例检查隔离归档已删除，重载后恢复登录入口。
 
 ## CLI 与 MCP
 
@@ -95,11 +102,11 @@ cmake --build build/windows-release --config Release --parallel
 apps/windows/packaging/package.ps1 -Exe build/windows-release/Release/superjlu.exe -Output build/windows-package
 ```
 
-需要 Node 26。CMake 从仓库根目录运行 `npm ci` 和核心构建，再用共享 UI 的真实核心构建配置生成 Windows 资源。构建调用系统 LZMS 压缩资源，WebView2 请求单个资源时才展开。CMake 从 NuGet 下载并验证固定 SHA-256 的 WebView2 SDK，链接静态 loader。MSVC Release 使用静态 CRT、面向大小的优化、全程序优化和链接裁剪。运行需要系统 Evergreen WebView2 Runtime。MSIX 默认未签名，Store Identity 和 Publisher 在注入发布值后使用。签名可设置 `SIGN_TOOL` 与 `SignPath`。打包脚本先核验 EXE 发布标记，再输出两个产物的 SHA-256。
+需要 Node 26。CMake 从仓库根目录运行 `npm ci` 和核心构建，再用共享 UI 的真实核心构建配置生成 Windows 资源。构建沿用 UI 的精简实体表插件，并按实际模块图注入 `modulepreload`。构建调用系统 LZMS 压缩资源，WebView2 请求单个资源时才展开。CMake 从 NuGet 下载并验证固定 SHA-256 的 WebView2 SDK，链接静态 loader。MSVC Release 使用静态 CRT、面向大小的优化、全程序优化和链接裁剪。运行需要系统 Evergreen WebView2 Runtime。MSIX 默认未签名，Store Identity 和 Publisher 在注入发布值后使用。签名可设置 `SIGN_TOOL` 与 `SignPath`。打包脚本先核验 EXE 发布标记，再输出两个产物的 SHA-256。
 
 MSIX 使用 `desktop6:FileSystemWriteVirtualization=disabled` 和 `unvirtualizedResources`，使 GUI 与便携 CLI 共享真实的 LocalAppData、文件锁和目录通知。Windows 10 2004 的部署下限支持这项系统设置。共享档案会在卸载 MSIX 后保留。升级后首次从包身份启动时，若共享位置没有档案，会用当前 Windows 凭据验证 `%LOCALAPPDATA%\Packages\<PFN>\LocalCache\Local\SuperJLU\Atlas` 的加密记录，验证通过再迁入共享目录。迁移阶段随档案状态持久化，下次启动可继续完成。已有共享档案优先。 [MSIX 文件系统写入虚拟化](https://learn.microsoft.com/en-us/windows/msix/desktop/flexible-virtualization)
 
-GitHub 旁加载发行中，同一 `X.Y.Z` 的第四段按 Alpha、Beta、RC、正式版递增。三个预发布区间分别为 0–9999、10000–19999、20000–29999，正式版使用 65535。预发布编号缺省为 0。Microsoft Store 的 UWP 提交流程保留第四段，若走该渠道，需使用符合商店要求的版本映射。 [Microsoft Store 包版本规则](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/app-package-requirements#version-numbering-for-windows-10-and-11-packages)
+GitHub 旁加载发行由 `scripts/build-common/version.mjs` 统一校验和换算版本。相同的 `X.Y.Z` 下，Alpha、Beta、RC 的第四段分别为 0–9999、10000–19999、20000–29999，正式版使用 65535。预发布编号缺省为 0。旧映射直接将 Beta 编号用作第四段，旁加载升级必须选择高于已安装版本的包。签名验收使用旧映射的 `2.0.1.20002` 和新映射的 `2.0.1.20003` 测试原地升级。Microsoft Store 的 UWP 提交流程保留第四段，若走该渠道，需使用符合商店要求的版本映射。 [Microsoft Store 包版本规则](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/app-package-requirements#version-numbering-for-windows-10-and-11-packages)
 
 构建从 `packages/core/src/allowlist.ts` 的 `HOST_ALLOWLIST` 生成 C++ 表。使用 `ATLAS_DEBUG_BRIDGE=ON` 构建后，可显式传入 `--simulator <数据目录> <端口>`。这时所有原生 HTTP 请求只允许 `http://127.0.0.1:<端口>`，并由真实核心将学校请求映射到该端口。普通启动继续使用核心生成的白名单。发布版去掉测试页面、模拟器入口和测试脚本。
 

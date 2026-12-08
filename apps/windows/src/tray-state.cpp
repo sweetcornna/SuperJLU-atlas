@@ -202,9 +202,10 @@ bool ReminderPlan::reconcile(const std::function<void()>& apply) {
     return present;
 }
 
-void ReminderPlan::deliver(uint64_t now, const std::function<bool(const JsonObject&)>& send) {
+void ReminderPlan::deliver(uint64_t now, const std::function<bool(const JsonObject&)>& send,
+                           const std::function<void()>& rearm) {
     cache_.use_cache(L"reminders", generation_, [&](const auto& saved, const auto& save) {
-        if (!load(saved)) return;
+        load(saved);
         retry_at_ = 0;
         while (!pending_.empty() && pending_.front().due <= now) {
             const auto& entry = pending_.front();
@@ -218,6 +219,7 @@ void ReminderPlan::deliver(uint64_t now, const std::function<bool(const JsonObje
             pending_.erase(pending_.begin());
             save(payload(pending_));
         }
+        if (rearm) rearm();
     });
 }
 

@@ -960,8 +960,8 @@ private:
     }
 
     void send_due() {
+        if (!tray_ || storage_error_) return;
         const auto now = utc_now();
-        if (!reminders_.next(now)) return;
         apply_storage_reset(storage_.reset_state());
         if (!storage_complete_) return;
         reminders_.deliver(now, [this](const auto& item) {
@@ -973,8 +973,7 @@ private:
                 OutputDebugStringW(error.message().c_str());
             }
             return false;
-        });
-        arm_notification();
+        }, [this] { arm_notification(); });
     }
 
     void expire_clipboard() {
@@ -1413,7 +1412,7 @@ private:
             return 0;
         case WM_TIMECHANGE:
             refresh_tray_tip();
-            arm_notification();
+            if (tray_ && !storage_error_) reminders_.reconcile([this] { arm_notification(); });
             arm_tray_refresh();
             return 0;
         case WM_MEASUREITEM:

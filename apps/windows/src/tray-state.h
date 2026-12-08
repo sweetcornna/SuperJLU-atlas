@@ -20,7 +20,8 @@ public:
     void reset(uint64_t generation);
     void replace(const JsonArray& values, std::optional<uint64_t> basis = {});
     bool reconcile(const std::function<void()>& apply);
-    void deliver(uint64_t now, const std::function<bool(const JsonObject&)>& send);
+    void deliver(uint64_t now, const std::function<bool(const JsonObject&)>& send,
+                 const std::function<void()>& rearm = {});
     uint64_t next(uint64_t now) const;
 
 private:

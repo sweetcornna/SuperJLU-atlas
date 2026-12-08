@@ -14,7 +14,7 @@ $backup = "$shared.$tag.original"
 $testProfile = "$shared.$tag.test"
 $fixture = 'r7-msix-private-subscription'
 $legacyVersion = '2.0.1.20002' # Previously emitted for 2.0.1-beta.20002.
-$releaseVersion = node "$PSScriptRoot/../../../scripts/build-windows/msix-version.mjs" '2.0.1-rc.3'
+[string]$releaseVersion = node "$PSScriptRoot/../../../scripts/build-windows/msix-version.mjs" '2.0.1-rc.3'
 if ($LASTEXITCODE -or [version]$releaseVersion -le [version]$legacyVersion) {
     throw 'The published MSIX version must advance past the previous beta mapping'
 }

@@ -198,6 +198,7 @@ static void test_intent_replay(const fs::path& account, const std::wstring& serv
     constexpr auto archive = L"store/v-core_state.enc";
     constexpr auto cache = L"tray/store";
     constexpr auto quarantine = L"storage-quarantine/fixture";
+    constexpr auto tag = L"{915B6DA8-C575-4303-B658-B641CB1542E0}";
     for (const auto step : {L"clear-intent", L"clear-store", L"clear-staged", L"clear-notice",
                             L"clear-cache", L"clear-quarantine", L"clear-private-store",
                             L"clear-private-staged", L"clear-private-notice", L"clear-private-cache",
@@ -226,7 +227,7 @@ static void test_intent_replay(const fs::path& account, const std::wstring& serv
                L"S10: interrupted MSIX migration lost data");
         if (migration) continue;
 
-        expect(restarted.while_current(generation, [&] { restarted.remember_toast(generation, L"fixture-tag"); }),
+        expect(restarted.while_current(generation, [&] { restarted.remember_toast(generation, tag); }),
                L"S11: failed to persist synthetic toast ID");
         populate();
         atomic_write(shared / L"storage-generation.json", "{truncated");
@@ -249,7 +250,7 @@ static void test_intent_replay(const fs::path& account, const std::wstring& serv
         const auto revoke = [&](std::wstring_view tag) { revoked.emplace_back(tag); };
         interrupt_at(L"revoke-toast", [&] { after_clear.revoke_toasts(revoke); });
         after_clear.revoke_toasts(revoke);
-        expect(revoked == std::vector<std::wstring>{L"fixture-tag"}, L"S11: toast ID was lost during clear replay");
+        expect(revoked == std::vector<std::wstring>{tag, tag}, L"S11: toast ID was lost during clear replay");
     }
     for (const auto step : {L"isolate-store", L"isolate-cache", L"forget-commit", L"clear-cache", L"clear-quarantine"}) {
         const auto root = account / L"archive" / step;
