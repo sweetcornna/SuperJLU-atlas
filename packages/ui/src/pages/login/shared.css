@@ -9,7 +9,7 @@ html[data-form=mobile] .chip{min-height:36px}
 .chip:disabled{opacity:.45}
 .chip .chip-x{display:grid;place-items:center;width:22px;height:22px;margin-right:calc(-1 * var(--sp-1-5));border-radius:50%;color:var(--ink3)}
 .chip .chip-x:hover{background:var(--hover);color:var(--ink)}
-.chip .chip-count{font-variant-numeric:tabular-nums;color:inherit;opacity:.8}
+.chip .chip-count{font-variant-numeric:tabular-nums;color:inherit;font-weight:400} /* UI4-P3-2：不再 opacity .8（选中胶囊上 accent/accentSoft 只剩 3.31:1） */
 .sec-head{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-2);margin:var(--sp-5) 0 var(--sp-2)}
 .sec-head h2{font:var(--fw-title3) var(--fs-title3)/var(--lh-title3) var(--ff-title3)}
 .note{color:var(--ink3);font-size:var(--fs-footnote);line-height:var(--lh-footnote)}

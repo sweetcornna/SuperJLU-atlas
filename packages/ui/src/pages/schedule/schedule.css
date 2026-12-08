@@ -63,8 +63,9 @@ html[data-form=desktop] .cell:not(.taken):hover{background:var(--hover);cursor:c
 .course:hover{box-shadow:var(--sh-sm)}
 .course:active{transform:scale(.97)}
 .c-name{font-weight:600;font-size:12px;line-height:1.25;overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;word-break:break-all}
-.c-place{opacity:.92;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-all}
-.c-time{opacity:.8;font-size:10px;margin-top:auto}
+/* UI4-P3-2：课块/详情里的次要文字不再用 opacity 淡化（停课态 cancelledInk 叠 .92 后只有 3.98:1）；层次靠字号与字重 */
+.c-place{overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-all}
+.c-time{font-size:10px;margin-top:auto}
 .course.short .c-name{-webkit-line-clamp:2}
 .course.short .c-place{-webkit-line-clamp:1}
 html[data-form=desktop] .course{font-size:var(--fs-caption);padding:6px 6px 6px 9px}
@@ -97,9 +98,9 @@ html[data-form=desktop] .c-name{font-size:var(--fs-footnote)}
 .cd-rows{display:flex;flex-direction:column;margin:0;border-radius:var(--r-lg);background:var(--c);color:var(--c-ink);padding:var(--sp-2) var(--sp-4);position:relative;overflow:hidden}
 .cd-rows::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--c-bar)}
 .cd-rows>div{display:flex;gap:var(--sp-3);align-items:flex-start;padding:var(--sp-1-5) 0}
-.cd-rows dt{margin:2px 0 0;opacity:.85}
+.cd-rows dt{margin:2px 0 0;font-weight:400}
 .cd-rows dd{margin:0;font-size:var(--fs-callout);line-height:var(--lh-callout)}
-.cd-rows .ink2{color:inherit;opacity:.85}
+.cd-rows .ink2{color:inherit}
 .cd-note{padding:0 var(--sp-1)}
 .cd-actions{display:flex;flex-wrap:wrap;gap:var(--sp-2)}
 html[data-form=mobile] .cd-actions{display:grid;grid-template-columns:1fr 1fr}

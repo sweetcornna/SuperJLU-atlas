@@ -265,3 +265,76 @@ test('FE2 resume 时重新读取 host.info().capabilities：能力迟到后界�
   await clean(diag);
   await ctx.close();
 });
+
+
+// ---------------- UI4-P3-2 页面 CSS 叠加 opacity 后的真实对比度（DOM 巡检） ----------------
+// 逐个可见文字节点：前景色 × 祖先链 opacity 合成到实际背景（逐层合成半透明背景）上，正文 ≥ 4.5、大字 ≥ 3。
+// 跳过 disabled（WCAG 1.4.3 豁免）、隐藏节点与 SVG。令牌级检查见 packages/design/test（「页面 CSS 透明度」）。
+function contrastAudit() {
+  const parse = s => {
+    let m = /^rgba?\(([^)]+)\)$/.exec(s);
+    if (m) { const p = m[1].split(/[ ,/]+/).filter(Boolean).map(Number); return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1]; }
+    m = /^color\(srgb ([^)]+)\)$/.exec(s);
+    if (m) { const p = m[1].split(/[ /]+/).filter(Boolean).map(Number); return [p[0] * 255, p[1] * 255, p[2] * 255, p.length > 3 ? p[3] : 1]; }
+    return null;
+  };
+  const over = (t, b) => { const a = t[3] + b[3] * (1 - t[3]); return a ? [0, 1, 2].map(i => (t[i] * t[3] + b[i] * b[3] * (1 - t[3])) / a).concat(a) : [0, 0, 0, 0]; };
+  const lum = c => { const f = v => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]); };
+  const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+  const bgOf = el => {
+    const layers = [];
+    for (let e = el; e && e.nodeType === 1; e = e.parentElement) { const c = parse(getComputedStyle(e).backgroundColor); if (c && c[3] > 0) { layers.push(c); if (c[3] >= 1) break; } }
+    let col = parse(getComputedStyle(document.documentElement).backgroundColor) || [255, 255, 255, 1];
+    if (col[3] < 1) col = [255, 255, 255, 1];
+    for (let i = layers.length - 1; i >= 0; i--) col = over(layers[i], col);
+    return col;
+  };
+  const bad = [];
+  let checked = 0;
+  for (const el of document.querySelectorAll('body *')) {
+    if (!el.getClientRects().length || el.closest('[hidden],[aria-hidden="true"],.vh,svg,iframe,:disabled,[aria-disabled="true"]')) continue;
+    const txt = [...el.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent.trim()).join('');
+    if (!txt) continue;
+    const cs = getComputedStyle(el);
+    if (cs.visibility === 'hidden') continue;
+    let op = 1; for (let e = el; e && e.nodeType === 1; e = e.parentElement) op *= +getComputedStyle(e).opacity;
+    if (op === 0) continue;
+    const fg = parse(cs.color); if (!fg) continue;
+    const bg = bgOf(el), r = ratio(over([fg[0], fg[1], fg[2], fg[3] * op], bg), bg);
+    const size = parseFloat(cs.fontSize), large = size >= 24 || (size >= 18.66 && +cs.fontWeight >= 700);
+    checked++;
+    if (r < (large ? 3 : 4.5)) bad.push(el.tagName.toLowerCase() + '.' + String(el.className).trim().split(/\s+/).join('.') + ' 「' + txt.slice(0, 12) + '」 ' + r.toFixed(2) + (op < 1 ? ' opacity ' + op.toFixed(2) : ''));
+  }
+  return { bad: [...new Set(bad)], checked };
+}
+
+for (const scheme of ['light', 'dark']) {
+  test(`UI4-P3-2 课表（含停课课块）、课程详情、空教室（含已选节次）、通知筛选胶囊：DOM 实测文字对比度达标（${scheme}）`, async () => {
+    for (const [platform, view] of [['macos', VIEW.desktop], ['ios', VIEW.iphone]]) {
+      const { page, ctx } = await open(browser, srv.url, { platform, scheme }, view);
+      const where = s => scheme + '/' + platform + ' ' + s;
+      await page.waitForSelector('.course.cancelled');
+      let a = await page.evaluate(contrastAudit);
+      assert.ok(a.checked > 30, where('课表检查的文字太少：' + a.checked));
+      assert.deepEqual(a.bad, [], where('课表'));
+      await page.locator('.course.cancelled').first().click();
+      await page.waitForSelector('.layer .cd-rows');
+      assert.deepEqual((await page.evaluate(contrastAudit)).bad, [], where('停课课程详情'));
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.layer', { state: 'detached' });
+      await page.locator('.course:not(.cancelled)').first().click();
+      await page.waitForSelector('.layer .cd-rows');
+      assert.deepEqual((await page.evaluate(contrastAudit)).bad, [], where('课程详情'));
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.layer', { state: 'detached' });
+      await page.evaluate(() => { location.hash = '#/rooms'; });
+      await page.waitForSelector('.pcell[aria-pressed="true"]');
+      a = await page.evaluate(contrastAudit);
+      assert.deepEqual(a.bad, [], where('空教室'));
+      await page.evaluate(() => { location.hash = '#/notices'; });
+      await page.waitForSelector('.chip-count');
+      assert.deepEqual((await page.evaluate(contrastAudit)).bad, [], where('通知'));
+      await ctx.close();
+    }
+  });
+}
