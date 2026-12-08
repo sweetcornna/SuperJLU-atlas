@@ -1,3 +1,4 @@
+import { flatMap } from '../compat.ts';
 import type { NoticeSource, OfficialGpa, Period } from '../api.ts';
 import type { HostBridge } from '../host.ts';
 import type { Persist } from '../internal.ts';
@@ -46,7 +47,7 @@ const json = (value: string): Row => {
 const arrayRows = (value: unknown): Row[] => Array.isArray(value) ? value.filter(isRow) : [];
 const stringList = (value: unknown): string[] => Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
 const data = (name: string) => 'data/' + name;
-const legacyNodes = (value: unknown): PlanNode[] => arrayRows(value).flatMap(row => {
+const legacyNodes = (value: unknown): PlanNode[] => flatMap(arrayRows(value), row => {
   const code = s(row.code);
   return code ? [{ code, name: s(row.name) || code, parent: s(row.parent), required: finite(row.required),
     earned: finite(row.earned), nature: s(row.nature) }] : [];
@@ -131,7 +132,7 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
     dataJson('cache_meta', row => row),
     read([data('schedule.csv')], scheduleCsv),
     read([data('grades.csv')], gradesCsv),
-    dataJson('periods', row => Object.entries(row).flatMap(([key, value]): Period[] => {
+    dataJson('periods', row => flatMap(Object.entries(row), ([key, value]): Period[] => {
       if (!Array.isArray(value)) return [];
       const n = Number(key), start = normTime(value[0]), end = normTime(value[1]);
       return Number.isInteger(n) && n > 0 && start && end ? [{ n, start, end }] : [];
@@ -224,7 +225,7 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
       if (!edited.has('noticeChannels') && channels.length) state.prefs.noticeChannels = [...new Set(channels)];
     }),
     dataJson('oa_subscriptions', row => {
-      const introduced = arrayRows(row.rules).flatMap(rule => {
+      const introduced = flatMap(arrayRows(row.rules), rule => {
         const keywords = stringList(rule.keywords), depts = stringList(rule.depts);
         if (!keywords.length) return [];
         const raw = s(rule.channel);
@@ -241,7 +242,7 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
       if (key === 'oa_notices' && importLegacyOa) await importLegacyOa(row as LegacyOaFile);
       const channels = isRow(row.channels_items) ? row.channels_items : {};
       const verified = isRow(row.pins_verified) ? row.pins_verified : {};
-      const notices = Object.entries(channels).flatMap(([channel, entries]) => arrayRows(entries).map(item => ({
+      const notices = flatMap(Object.entries(channels), ([channel, entries]) => arrayRows(entries).map(item => ({
         id: s(item.id), source: key === 'oa_notices' ? 'oa' as const : noticeSource(channel), title: s(item.title), dept: s(item.dept),
         publishedAt: s(item.time).replace(' ', 'T') || null, pinned: Boolean(item.top && verified[channel]), url: s(item.url), read: false, matched: [],
       })));

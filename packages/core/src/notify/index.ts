@@ -1,3 +1,4 @@
+import { flatMap } from '../compat.ts';
 import type { Session } from '../api.ts';
 import type { NotificationSpec } from '../host.ts';
 import { hashText } from '../timetable/index.ts';
@@ -5,7 +6,7 @@ import { localISO } from '../timetable/time.ts';
 
 export function classNotifications(sessions: Session[], minutes: number | null, now: Date): NotificationSpec[] {
   if (minutes === null) return [];
-  return sessions.flatMap(session => {
+  return flatMap(sessions, session => {
     if (!session.start || session.adjusted?.kind === 'cancelled') return [];
     const at = new Date(Date.parse(session.start + '+08:00') - minutes * 60_000);
     return at > now ? [{

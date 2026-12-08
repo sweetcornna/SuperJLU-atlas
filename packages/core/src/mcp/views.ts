@@ -1,3 +1,4 @@
+import { fromEntries } from '../compat.ts';
 import type { Completion, CompletionGroup, SuperJLU } from '../api.ts';
 import { flag, integer, shape, ToolError } from './schema.ts';
 import type { Fields } from './schema.ts';
@@ -36,7 +37,7 @@ function clipFields(value: unknown): unknown {
   if (typeof value === 'string') return sliceText(value, 0, 1024);
   if (Array.isArray(value)) return value.map(clipFields);
   if (value !== null && typeof value === 'object') {
-    return Object.fromEntries(Object.entries(value).map(([key, field]) => [key, clipFields(field)]));
+    return fromEntries(Object.entries(value).map(([key, field]) => [key, clipFields(field)]));
   }
   return value;
 }

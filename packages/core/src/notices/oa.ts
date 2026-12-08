@@ -136,7 +136,7 @@ const wrap76 = (s: string) => s.match(/.{1,76}/g)?.join('\n') ?? '';
 export function oaAttachmentUrl(saveName: string, title: string, id: string): string {
   const encoder = new TextEncoder();
   const whir = (s: string) => wrap76(encodeBase64(encoder.encode(s)));
-  const token = whir(whir(whir(`${saveName}@${title}@${id}`) + 'whir')).replaceAll('\n', '');
+  const token = whir(whir(whir(`${saveName}@${title}@${id}`) + 'whir')).replace(/\n/g, '');
   return OA_DOWNLOAD + '?res=' + encodeURIComponent(token);
 }
 

@@ -1,3 +1,4 @@
+import { flatMap, fromEntries } from '../compat.ts';
 import { SessionExpiredError } from '../internal.ts';
 import type { CsvKind, DiagnosticKind, ModuleId, ModuleStatus, NoticeItem, RoomSort, SuperJLU } from '../api.ts';
 import { CliError, int, oneOf, parseArgs, value } from './args.ts';
@@ -106,7 +107,7 @@ async function sync({ app, options, io }: Context) {
   const items = Object.entries(result);
   const code = items.some(([, s]) => s.error?.code === 'session-expired') ? 3
     : items.some(([, s]) => s.status !== 'ok') ? 2 : 0;
-  const outputs = (['schedule', 'grades', 'exams'] as const).flatMap(kind => {
+  const outputs = flatMap((['schedule', 'grades', 'exams'] as const), kind => {
     const path = value(options, kind + '-out');
     return path ? [{ kind, path }] : [];
   });
@@ -148,7 +149,7 @@ async function rooms(context: Context) {
   oneOf(order.replace(/^-/, ''), ['name', 'building', 'seats', 'exam_seats'], '排序字段');
   const [minExamSeats, maxExamSeats] = options['exam-seats'] ? range(value(options, 'exam-seats'), '考试座位数', 0, undefined, true) : [];
   const fields = options.field as string[] | undefined;
-  const extra = fields && Object.fromEntries(fields.map(input => {
+  const extra = fields && fromEntries(fields.map(input => {
     const match = /^([A-Z][A-Z0-9_]*)=(.+)$/.exec(input);
     if (!match) throw new CliError('--field 格式应为 字段=值。');
     return [match[1]!, match[2]!];

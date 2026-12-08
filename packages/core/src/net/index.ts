@@ -6,7 +6,7 @@ import { checkSiteReply, matchesSite, sessionSites, sessionSiteIds } from '../au
 import { emptySession, Sessions } from '../auth/sessions.ts';
 import type { SessionRecord } from '../auth/sessions.ts';
 import type { HostBridge } from '../host.ts';
-import { SessionExpiredError } from '../internal.ts';
+import { NetworkError, SessionExpiredError } from '../internal.ts';
 import type { Persist, Route } from '../internal.ts';
 import { openVpn } from '../vpn/session.ts';
 import { NetworkClient } from './client.ts';
@@ -126,20 +126,25 @@ export function createNetwork(host: Pick<HostBridge, 'http' | 'info' | 'image'>,
         await check();
         return siteStatus(site);
       }
-      const record = sessions.record, epoch = sessions.epoch;
+      const epoch = sessions.epoch;
       const jar = siteJar(site);
       if (!jar.serialize().cookies.length) return siteStatus(site);
       const url = sessionSites[site][1];
       const reply = await transport.request(jar, 'direct', 'GET', url, { raw: true, site, followRedirects: site !== 'cas' });
       const state = checkSiteReply(site, reply);
       const checked = { state, checkedAt: now().toISOString() };
-      const updated: SessionRecord = { ...record, siteChecks: { ...record.siteChecks, [site]: checked } };
-      if (site === 'vpn' && record.vpn && (state === 'ok' || state === 'expired')) {
-        updated.vpn = { ...record.vpn, state, cookies: jar.serialize().cookies.filter(cookie => matchesSite(cookie.domain, site)) };
-      }
-      if (!await commit({ action: 'refresh', session: updated }, () => sessions.epoch === epoch && sessions.record === record,
-        () => sessions.install(updated, false))) throw new SessionExpiredError(site, '会话已切换，请重新检查');
-      return siteStatus(site);
+      return mutate(async () => {
+        const stale = () => new SessionExpiredError(site, '会话已切换，请重新检查');
+        if (sessions.epoch !== epoch) throw stale();
+        const record = sessions.record;
+        const updated: SessionRecord = { ...record, siteChecks: { ...record.siteChecks, [site]: checked } };
+        if (site === 'vpn' && record.vpn && (state === 'ok' || state === 'expired')) {
+          updated.vpn = { ...record.vpn, state, cookies: jar.serialize().cookies.filter(cookie => matchesSite(cookie.domain, site)) };
+        }
+        if (!await commit({ action: 'refresh', session: updated }, () => sessions.epoch === epoch && sessions.record === record,
+          () => sessions.install(updated, false))) throw stale();
+        return siteStatus(site);
+      });
     },
     clear(site) {
       auth.cancel();
@@ -241,7 +246,7 @@ export function createNetwork(host: Pick<HostBridge, 'http' | 'info' | 'image'>,
           if (sessions.username === pending.username && sessions.route === 'webvpn') options.onStep?.('webvpn', result);
           return result;
         } catch (error) {
-          return { step: 'error', error: { code: 'need-vpn', message: error instanceof Error ? error.message : 'WebVPN 连接失败' } };
+          return { step: 'error', error: { code: error instanceof NetworkError ? 'school-down' : 'need-vpn', message: error instanceof Error ? error.message : 'WebVPN 连接失败' } };
         }
       }
       cancelVpn();
@@ -261,6 +266,7 @@ export function createNetwork(host: Pick<HostBridge, 'http' | 'info' | 'image'>,
       await Promise.all([sessions.restore(route, owner), credentials.restore(remembered)]);
     },
     fence: () => sessions.install(sessions.record),
+    installCredentials: (record: CredentialRecord | null) => credentials.install(record),
     records: () => ({ session: sessions.record, credentials: credentials.next() }),
     session: () => ({ jwxt: sessions.state, vpn: sessions.vpnState, checkedAt }),
     username: () => sessions.username,

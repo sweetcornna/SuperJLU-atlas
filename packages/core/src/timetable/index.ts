@@ -1,3 +1,4 @@
+import { flatMap, fromEntries } from '../compat.ts';
 import type { Adjustment, Calendar, CourseSlot, Period, Session } from '../api.ts';
 import { addDays, dayDiff, minuteOf, minuteTime, validDay, weekdayOf } from './time.ts';
 
@@ -11,6 +12,7 @@ export interface Pattern { weekday: CourseSlot['weekday']; periods: [number, num
 export interface TimetableAdjustment {
   id: string;
   course: string;
+  campus?: true;
   classId?: string;
   label: string;
   appliedAt?: string;
@@ -26,7 +28,7 @@ export const defaultPeriods: Period[] = defaultStarts.map((start, index) => ({
 }));
 export function mergePeriods(periods: Period[], slots: CourseSlot[] = []): Period[] {
   if (!periods.length) return defaultPeriods;
-  const personal = new Set(slots.filter(slot => slot.source === 'user').flatMap(slot => slot.periods));
+  const personal = new Set(flatMap(slots.filter(slot => slot.source === 'user'), slot => slot.periods));
   const used = new Set(periods.map(period => period.n));
   return [...periods, ...defaultPeriods.filter(period => personal.has(period.n) && !used.has(period.n))]
     .sort((a, b) => a.n - b.n);
@@ -104,14 +106,33 @@ const sessionKeys = new WeakMap<Session, string>();
 export const sessionKey = (session: Session): string => sessionKeys.get(session) ?? JSON.stringify([session.slotId, session.week]);
 
 export function carryOccurrences(original: TimetableSlot, weeks: number[]): Record<number, string> {
-  return Object.fromEntries(weeks.map(week => [week, occurrenceKey(original, week)]));
+  return fromEntries(weeks.map(week => [week, occurrenceKey(original, week)]));
 }
 
 export function applyAdjustments(slots: TimetableSlot[], adjustments: TimetableAdjustment[]) {
   let merged = slots;
   const cancelled: TimetableSlot[] = [];
   // EMAP orders by descending application time, including ties.
-  const ordered = adjustments.slice().reverse().sort((a, b) => (a.appliedAt ?? '').localeCompare(b.appliedAt ?? ''));
+  const personal = adjustments.filter(change => !change.campus);
+  const expanded = new Map<string, TimetableAdjustment>();
+  for (const change of adjustments) {
+    if (!change.campus || !change.old || !change.replacement) continue;
+    const { old, replacement } = change;
+    for (const slot of slots) {
+      if (slot.weekday !== old.weekday) continue;
+      old.weeks.forEach((week, index) => {
+        const newWeek = replacement.weeks[index]!;
+        if (!slot.weeks.includes(week) || personal.some(item => item.old?.weekday === slot.weekday &&
+          item.old.weeks.includes(week) && overlaps(slot.periods, item.old.periods) &&
+          (item.classId && slot.classId ? item.classId === slot.classId : item.course === slot.name))) return;
+        const id = hashText(JSON.stringify([slot.id, week]));
+        expanded.set(id, { ...change, id, campus: undefined, course: slot.name, classId: slot.classId,
+          old: { weekday: slot.weekday, weeks: [week], periods: slot.periods },
+          replacement: { weekday: replacement.weekday, weeks: [newWeek], periods: slot.periods } });
+      });
+    }
+  }
+  const ordered = [...personal, ...expanded.values()].reverse().sort((a, b) => (a.appliedAt ?? '').localeCompare(b.appliedAt ?? ''));
   for (const change of ordered) {
     const { old, replacement } = change;
     const same = (slot: TimetableSlot) => slot.classId && change.classId ? slot.classId === change.classId : slot.name === change.course;
@@ -120,7 +141,7 @@ export function applyAdjustments(slots: TimetableSlot[], adjustments: TimetableA
     const detail = detailOf(change, template);
     const replaced = new Map<number, string>();
     if (old) {
-      merged = merged.flatMap(slot => {
+      merged = flatMap(merged, slot => {
         if (!same(slot) || slot.weekday !== old.weekday || !overlaps(slot.periods, old.periods)) return [slot];
         const removed = slot.weeks.filter(week => old.weeks.includes(week));
         if (!removed.length) return [slot];
@@ -136,7 +157,7 @@ export function applyAdjustments(slots: TimetableSlot[], adjustments: TimetableA
     const weeks = replacement.weeks.filter(week => !merged.some(slot => same(slot) && slot.weekday === replacement.weekday &&
       slot.periods[0] === replacement.periods[0] && slot.periods[1] === replacement.periods[1] &&
       slot.place === place && slot.teacher === teacher && slot.weeks.includes(week)));
-    const origins = Object.fromEntries(replacement.weeks.flatMap((week, i) => {
+    const origins = fromEntries(flatMap(replacement.weeks, (week, i) => {
       const origin = old && replaced.get(old.weeks[i]!);
       return origin ? [[week, origin]] : [];
     }));
@@ -151,7 +172,7 @@ export function applyAdjustments(slots: TimetableSlot[], adjustments: TimetableA
 
 export function datedAdjustments(adjustments: TimetableAdjustment[], calendar: Calendar | null): Adjustment[] {
   const start = calendar?.termStart;
-  return adjustments.flatMap(item => {
+  return flatMap(adjustments, item => {
     const datePattern = (pattern: Pattern | null, index: number) => start && pattern?.weeks[index] !== undefined ?
       { date: addDays(start, (pattern.weeks[index]! - 1) * 7 + pattern.weekday - 1), periods: pattern.periods } : undefined;
     const count = start ? Math.max(item.old?.weeks.length ?? 0, item.replacement?.weeks.length ?? 0, 1) : 1;
@@ -193,6 +214,6 @@ export function sessionsForDay(slots: TimetableSlot[], cancelled: TimetableSlot[
   return [...sessions(addDays(date, -1)).filter(item => item.end > date + 'T00:00:00'), ...sessions(date)];
 }
 export function termSessions(slots: TimetableSlot[], calendar: Calendar | null, periods: Period[]): Session[] {
-  const weeks = [...new Set(slots.flatMap(slot => slot.weeks))].sort((a, b) => a - b);
-  return weeks.flatMap(week => sessionsForWeek(slots, [], calendar, periods, week)).sort((a, b) => a.start.localeCompare(b.start));
+  const weeks = [...new Set(flatMap(slots, slot => slot.weeks))].sort((a, b) => a - b);
+  return flatMap(weeks, week => sessionsForWeek(slots, [], calendar, periods, week)).sort((a, b) => a.start.localeCompare(b.start));
 }

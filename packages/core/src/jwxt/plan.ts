@@ -1,3 +1,4 @@
+import { flatMap } from '../compat.ts';
 import type { Completion, CompletionGroup, Grade, PlanCourseQuery, PlanCourseView } from '../api.ts';
 import { finite, parseScore } from '../grades/index.ts';
 import type { TimetableSlot } from '../timetable/index.ts';
@@ -17,7 +18,7 @@ export interface CompletionData {
 
 export function normalizePlan(rows: Row[]): PlanCourse[] {
   const known = new Set<string>();
-  return rows.flatMap(row => {
+  return flatMap(rows, row => {
     const code = fields(row, 'KCH', 'KCDM'), name = fields(row, 'KCM', 'KCMC'), groupCode = fields(row, 'KZH', 'KZDM');
     if (!code && !name) return [];
     const group = fields(row, 'KZM', 'KZMC');
@@ -35,7 +36,7 @@ export function normalizePlan(rows: Row[]): PlanCourse[] {
 
 export function planNodes(rows: Row[]): PlanNode[] {
   const known = new Set<string>();
-  return rows.flatMap(row => {
+  return flatMap(rows, row => {
     const code = s(row.KZH);
     if (!code || known.has(code)) return [];
     known.add(code);
@@ -101,7 +102,8 @@ export function renderCompletion(meta: CompletionData | null, plan: PlanData | n
     const score = course.score || grade?.scoreText || '';
     const raw = course.statusRaw;
     const status = /在修|修读中/.test(raw) ? '在修' :
-      /已修|^(?:1|是|完成|已完成)$/.test(raw) || /^(?:已)?通过$/.test(raw) ? '已修' :
+      /未通过|不通过|不及格|未合格|不合格/.test(raw) ? '未通过' :
+        /^(?:已修|已修读|是|完成|已完成|通过|已通过|合格)$/.test(raw) ? '已修' :
         score ? passed(score) ? '已修' : '未通过' :
           /^(?:1|是|true)$/i.test(course.selected) || selected.has(course.name) ? '在修' : '未修';
     const group = groups.get(course.groupCode) ?? groupsByName.get(course.group) ?? extras;
@@ -139,7 +141,7 @@ export function renderCompletion(meta: CompletionData | null, plan: PlanData | n
 
 export function selectPlanCourses(groups: CompletionGroup[], query: PlanCourseQuery = {}): PlanCourseView[] {
   const { status, term, nature, group: name } = query;
-  return groups.flatMap(group => [
+  return flatMap(groups, group => [
     ...group.courses.filter(course => (!status || course.status === status) && (!term || course.term?.includes(term)) &&
       (!nature || course.nature?.includes(nature) || course.category?.includes(nature)) &&
       (!name || group.name.includes(name)))

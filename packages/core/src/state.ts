@@ -1,3 +1,4 @@
+import { fromEntries } from './compat.ts';
 import type { AppState, Calendar, Exam, Grade, ModuleId, ModuleStatus, OfficialGpa, Period, Prefs, Scheme, Store } from './api.ts';
 import type { HostBridge } from './host.ts';
 import type { Persist } from './internal.ts';
@@ -15,7 +16,7 @@ import { builtinSchemes } from './grades/index.ts';
 
 export const STATE_KEY = 'core_state';
 export const moduleIds: ModuleId[] = ['schedule', 'grades', 'exams', 'calendar', 'periods', 'officialGpa', 'completion', 'plan', 'adjustments', 'notices'];
-export const initialStatuses = () => Object.fromEntries(moduleIds.map(module => [module, { status: 'idle', at: null }])) as AppState['sync'];
+export const initialStatuses = () => fromEntries(moduleIds.map(module => [module, { status: 'idle', at: null }])) as AppState['sync'];
 export const initialSession = (): AppState['session'] => ({ jwxt: 'none', vpn: 'none', checkedAt: null });
 export const defaultPrefs = (): Prefs => ({
   theme: 'system', route: 'direct', gpaRule: 'auto', cohort: null, defaultScheme: 'comprehensive',
@@ -91,7 +92,7 @@ export const createPersist = (host: HostBridge): Persist => ({
 });
 
 export function restoreStatuses(statuses: AppState['sync'], at: string): AppState['sync'] {
-  return Object.fromEntries(moduleIds.map(module => {
+  return fromEntries(moduleIds.map(module => {
     const previous: ModuleStatus | undefined = statuses[module];
     return [module, previous?.status === 'running' ? { status: 'stale', at } : previous ?? { status: 'idle', at: null }];
   })) as AppState['sync'];
@@ -99,6 +100,8 @@ export function restoreStatuses(statuses: AppState['sync'], at: string): AppStat
 
 export interface StateArchive {
   version: 2;
+  rev?: number;
+  writeId?: string;
   active: SavedState;
   inactive: [string | null, SavedState][];
   migrationOwner?: string | null;
@@ -117,23 +120,78 @@ export function normalizeSaved(record: SavedState, at: string): SavedState {
     ...(record.overlayUndo ? { overlayUndo: { term: record.overlayUndo.term, before: cleanSavedOverlay(record.overlayUndo.before) } } : {}) };
 }
 
-const activeWrites = new WeakMap<HostBridge['store'], Promise<unknown>>();
-export const waitForStateWrites = (storage: HostBridge['store']) => activeWrites.get(storage);
+type DiskState = SavedState | StateArchive | null;
+const equal = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
+
+export function replayCredentials(base: CredentialRecord | null | undefined, local: CredentialRecord | null, latest: CredentialRecord | null | undefined) {
+  const before = new Map(base?.accounts?.map(item => [item.username, item.password]));
+  const changed = new Map(local?.accounts?.map(item => [item.username, item.password]));
+  const accounts = new Map(latest?.accounts?.map(item => [item.username, item.password]));
+  for (const username of before.keys()) if (!changed.has(username)) accounts.delete(username);
+  for (const [username, password] of changed) if (before.get(username) !== password) accounts.set(username, password);
+  const primary = local?.username !== base?.username ? local?.username : latest?.username;
+  const ordered = [...accounts].map(([username, password]) => ({ username, password }));
+  const index = ordered.findIndex(item => item.username === primary);
+  if (index > 0) ordered.unshift(...ordered.splice(index, 1));
+  return ordered.length ? { ...ordered[0], accounts: ordered } : null;
+}
+
+function asArchive(snapshot: DiskState): StateArchive {
+  return snapshot?.version === 2 ? snapshot : { version: 2, active: snapshot ?? blankSaved(), inactive: [] };
+}
+const sameWrite = (a: DiskState, b: DiskState) =>
+  a?.version === 2 && b?.version === 2 && a.writeId && b.writeId
+    ? a.rev === b.rev && a.writeId === b.writeId
+    : equal(a, b);
+
+// Multiple adapters in one JS realm can address the same encrypted directory.
+let writes = Promise.resolve();
+export const waitForStateWrites = () => writes;
+export const stateWriterId = () => Math.random().toString(36).slice(2);
 
 export function createStateWriter(storage: HostBridge['store'], read: () => StateArchive,
-  report: (status: CoreState['persistence']) => void) {
+  report: (status: CoreState['persistence']) => void, adopt: (snapshot: StateArchive) => Promise<void>) {
   let waiting: { promise: Promise<void>; resolve: () => void; reject: (error: unknown) => void } | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let revision = 0, persisted = 0;
-  let committed: unknown;
-  let needsRepair = false;
-  let queue = Promise.resolve();
+  let revision = 0, persisted = 0, sequence = 0;
+  let committed: DiskState = null;
+  let baseline: StateArchive;
+  let observing: Promise<boolean> | undefined;
+  let writing = false;
+  const id = stateWriterId();
 
   function enqueue<T>(task: () => Promise<T>): Promise<T> {
-    const result = queue.then(task);
-    queue = result.then(() => {}, () => {});
-    activeWrites.set(storage, queue);
+    const result = writes.then(async () => {
+      writing = true;
+      try { return await task(); }
+      finally { writing = false; }
+    });
+    writes = result.then(() => {}, () => {});
     return result;
+  }
+
+  function observe(): Promise<boolean> {
+    if (observing) return observing;
+    observing = (async () => {
+      const latest = await storage.get(STATE_KEY) as DiskState;
+      if (sameWrite(committed, latest)) return false;
+      const next = asArchive(latest);
+      const { replayArchive } = await import('./state-replay.ts');
+      const merged = replayArchive(baseline, read(), next);
+      committed = latest;
+      baseline = next;
+      await adopt(merged);
+      return true;
+    })().finally(() => { observing = undefined; });
+    return observing;
+  }
+
+  async function write(snapshot: StateArchive) {
+    const next = { ...snapshot, rev: (asArchive(committed).rev ?? 0) + 1, writeId: id + ':' + ++sequence };
+    await storage.set(STATE_KEY, next);
+    const actual = await storage.get(STATE_KEY) as DiskState;
+    if (!sameWrite(next, actual)) throw { code: 'io', message: '本地存储写入未通过核验，请重新操作' };
+    committed = next;
   }
 
   function flush(): Promise<void> {
@@ -141,23 +199,22 @@ export function createStateWriter(storage: HostBridge['store'], read: () => Stat
     timer = undefined;
     const pending = waiting;
     waiting = undefined;
-    const write = enqueue(async () => {
-      const sequence = revision;
-      if (sequence <= persisted && !needsRepair) return;
-      const snapshot = read();
+    const task = enqueue(async () => {
+      if (revision <= persisted) return;
       try {
-        await storage.set(STATE_KEY, snapshot);
-        committed = snapshot;
-        needsRepair = false;
-        persisted = sequence;
-        if (revision === sequence) report({ state: 'saved' });
+        await observe();
+        const current = revision, snapshot = read();
+        await write(snapshot);
+        baseline = snapshot;
+        persisted = current;
+        if (revision === current) report({ state: 'saved' });
       } catch (error) {
         report({ state: 'error', message: '改动尚未保存，将在应用暂停时重试' });
         throw error;
       }
     });
-    if (pending) void write.then(pending.resolve, pending.reject);
-    return write;
+    if (pending) void task.then(pending.resolve, pending.reject);
+    return task;
   }
 
   function stage() {
@@ -178,32 +235,33 @@ export function createStateWriter(storage: HostBridge['store'], read: () => Stat
     return waiting.promise;
   }
 
-  function transaction(build: () => StateArchive, valid: () => boolean, activate: () => void): Promise<boolean> {
+  function transaction(build: () => StateArchive, valid: () => boolean, activate: (snapshot: StateArchive) => void | Promise<void>): Promise<boolean> {
     return enqueue(async () => {
       if (!valid()) return false;
-      const sequence = revision;
-      const snapshot = build();
-      await storage.set(STATE_KEY, snapshot);
+      await observe();
+      if (!valid()) return false;
+      const current = revision, previous = asArchive(committed), local = read(), snapshot = build();
+      await write(snapshot);
       if (!valid()) {
-        try {
-          if (committed === null || committed === undefined) await storage.delete(STATE_KEY);
-          else await storage.set(STATE_KEY, committed);
-        } catch (error) {
-          needsRepair = true;
-          report({ state: 'error', message: '取消登录后的存储恢复失败，将在应用暂停时重试' });
-          throw error;
-        }
+        if (sameWrite(committed, await storage.get(STATE_KEY) as DiskState)) await write(previous);
         return false;
       }
-      committed = snapshot;
-      needsRepair = false;
-      persisted = sequence;
-      activate();
-      if (revision === sequence) report({ state: 'saved' });
+      let active = snapshot;
+      if (revision !== current) {
+        const { replayArchive } = await import('./state-replay.ts');
+        active = replayArchive(local, read(), snapshot);
+      }
+      baseline = snapshot;
+      persisted = current;
+      await activate(active);
+      if (revision === current) report({ state: 'saved' });
       else void save().catch(() => {});
       return true;
     });
   }
 
-  return { stage, save, flush, transaction, restore(snapshot: unknown) { committed = snapshot; } };
+  return { stage, save, flush, transaction,
+    refresh: () => writing ? Promise.resolve(false) : observe(),
+    restore(snapshot: DiskState, normalized: StateArchive) { committed = snapshot; baseline = normalized; },
+  };
 }

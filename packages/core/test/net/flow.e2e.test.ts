@@ -149,3 +149,28 @@ test('REV1-8 CAS throttling and school error pages leave a healthy session eligi
   assert.equal((await request()).status, 200);
   assert.equal(fake.exchanges, 1);
 });
+
+test('core-B8：含 WxCode 表单片段的教务 JSON 完整返回且会话仍有效', async () => {
+  const fake = createFixtureServer();
+  fake.requireSecondFactor = false;
+  const request = fake.host.http.request;
+  const expected = { code: '0', datas: { data: { rows: [{ message: '业务反馈 <form id="loginForm"><input name="WxCode"> 二次认证' }] } } };
+  fake.host.http.request = async req => req.url.endsWith('/fixture/read.do')
+    ? { status: 200, headers: [['content-type', 'application/json']], url: req.url,
+      body: Buffer.from(JSON.stringify(expected)).toString('base64') }
+    : request(req);
+  const net = createNetwork(fake.host, fake.persist);
+  assert.equal((await net.auth.start('student', 'good', false)).step, 'success');
+  assert.deepEqual(await net.client.emap('wdkb', modulePath), expected);
+  assert.equal(net.session().jwxt, 'ok');
+});
+
+test('core-B15：直连与 WebVPN 的首次 CAS 请求携带完整 service', async () => {
+  for (const [kind, service] of [['auth', 'https://iedu.jlu.edu.cn/'],
+    ['vpn', 'https://vpn.jlu.edu.cn/login?cas_login=true']] as const) {
+    const fake = createFixtureServer();
+    const net = createNetwork(fake.host, fake.persist);
+    assert.equal((await net[kind].start('student', 'good', false)).step, 'need-second-factor');
+    assert.equal(new URL(fake.requests[0]!.url).searchParams.get('service'), service);
+  }
+});

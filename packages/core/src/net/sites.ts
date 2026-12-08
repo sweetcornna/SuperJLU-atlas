@@ -46,7 +46,7 @@ export function looksLikeLogin(url: URL, text: string): boolean {
 }
 
 export function hasLoginForm(text: string, casOnly = false): boolean {
-  const head = text.slice(0, 8192).trimStart();
+  const head = text.slice(0, 8192).replace(/^\s+/, '');
   if (!head.includes('<') || head.startsWith('{') || head.startsWith('[')) return false;
   let inForm = false;
   for (const token of tokenize(head)) {
