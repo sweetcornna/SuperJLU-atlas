@@ -351,13 +351,21 @@ public:
 
         const DWORD handles = store_changes_ ? 1 : 0;
         const HANDLE changes = store_changes_ ? store_changes_->event() : nullptr;
+        ULONGLONG rescan_at = 0;
         for (;;) {
-            const DWORD timeout = store_changes_ && store_changes_->pending() ? 250 : INFINITE;
+            const auto now = GetTickCount64();
+            if (store_changes_ && store_changes_->pending()) {
+                if (!rescan_at) rescan_at = now + 250;
+            } else rescan_at = 0;
+            const DWORD timeout = !rescan_at ? INFINITE :
+                rescan_at > now ? static_cast<DWORD>(rescan_at - now) : 0;
             const auto result = MsgWaitForMultipleObjectsEx(handles, handles ? &changes : nullptr,
                 timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
-            if (handles && (result == WAIT_OBJECT_0 || result == WAIT_TIMEOUT)) {
+            const auto notified = handles && result == WAIT_OBJECT_0;
+            if (notified || (rescan_at && GetTickCount64() >= rescan_at)) {
+                rescan_at = 0;
                 try {
-                    emit_store_changes(result != WAIT_TIMEOUT);
+                    emit_store_changes(notified);
                 } catch (const HostError& error) {
                     OutputDebugStringW(windows_error(error).c_str());
                 } catch (const winrt::hresult_error& error) {
@@ -366,7 +374,7 @@ public:
                     OutputDebugStringA(error.what());
                 }
             }
-            else {
+            if (!notified && result != WAIT_TIMEOUT) {
                 check_win(result == WAIT_OBJECT_0 + handles, L"io", L"Windows 消息循环失败");
                 MSG message{};
                 while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
