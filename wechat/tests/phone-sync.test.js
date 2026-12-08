@@ -9,23 +9,30 @@ const bookmark=require('../miniprogram/data/phone-bookmark');
 const origin='https://iedu.jlu.edu.cn';
 function fixture(){const t=new Date().toISOString();return {version:1,origin,capturedAt:t,data:{courses:[{name:'测试课程',teacher:'测试教师',location:'教一101',weekday:1,start:1,end:2,weeks:[1,2]}],grades:[],exams:[],calendar:{},periods:{},completion:null,updated:t,module_updated:{courses:t},failures:[]}};}
 const encode=p=>'SUPERJLU-PHONE-1\n'+JSON.stringify(p);
-function browserHarness({badOrigin=false,denyTerm=false,denyGrades=false,exams=[],grades=[]}={}){
+function browserHarness({badOrigin=false,denyTerm=false,denyGrades=false,exams=[],grades=[],term='2026-2027-1',calendarRows,examsByTerm}={}){
  const all=[],requests=[],alerts=[],copies=[];
  function element(tag){const e={tag,children:[],setAttribute(){},appendChild(v){this.children.push(v);if(v.tag==='iframe')queueMicrotask(()=>v.onload());return v;},remove(){this.removed=true;},focus(){},select(){}};all.push(e);return e;}
  const document={createElement:element,documentElement:element('html'),getElementById:id=>all.find(e=>e.id===id&&!e.removed)};
- const rows={dqxnxq:[{DM:'2026-2027-1'}],cxxszhxqkb:[{KCM:'测试课程',SKXQ:1,KSJC:1,JSJC:2,SKZC:'110',SKJS:'测试教师/123',JASMC:'教一101',XH:'private-student-id'}],
+ const rows={dqxnxq:[{DM:term}],cxxszhxqkb:[{KCM:'测试课程',SKXQ:1,KSJC:1,JSJC:2,SKZC:'110',SKJS:'测试教师/123',JASMC:'教一101',XH:'private-student-id'}],
   xscjcx:[{KCM:'测试课程',XF:3,ZCJ:'90',XFJD:4,XNXQDM:'2026-2027-1',XH:'private-student-id'}],cxxsksap:[{KCM:'测试考试',KSSJMS:'2026-10-18 08:00-10:00',XNXQDM:'2026-2027-1'}],
   cxxljc:[{XQKSRQ:'2026-09-01',ZZC:20,ZJXZC:18}],jc:[{DM:1,XXXQ:'01',KSSJ:'08:00',JSSJ:'08:45'}],rxylgpacxcx:[{PJJD:'3.90'}],
   grpyfacx:[{XH:'private-student-id',PYFADM:'private-plan-id',PYFAMC:'测试培养方案'}],cxxsscfa:[{XH:'private-student-id',PYFADM:'private-plan-id',YQXF:150,WCXF:90}],cxscfakz:[{KZM:'必修',YQXF:60,WCXF:30}],cxscfakzkc:[{KCM:'测试课程',KCDM:'code',XF:3,ZCJ:'90'}]};
  rows.cxxsksap.push(...exams);rows.xscjcx.push(...grades);
+ if(calendarRows===null)delete rows.cxxljc;else if(calendarRows)rows.cxxljc=calendarRows;
  const context={document,location:{origin:badOrigin?'https://example.test':origin,pathname:'/jwapp/sys/wdkb/*default/index.do'},navigator:{clipboard:{writeText:async v=>copies.push(v)}},alert:v=>alerts.push(v),URLSearchParams,AbortController,Date,console,setTimeout,clearTimeout,queueMicrotask,
-  fetch:async(url,options)=>{requests.push({url,options});const key=url.split('/').pop().slice(0,-3);return {ok:!(denyGrades&&key==='xscjcx'),status:denyGrades&&key==='xscjcx'?401:200,text:async()=>JSON.stringify(denyTerm&&key==='dqxnxq'?{code:'#E2140100001',msg:'非法的页面跳转.'}:{datas:{[key]:{rows:rows[key]||[],totalSize:(rows[key]||[]).length}}})};}};
+  fetch:async(url,options)=>{
+   requests.push({url,options});const key=url.split('/').pop().slice(0,-3);
+   const requestTerm=key==='cxxsksap'?JSON.parse(new URLSearchParams(options.body).get('requestParamStr')).XNXQDM:undefined;
+   const result=examsByTerm&&requestTerm?examsByTerm[requestTerm]||[]:rows[key];
+   const status=denyGrades&&key==='xscjcx'?401:key==='cxxljc'&&!result?404:200;
+   return {ok:status===200,status,text:async()=>JSON.stringify(denyTerm&&key==='dqxnxq'?{code:'#E2140100001',msg:'非法的页面跳转.'}:{datas:{[key]:{rows:result||[],totalSize:(result||[]).length}}})};
+  }};
  return {all,requests,alerts,copies,async run(){await vm.runInNewContext(decodeURIComponent(bookmark.slice('javascript:'.length)).replace(/^void/,''),context);}};
 }
 test('generated Safari bookmark reads school-only live endpoints and exports selected academic data through a user click',async()=>{
  const h=browserHarness();await h.run();assert.ok(h.requests.length>=10);assert.ok(h.requests.every(r=>r.url.startsWith(origin+'/jwapp/sys/')&&r.options.credentials==='same-origin'&&r.options.referrer.startsWith(origin+'/jwapp/sys/')));
  const area=h.all.find(e=>e.tag==='textarea');assert.ok(area);assert.equal(area.value.includes('private-student-id'),false);assert.equal(area.value.includes('private-plan-id'),false);assert.equal(h.copies.length,0);
- assert.equal(JSON.parse(area.value.slice('SUPERJLU-PHONE-1\n'.length)).bookmarkVersion,2);
+ assert.equal(JSON.parse(area.value.slice('SUPERJLU-PHONE-1\n'.length)).bookmarkVersion,3);
  const result=parse(area.value);assert.equal(result.snapshot.courses[0].name,'测试课程');assert.equal(result.snapshot.grades.length,1);assert.equal(result.snapshot.exams.length,1);assert.equal(result.snapshot.calendar.first_monday,'2026-08-31');assert.deepEqual(result.snapshot.failures,[]);
  assert.equal(result.preview.bookmarkOutdated,false);
  await h.all.find(e=>e.tag==='button'&&e.textContent.startsWith('复制本次')).onclick();assert.equal(h.copies[0],area.value);
@@ -36,6 +43,36 @@ test('Safari bookmark refuses other origins and never exports a rejected school 
 });
 test('a failed optional browser module is explicitly empty while successful courses remain importable',async()=>{
  const h=browserHarness({denyGrades:true});await h.run();const result=parse(h.all.find(e=>e.tag==='textarea').value);assert.equal(result.snapshot.courses.length,1);assert.equal(result.snapshot.grades.length,0);assert.ok(result.snapshot.failures.includes('grades'));
+});
+for(const calendar of ['可读','空','缺失'])test(`R12-3：校历${calendar} × 微信书签`,async t=>{
+ const autumn='2026-2027-1',spring='2026-2027-2';
+ const ended={KCM:'秋季考试',KSSJMS:'2027-01-19 08:00-10:00'};
+ const makeup={KCM:'秋季补考',KSSJMS:'2027-01-26 08:00-10:00'};
+ const {app,calls}=await boot('real');
+ const sync=page('browser-sync'),exams=page('exams');
+ for(const [phase,date,term,expectedTerms,expected] of [
+  ['切换前','2027-01-17',autumn,[autumn],[['秋季考试',autumn],['秋季补考',autumn]]],
+  ['切换后六周内','2027-01-20',spring,[autumn,spring],[['秋季补考',autumn],['春季考试',spring]]],
+  ['六周后',calendar==='可读'?'2027-04-06':'2027-04-13',spring,[spring],[['春季考试',spring]]]
+ ])await t.test(phase,async sub=>{
+  sub.mock.timers.enable({apis:['Date'],now:Date.parse(date+'T04:00:00Z')});
+  const calendarRows=calendar==='缺失'?null:calendar==='空'?[]:[{XQKSRQ:term===autumn?'2026-09-07':'2027-02-22',ZZC:20}];
+  const h=browserHarness({term,calendarRows,examsByTerm:{[autumn]:term===autumn?[ended,makeup]:[ended,makeup,makeup],[spring]:[{KCM:'春季考试',KSSJMS:'2027-05-08 08:00-10:00'}]}});
+  await h.run();
+  const raw=h.all.find(e=>e.tag==='textarea').value;
+  wx.getClipboardData=o=>o.success({data:raw});
+  await sync.paste();
+  assert.equal(sync.data.preview.exams,expected.length);
+  assert.ok(h.all.some(e=>String(e.textContent).includes(`考试 ${expected.length} 条`)));
+  const requests=h.requests.filter(r=>r.url.endsWith('/cxxsksap.do')).map(r=>JSON.parse(new URLSearchParams(r.options.body).get('requestParamStr')).XNXQDM);
+  assert.deepEqual(requests.sort(),expectedTerms);
+  sync.agree(event({},['local']));
+  sync.apply();
+  await calls.findLast(c=>c[0]==='modal')[1].success({confirm:true});
+  await exams.onShow();
+  assert.deepEqual(exams.data.items.map(e=>[e.name,e.term]),expected);
+  assert.equal(app.globalData.snapshot.exams.length,expected.length);
+ });
 });
 test('C9 微信考试：书签导入只公布日期的考试，考试当天在默认列表显示时间待定',async t=>{
  const at=Date.parse('2026-10-18T23:59:00+08:00');
@@ -109,8 +146,8 @@ test('phone packet validation rejects stale, oversized, malformed and incomplete
 test('C10-4：无版本或低版本书签显示升级提示，仍可确认导入',async()=>{
  const {app,storage,calls}=await boot('real');const p=page('browser-sync'),old={courses:[{name:'old account'}],grades:[{name:'old grade'}],updated:'old'};await storage.set('cache.real',old);await storage.set('selection.real',{old:true});
  const markup=readFileSync(require.resolve('../miniprogram/pages/browser-sync/index.wxml'),'utf8');
- assert.ok(markup.includes('wx:if="{{preview.bookmarkOutdated}}">书签已更新，请替换书签后重新读取以获得完整成绩'));
- for(const bookmarkVersion of [undefined,1]){
+ assert.ok(markup.includes('wx:if="{{preview.bookmarkOutdated}}">书签已更新，请替换书签后重新读取以获得完整成绩和考试安排'));
+ for(const bookmarkVersion of [undefined,1,2]){
   wx.getClipboardData=o=>o.success({data:encode({...fixture(),bookmarkVersion})});
   p.paste();assert.equal(p.data.preview.bookmarkOutdated,true);assert.equal(p.data.preview.courses,1);
  }
@@ -179,7 +216,7 @@ test('phone packet variations preserve grade identities and date-only exams and 
   p.data.cohort=2000+i;
   p.bookmarkVersion=[undefined,1,2,3][i%4];
   const {snapshot,preview}=parse(encode(p));
-  assert.equal(preview.bookmarkOutdated,i%4<2);
+  assert.equal(preview.bookmarkOutdated,i%4<3);
   const expected=makeGrades(p.data.grades.map(g=>({name:g.name,credit:g.credit,term:g.term,scoreText:g.score,nature:g.nature,reportedPoint:g.jw_point})));
   assert.deepEqual(snapshot.grades.map(g=>g.key),expected.map(g=>g.key));
   const [exam]=examList(snapshot.exams,Date.parse(day+'T23:59:00+08:00'));

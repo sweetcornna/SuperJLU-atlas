@@ -287,6 +287,58 @@ for (const fullSync of [false, true]) {
   });
 }
 
+for (const calendar of ['可读', '空', '缺失'] as const) {
+  for (const fullSync of [false, true]) {
+    test(`R12-2：校历${calendar} × ${fullSync ? '全量同步' : '单独同步考试'}`, async t => {
+      const { host } = makeHost();
+      const school = makeSchool();
+      const { byTerm, requests } = examTerms(school);
+      const autumn = '2026-2027-1', spring = '2026-2027-2';
+      let day = '2027-01-16';
+      const app = createSuperJLU(host, { client: school.client, now: () => new Date(`${day}T04:00:00Z`) });
+      // Existing autumn timetable, before the make-up exams are published.
+      await app.sync.all();
+      for (const [phase, date, term, expectedTerms, expected] of [
+        ['切换前', '2027-01-17', autumn, [autumn], [['秋季考试', autumn]]],
+        ['切换后六周内', '2027-01-20', spring, [autumn, spring], [['春季考试', spring], ['秋季补考', autumn]]],
+        ['六周后', calendar === '可读' ? '2027-04-06' : '2027-04-13', spring, [spring], [['春季考试', spring]]],
+      ] as const) await t.test(phase, async () => {
+        day = date;
+        school.responses.dqxnxq = [{ DM: term }];
+        if (calendar === '缺失') delete school.responses.cxxljc;
+        else school.responses.cxxljc = calendar === '空' ? [] : [{ XQKSRQ: term === autumn ? '2026-09-07' : '2027-02-22', ZZC: 20 }];
+        byTerm[autumn] = term === autumn ? [{ KCM: '秋季考试', KSSJMS: '2027-01-19 08:00-10:00' }]
+          : [{ KCM: '秋季补考', KSSJMS: '2027-01-26 08:00-10:00' }, { KCM: '秋季考试', KSSJMS: '2027-01-19 08:00-10:00' }];
+        byTerm[spring] = [{ KCM: '春季考试', KSSJMS: '2027-05-08 08:00-10:00' }];
+        requests.length = 0;
+        const exams = fullSync ? (await app.sync.all()).exams : await app.sync.module('exams');
+        assert.equal(exams.status, 'ok');
+        assert.deepEqual([...requests].sort(), expectedTerms);
+        assert.deepEqual(app.state.get().exams.map(exam => [exam.name, exam.term]), expected);
+      });
+    });
+  }
+}
+
+test('R12-2：校历未发布时，先按已知学期识别提早切换，再按日期判定', async () => {
+  const { host } = makeHost();
+  const school = makeSchool();
+  const { byTerm, requests } = examTerms(school);
+  const autumn = '2026-2027-1', spring = '2026-2027-2';
+  const app = createSuperJLU(host, { client: school.client, now: () => new Date('2027-01-16T04:00:00Z') });
+  await app.sync.all();
+  school.responses.dqxnxq = [{ DM: spring }];
+  school.responses.cxxljc = [];
+  byTerm[autumn] = [{ KCM: '已举行的补考', KSSJMS: '2027-01-16 08:00-10:00' }];
+  requests.length = 0;
+  assert.equal((await app.sync.module('exams')).status, 'ok');
+  assert.deepEqual(requests.sort(), [autumn, spring]);
+  assert.deepEqual(app.state.get().exams, []);
+  requests.length = 0;
+  assert.equal((await app.sync.module('exams')).status, 'ok');
+  assert.deepEqual(requests, [spring]);
+});
+
 test('C10-1：缓存仍有旧学期待考时刷新改期，考试结束后只读当前学期', async () => {
   const { host } = makeHost();
   const school = makeSchool();
