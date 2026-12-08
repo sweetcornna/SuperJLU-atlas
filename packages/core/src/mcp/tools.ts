@@ -245,7 +245,10 @@ export function toolsFor(app: SuperJLU): Map<string, Tool> {
     const s = app.state.get().session;
     return { ...s, needs_login: s.jwxt === 'none' || s.jwxt === 'expired' };
   };
-  add('sessions_status', '查看本地教务和 WebVPN 登录状态。 Local session status.', {}, state, localStatus);
+  add('sessions_status', '查看各站点的本地会话状态。 Local campus session status.', {},
+    shape({ jwxt: str, vpn: str, checkedAt: either(str, nil), needs_login: bool,
+      sites: array(shape({ id: str, name: str, state: str, checkedAt: either(str, nil) })) }, ['sites']),
+    () => ({ ...localStatus(), ...(app.sessions && { sites: app.sessions.list() }) }));
   add('session_status', '查看教务是否需要重新登录。 Check local sign-in status.', {}, state, localStatus);
   return new Map(entries.map(tool => [tool.name, tool]));
 }

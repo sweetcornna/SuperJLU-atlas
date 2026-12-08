@@ -322,3 +322,36 @@ test('R3-19、R3-20：订阅首轮建立基线，新命中通知并按命中时�
   assert.equal(result.structuredContent.items[0]?.matchedAt, '2026-09-09T12:00:00');
   assert.deepEqual(await json(restored, ['oa', 'watch', '--once']), []);
 });
+
+test('R3-23：按站点列出、检查和清理会话，MCP 只读展示', async () => {
+  const { makeHost } = await import('../app/fake.ts');
+  const { createSuperJLU } = await import('../../src/index.ts');
+  const { CookieJar } = await import('../../src/net/cookies.ts');
+  const { toolsFor } = await import('../../src/mcp/tools.ts');
+  const { host, values } = makeHost();
+  const part = (url, name) => {
+    const jar = new CookieJar();
+    jar.set(name + '=fixture; Path=/', url);
+    return { ...jar.serialize(), username: 'student', state: 'ok' };
+  };
+  values.set('session', { version: 3, owner: 'student', route: 'direct',
+    direct: part('https://iedu.jlu.edu.cn/', 'JSESSIONID'),
+    cas: part('https://cas.jlu.edu.cn/', 'CASTGC'),
+    vpn: part('https://vpn.jlu.edu.cn/', 'VPN') });
+  host.http.request = async req => {
+    assert.equal(new URL(req.url).origin, 'https://vpn.jlu.edu.cn');
+    assert.ok(req.headers.some(([key, value]) => key.toLowerCase() === 'cookie' && value === 'VPN=fixture'));
+    return { status: 200, url: req.url, headers: [], body: Buffer.from('<html>门户</html>').toString('base64') };
+  };
+  const app = createSuperJLU(host);
+  const listed = await json(app, ['sessions', 'list']);
+  assert.ok(listed.sites.some(site => site.id === 'pay'));
+  assert.ok(listed.sites.some(site => site.id === 'cas' && site.state === 'ok'));
+  assert.equal((await json(app, ['sessions', 'check', 'vpn'])).site.state, 'ok');
+  assert.equal((await json(app, ['sessions', 'clear', 'vpn'])).cleared, true);
+  const tools = toolsFor(app);
+  const mcp = await tools.get('sessions_status').run({});
+  assert.equal(mcp.sites.find(site => site.id === 'vpn').state, 'none');
+  assert.equal(mcp.sites.find(site => site.id === 'jwxt').state, 'ok');
+  assert.equal((await tools.get('session_status').run({})).sites, undefined);
+});

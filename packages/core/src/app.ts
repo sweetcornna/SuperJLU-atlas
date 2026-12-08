@@ -38,7 +38,7 @@ import { addDays, localISO, mondayOf, normalizedLocal, validDay } from './timeta
 import { widgetSnapshot } from './widget/index.ts';
 import type { WidgetStyle } from './widget/index.ts';
 
-export interface NetworkAssembly extends Pick<SuperJLU, 'auth' | 'vpn'> {
+export interface NetworkAssembly extends Pick<SuperJLU, 'auth' | 'vpn' | 'sessions'> {
   client: SchoolClient;
   restore(route?: Route, owner?: string | null): Promise<void>;
   records?(): NonNullable<StateArchive['auth']>;
@@ -625,7 +625,7 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
       authRecords = result.auth;
       legacySessionHandled = result.legacySessionHandled;
       forgotten = result.forgotten;
-      if (change.action === 'login' || change.action === 'logout' || change.action === 'route') {
+      if (change.action === 'login' || change.action === 'logout' || change.action === 'route' || change.action === 'session') {
         invalidate();
         saved = result.active;
         profiles = new Map(result.inactive);
@@ -872,6 +872,21 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
   const app: CoreApp = {
     state: store,
     init,
+    ...(network?.sessions && { sessions: {
+      list: () => demo ? [] : network.sessions!.list(),
+      check: async site => {
+        await init();
+        if (demo) throw new Error('请退出演示模式后检查会话');
+        const result = await network.sessions!.check(site);
+        patch(networkState());
+        return result;
+      },
+      clear: async site => {
+        await init();
+        if (demo) throw new Error('请退出演示模式后清理会话');
+        await network.sessions!.clear(site);
+      },
+    } }),
     auth: {
       ...loginFor('direct'),
       async logout(opts) {

@@ -1,7 +1,8 @@
-import type { LoginStep, SessionState, SuperJLU } from '../api.ts';
+import type { LoginStep, SessionSite, SessionState, SiteSession, SuperJLU } from '../api.ts';
 import { Credentials, normalizeUsername } from '../auth/credentials.ts';
 import type { Credential, CredentialRecord } from '../auth/credentials.ts';
 import { LoginFlow, prepareJwxt } from '../auth/flow.ts';
+import { checkSiteReply, matchesSite, sessionSites, sessionSiteIds } from '../auth/sites.ts';
 import { emptySession, Sessions } from '../auth/sessions.ts';
 import type { SessionRecord } from '../auth/sessions.ts';
 import type { HostBridge } from '../host.ts';
@@ -17,7 +18,7 @@ export { Transport } from './transport.ts';
 export { CookieJar } from './cookies.ts';
 
 export interface NetworkChange {
-  action: 'login' | 'logout' | 'forget' | 'route' | 'refresh';
+  action: 'login' | 'logout' | 'forget' | 'route' | 'refresh' | 'session';
   session?: SessionRecord;
   credentials?: CredentialRecord | null;
   forgotten?: string;
@@ -99,6 +100,71 @@ export function createNetwork(host: Pick<HostBridge, 'http' | 'info' | 'image'>,
     checkedAt = now().toISOString();
     return state;
   }
+
+  function siteJar(site: SessionSite) {
+    const record = sessions.record;
+    const jar = sessions.newJar();
+    if (site === 'vpn' || site === 'cas') jar.import(record[site]);
+    else jar.import({ cookies: sessions.jar(record.route).serialize().cookies.filter(cookie => matchesSite(cookie.domain, site)) });
+    return jar;
+  }
+
+  function siteStatus(site: SessionSite): SiteSession {
+    const { record } = sessions;
+    const checked = record.siteChecks?.[site];
+    const saved = site === 'jwxt' ? sessions.state : site === 'vpn' ? sessions.vpnState :
+      siteJar(site).serialize().cookies.length ? 'ok' : 'none';
+    const state = site === 'jwxt' ? saved : saved === 'expired' || checked?.state === 'expired' ? 'expired' :
+      saved === 'none' ? 'none' : checked?.state ?? saved;
+    return { id: site, name: sessionSites[site][0], state, checkedAt: site === 'jwxt' ? checkedAt : checked?.checkedAt ?? null };
+  }
+
+  const sessionAccess: NonNullable<SuperJLU['sessions']> = {
+    list: () => sessionSiteIds.map(siteStatus),
+    async check(site) {
+      if (site === 'jwxt') {
+        await check();
+        return siteStatus(site);
+      }
+      const record = sessions.record, epoch = sessions.epoch;
+      const jar = siteJar(site);
+      if (!jar.serialize().cookies.length) return siteStatus(site);
+      const url = sessionSites[site][1];
+      const reply = await transport.request(jar, 'direct', 'GET', url, { raw: true, site, followRedirects: site !== 'cas' });
+      const state = checkSiteReply(site, reply);
+      const checked = { state, checkedAt: now().toISOString() };
+      const updated: SessionRecord = { ...record, siteChecks: { ...record.siteChecks, [site]: checked } };
+      if (site === 'vpn' && record.vpn && (state === 'ok' || state === 'expired')) {
+        updated.vpn = { ...record.vpn, state, cookies: jar.serialize().cookies.filter(cookie => matchesSite(cookie.domain, site)) };
+      }
+      if (!await commit({ action: 'refresh', session: updated }, () => sessions.epoch === epoch && sessions.record === record,
+        () => sessions.install(updated, false))) throw new SessionExpiredError(site, '会话已切换，请重新检查');
+      return siteStatus(site);
+    },
+    clear(site) {
+      auth.cancel();
+      cancelVpn();
+      return mutate(async () => {
+        const previous = sessions.record;
+        const record: SessionRecord = { ...previous, siteChecks: { ...previous.siteChecks } };
+        delete record.siteChecks![site];
+        if (site === 'cas' || site === 'vpn') delete record[site];
+        if (site === 'vpn') delete record.webvpn;
+        for (const route of ['direct', 'webvpn'] as const) {
+          const part = record[route];
+          if (!part) continue;
+          const cookies = part.cookies.filter(cookie => !matchesSite(cookie.domain, site));
+          if (site === 'jwxt' || cookies.length !== part.cookies.length) record[route] = {
+            ...part, cookies, state: site === 'jwxt' ? 'none' : part.state,
+          };
+        }
+        await commit({ action: 'session', session: record }, () => sessions.record === previous, () => {
+          sessions.install(record);
+          if (site === 'jwxt') checkedAt = null;
+        });
+      });
+    },
+  };
 
   function connectVpn(): Promise<boolean> {
     if (connecting) return connecting;
@@ -188,7 +254,7 @@ export function createNetwork(host: Pick<HostBridge, 'http' | 'info' | 'image'>,
   };
 
   return {
-    client, auth, vpn,
+    client, auth, vpn, sessions: sessionAccess,
     async restore(route?: Route, owner?: string | null) {
       const remembered = options.commit ? undefined :
         (await persist.get<SessionRecord & { remembered?: CredentialRecord | null }>('session'))?.remembered;

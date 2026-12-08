@@ -4,6 +4,7 @@ import { CliError, int, oneOf, parseArgs, value } from './args.ts';
 import type { Definitions, Options } from './args.ts';
 import { login, loginOptions, needsLogin } from './account.ts';
 import type { CliIo } from './account.ts';
+import { sessionSiteIds } from '../auth/sites.ts';
 import { queryNotices, resolveNoticeChannel, splitSubscriptionTerms } from '../notices/channels.ts';
 import { attendance } from '../timetable/attendance.ts';
 import { searchRooms } from '../rooms/search.ts';
@@ -175,13 +176,31 @@ const commandDefinitions: Record<string, Command> = {
     },
   },
   sessions: {
-    synopsis: '[list | check [jwxt] | keepalive | clear [jwxt]]', help: '查看、检查或续期会话。clear 退出账号并清除关联会话，已同步的资料会保留。',
+    synopsis: '[list | check [站点] | keepalive | clear [站点]]', help: '查看、检查或续期会话。clear 退出账号并清除关联会话，已同步的资料会保留。',
     words: 2, options: { 'forget-password': flag },
     async run({ app, options, words }) {
       const [raw = 'list', site] = words;
       const action = oneOf(raw, ['list', 'check', 'keepalive', 'clear'], '会话操作');
-      if (site && (site !== 'jwxt' || action === 'list' || action === 'keepalive')) throw new CliError('该操作可用的会话为 jwxt。');
-      if (action === 'list') return localStatus(app);
+      if (site && (action === 'list' || action === 'keepalive')) throw new CliError('此操作不接受站点参数。');
+      if (action === 'list') {
+        const local = localStatus(app);
+        const sites = app.sessions?.list();
+        if (!sites) return local;
+        return out({ ...local.data as object, sites }, showList(sites, row =>
+          `${row.id}  ${row.name}  ${row.state === 'unknown' ? '待确认' : sessionLabels[row.state]}`));
+      }
+      if (site && app.sessions && !options['forget-password']) {
+        const id = oneOf(site, sessionSiteIds, '站点');
+        if (action === 'clear') {
+          await app.sessions.clear(id);
+          return out({ cleared: true, site: id }, `已清除 ${id} 会话。`);
+        }
+        if (id !== 'jwxt') {
+          const result = await app.sessions.check(id);
+          return out({ site: result }, `${result.name}  ${result.state === 'unknown' ? '待确认' : sessionLabels[result.state]}`,
+            result.state === 'unknown' ? 1 : result.state === 'expired' || result.state === 'none' ? 3 : 0);
+        }
+      } else if (site && site !== 'jwxt') throw new CliError('该操作需要可用的站点会话。');
       if (action === 'check' || action === 'keepalive') return checkedStatus(app);
       await app.auth.logout(options['forget-password'] ? { forgetPassword: true } : undefined);
       return out({ cleared: true }, '已退出教务，关联会话已清除，已同步的资料会保留。');

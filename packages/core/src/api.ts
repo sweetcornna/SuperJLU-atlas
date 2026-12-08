@@ -85,6 +85,8 @@ export type NoticeMatch = NoticeItem & { ruleId: string; keywordsHit: string[]; 
 export interface CampusLink { id: string; name: string; desc: string; url: string; needsVpnOffCampus: boolean; sso: boolean; }
 
 export type SessionState = 'none' | 'ok' | 'expired' | 'checking';
+export type SessionSite = 'jwxt' | 'vpn' | 'cas' | 'pay' | 'xsxk' | 'ilearn' | 'lib' | 'oa';
+export interface SiteSession { id: SessionSite; name: string; state: SessionState | 'unknown'; checkedAt: string | null; }
 export type ModuleId = 'schedule' | 'grades' | 'exams' | 'calendar' | 'periods' | 'officialGpa' | 'completion' | 'plan' | 'adjustments' | 'notices';
 export interface ModuleStatus { status: 'idle' | 'running' | 'ok' | 'error' | 'stale'; at: string | null; error?: UserError; }
 export interface UserError { code: 'offline' | 'session-expired' | 'need-vpn' | 'school-down' | 'parse' | 'denied' | 'rate-limited' | 'wrong-password' | 'need-second-factor' | 'internal'; message: string; detail?: string; }
@@ -148,6 +150,7 @@ export interface SuperJLU {
   };
   vpn: { start(username: string, password: string, remember: boolean): Promise<LoginStep>; captcha?(terminal?: boolean): Promise<CaptchaChallenge>;
     sendCode(captcha?: string): Promise<LoginStep>; verify(code: string): Promise<LoginStep>; cancel(): void | Promise<void> /* v1.1：可 await 等待取消落盘 */; };
+  sessions?: { list(): SiteSession[]; check(site: SessionSite): Promise<SiteSession>; clear(site: SessionSite): Promise<void>; };
   sync: { all(opts?: { force?: boolean }): Promise<Record<ModuleId, ModuleStatus>>; module(m: ModuleId): Promise<ModuleStatus>; };
   schedule: {
     weekOf(date: string): number; currentWeek(): number | null;
