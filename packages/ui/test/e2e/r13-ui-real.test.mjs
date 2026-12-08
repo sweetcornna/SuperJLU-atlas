@@ -1,4 +1,5 @@
 // R13（真实核心 + 内存宿主）：FakeApp 复现不了、要真实核心才有的用户路径。
+//   R13-UI1 退出登录后核心切到未登录档案（0 条通知）：切回「通知」不能还显示原账号已打开的正文。
 //   R13-UI2 学校通知列表变动（新增、撤下）后「加载更多」不能漏通知、不能提前显示「没有更多了」。矩阵：
 //           OA 列表变化（无变化 / 顶部新增 3 条 / 新增 80 条 / 撤下靠前 1 条 / 撤下已读范围末尾 1 条）
 //           × 操作（同一次使用里变化后刷新、加载更多到底 / 关 App 期间变化、重开后刷新、加载更多到底）。
@@ -94,6 +95,32 @@ async function loadMore(page) {
   await page.waitForFunction(() => { const m = document.querySelector('.notices .nmore'); return !!m && !m.querySelector('[aria-busy="true"], .btn-loading, [disabled]'); });
 }
 const saved = page => page.evaluate(async () => (await window.__sj.host.store.get('core_state')).active);
+
+// ---------------- R13-UI1 ----------------
+test('R13-UI1（真实核心）打开通知正文后退出登录 → 切回「通知」：显示「登录后查看校内通知」，不再显示原账号的标题和正文', async t => {
+  const id = '70200', url = 'https://oa.jlu.edu.cn/defaultroot/PortalInformation!getInformation.action?id=' + id + '&channelId=179577';
+  const notices = [{ id, source: 'oa', title: '原账号的通知标题', dept: '学生处', publishedAt: '2026-10-20', pinned: false, read: false, matched: [], url }];
+  const noticeMeta = { details: { [id]: { html: '<p>原账号才能看到的正文</p>', text: '原账号才能看到的正文', images: [], attachments: [], oaVersion: 2 } },
+    pins_verified: {}, oaChannelById: { [id]: '179577' }, nextSubscription: 1 };
+  const { page, errors } = await open(t, { ...base(), notices, noticeMeta });
+  await toNotices(page);
+  await page.locator('.notices .nrow-btn').first().click();
+  const detail = page.locator('.tabview[data-tab="notices"] .stack-page.pushed .ndetail');
+  await detail.locator('h1', { hasText: '原账号的通知标题' }).waitFor();
+  await detail.locator('iframe.safehtml').waitFor();
+  await page.locator('.side-item[data-tab="more"]').click();
+  await page.locator('.account-card').getByRole('button', { name: '退出登录' }).click();
+  await page.locator('.panel').getByRole('button', { name: '退出登录' }).click();
+  await page.locator('.account-card', { hasText: '未登录' }).waitFor();
+  assert.equal(await page.evaluate(() => window.__sj.app.state.get().notices.length), 0, '前提：未登录档案里没有通知');
+  await page.locator('.side-item[data-tab="notices"]').click();
+  await page.locator('.notices .empty', { hasText: '登录后查看校内通知' }).waitFor({ timeout: 3000 });
+  const tab = page.locator('.tabview[data-tab="notices"]');
+  assert.equal(await tab.locator('.stack-page.pushed').count(), 0, '正文页已关闭');
+  assert.equal(await tab.locator('h1', { hasText: '原账号的通知标题' }).count(), 0);
+  assert.equal(await tab.locator('iframe.safehtml').count(), 0);
+  assert.deepEqual(errors, []);
+});
 
 // ---------------- R13-UI2 ----------------
 const changes = [['无变化', 'none'], ['顶部新增 3 条', 'top3'], ['新增 80 条', 'top80'], ['撤下靠前 1 条', 'early'], ['撤下已读范围末尾 1 条', 'tail']];

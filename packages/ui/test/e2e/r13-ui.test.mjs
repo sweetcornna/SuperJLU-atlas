@@ -65,6 +65,92 @@ async function assertClosed(page, title, switchTab = true) {
   assert.equal(await notices.locator('iframe.safehtml, .ntext').count(), 0, '不再显示原通知的正文');
 }
 
+// ---------------- R13-UI1 ----------------
+test('R13-UI1 正文页开着时退出登录 → 切回「通知」：正文页已关闭，不再显示原账号的通知正文', async t => {
+  const { page, errors } = await openDev(t, { platform: 'macos' });
+  await toNotices(page);
+  const title = await openFirst(page);
+  await logout(page);
+  await assertClosed(page, title);
+  assert.deepEqual(errors, []);
+});
+
+test('R13-UI1 正文还在读取时退出登录：之后读到的结果被丢弃，切回「通知」不显示原通知', async t => {
+  const { page, errors } = await openDev(t, { platform: 'macos' });
+  await page.evaluate(() => {
+    const n = window.__sj.app.notices, detail = n.detail.bind(n);
+    let release;
+    window.__gate = new Promise(r => { release = r; });
+    window.__release = () => release();
+    n.detail = id => window.__gate.then(() => detail(id));
+  });
+  await toNotices(page);
+  const row = page.locator('.notices .nrow-btn').first();
+  const title = (await row.locator('.nrow-title').innerText()).replace(/^未读，/, '').replace(/^置顶/, '').trim();
+  await row.click();
+  await view(page, 'notices').locator('.ndetail [aria-label="正在读取正文"]').waitFor();
+  await logout(page);
+  await page.evaluate(() => window.__release());
+  await assertClosed(page, title);
+  assert.deepEqual(errors, []);
+});
+
+test('R13-UI1 正文页「登录已过期」→ 重新登录时换了另一个账号：原账号的正文页关闭，不按新账号重读原通知', async t => {
+  const { page, errors } = await openDev(t, { platform: 'macos' });
+  await page.evaluate(() => {
+    const n = window.__sj.app.notices, detail = n.detail.bind(n);
+    window.__details = [];
+    n.detail = id => { window.__details.push(id); return window.__details.length === 1 ? Promise.reject(Object.assign(new Error('登录已过期'), { site: 'oa' })) : detail(id); };
+  });
+  await toNotices(page);
+  const title = (await page.locator('.notices .nrow-btn').first().locator('.nrow-title').innerText()).replace(/^未读，/, '').replace(/^置顶/, '').trim();
+  await page.locator('.notices .nrow-btn').first().click();
+  const expired = view(page, 'notices').locator('.ndetail .banner', { hasText: '登录已过期' });
+  await expired.waitFor();
+  await expired.getByRole('button', { name: '重新登录' }).click();
+  await page.locator('form.login').waitFor();
+  await page.locator('#login-user').fill('lisi2125');
+  await page.locator('#login-pw').fill('pw');
+  await page.locator('form.login .login-actions .btn-primary').click();
+  await page.locator('#login-code').fill('123456');
+  await page.locator('form.login .login-actions .btn-primary').click();
+  await page.locator('form.login').waitFor({ state: 'detached' });
+  assert.equal(await page.evaluate(() => window.__sj.app.state.get().account?.username), 'lisi2125', '前提：换成了另一个账号');
+  await assertClosed(page, title, false);
+  assert.equal(await page.evaluate(() => window.__details.length), 1, '不按新账号重读原账号的通知');
+  assert.deepEqual(errors, []);
+});
+
+test('R13-UI1 演示模式里打开正文 → 「更多」退出演示 → 切回「通知」：演示的正文页已关闭', async t => {
+  const { page, errors } = await openDev(t, { platform: 'macos', seed: 'demo' });
+  await toNotices(page);
+  const title = await openFirst(page);
+  await tab(page, 'more');
+  await page.locator('.account-card').getByRole('button', { name: '退出演示' }).click();
+  await page.locator('.account-card', { hasNotText: '演示模式' }).waitFor();
+  await assertClosed(page, title);
+  assert.deepEqual(errors, []);
+});
+
+test('R13-UI1 空教室全天占用页开着时退出登录 → 切回「教室」：回到「登录后查询空教室」，不再显示原账号查到的占用表', async t => {
+  const { page, errors } = await openDev(t, { platform: 'macos' });
+  await tab(page, 'rooms');
+  await page.waitForSelector('.rooms-form');
+  await page.getByRole('radio', { name: '前卫南区' }).click();
+  await page.getByRole('button', { name: '查询空教室' }).click();
+  await page.waitForSelector('.rooms-sum h2');
+  await page.locator('.rooms-results .row').first().click();
+  await view(page, 'rooms').locator('.stack-page.pushed .rday').waitFor();
+  await logout(page);
+  await tab(page, 'rooms');
+  await page.waitForTimeout(300);
+  const rooms = view(page, 'rooms');
+  assert.equal(await rooms.locator('.stack-page.pushed').count(), 0, '原账号的全天占用页已关闭');
+  assert.equal(await rooms.locator('.rday').count(), 0);
+  await rooms.locator('.empty', { hasText: '登录后查询空教室' }).waitFor();
+  assert.deepEqual(errors, []);
+});
+
 // ---------------- R13-UI3 ----------------
 const banner = page => page.locator('.notices:not(.ndetail) .banner');
 async function syncAll(page) {

@@ -4,8 +4,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { effect, signal } from '@preact/signals';
 import type { NoticeDetail, NoticeItem, NoticeSource } from '../../types.ts';
-import { state, ctx, today, isMobile, loginDone } from '../../app/context.ts';
-import { push, pop, goTab, intent } from '../../app/nav.ts';
+import { state, ctx, today, isMobile, loginDone, onScopeChange, profileOf } from '../../app/context.ts';
+import { push, pop, goTab, intent, dispatch } from '../../app/nav.ts';
 import { registerKeys } from '../../app/keys.ts';
 import { toast } from '../../app/toast.ts';
 import type { PageProps } from '../../app/tabs.tsx';
@@ -30,6 +30,8 @@ const moreErr = signal<{ f: Friendly; partial: boolean } | null>(null);
 // R11：加载更多遇到「登录已过期」后重新登录成功，过期横幅随之收起，与空教室 UI9-4/UI10-2 一致
 effect(() => { if (loginDone.value && moreErr.peek()?.f.kind === 'session-expired') moreErr.value = null; });
 const exhausted = signal(false);
+// R13-UI1：换档案（退出登录、换账号、进出演示）→ 关掉原档案的正文页（组件卸载，仍在等待的读取结果随之丢弃），翻页状态归零
+onScopeChange(profile => { if (profile) { dispatch({ type: 'root', tab: 'notices' }); moreErr.value = null; exhausted.value = false; } });
 
 const fail = (e: unknown) => { toast(classify(e).text, { kind: 'error' }); };
 const openUrl = (u: string) => ctx.host.open.url(u).catch(fail);
@@ -40,17 +42,18 @@ const channels = (): Channel[] => (channelCache ??= ctx.app.notices.channels());
 
 /** 刷新 / 加载更多；与核心一致，演示模式与未登录不发请求。刷新的成功 / 失败由核心写进 sync.notices；加载更多出错时若列表已变（取到一部分）标为部分成功。 */
 export async function refreshNotices(more = false) {
-  const st = state.value;
+  const st = state.value, owner = profileOf(st);
   if (busy.value || st.demo || !st.account) return;
   const before = st.notices.map(n => n.id);
   busy.value = more ? 'more' : 'refresh';
   try {
     const r = await ctx.app.notices.refresh(more ? { more: true } : undefined);
+    if (owner !== profileOf(state.peek())) return; // 途中换了档案：结果属于旧档案
     moreErr.value = null; // 刷新后翻页从头接着来，之前加载更多的失败也一并收起
     // R12-UI1：按核心给的「来源还有下一页」决定，不按条数有没有增加猜（重开 App 后可能先翻到已缓存的页）
     exhausted.value = more && !r.hasMore;
   } catch (e) {
-    if (more) moreErr.value = { f: classify(e), partial: isPartial(before, state.value.notices) };
+    if (more && owner === profileOf(state.peek())) moreErr.value = { f: classify(e), partial: isPartial(before, state.value.notices) };
   } finally { busy.value = null; }
 }
 

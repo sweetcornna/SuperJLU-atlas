@@ -4,8 +4,8 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { signal } from '@preact/signals';
 import type { Room, RoomDay, RoomMeta } from '../../types.ts';
-import { state, ctx, today, clock, loginDone } from '../../app/context.ts';
-import { push, intent } from '../../app/nav.ts';
+import { state, ctx, today, clock, loginDone, onScopeChange } from '../../app/context.ts';
+import { push, intent, dispatch } from '../../app/nav.ts';
 import { registerKeys } from '../../app/keys.ts';
 import { toast } from '../../app/toast.ts';
 import { shMinutes, addDays } from '../../app/time.ts';
@@ -39,6 +39,9 @@ let seq = 0;
 
 const fail = (e: unknown) => { toast(classify(e).text, { kind: 'error' }); };
 const openLogin = (o?: { reason?: 'expired' }) => import('../login/index.tsx').then(m => m.openLogin(o)).catch(fail);
+
+// R13-UI1：换档案（退出登录、换账号、进出演示）→ 关掉原档案的全天占用页（组件卸载，仍在等待的读取结果随之丢弃）
+onScopeChange(profile => { if (profile) dispatch({ type: 'root', tab: 'rooms' }); });
 
 let metaSeq = 0;
 async function loadMeta() {
