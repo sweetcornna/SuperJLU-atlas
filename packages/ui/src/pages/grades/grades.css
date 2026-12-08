@@ -56,7 +56,9 @@ label.gr-row-in:hover{background:var(--hover)}
 .gr-editbar-n{flex:1 1 100%;color:var(--ink2)}
 .gr-editbar-bulk{display:flex;flex-wrap:wrap;gap:var(--sp-1);flex:1}
 .gr-editbar-main{display:flex;gap:var(--sp-2);margin-left:auto}
-html[data-form=mobile] .gr-editbar{bottom:var(--sp-2)}
+/* 手机底栏是 fixed 覆盖在滚动区上的：贴底条要停在底栏上方 */
+.nav-tabs .gr-editbar{bottom:calc(var(--tabbar-h) + var(--safe-bottom) + var(--sp-2))}
+html[data-form=mobile] .gr-editbar-bulk{flex-basis:100%;flex-wrap:nowrap}
 /* 规则面板 */
 .gr-rule-sheet{display:flex;flex-direction:column;gap:var(--sp-5)}
 .gr-rules{display:flex;flex-direction:column;gap:var(--sp-2);margin:0;padding:0;border:0;min-width:0}

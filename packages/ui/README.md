@@ -12,13 +12,14 @@ Preact + @preact/signals + esbuild。iOS / Android / macOS / Windows / Linux 五
 |---|---|
 | `npm run build` | 生产构建到 `dist/`（`#core` = FakeApp），打印 brotli 体积并按预算校验（首屏 ≤ 45 KB、总计 ≤ 120 KB，超标退出码 1） |
 | `npm run build:real` | 同上，但 `#core` 指向真实核心 `packages/core/src/index.ts`（合入 rewrite/v2 之后可用；当前真实核心块 104.6 KB brotli，总计 148.9 KB 超出 120 KB 预算，会以退出码 1 报出） |
-| `npm run smoke:real` | 真实核心 + mock 宿主集成冒烟（Chromium + WebKit × iOS/Windows 外壳）：首帧、启动期零 http、零 CSP 违规/控制台错误/外部请求、空状态、懒加载页、演示数据出课块；`-- --out=<目录>` 存截图 |
+| `npm run smoke:real` | 真实核心 + mock 宿主集成冒烟（Chromium + WebKit × iOS/Windows 外壳）：首帧、启动期零 http、零 CSP 违规/控制台错误/外部请求、空状态、懒加载页（含成绩/考试/学业）、演示数据出课块；另断言**发布构建**（`options({ core: 'real' })`，平台脚本用的那份）不含 mock 专用的 `?seed/now/latency` 分支；`-- --out=<目录>` 存截图 |
 | `npm run dev` | esbuild watch + `http://127.0.0.1:5173/`（改完手动刷新；CSP 禁内联脚本，不注入热更新） |
 | `npm test` | 单元测试 ×3 个时区（Asia/Shanghai、America/Los_Angeles、UTC）→ 生产构建（含预算）→ Playwright e2e |
 | `npm run test:unit` / `test:e2e` | 只跑其中一段 |
 | `npm run test:v1` | 在 v1 上复现 ui-B1 / ui-B9（需要 uv 与仓库 .venv；隔离 HOME、不碰钥匙串、只连回环） |
-| `npm run perf` | 首帧（导航开始 → ui.ready）、tab 切换、翻周耗时（Chromium，桌面 / iPhone 尺寸 / 4× CPU 降速） |
+| `npm run perf` | 首帧（导航开始 → ui.ready）、tab 切换、翻周耗时（Chromium，桌面 / iPhone 尺寸 / 4× CPU 降速）；200 门成绩下首次进入成绩/考试/学业的最长主线程任务与含这三页的 tab 切换 |
 | `npm run shots` | 截图到 `docs/rewrite/shots/fe1`（新）与 `docs/rewrite/shots/v1`（旧）；`--only=fe1` 只截新 UI |
+| `node scripts/shots-pages-a.mjs` | 成绩/考试/学业页截图到 `docs/rewrite/shots/fe-pages-a`（iPhone 15 / Pixel 8 / macOS / Windows × 浅/深 × 6 个状态），用 ImageMagick 量化到 ≤ 120 KB/张；先 `npm run build` |
 | `npm run typecheck` | `tsc` 严格类型检查（`src/`，`#core` = FakeApp） |
 | `npm run typecheck:real` | 同上，`#core` 指向真实核心（合入后可用） |
 
@@ -28,6 +29,11 @@ Preact + @preact/signals + esbuild。iOS / Android / macOS / Windows / Linux 五
 `?platform=ios|android|macos|windows|linux|web-dev&scheme=light|dark&reduceMotion=1&safe=59,0,34,0&caps=haptics,widgets`
 `&seed=student|demo|empty|loading|error|noterm&now=2026-10-27T10:20:00%2B08:00&latency=0`，再加 `#/schedule/week/5` 之类的深链。
 浏览器里用 Alt+Backspace 模拟 Android 返回键。
+`seed/now/latency` 与地址栏 hash 同步只在 packages/ui 自己的构建里有（define `__SJ_MOCK__`）；平台脚本调用 `options()` 得到的发布构建会剔除这段（`smoke:real` 有断言）。
+
+FakeApp 场景开关（测试/截图用，页面加载前设 `globalThis.__SJ_FAKE__`，Playwright 用 `addInitScript`；e2e 里直接 `open(browser, url, { fake: {...} })`）：
+`grades: 200`（合成长列表）· `academic: 'ok'|'unknown'|'fail'`（重算任务结局）· `exams: 'none'` · `errors: { grades: 'session-expired', exams: 'offline', … }`（模块同步失败）· `persistence: 'error'|'pending'`（写盘状态）· `init: 'fail'`（`app.init()` 拒绝，看启动失败页）。
+e2e 的 `open()` 还支持 `clock: '2026-11-03T08:30:00+08:00'`（Playwright 假时钟，配合 `now: ''`，用 `page.clock.runFor()` 推进分钟刷新）。`SJ_CHROMIUM_CHANNEL=chrome npm test` 用本机 Google Chrome 跑（复现 CI 上没装 Playwright 内核时的情况）。
 
 ## 目录约定
 
@@ -44,7 +50,7 @@ src/
   pages/<tab>/        每个 tab 一个目录；index.tsx 默认导出根页面，可导出 routes 子页
   pages/_shared/      页面间共享的小件（占位页等）
   styles/             base（重置/字阶/图标）、components、shell
-scripts/              build / dev / serve（测试用静态服务）/ test / shots / v1-server
+scripts/              build / dev / serve（测试用静态服务）/ test / perf / smoke-real / shots / shots-pages-a / v1-server
 test/unit/*.test.ts   node --test（类型剥离）；纯逻辑、性质测试与模糊测试（mulberry32 种子）
 test/e2e/*.test.mjs   Playwright（Chromium 为主，SafeHtml 与冒烟另跑 WebKit）
 test/v1/              v1 对照复现（不在默认 npm test 里）
@@ -81,6 +87,8 @@ const { close, result } = openSheet({ title: '课程详情', content: close => <
 if (await confirmDialog({ title: '删除？', confirm: '删除', danger: true })) { … }
 const v = await openMenu(anchorEl, [{ value: 'a', label: '导出', icon: 'download' }]);       // 触屏上是 action sheet
 toast('已保存', { kind: 'ok', action: { label: '撤销', run: undo } });
+// 同一时间只显示一条：新提示替换当前那条（带操作的不被顶掉，新提示排队）；同一流程用 key 原位更新，不叠加
+const id = toast('登录成功，正在同步…', { key: 'login' }); toast('同步完成', { key: 'login', kind: 'ok' }); // 或 { replace: id }
 
 <SafeHtml html={detail.html} images={detail.images} loadImage={id => ctx.app.notices.image(id)} onLink={u => ctx.host.open.url(u)} />
 ```
@@ -99,8 +107,13 @@ toast('已保存', { kind: 'ok', action: { label: '撤销', run: undo } });
 2. 不用改注册表：`app/tabs.tsx` 已对每个 tab 做了 `import()` 懒加载（课表是唯一静态打进首屏的页面）。新增 tab id 才需要改 `TABS` 与 `app/router.ts` 的 `TAB_IDS`，并同步 PROTOCOL.md。
 3. 页面快捷键：`useEffect(() => registerKeys('grades', e => { … return true; }), [])`（只在该 tab 可见且无浮层、焦点不在输入框时触发）。
 4. 深链：`superjlu://grades/term/2026-2027-1` → `intent.value = { tab: 'grades', path: ['term', '2026-2027-1'], query }`。页面在渲染时读 `intent.value`（这样才会订阅），在 effect 里消费后置 `null`。
-5. 样式：优先复用组件类，页面专属样式尽量少。目前的做法是放 `pages/<tab>/<tab>.css` 并在 `main.tsx` import——**这会进首屏**（esbuild 不会为懒加载块自动注入 CSS）。首屏现为 40.6 KB / 45 KB brotli（其中 CSS 8.7 KB），**余量约 4.4 KB**，`npm test` 的构建步骤会在超标时失败。若某页样式超过约 1 KB brotli，改为按页单独输出 CSS 并由 `app/tabs.tsx` 的 `loadTab` 插入 `<link>`（同源，CSP 允许；尚未实现）。
-6. e2e：在 `test/e2e/` 加用例，用 `helpers.mjs` 的 `open()`（自带 CSP 违规、外部请求、控制台错误收集）。
+5. 样式按页懒加载：把页面样式写在 `src/pages/<名>/<名>.css`，**不要在 JS 里 import 它**（import 了就进首屏）。构建会自动发现这类文件，单独输出 `dist/pages/<名>.css`
+   （课表除外——它是首屏页面，样式在 `main.css` 里；`_` 开头的共享目录除外）。tab 页由 `app/tabs.tsx` 的 `loadTab` 与页面块并行插入 `<link>`，加载完才渲染，不闪无样式内容；
+   非 tab 的页面/浮层（如登录）自己 `await loadPageCss('<名>')`。首屏现为 42.8 KB / 45 KB brotli，`npm test` 的构建步骤会在超标时失败。
+6. e2e：在 `test/e2e/` 加用例，用 `helpers.mjs` 的 `open()`（自带 CSP 违规、外部请求、控制台错误收集；`fake` / `clock` 选项见上）。
+7. 渲染约定：外壳每次切 tab 都会重渲染所有访问过的页面。页面默认导出写成 `export default function XPage() { return useMemo(() => <Body />, []); }`，
+   返回同一个 vnode 让 Preact 跳过，`Body` 只随自己读的 signal 更新（成绩/考试/学业页都是这样，tab 切换因此不随页面数据量变慢）。长列表分批渲染（见成绩页 `GradeList`）。
+8. 同步状态横幅：`pages/_shared/SyncBanner.tsx` 的 `<SyncBanner errors={[sync.grades.error]} what="成绩" hasData retry={…} />` 统一处理登录过期（带「重新登录」）、需要 VPN、离线、其他失败。
 
 ## 真实核心与 FakeApp 的切换
 
@@ -123,4 +136,7 @@ toast('已保存', { kind: 'ok', action: { label: '撤销', run: undo } });
 
 - 首屏只含外壳 + 课表；其余页面懒加载；访问过的 tab 保留 DOM，只切 `hidden`（e2e 实测切换主线程耗时约 1–2 ms）。
 - 首帧不等网络：`app.init()` 只读本机存储；`ui.ready()` 在首帧绘制后调用。
+- 启动失败（宿主握手 / 核心块 / `app.init()` / 首帧任一步）：`app/bootError.ts` 画出错误页（重新启动、导出诊断信息、重置本地数据需二次确认），画完后调 `ui.failed(阶段, 原因)` 让原生撤下启动遮罩（PROTOCOL.md §5）。
+- 写盘失败（`AppState.persistence.state === 'error'`）时外壳顶部挂一枚不挡操作的「修改未保存 · 正在重试」提示（`.save-pill`，`role=status`）。
+- 成绩页 200 门：进入时先画汇总卡，列表每帧补 12 行；4× CPU 降速下首次进入最长主线程任务约 17 ms（`npm run perf`）。排序不要用 `localeCompare`（首次调用初始化 ICU，4× 降速下约 20 ms）。
 - 没有轮询：时钟按整分钟对齐刷新，回前台（`resume` 事件）时立刻刷新。
