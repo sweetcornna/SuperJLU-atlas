@@ -60,7 +60,7 @@ public enum SJColor {
     public static let control = SJDynamic(light: SJRGBA(0x8A8478), dark: SJRGBA(0x837E75))
     public static let ink = SJDynamic(light: SJRGBA(0x1F1D1A), dark: SJRGBA(0xF2EFE8))
     public static let ink2 = SJDynamic(light: SJRGBA(0x57534B), dark: SJRGBA(0xC4BFB4))
-    public static let ink3 = SJDynamic(light: SJRGBA(0x6B675F), dark: SJRGBA(0xA39E94))
+    public static let ink3 = SJDynamic(light: SJRGBA(0x6B675F), dark: SJRGBA(0xA6A197))
     public static let accent = SJDynamic(light: SJRGBA(0xA94B28), dark: SJRGBA(0xE3936F))
     public static let accentFill = SJDynamic(light: SJRGBA(0xB4532F), dark: SJRGBA(0xD47B55))
     public static let accentFillPress = SJDynamic(light: SJRGBA(0x9C4523), dark: SJRGBA(0xC76E49))
