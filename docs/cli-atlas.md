@@ -15,15 +15,20 @@ Windows 客户端配置里的 `command` 使用实际安装路径，例如 `C:\To
 ```sh
 superjlu login --user 邮箱前缀 --save-credentials
 superjlu login --vpn
+superjlu login --no-auto-captcha
 superjlu status --check --json
 superjlu sessions list
 superjlu sessions keepalive
+superjlu sessions check vpn
 superjlu sync
 superjlu sync --what grades --json
+superjlu fetch --term 2025-2026-2 --what exams --exams-out - > exams.csv
 superjlu today
 superjlu today --date 2026-09-09
 superjlu today --week 2 --weekday 3
 superjlu ics --reminder-minutes 15 > schedule.ics
+superjlu ics - --first-monday 2026-09-07 < schedule.csv > schedule.ics
+superjlu gpa - --json < grades.csv
 superjlu gpa --scheme comprehensive --rule auto --term 2026-1 --json
 superjlu gpa --official
 superjlu gpa --list-rules
@@ -31,12 +36,15 @@ superjlu exams --all
 superjlu rooms --list-campuses
 superjlu rooms --list-buildings --campus 01
 superjlu rooms --campus 01 --date 2026-09-09 --periods 3-4 --seats 60-
-superjlu rooms --campus 01 --weeks 2-3 --weekday 3
-superjlu plan --refresh --status 已修
+superjlu rooms --list-fields
+superjlu rooms --campus 01 --weeks 2-3,5 --weekday 3 --exam-seats 80- --field SFKT=1
+superjlu plan --refresh --status 已修 --nature 必修
+superjlu explore --json > jlu_explore_report.json
+superjlu --demo today --week 1 --weekday 1
 superjlu adjustments
-superjlu oa notices --keyword 图书馆
+superjlu oa notices --category 179577 --keyword 图书馆
 superjlu oa detail 通知ID
-superjlu oa subscribe add -k 讲座 --category 计算机学院
+superjlu oa subscribe add -k '讲座,奖学金' --dept 教务处 --category 179577
 superjlu oa subscribe list
 superjlu oa subscribe remove 订阅ID
 superjlu oa watch --once --json
@@ -48,11 +56,13 @@ superjlu route webvpn
 ```
 
 - `superjlu <命令> --help` 显示该命令的选项。日期、教学周与考试倒计时均按北京时间。
-- 登录时终端关闭密码与微信验证码的回显。核心自动识别图形码，再提示到「智慧吉大」查看统一身份认证消息。对 App 已保存的账号，密码提示处按回车可使用已保存的密码。
-- `status` 默认读取本地会话，`--check` 才联网确认。`sessions clear` 退出当前账号并清除关联会话和该账号的同步缓存，可加 `--forget-password` 清除已保存的密码。
-- `sync --what` 支持 `all`、`schedule`、`grades`、`exams`、`calendar`、`periods`、`officialGpa`、`completion`、`plan`、`adjustments`、`notices`。有会话时直接使用。`--force-login` 进入交互登录。脚本可以先登录，再运行 `sync --json`。
-- GPA 可按方案 ID 或名称计算。`--rule` 可取 `jlu-2016`、`jlu-new`、`reported`、`auto`。省略时使用 App 设置。新版规则的核实状态可用 `gpa --list-rules` 查看。可用逗号分隔多个学期。`gpa --official` 展示上次同步的教务官方绩点。
-- `oa notices` 和 `college <栏目>` 默认读缓存，`--refresh` 刷新 App 中关注的栏目。`oa watch` 默认每 30 分钟检查一次，支持 `--interval` 与 `--once`。按 Ctrl+C 退出持续检查。
+- 登录时密码和验证码均关闭回显。自动识别图形码失败后，终端会显示新图片并提示输入四位数字。用 `--no-auto-captcha` 或 `--show-captcha` 可直接手填。微信码在「智慧吉大」的统一身份认证消息中查看，密码提示处按回车可使用已保存的密码。
+- `status --check` 验证教务。 `sessions list` 可查看教务、WebVPN、统一认证、缴费、选课、学在吉大、图书馆和 OA。 `sessions check <站点>` 用当前站点会话执行只读检查。 `sessions clear <站点>` 清除该站点的应用内会话。 `sessions clear` 退出当前账号，可加 `--forget-password`。
+- `sync --what` 支持 `all`、`schedule`、`grades`、`exams`、`calendar`、`periods`、`officialGpa`、`completion`、`plan`、`adjustments`、`notices`。 `--force-login` 进入交互登录。 `--term 2025-2026-2` 单独保存指定学期的课表、校历、考试或调课。其他资料沿用各自的查询范围。
+- GPA 可按方案 ID 或名称计算。 `--rule` 可取 `jlu-2016`、`jlu-new`、`reported`、`auto`，省略时使用 App 设置。 `gpa --list-rules` 可看规则的核实状态。 `--term` 接受逗号分隔的学期。考试默认包含时间待定项，`--all` 同时显示已结束的考试。
+- 空教室多周查询返回每周都空闲的教室。JSON 中的 `items` 是交集，`results` 是逐日明细。 `--exam-seats` 筛考试座位数，`--list-fields` 显示教务可用筛选字段，`--field 字段=值` 可重复使用。培养方案可用 `--nature` 同时匹配课程性质和类别。
+- `oa notices` 默认读取校内通知缓存。带数字栏目或关键词时主动查询 OA，搜索结果也可能来自正文匹配。 `college <栏目> --refresh` 可单独刷新公开学院栏目。 `oa watch` 默认每 30 分钟检查一次。每个栏目第一次只记录现有条目，此后新命中会写进历史并提交给系统提醒。可用 `--once` 只运行一轮，用 Ctrl+C 退出持续检查。
+- `explore`、`gpa --probe`、`plan --probe`、`rooms --probe`、`oa notices --probe` 输出已知接口的脱敏诊断，包括状态、行数和耗时。 `campus --probe` 检查直连与 WebVPN 门户的连通性。
 
 ### 机器输出与退出码
 
@@ -68,10 +78,11 @@ superjlu route webvpn
 
 ### 从 v1 迁移
 
-- `fetch` 是 `sync` 的别名。同步结果存到 App 数据目录。课表可用 `ics` 导出并由终端重定向到文件。成绩文件通过 App 导入后可用 `gpa` 计算。校历里的开学周一可在 App 设置。
-- `explore`、各模块的接口探测选项与旧本地网页命令 `ui` 已移除。查看校园网络用 `campus --probe`，打开界面用桌面 App。
-- 会话列表展示教务和 WebVPN，联网检查走教务。空教室按日期或教学周查普通座位数。旧版考试座位数、自定义教务字段、培养方案课程性质筛选，以及 OA 自定义数字栏目和单位订阅过滤没有相应入口。培养方案可用 `--group` 按课组筛选。
-- CLI 与 MCP 的成绩、课表和考试来源统一为新版 App 数据，包括 App 导入的成绩和个人课表修改。旧版的 CSV 路径参数与 `JLU_*_CSV` 覆盖变量已停用。
+- `fetch` 与 `sync` 共用核心同步。通过 `--schedule-out`、`--grades-out`、`--exams-out` 导出对应 CSV。现有桌面终端可将路径设为 `-`，再用 shell 重定向到文件。每次重定向一份 CSV。
+- `today`、`ics`、`gpa`、`exams` 可从标准输入读取 v1 CSV。例如 `superjlu today - --week 1 --weekday 1 < schedule.csv`。 `ics --first-monday` 用于为这次导出指定开学周一，缺节次时间的课次会跳过并提示。直接使用文件路径的终端需接入核心 `CliFileIo`，支持该接口时也可通过 `-o` 为日历和诊断指定输出路径。
+- 在桌面 App 打开演示模式，或运行 `superjlu --demo today --week 1 --weekday 1` 查看离线示例。v1 的 `ui --demo` 启动 Python 本地网页服务。Atlas 的图形界面由桌面 App 提供。
+- 首次迁移会保留旧离线资料和可读的已保存凭据。旧会话和资料的账号归属需要确认，请重新登录。未确认归属的离线资料留在未登录的视图。
+- MCP 默认读取 App 数据。宿主接入核心的 `CoreOptions.mcpFiles` 后，`JLU_SCHEDULE_CSV`、`JLU_GRADES_CSV`、`JLU_EXAMS_CSV` 可分别覆盖该进程的数据源。现有原生宿主仍使用 App 数据。
 
 ## 配置 Claude Desktop 与 Cursor
 
@@ -103,6 +114,6 @@ Cursor 可将相同的 `mcpServers` 配置放到项目的 `.cursor/mcp.json`，�
 | 成绩概要 | `superjlu://grades/summary` |
 | 未结束考试 | `superjlu://exams/upcoming` |
 
-列表型工具通常默认返回 20 条，每页最多 50 条。用响应里的 `nextOffset` 作为下一次调用的 `offset`，到 `null` 为止。长条目会缩小当页条数。通知正文每段最多 4,000 个 UTF-16 代码单元，用 `nextTextOffset` 继续读。服务进程每 60 秒计数窗口接受 120 次工具调用。空教室工具每次查一个日期或一个教学周的某一天，查询多个教学周可用 CLI 的 `rooms --weeks`。
+列表型工具通常默认返回 20 条，每页最多 50 条。用响应里的 `nextOffset` 作为下一次调用的 `offset`，到 `null` 为止。长条目会缩小当页条数。通知正文每段最多 4,000 个 UTF-16 代码单元，用 `nextTextOffset` 继续读。服务进程每 60 秒计数窗口接受 120 次工具调用。空教室工具接受 `weeks` 与 `weekday`，多周返回交集。 `oa_new_matches` 的 `since` 以北京时间的命中时间为准。
 
 MCP 支持 `2026-07-28` 的 `server/discover` 和逐请求版本声明，也接受旧客户端的 `initialize`。客户端取消查询后服务停止发送该请求的结果，已发出的校园请求由核心结束。所有协议版本均有 JSON 文本结果。MCP 自 `2025-06-18` 起也会收到 `structuredContent`。[MCP 版本规范](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning)
