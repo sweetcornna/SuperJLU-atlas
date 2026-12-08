@@ -12,6 +12,7 @@ android {
         applicationId = pkg
         minSdk = 24
         targetSdk = 36
+        testInstrumentationRunner = pkg + '.HostRegression'
         versionCode = 1
         versionName = '2.0.0'
     }

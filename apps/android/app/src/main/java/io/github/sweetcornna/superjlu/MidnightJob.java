@@ -12,8 +12,7 @@ public final class MidnightJob extends JobService {
         var app = (ShellApp) getApplication();
         app.state.execute(() -> {
             try {
-                Widgets.refresh(app);
-                Reminders.deliver(app);
+                Widgets.restore(app);
                 Log.i("SuperJLUWidget", "refresh midnight job");
             } catch (Exception error) {
                 Log.e("SuperJLUWidget", "Midnight update failed", error);

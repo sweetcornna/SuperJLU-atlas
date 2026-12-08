@@ -27,17 +27,30 @@ final class Widgets {
         ensureMidnight(app);
     }
 
-    static WidgetSnapshot load(ShellApp app) throws Exception {
-        Object stored = app.store.internal(SNAPSHOT);
-        return stored instanceof JSONObject ? WidgetSnapshot.parse((JSONObject) stored) : WidgetSnapshot.empty();
+    static WidgetSnapshot load(ShellApp app) {
+        try {
+            Object stored = app.store.internal(SNAPSHOT);
+            if (stored instanceof JSONObject data) return WidgetSnapshot.parse(data);
+        } catch (Exception error) {
+            Log.e("SuperJLUWidget", "Could not read schedule snapshot", error);
+        }
+        return WidgetSnapshot.empty();
     }
 
-    static void refresh(ShellApp app) throws Exception {
-        refresh(app, load(app));
+    static boolean restore(ShellApp app) throws Exception {
+        try {
+            return refresh(app);
+        } finally {
+            Reminders.deliver(app);
+        }
+    }
+
+    static boolean refresh(ShellApp app) throws Exception {
+        return refresh(app, load(app));
     }
 
     @SuppressWarnings("deprecation") // The collection service also serves API 24–30.
-    private static void refresh(ShellApp app, WidgetSnapshot data) throws Exception {
+    private static boolean refresh(ShellApp app, WidgetSnapshot data) throws Exception {
         long began = SystemClock.elapsedRealtime();
         long now = System.currentTimeMillis();
         var manager = AppWidgetManager.getInstance(app);
@@ -67,7 +80,10 @@ final class Widgets {
         if (total != 0 || lock) alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, tick);
         else alarms.cancel(tick);
         Reminders.lockscreen(app, data.next(now), now);
+        boolean needsUpdate = data.needsUpdate(now);
+        Reminders.scheduleUpdate(app, needsUpdate);
         Log.i("SuperJLUWidget", "widgets=" + total + " next=" + next + " render_ms=" + (SystemClock.elapsedRealtime() - began));
+        return needsUpdate;
     }
 
     static void ensureMidnight(Context context) {
