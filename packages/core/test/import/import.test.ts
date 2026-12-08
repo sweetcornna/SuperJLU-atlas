@@ -141,8 +141,10 @@ test('F-1：XLSX 未闭合的行和单元格标签在 50 ms 内结束', () => {
   };
   check('<row ', 'row');
   check('<c ', 'c');
-  fc.assert(fc.property(fc.constantFrom('row', 'c'), fc.stringMatching(/^[a-z]{0,6}$/), fc.constantFrom(' ', ' a="', " a='"), (tag, ns, tail) => {
-    check('<' + (ns ? ns + ':' : '') + tag + tail, tag);
+  const name = fc.stringMatching(/^[a-z][a-z0-9_-]{0,8}$/);
+  const prefix = fc.constantFrom(' ', ' a="', " a='");
+  fc.assert(fc.property(fc.constantFrom('row', 'c'), fc.option(name), name, prefix, (tag, ns, other, tail) => {
+    check('<' + (ns ? ns + ':' : '') + tag + tail + '<' + other + ' ', tag);
   }), { seed: 9395, numRuns: 10 });
 });
 
