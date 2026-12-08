@@ -99,3 +99,43 @@ test('R12-UI2 重新登录后正文仍读取失败：横幅换成这次的结果
   assert.equal(await page.evaluate(() => window.__details.length), 2);
   assert.deepEqual(errors, []);
 });
+
+// ---------------- R12-UI3 ----------------
+test('R12-UI3 登录后的通知同步失败 → 横幅「重试」手动刷新成功 → 不再显示「通知同步失败」', async t => {
+  const { page, errors } = await openDev(t, { platform: 'macos' });
+  await toNotices(page);
+  await faults(page, { sync: { notices: 'school-down' } });
+  await syncAll(page);
+  const failed = banner(page).filter({ hasText: '通知同步失败' });
+  await failed.waitFor();
+  await faults(page, {});
+  await failed.getByRole('button', { name: '重试' }).click();
+  await page.waitForFunction(() => !document.querySelector('.notices .page-head .spin'));
+  await page.waitForTimeout(300);
+  assert.equal(await page.evaluate(() => window.__sj.app.state.get().sync.notices.status), 'error', '前提：全量同步的记录仍是失败（手动刷新不改它）');
+  assert.equal(await banner(page).count(), 0, '最近一次（手动刷新）成功，不显示旧的同步失败');
+  // 之后全量同步再失败：按最近完成的一次显示
+  await faults(page, { sync: { notices: 'school-down' } });
+  await syncAll(page);
+  await failed.waitFor({ timeout: 3000 });
+  assert.deepEqual(errors, []);
+});
+
+test('R12-UI3 手动刷新失败 → 之后全量同步（⌘R）成功 → 不再显示手动刷新的旧失败', async t => {
+  const { page, errors } = await openDev(t, { platform: 'macos' });
+  await toNotices(page);
+  await faults(page, { noticesRefresh: 'fail' });
+  await page.getByRole('button', { name: '刷新通知' }).click();
+  const stale = banner(page).filter({ hasText: '连不上' });
+  await stale.waitFor();
+  await faults(page, {});
+  await syncAll(page);
+  await page.waitForTimeout(300);
+  assert.equal(await page.evaluate(() => window.__sj.app.state.get().sync.notices.status), 'ok', '前提：全量同步里通知已成功');
+  assert.equal(await banner(page).count(), 0, '最近一次（全量同步）成功，不显示手动刷新的旧失败');
+  // 之后手动刷新再失败：按最近完成的一次显示
+  await faults(page, { noticesRefresh: 'fail' });
+  await page.getByRole('button', { name: '刷新通知' }).click();
+  await stale.waitFor({ timeout: 3000 });
+  assert.deepEqual(errors, []);
+});
