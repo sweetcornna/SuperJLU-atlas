@@ -17,7 +17,8 @@ Bytes decrypt(const Key& key, std::string_view name, std::span<const BYTE> encry
 
 class Storage {
 public:
-    Storage(fs::path root, fs::path legacy, std::wstring service);
+    Storage(fs::path root, fs::path legacy, std::wstring service,
+            std::wstring legacy_key_service = std::wstring(legacy_service));
     IJsonValue get(std::wstring_view name, bool secret);
     void set(std::wstring_view name, const IJsonValue& value, bool secret);
     void remove(std::wstring_view name);
@@ -29,6 +30,7 @@ private:
     fs::path root_;
     fs::path legacy_;
     std::wstring service_;
+    std::wstring legacy_key_service_;
     std::optional<Key> key_;
     const Key& master_key(bool create);
     fs::path record(std::wstring_view name, bool secret) const;

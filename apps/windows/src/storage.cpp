@@ -196,8 +196,9 @@ Bytes decrypt(const Key& key, std::string_view name, std::span<const BYTE> encry
     return transform(false, key, nonce, name, encrypted.subspan(prefix, encrypted.size() - prefix - tag.size()), tag);
 }
 
-Storage::Storage(fs::path root, fs::path legacy, std::wstring service)
-    : root_(std::move(root)), legacy_(std::move(legacy)), service_(std::move(service)) {}
+Storage::Storage(fs::path root, fs::path legacy, std::wstring service, std::wstring legacy_key_service)
+    : root_(std::move(root)), legacy_(std::move(legacy)), service_(std::move(service)),
+      legacy_key_service_(std::move(legacy_key_service)) {}
 
 const Key& Storage::master_key(bool create) {
     if (key_) return *key_;
@@ -319,7 +320,7 @@ IJsonValue Storage::read_legacy(std::wstring_view relative) const {
             L"denied", L"此旧版文件不属于可迁移数据");
     auto data = read_handle(file.get());
     if (path.extension() == L".enc") {
-        const auto key = read_credential(legacy_service);
+        const auto key = read_credential(legacy_key_service_);
         require(key.has_value(), L"crypto", L"找不到旧版 Windows 凭据中的主密钥");
         data = decrypt(*key, winrt::to_string(path.stem().wstring()), data);
     }

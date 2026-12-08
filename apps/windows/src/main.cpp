@@ -170,8 +170,10 @@ struct Work {
     static void CALLBACK invoke(PTP_CALLBACK_INSTANCE, void* data) {
         const std::unique_ptr<Work> task(static_cast<Work*>(data));
         winrt::init_apartment();
-        const auto id = JsonValue::Parse(task->id);
-        task->replies->send(std::wstring(reply(id, task->run).Stringify()));
+        {
+            const auto id = JsonValue::Parse(task->id);
+            task->replies->send(std::wstring(reply(id, task->run).Stringify()));
+        }
         winrt::uninit_apartment();
     }
 };
@@ -215,7 +217,8 @@ public:
     explicit App(Options options)
         : options_(std::move(options)), root_(options_.test_dir.empty() ? local_data() : options_.test_dir),
           storage_(root_, options_.test_dir.empty() ? legacy_root() : root_ / L"legacy",
-              options_.test_dir.empty() ? std::wstring(app_service) : root_.filename().wstring()),
+              options_.test_dir.empty() ? std::wstring(app_service) : root_.filename().wstring(),
+              options_.test_dir.empty() ? std::wstring(legacy_service) : root_.filename().wstring() + L".Legacy"),
           system_dark_(system_dark()), background_(system_dark_ ? dark_background : light_background),
           link_(options_.link), worker_replies_(std::make_shared<WorkerReplies>()) {
         FILETIME start{}, exit{}, kernel{}, user{};
@@ -253,14 +256,14 @@ public:
         worker_replies_->window = window_;
 
         if (!options_.headless) {
+            taskbar_created_ = RegisterWindowMessageW(L"TaskbarCreated");
+            taskbar_button_created_ = RegisterWindowMessageW(L"TaskbarButtonCreated");
             SetEvent(window_created_.get());
             apply_color(system_dark_, background_);
             ShowWindow(window_, SW_SHOWNORMAL);
         }
         start_webview();
         if (!options_.headless) {
-            taskbar_created_ = RegisterWindowMessageW(L"TaskbarCreated");
-            taskbar_button_created_ = RegisterWindowMessageW(L"TaskbarButtonCreated");
             tray_ = std::make_unique<Tray>(window_);
             tray_->add();
             SetTimer(window_, tray_timer, 15000, nullptr);
@@ -288,7 +291,10 @@ private:
         check_win(static_cast<bool>(window_created_) && static_cast<bool>(instance_), L"io", L"建立单实例失败");
         const HANDLE handles[] = {instance_.get(), window_created_.get()};
         const auto result = WaitForMultipleObjects(std::size(handles), handles, FALSE, INFINITE);
-        if (result == WAIT_OBJECT_0 || result == WAIT_ABANDONED_0) return true;
+        if (result == WAIT_OBJECT_0 || result == WAIT_ABANDONED_0) {
+            ResetEvent(window_created_.get());
+            return true;
+        }
         check_win(result == WAIT_OBJECT_0 + 1, L"io", L"等待应用实例失败");
         const auto other = FindWindowW(name.c_str(), nullptr);
         if (other) {
