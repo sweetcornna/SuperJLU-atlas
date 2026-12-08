@@ -82,11 +82,10 @@ test('刷新：失败横幅可重试；登录过期给「重新登录」；加�
   await page.locator('.notices .banner', { hasText: '只取到了一部分通知' }).waitFor();
   assert.equal(await rows(page).count(), 25, '取到的一页已显示');
   await faults(page, {});
-  // 超过一批（50 行）后「加载更多」在列表全部渲染后才出现：先滚到底
+  // 列表窗口化：滚到底（块高度量准后再滚一次），「加载更多」在列表末尾
   const toBottom = () => page.evaluate(async () => {
     const sc = document.querySelector('.tabview[data-tab="notices"] .stack-page');
-    for (let i = 0; i < 20 && document.querySelector('.nlist-more'); i++) { sc.scrollTop = sc.scrollHeight; await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0))); }
-    sc.scrollTop = sc.scrollHeight;
+    for (let i = 0; i < 6; i++) { sc.scrollTop = sc.scrollHeight; await new Promise(r => requestAnimationFrame(() => setTimeout(r, 30))); }
   });
   for (const want of [40, 55, 70]) {
     await toBottom();
@@ -219,24 +218,57 @@ test('ui-S5：通知正文的 XSS 向量一律不执行、不外连（WebKit）'
   await xss(wk);
 });
 
-test('2000 条通知：分批渲染（首屏 ≤ 50 行），滚动到底逐步渲染全部；切 tab 不重渲染列表', async () => {
+test('WebKit：2000 条通知滚到中间，点到的就是打开的（窗口化 + content-visibility 不造成错位）', async t => {
+  if (!(await canLaunch('webkit'))) { t.skip('webkit 未安装'); return; }
+  const wk = await launch('webkit');
+  t.after(() => wk.close());
+  const { page, ctx, diag } = await open(wk, srv.url, { platform: 'ios' }, VIEW.iphone);
+  await notices(page);
+  await faults(page, { notices: 2000 });
+  await page.getByRole('button', { name: '刷新通知' }).click();
+  await page.waitForFunction(() => document.querySelector('.nlist')?.getAttribute('aria-label') === '通知列表，共 2000 条');
+  await page.evaluate(async () => {
+    const sc = document.querySelector('.tabview[data-tab="notices"] .stack-page');
+    for (let i = 0; i < 30; i++) { sc.scrollTop += sc.clientHeight; await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0))); }
+  });
+  const pos = await page.evaluate(() => { const sc = document.querySelector('.tabview[data-tab="notices"] .stack-page'), top = sc.getBoundingClientRect().top + sc.clientHeight / 2; return [...document.querySelectorAll('.nrow')].find(r => r.getBoundingClientRect().top > top)?.getAttribute('aria-posinset'); });
+  assert.ok(+pos > 250, '已滚到中段：' + pos);
+  const row = page.locator(`.nrow[aria-posinset="${pos}"]`);
+  await row.scrollIntoViewIfNeeded();
+  const title = (await row.locator('.nrow-title').textContent()).replace(/^未读，/, '');
+  await row.locator('.nrow-btn').click();
+  await page.waitForSelector('.stack-page.pushed .ndetail h1');
+  assert.equal((await page.locator('.stack-page.pushed .ndetail h1').textContent()).trim(), title.trim());
+  await clean(diag, ctx);
+});
+
+test('2000 条通知：窗口化渲染（DOM 里始终只有一两百行），滚到底能看到最后一条且位置标注 2000/2000；切 tab 回来列表原样', async () => {
   const { page, ctx, diag } = await open(browser, srv.url, { platform: 'windows' });
   await notices(page);
   await faults(page, { notices: 2000 });
   await page.getByRole('button', { name: '刷新通知' }).click();
   await page.waitForFunction(() => document.querySelector('.nlist')?.getAttribute('aria-label') === '通知列表，共 2000 条');
-  assert.ok((await rows(page).count()) <= 50, '首屏只渲染一批');
-  await page.evaluate(async () => {
+  assert.ok((await rows(page).count()) <= 150, '首屏只渲染视口附近的块');
+  const maxRows = await page.evaluate(async () => {
     const sc = document.querySelector('.tabview[data-tab="notices"] .stack-page');
-    for (let i = 0; i < 400 && document.querySelectorAll('.notices .nrow').length < 2000; i++) {
-      sc.scrollTop = sc.scrollHeight;
+    let max = 0;
+    for (let i = 0; i < 300 && sc.scrollTop + sc.clientHeight < sc.scrollHeight - 2; i++) {
+      sc.scrollTop += sc.clientHeight * 0.9;
       await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
+      max = Math.max(max, document.querySelectorAll('.notices .nrow').length);
     }
+    for (let i = 0; i < 4; i++) { sc.scrollTop = sc.scrollHeight; await new Promise(r => requestAnimationFrame(() => setTimeout(r, 30))); }
+    return max;
   });
-  assert.equal(await rows(page).count(), 2000);
+  assert.ok(maxRows <= 250, '滚动全程 DOM 行数有上限：' + maxRows);
+  assert.equal(await page.locator('.nrow[aria-posinset="2000"]').count(), 1, '滚到底渲染到最后一条');
+  assert.equal(await page.locator('.nrow[aria-posinset="2000"]').getAttribute('aria-setsize'), '2000');
+  assert.ok(await page.locator('.nrow[aria-posinset="2000"]').isVisible());
   const nodes = await page.evaluate(() => document.querySelectorAll('.notices .nrow').length);
+  const top = await page.evaluate(() => document.querySelector('.tabview[data-tab="notices"] .stack-page').scrollTop);
   await page.locator('[data-tab="schedule"]').first().click();
   await page.locator('[data-tab="notices"]').first().click();
-  assert.equal(await page.evaluate(() => document.querySelectorAll('.notices .nrow').length), nodes, '切回来列表还在（不重建）');
+  assert.equal(await page.evaluate(() => document.querySelectorAll('.notices .nrow').length), nodes, '切回来列表还在（不重建、不清空）');
+  assert.equal(await page.evaluate(() => document.querySelector('.tabview[data-tab="notices"] .stack-page').scrollTop), top, '滚动位置保留');
   await clean(diag, ctx);
 });

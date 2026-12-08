@@ -1,7 +1,7 @@
 // 通知：校内 OA 与学院通知（来源、置顶、未读、发布时间）、搜索与筛选、刷新（按钮 / 下拉）、加载更多、部分成功提示；
 // 详情：SafeHtml 沙箱正文（无脚本、链接经宿主 open.url、图片经 notices.image，对照 ui-S5）、附件、打开原文、标记已读；
 // 频道与关键词订阅管理（频道顺序保持，对照 ui-B6）。进入本页不联网；2000 条通知分批渲染 + content-visibility，切 tab 不重渲染列表。
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { signal } from '@preact/signals';
 import type { NoticeDetail, NoticeItem, NoticeSource } from '../../types.ts';
 import { state, ctx, today, isMobile } from '../../app/context.ts';
@@ -50,48 +50,68 @@ export async function refreshNotices(more = false) {
 }
 
 // ---------- 列表 ----------
-const CHUNK = 50;
-interface ListProps { items: NoticeItem[]; names: ReadonlyMap<string, string>; subs: ReadonlyMap<string, string>; day: string; onAllShown(v: boolean): void }
-/** 分批渲染：先 50 条，滚动接近底部时每次再加 100 条（只增不减，返回列表时位置不跳）。 */
-function NoticeList({ items, names, subs, day, onAllShown }: ListProps) {
-  const [limit, setLimit] = useState(CHUNK);
-  const sentinel = useRef<HTMLLIElement>(null);
-  const shown = Math.min(limit, items.length), all = shown >= items.length;
-  useEffect(() => { onAllShown(all); }, [all]);
+// 分块窗口化：每 50 行一块，只渲染滚动容器视口上下约 1.5 屏内的块，其余块用量过的高度占位（没量过的按 76px/行估）。
+// 这样 2000 条时 DOM 里也只有约 100–150 行：滚动流畅，切 tab 重新显示时的样式重算也小（display:none 会丢掉整棵子树的样式）。
+const CHUNK = 50, EST = 76;
+interface ListProps { items: NoticeItem[]; names: ReadonlyMap<string, string>; subs: ReadonlyMap<string, string>; day: string }
+function NoticeList({ items, names, subs, day }: ListProps) {
+  const n = Math.ceil(items.length / CHUNK);
+  const [live, setLive] = useState<ReadonlySet<number>>(() => new Set([0, 1]));
+  const heights = useRef(new Map<number, number>());
+  const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const s = sentinel.current;
-    if (!s || all) return;
-    const io = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) setLimit(l => l + CHUNK * 2); }, { root: s.closest('.stack-page'), rootMargin: '0px 0px 1200px 0px' });
-    io.observe(s);
+    const el = root.current;
+    if (!el) return;
+    const seen = new Map<number, boolean>();
+    const io = new IntersectionObserver(es => {
+      let changed = false;
+      for (const e of es) {
+        if (!e.boundingClientRect.width && !e.boundingClientRect.height) continue; // tab 隐藏（display:none）时不动，回来时原样显示
+        const k = Number((e.target as HTMLElement).dataset.k);
+        if (seen.get(k) !== e.isIntersecting) { seen.set(k, e.isIntersecting); changed = true; }
+      }
+      if (!changed) return;
+      const next = new Set<number>();
+      for (const [k, v] of seen) if (v) next.add(k);
+      if (!next.size) return;
+      setLive(prev => (prev.size === next.size && [...next].every(k => prev.has(k)) ? prev : next));
+    }, { root: el.closest('.stack-page'), rootMargin: '150% 0px 150% 0px' });
+    for (const c of el.querySelectorAll<HTMLElement>('.nchunk')) io.observe(c);
     return () => io.disconnect();
-  }, [shown, items.length]);
-  const rows = [];
-  for (let i = 0; i < shown; i++) {
-    const n = items[i]!;
-    const kw = n.matched.map(id => subs.get(id)).filter(Boolean);
-    rows.push(
-      <li key={n.id} class={'nrow ' + (n.read ? 'read' : 'unread')}>
-        <button type="button" class="nrow-btn" onClick={() => openNotice(n.id)}>
-          <span class="nrow-dot" aria-hidden="true" />
-          <span class="nrow-main">
-            <span class="nrow-title">{!n.read && <span class="vh">未读，</span>}{n.pinned && <span class="pill-warn">置顶</span>}{n.title}</span>
-            <span class="nrow-meta t-footnote">
-              <span class="nrow-src">{sourceLabel(n.source, names)}</span>
-              {n.dept && <span class="nrow-dept">{n.dept}</span>}
-              {kw.length > 0 && <span class="pill-ok">订阅：{kw.slice(0, 2).join('、')}</span>}
-              {n.publishedAt && <time dateTime={n.publishedAt}>{timeText(n.publishedAt, day)}</time>}
+  }, [n]);
+  // 记下已渲染块的真实高度，块离开窗口变成占位时用它，滚动位置不跳
+  useLayoutEffect(() => {
+    // content-visibility 跳过的块量到的是占位高度；只记录真正渲染过（有子元素布局）的块
+    for (const c of root.current?.querySelectorAll<HTMLElement>('.nchunk[data-live]') ?? []) if (c.firstElementChild && (c.firstElementChild as HTMLElement).offsetHeight) heights.current.set(Number(c.dataset.k), c.offsetHeight);
+  });
+  const chunks = [];
+  for (let k = 0; k < n; k++) {
+    const from = k * CHUNK, to = Math.min(items.length, from + CHUNK);
+    if (!live.has(k)) { chunks.push(<div key={k} class="nchunk" data-k={k} role="none" style={{ height: (heights.current.get(k) ?? (to - from) * EST) + 'px' }} />); continue; }
+    const rows = [];
+    for (let i = from; i < to; i++) {
+      const it = items[i]!;
+      const kw = it.matched.map(id => subs.get(id)).filter(Boolean);
+      rows.push(
+        <div key={it.id} role="listitem" aria-setsize={items.length} aria-posinset={i + 1} class={'nrow ' + (it.read ? 'read' : 'unread')}>
+          <button type="button" class="nrow-btn" onClick={() => openNotice(it.id)}>
+            <span class="nrow-dot" aria-hidden="true" />
+            <span class="nrow-main">
+              <span class="nrow-title">{!it.read && <span class="vh">未读，</span>}{it.pinned && <span class="pill-warn">置顶</span>}{it.title}</span>
+              <span class="nrow-meta t-footnote">
+                <span class="nrow-src">{sourceLabel(it.source, names)}</span>
+                {it.dept && <span class="nrow-dept">{it.dept}</span>}
+                {kw.length > 0 && <span class="pill-ok">订阅：{kw.slice(0, 2).join('、')}</span>}
+                {it.publishedAt && <time dateTime={it.publishedAt}>{timeText(it.publishedAt, day)}</time>}
+              </span>
             </span>
-          </span>
-        </button>
-      </li>,
-    );
+          </button>
+        </div>,
+      );
+    }
+    chunks.push(<div key={k} class="nchunk" data-k={k} data-live="" role="none" style={{ containIntrinsicSize: `auto ${heights.current.get(k) ?? (to - from) * EST}px` }}>{rows}</div>);
   }
-  return (
-    <ul class="nlist" aria-label={`通知列表，共 ${items.length} 条`}>
-      {rows}
-      {!all && <li ref={sentinel} class="nlist-more" aria-hidden="true" />}
-    </ul>
-  );
+  return <div ref={root} class="nlist" role="list" aria-label={`通知列表，共 ${items.length} 条`}>{chunks}</div>;
 }
 
 function ListSkeleton() {
@@ -124,13 +144,12 @@ function NoticesPage({ active }: PageProps) {
   const st = state.value;
   const q = query.value, f = filter.value, day = today.value;
   const root = useRef<HTMLDivElement>(null);
-  const [allShown, setAllShown] = useState(true);
   const names = useMemo(() => new Map(channels().map(c => [c.id as string, c.name])), []);
   const subs = useMemo(() => new Map(st.subscriptions.map(s => [s.id, s.keyword])), [st.subscriptions]);
   const items = useMemo(() => applyFilter(q.trim() ? ctx.app.notices.search(q) : st.notices, f), [st.notices, q, f]);
   const counts = useMemo(() => { let unread = 0, matched = 0; for (const n of st.notices) { if (!n.read) unread++; if (n.matched.length) matched++; } return { unread, matched }; }, [st.notices]);
   // 列表元素按数据记忆：切 tab（active 变化）时返回同一个 vnode，Preact 跳过整棵列表的 diff
-  const list = useMemo(() => <NoticeList key={q + '|' + f} items={items} names={names} subs={subs} day={day} onAllShown={setAllShown} />, [items, names, subs, day]);
+  const list = useMemo(() => <NoticeList key={q + '|' + f} items={items} names={names} subs={subs} day={day} />, [items, names, subs, day]);
 
   // 深链：superjlu://notices/detail/<id>、superjlu://notices/manage
   const pending = intent.value;
@@ -202,7 +221,7 @@ function NoticesPage({ active }: PageProps) {
   else body = (
     <>
       {list}
-      {allShown && canNet && !q.trim() && f === 'all' && (
+      {canNet && !q.trim() && f === 'all' && (
         <div class="nmore">
           {exhausted.value ? <span class="note">没有更多了</span> : <Button loading={b === 'more'} onClick={() => void refreshNotices(true)}>加载更多</Button>}
         </div>

@@ -40,7 +40,7 @@ test('主路径：默认按当前时间选节次 → 选校区查询 → 按楼�
   const n = +/找到 (\d+)/.exec(sum)[1];
   assert.equal(await page.locator('.rooms-results .row').count(), n);
   const first = page.locator('.rooms-results .row').first();
-  const name = (await first.locator('.row-title').innerText()).trim();
+  const name = (await first.locator('.row-title').textContent()).trim();
   await first.click();
   await page.waitForSelector('.stack-page.pushed .rday');
   assert.equal(await page.locator('.rday thead th').count(), 15, '1–14 节 + 教室列');
