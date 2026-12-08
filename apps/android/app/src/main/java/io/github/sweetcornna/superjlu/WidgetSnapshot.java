@@ -14,15 +14,17 @@ public final class WidgetSnapshot {
     private final List<Session> sessions;
     private final JSONObject strings;
     private final JSONObject theme;
+    private final boolean hasSchedule;
 
-    private WidgetSnapshot(List<Session> sessions, JSONObject strings, JSONObject theme) {
+    private WidgetSnapshot(List<Session> sessions, JSONObject strings, JSONObject theme, boolean hasSchedule) {
         this.sessions = sessions;
         this.strings = strings;
         this.theme = theme;
+        this.hasSchedule = hasSchedule;
     }
 
     static WidgetSnapshot empty() {
-        return new WidgetSnapshot(Collections.emptyList(), new JSONObject(), new JSONObject());
+        return new WidgetSnapshot(Collections.emptyList(), new JSONObject(), new JSONObject(), false);
     }
 
     static WidgetSnapshot parse(JSONObject data) throws JSONException {
@@ -41,8 +43,11 @@ public final class WidgetSnapshot {
             sessions.add(new Session(start, end, row.getString("title"), row.getString("place"), row.getString("color")));
         }
         sessions.sort(Comparator.comparingLong(Session::start));
-        return new WidgetSnapshot(sessions, data.getJSONObject("strings"), data.getJSONObject("theme"));
+        return new WidgetSnapshot(sessions, data.getJSONObject("strings"), data.getJSONObject("theme"),
+                !data.isNull("termStart") || !sessions.isEmpty());
     }
+
+    public boolean hasSchedule() { return hasSchedule; }
 
     public String text(String name, String defaultValue) {
         return strings.optString(name, defaultValue);

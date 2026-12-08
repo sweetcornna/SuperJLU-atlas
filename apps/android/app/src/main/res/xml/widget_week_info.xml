@@ -2,6 +2,6 @@
     android:minWidth="250dp" android:minHeight="110dp"
     android:minResizeWidth="250dp" android:minResizeHeight="110dp"
     android:targetCellWidth="4" android:targetCellHeight="2"
-    android:initialLayout="@layout/widget_week"
+    android:initialLayout="@layout/widget_week" android:previewLayout="@layout/widget_week"
     android:resizeMode="horizontal" android:widgetCategory="home_screen"
     android:updatePeriodMillis="1800000" />

@@ -1,11 +1,14 @@
 """Run on the development host, then adb reverse tcp:18766 tcp:18766."""
+from gzip import compress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from time import sleep
 
 
 class Fixture(BaseHTTPRequestHandler):
-    def respond(self, body=b""):
+    def respond(self, body=b"", encoding=None):
         self.send_response(200)
+        if encoding:
+            self.send_header("Content-Encoding", encoding)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         if self.command != "HEAD":
@@ -33,6 +36,12 @@ class Fixture(BaseHTTPRequestHandler):
                 sleep(0.15)
         elif self.path == "/cookie":
             self.respond(self.headers.get("Cookie", "").encode())
+        elif self.path == "/limit":
+            self.respond(b"a" * 4096)
+        elif self.path == "/gzip-limit":
+            self.respond(compress(b"a" * 4096), "gzip")
+        elif self.path == "/default-limit":
+            self.respond(compress(b"a" * (24 * 1024 * 1024 + 1)), "gzip")
         elif self.path == "/external":
             self.respond(b"SuperJLU local external-link test")
         else:

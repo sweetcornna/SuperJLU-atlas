@@ -5,7 +5,7 @@ import java.net.URL;
 import java.util.Locale;
 
 final class HostAllowlist {
-    static URL requestUrl(String input, boolean debug) throws HostFailure {
+    static URL requestUrl(String input, int loopbackPort) throws HostFailure {
         URI uri;
         try {
             uri = new URI(input);
@@ -17,8 +17,10 @@ final class HostAllowlist {
                 && (uri.getPort() == -1 || uri.getPort() > 0 && uri.getPort() <= 65535)) {
             host = host.toLowerCase(Locale.ROOT);
             boolean web = "https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme);
-            boolean local = host.equals("127.0.0.1");
-            if (web && (local ? debug : allowedHost(host))) {
+            boolean allowed = BuildConfig.DEBUG && loopbackPort != 0
+                    ? "http".equalsIgnoreCase(scheme) && host.equals("127.0.0.1") && uri.getPort() == loopbackPort
+                    : web && allowedHost(host);
+            if (allowed) {
                 try {
                     return uri.toURL();
                 } catch (java.net.MalformedURLException invalid) {

@@ -9,14 +9,24 @@ import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
+import android.util.Log;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 final class Reminders {
     private static final String CHANNEL = "reminders";
+    private static final String NOTICES_CHANNEL = "notice-updates";
     private static final String NEXT_CHANNEL = "next-class";
     private static final int POST_ID = 1;
     private static final int LOCK_ID = 2;
+
+    static void createChannels(Context context) {
+        if (Build.VERSION.SDK_INT < 26) return;
+        manager(context).createNotificationChannels(java.util.Arrays.asList(
+                new NotificationChannel(CHANNEL, context.getString(R.string.notif_reminders), NotificationManager.IMPORTANCE_DEFAULT),
+                new NotificationChannel(NOTICES_CHANNEL, context.getString(R.string.notif_notices), NotificationManager.IMPORTANCE_DEFAULT),
+                new NotificationChannel(NEXT_CHANNEL, context.getString(R.string.notif_next_class), NotificationManager.IMPORTANCE_LOW)));
+    }
 
     static PendingIntent open(Context context, String link) {
         var intent = new Intent(context, MainActivity.class)
@@ -48,7 +58,7 @@ final class Reminders {
         for (int i = 0; i < queue.length(); i++) {
             JSONObject reminder = queue.getJSONObject(i);
             if (SchoolTime.parse(reminder.getString("at")) > now) future.put(reminder);
-            else if (manager(app).areNotificationsEnabled()) show(app, reminder);
+            else if (manager(app).areNotificationsEnabled()) post(app, reminder, CHANNEL, R.color.sj_accent);
         }
         if (future.length() != queue.length()) app.store.internal(CHANNEL, future);
         arm(app, future);
@@ -62,15 +72,26 @@ final class Reminders {
         for (int i = 0; i < pending.length(); i++) {
             earliest = Math.min(earliest, SchoolTime.parse(pending.getJSONObject(i).getString("at")));
         }
-        if (earliest == Long.MAX_VALUE) alarm.cancel(tick);
+        if (earliest == Long.MAX_VALUE) {
+            alarm.cancel(tick);
+            return;
+        }
+        boolean exact = Build.VERSION.SDK_INT < 31 || alarm.canScheduleExactAlarms();
+        if (exact) alarm.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, earliest, tick);
         else alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, earliest, tick);
+        if (BuildConfig.DEBUG) Log.i("SuperJLUReminder", "scheduled=" + pending.length() + " exact=" + exact + " next=" + earliest);
     }
 
     static void show(Context context, JSONObject data) throws Exception {
+        if (!manager(context).areNotificationsEnabled()) throw new HostFailure("denied", "通知权限未授予");
+        post(context, data, NOTICES_CHANNEL, R.color.sj_accent);
+    }
+
+    private static void post(Context context, JSONObject data, String channel, int color) throws Exception {
         String id = data.getString("id");
         String title = data.getString("title"), body = data.getString("body");
-        if (!manager(context).areNotificationsEnabled()) throw new HostFailure("denied", "通知权限未授予");
-        var builder = builder(context, CHANNEL, R.string.notif_reminders, NotificationManager.IMPORTANCE_DEFAULT)
+        var builder = builder(context, channel, NotificationManager.IMPORTANCE_DEFAULT)
+                .setColor(context.getColor(color))
                 .setContentTitle(title).setContentText(body)
                 .setStyle(new Notification.BigTextStyle().bigText(body))
                 .setContentIntent(open(context, data.optString("deepLink")))
@@ -86,7 +107,8 @@ final class Reminders {
             return;
         }
         long edge = next.start() > now ? next.start() : next.end();
-        var builder = builder(context, NEXT_CHANNEL, R.string.notif_next_class, NotificationManager.IMPORTANCE_LOW)
+        var builder = builder(context, NEXT_CHANNEL, NotificationManager.IMPORTANCE_LOW)
+                .setColor(context.getColor(R.color.sj_accent))
                 .setContentTitle(next.title())
                 .setContentText(WidgetSnapshot.date(next.start(), "MM/dd HH:mm") + " · " + next.place())
                 .setContentIntent(open(context, "superjlu://tab/schedule"))
@@ -100,10 +122,9 @@ final class Reminders {
     }
 
     @SuppressWarnings("deprecation")
-    private static Notification.Builder builder(Context c, String channel, int label, int priority) {
+    private static Notification.Builder builder(Context c, String channel, int priority) {
         Notification.Builder builder;
         if (Build.VERSION.SDK_INT >= 26) {
-            manager(c).createNotificationChannel(new NotificationChannel(channel, c.getString(label), priority));
             builder = new Notification.Builder(c, channel);
         } else {
             builder = new Notification.Builder(c)

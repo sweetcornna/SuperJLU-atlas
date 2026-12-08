@@ -17,5 +17,6 @@ public final class ShellApp extends Application {
         super.onCreate();
         CookieHandler.setDefault(null);
         store = new HostStore(this);
+        Reminders.createChannels(this);
     }
 }
