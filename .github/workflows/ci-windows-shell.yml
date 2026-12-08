@@ -37,6 +37,7 @@ jobs:
           cmake --build build/windows-release --config Release --parallel
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           apps/windows/packaging/package.ps1 -Exe build/windows-release/Release/superjlu.exe -Output build/windows-package
+          python apps/windows/tests/release-smoke.py build/windows-package/superjlu.exe
       - name: Upload Windows shell and verification output
         if: always()
         uses: actions/upload-artifact@v4

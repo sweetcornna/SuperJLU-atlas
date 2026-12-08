@@ -314,15 +314,16 @@ IJsonValue Storage::read_legacy(std::wstring_view relative) const {
             CompareStringOrdinal(normalized_file.data(), static_cast<int>(normalized_root.size()),
                                  normalized_root.data(), static_cast<int>(normalized_root.size()), TRUE) == CSTR_EQUAL,
             L"denied", L"路径超出旧版数据目录");
-    const auto basename = fs::path(normalized_file).filename().wstring();
+    const auto normalized = fs::path(normalized_file);
+    const auto basename = normalized.filename().wstring();
     require(CompareStringOrdinal(basename.c_str(), -1, L"ui_token", -1, TRUE) != CSTR_EQUAL &&
             CompareStringOrdinal(basename.c_str(), -1, L"storage-key.wrapped", -1, TRUE) != CSTR_EQUAL,
             L"denied", L"此旧版文件不属于可迁移数据");
     auto data = read_handle(file.get());
-    if (path.extension() == L".enc") {
+    if (CompareStringOrdinal(normalized.extension().c_str(), -1, L".enc", -1, TRUE) == CSTR_EQUAL) {
         const auto key = read_credential(legacy_key_service_);
         require(key.has_value(), L"crypto", L"找不到旧版 Windows 凭据中的主密钥");
-        data = decrypt(*key, winrt::to_string(path.stem().wstring()), data);
+        data = decrypt(*key, winrt::to_string(normalized.stem().wstring()), data);
     }
     return str(base64(data));
 }

@@ -1,4 +1,5 @@
 """Launch the real GUI and hidden WebView2 using only loopback fixtures."""
+import base64
 import ctypes
 from ctypes import wintypes
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -22,7 +23,6 @@ vector = json.loads((Path(__file__).parent / "vectors/jlut1.json").read_text())[
 (root / "legacy/session.enc").write_bytes(bytes.fromhex(vector["jlu"]))
 backend = WinVaultKeyring()
 backend.persist = "session"
-import base64
 
 backend.set_password(root.name + ".Legacy", "storage-key", base64.b64encode(bytes.fromhex(vector["key"])).decode())
 

@@ -25,7 +25,7 @@ chrome.webview.postMessage({ id: 3, op: 'ui.ready', args: [] })
 | `info` | 报告系统版本、环境、主题、动效偏好和可用能力。桌面为 `windows`，CLI 和 MCP 为 `headless`。 |
 | `http.request` | 系统 WinHTTP 和证书库。关闭 Cookie 管理和自动重定向。WinHTTP 无客户端 HTTP 响应缓存。返回原顺序的响应头，头名小写，同名头各为一项。整体超时涵盖传输及读取响应体。 |
 | `store.get/set/delete/list` | 加密 KV，支持 `null`、布尔、字符串、数值、数组和对象。键名按契约校验。 |
-| `prefs.get/set` | 加密 KV 的同类键和值格式，偏好文件以明文 JSON 保存。 |
+| `prefs.get/set` | 键和值的格式与 `store` 一致，偏好文件以明文 JSON 保存。 |
 | `legacy.list/read` | 使用相对于旧数据根目录的斜杠路径。读普通文件为 base64 字节，读 `.enc` 为解密后的 base64 字节。缺失返回 `null`。 |
 | `image.decodeGray` | WIC 解 JPEG 或 PNG。像素为每行连续的 8 位灰度。 |
 | `open.url` | 打开 HTTP 或 HTTPS 的系统浏览器。`preferInApp: true` 返回 `unsupported`。 |
@@ -49,7 +49,7 @@ chrome.webview.postMessage({ id: 3, op: 'ui.ready', args: [] })
 
 `superjlu.exe mcp` 通过隐藏 WebView2 读取 UTF-8，每行一个 JSON-RPC 消息，回复各占一行，诊断走 stderr。其余参数传给 `core.cli.run(argv, io)`，支持 `out`、`err`、`prompt` 和退出码。Windows GUI 子系统允许启动时没有控制台窗口。使用 MCP 客户端或程序化调用时传入 stdio 管道。PowerShell 交互调用若要等待程序退出，可用 `Start-Process -NoNewWindow -Wait`。
 
-`packages/core/dist/core.iife.js` 应导出 `globalThis.SuperJLU.createSuperJLU`，也识别全局 `createSuperJLU`。隐藏页加载脚本和桥接实现，提供 `globalThis.host`，再调用核心工厂。核心缺失时进程从 stderr 提示并以状态 2 退出。开发测试构建使用 `apps/windows/tests/core-fixture.js` 跑过同一调用路径。
+`packages/core/dist/core.iife.js` 应导出 `globalThis.SuperJLU.createSuperJLU`，也识别全局 `createSuperJLU`。隐藏页加载脚本和桥接实现，提供 `globalThis.host`，再调用核心工厂。核心缺失时进程从 stderr 提示并以状态 2 退出。开发测试构建使用 `apps/windows/tests/core-fixture.js` 驱动同一调用路径。
 
 ## 构建与测试
 

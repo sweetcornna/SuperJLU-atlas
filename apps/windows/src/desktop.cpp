@@ -9,7 +9,6 @@
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <cwchar>
 
 namespace atlas {
@@ -429,7 +428,8 @@ void Tray::refresh() {
     for (const auto& item : sessions_) {
         const auto course = item.GetObject();
         const auto start = std::wstring(course.GetNamedString(L"start"));
-        if (start.substr(0, 16) >= now.substr(0, 16)) {
+        const auto local_start = start.size() == 16 ? start + L":00" : start.substr(0, 19);
+        if (local_start >= now) {
             tip(L"下一节 " + start.substr(11, 5) + L" " + std::wstring(course.GetNamedString(L"title")));
             return;
         }
