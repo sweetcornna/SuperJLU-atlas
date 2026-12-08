@@ -21,7 +21,8 @@ export type AttendanceSession = Omit<Session, 'date'> & { date: string | null };
 export interface Adjustment { id: string; kind: 'moved' | 'cancelled' | 'added' | 'teacher' | 'place'; course: string; detail: string; from?: { date: string; periods: [number, number] }; to?: { date: string; periods: [number, number]; place?: string }; }
 export type OverlayOp =
   | { op: 'add'; slot: Omit<CourseSlot, 'id' | 'source' | 'color'> & { color?: string } }
-  | { op: 'edit'; id: string; patch: Partial<Omit<CourseSlot, 'id' | 'source'>> }
+  // week：只改这一周——同一次提交里隐藏该周并添加该周的副本，一次 undo 即可还原。
+  | { op: 'edit'; id: string; patch: Partial<Omit<CourseSlot, 'id' | 'source'>>; week?: number }
   | { op: 'hide'; id: string; weeks?: number[] }
   | { op: 'ack'; id: string } | { op: 'detach'; id: string } | { op: 'remove'; id: string }
   | { op: 'undo' } | { op: 'reset' };

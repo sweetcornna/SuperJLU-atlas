@@ -234,6 +234,16 @@ export function createSuperJLU(host: HostBridge, opts: FakeOptions = {}): SuperJ
         if (!name) throw err('parse', '请填写课程名');
         if (!colors.has(name)) colors.set(name, COURSE_KEYS[colors.size % COURSE_KEYS.length]!);
         set({ slots: [...slots, { ...op.slot, name, id, source: 'user', color: op.slot.color ?? colors.get(name)! }] });
+      } else if (op.op === 'edit' && op.week !== undefined) {
+        // 只改这一周（契约：同一次提交里隐藏该周并添加该周的副本；history 已压栈，一次 undo 即还原）
+        const week = op.week, src = slots.find(s => s.id === op.id);
+        if (!src) throw err('parse', '找不到这门课');
+        const id = 'u' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+        set({ slots: [...slots.flatMap(s => {
+          if (s.id !== op.id) return [s];
+          const left = s.weeks.filter(w => w !== week);
+          return left.length ? [{ ...s, weeks: left }] : [];
+        }), { ...src, ...op.patch, id, source: 'user', weeks: [week] }] });
       } else if (op.op === 'edit') {
         set({ slots: slots.map(s => (s.id === op.id ? { ...s, ...op.patch } : s)) });
       } else if (op.op === 'hide') {
