@@ -1,0 +1,2181 @@
+{
+ "target": "v1-python",
+ "suite": "login",
+ "env": {
+  "date": "2026-12-08T07:37:09.409Z",
+  "git": "57533c5",
+  "node": "v26.3.0",
+  "python": "3.13.12 OpenSSL 3.5.5 27 Jan 2026",
+  "os": "Darwin 27.0.0 arm64",
+  "cpu": "Apple M5 Pro",
+  "cpus": 15,
+  "memGB": 24,
+  "loadavg": [
+   13.32,
+   13.58,
+   11.33
+  ]
+ },
+ "iterations": 5,
+ "note": "每次迭代 = 新进程 + 新 HOME + 模拟器状态重置；iteration[0] 为进程内首次登录（含 Pillow/模板惰性导入），warm 为同进程第 2 次",
+ "scenarios": {
+  "local-0": {
+   "id": "local-0",
+   "route": "direct",
+   "rttMs": 0,
+   "vpnRttMs": 0,
+   "unrouted": 0,
+   "cold": {
+    "totalMs": {
+     "n": 5,
+     "median": 48,
+     "min": 46.6,
+     "max": 76.8,
+     "mean": 53.64,
+     "p90": 76.8
+    },
+    "requests": {
+     "n": 5,
+     "median": 12,
+     "min": 12,
+     "max": 12,
+     "mean": 12,
+     "p90": 12
+    },
+    "connections": {
+     "n": 5,
+     "median": 12,
+     "min": 12,
+     "max": 12,
+     "mean": 12,
+     "p90": 12
+    },
+    "phases": {
+     "password": {
+      "ms": {
+       "n": 5,
+       "median": 10.9,
+       "min": 10.4,
+       "max": 14.2,
+       "mean": 11.46,
+       "p90": 14.2
+      },
+      "requests": {
+       "n": 5,
+       "median": 2,
+       "min": 2,
+       "max": 2,
+       "mean": 2,
+       "p90": 2
+      }
+     },
+     "send_code": {
+      "ms": {
+       "n": 5,
+       "median": 21.5,
+       "min": 21.4,
+       "max": 31.4,
+       "mean": 23.92,
+       "p90": 31.4
+      },
+      "requests": {
+       "n": 5,
+       "median": 2,
+       "min": 2,
+       "max": 2,
+       "mean": 2,
+       "p90": 2
+      }
+     },
+     "verify": {
+      "ms": {
+       "n": 5,
+       "median": 15,
+       "min": 14.6,
+       "max": 31.2,
+       "mean": 18.26,
+       "p90": 31.2
+      },
+      "requests": {
+       "n": 5,
+       "median": 8,
+       "min": 8,
+       "max": 8,
+       "mean": 8,
+       "p90": 8
+      }
+     }
+    },
+    "captchaAttempts": {
+     "n": 5,
+     "median": 1,
+     "min": 1,
+     "max": 1,
+     "mean": 1,
+     "p90": 1
+    }
+   },
+   "warm": {
+    "totalMs": {
+     "n": 5,
+     "median": 28,
+     "min": 27.8,
+     "max": 28.4,
+     "mean": 28.04,
+     "p90": 28.4
+    },
+    "requests": {
+     "n": 5,
+     "median": 12,
+     "min": 12,
+     "max": 12,
+     "mean": 12,
+     "p90": 12
+    },
+    "phases": {
+     "password": {
+      "ms": {
+       "n": 5,
+       "median": 10.3,
+       "min": 10.1,
+       "max": 10.3,
+       "mean": 10.24,
+       "p90": 10.3
+      },
+      "requests": {
+       "n": 5,
+       "median": 2,
+       "min": 2,
+       "max": 2,
+       "mean": 2,
+       "p90": 2
+      }
+     },
+     "send_code": {
+      "ms": {
+       "n": 5,
+       "median": 8.7,
+       "min": 8.6,
+       "max": 9.1,
+       "mean": 8.82,
+       "p90": 9.1
+      },
+      "requests": {
+       "n": 5,
+       "median": 2,
+       "min": 2,
+       "max": 2,
+       "mean": 2,
+       "p90": 2
+      }
+     },
+     "verify": {
+      "ms": {
+       "n": 5,
+       "median": 8.9,
+       "min": 8.8,
+       "max": 9.5,
+       "mean": 8.98,
+       "p90": 9.5
+      },
+      "requests": {
+       "n": 5,
+       "median": 8,
+       "min": 8,
+       "max": 8,
+       "mean": 8,
+       "p90": 8
+      }
+     }
+    }
+   },
+   "raw": {
+    "cold": [
+     {
+      "route": "direct",
+      "two_factor": true,
+      "phases": {
+       "password": {
+        "ms": 14.2,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2
+       },
+       "send_code": {
+        "ms": 31.4,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2,
+        "captcha_attempts": 1
+       },
+       "verify": {
+        "ms": 31.2,
+        "requests": 8,
+        "connections": 8,
+        "sim_requests": 8
+       }
+      },
+      "total": {
+       "ms": 76.8,
+       "requests": 12,
+       "connections": 12,
+       "sim_requests": 12
+      },
+      "result": {
+       "step": "success",
+       "mode": "direct",
+       "jwxt_ready": true
+      }
+     },
+     {
+      "route": "direct",
+      "two_factor": true,
+      "phases": {
+       "password": {
+        "ms": 10.5,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2
+       },
+       "send_code": {
+        "ms": 21.5,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2,
+        "captcha_attempts": 1
+       },
+       "verify": {
+        "ms": 14.6,
+        "requests": 8,
+        "connections": 8,
+        "sim_requests": 8
+       }
+      },
+      "total": {
+       "ms": 46.6,
+       "requests": 12,
+       "connections": 12,
+       "sim_requests": 12
+      },
+      "result": {
+       "step": "success",
+       "mode": "direct",
+       "jwxt_ready": true
+      }
+     },
+     {
+      "route": "direct",
+      "two_factor": true,
+      "phases": {
+       "password": {
+        "ms": 10.4,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2
+       },
+       "send_code": {
+        "ms": 21.5,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2,
+        "captcha_attempts": 1
+       },
+       "verify": {
+        "ms": 15,
+        "requests": 8,
+        "connections": 8,
+        "sim_requests": 8
+       }
+      },
+      "total": {
+       "ms": 46.9,
+       "requests": 12,
+       "connections": 12,
+       "sim_requests": 12
+      },
+      "result": {
+       "step": "success",
+       "mode": "direct",
+       "jwxt_ready": true
+      }
+     },
+     {
+      "route": "direct",
+      "two_factor": true,
+      "phases": {
+       "password": {
+        "ms": 10.9,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2
+       },
+       "send_code": {
+        "ms": 21.4,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2,
+        "captcha_attempts": 1
+       },
+       "verify": {
+        "ms": 15.7,
+        "requests": 8,
+        "connections": 8,
+        "sim_requests": 8
+       }
+      },
+      "total": {
+       "ms": 48,
+       "requests": 12,
+       "connections": 12,
+       "sim_requests": 12
+      },
+      "result": {
+       "step": "success",
+       "mode": "direct",
+       "jwxt_ready": true
+      }
+     },
+     {
+      "route": "direct",
+      "two_factor": true,
+      "phases": {
+       "password": {
+        "ms": 11.3,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2
+       },
+       "send_code": {
+        "ms": 23.8,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2,
+        "captcha_attempts": 1
+       },
+       "verify": {
+        "ms": 14.8,
+        "requests": 8,
+        "connections": 8,
+        "sim_requests": 8
+       }
+      },
+      "total": {
+       "ms": 49.9,
+       "requests": 12,
+       "connections": 12,
+       "sim_requests": 12
+      },
+      "result": {
+       "step": "success",
+       "mode": "direct",
+       "jwxt_ready": true
+      }
+     }
+    ],
+    "warm": [
+     {
+      "route": "direct",
+      "two_factor": true,
+      "phases": {
+       "password": {
+        "ms": 10.2,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2
+       },
+       "send_code": {
+        "ms": 8.7,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2,
+        "captcha_attempts": 1
+       },
+       "verify": {
+        "ms": 9.5,
+        "requests": 8,
+        "connections": 8,
+        "sim_requests": 8
+       }
+      },
+      "total": {
+       "ms": 28.4,
+       "requests": 12,
+       "connections": 12,
+       "sim_requests": 12
+      },
+      "result": {
+       "step": "success",
+       "mode": "direct",
+       "jwxt_ready": true
+      }
+     },
+     {
+      "route": "direct",
+      "two_factor": true,
+      "phases": {
+       "password": {
+        "ms": 10.3,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2
+       },
+       "send_code": {
+        "ms": 8.6,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2,
+        "captcha_attempts": 1
+       },
+       "verify": {
+        "ms": 8.9,
+        "requests": 8,
+        "connections": 8,
+        "sim_requests": 8
+       }
+      },
+      "total": {
+       "ms": 27.8,
+       "requests": 12,
+       "connections": 12,
+       "sim_requests": 12
+      },
+      "result": {
+       "step": "success",
+       "mode": "direct",
+       "jwxt_ready": true
+      }
+     },
+     {
+      "route": "direct",
+      "two_factor": true,
+      "phases": {
+       "password": {
+        "ms": 10.3,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2
+       },
+       "send_code": {
+        "ms": 8.7,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2,
+        "captcha_attempts": 1
+       },
+       "verify": {
+        "ms": 8.9,
+        "requests": 8,
+        "connections": 8,
+        "sim_requests": 8
+       }
+      },
+      "total": {
+       "ms": 27.9,
+       "requests": 12,
+       "connections": 12,
+       "sim_requests": 12
+      },
+      "result": {
+       "step": "success",
+       "mode": "direct",
+       "jwxt_ready": true
+      }
+     },
+     {
+      "route": "direct",
+      "two_factor": true,
+      "phases": {
+       "password": {
+        "ms": 10.1,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2
+       },
+       "send_code": {
+        "ms": 9.1,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2,
+        "captcha_attempts": 1
+       },
+       "verify": {
+        "ms": 8.8,
+        "requests": 8,
+        "connections": 8,
+        "sim_requests": 8
+       }
+      },
+      "total": {
+       "ms": 28,
+       "requests": 12,
+       "connections": 12,
+       "sim_requests": 12
+      },
+      "result": {
+       "step": "success",
+       "mode": "direct",
+       "jwxt_ready": true
+      }
+     },
+     {
+      "route": "direct",
+      "two_factor": true,
+      "phases": {
+       "password": {
+        "ms": 10.3,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2
+       },
+       "send_code": {
+        "ms": 9,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2,
+        "captcha_attempts": 1
+       },
+       "verify": {
+        "ms": 8.8,
+        "requests": 8,
+        "connections": 8,
+        "sim_requests": 8
+       }
+      },
+      "total": {
+       "ms": 28.1,
+       "requests": 12,
+       "connections": 12,
+       "sim_requests": 12
+      },
+      "result": {
+       "step": "success",
+       "mode": "direct",
+       "jwxt_ready": true
+      }
+     }
+    ]
+   }
+  },
+  "campus-30": {
+   "id": "campus-30",
+   "route": "direct",
+   "rttMs": 30,
+   "vpnRttMs": 30,
+   "unrouted": 0,
+   "cold": {
+    "totalMs": {
+     "n": 5,
+     "median": 423.7,
+     "min": 413.6,
+     "max": 436.9,
+     "mean": 425.4,
+     "p90": 436.9
+    },
+    "requests": {
+     "n": 5,
+     "median": 12,
+     "min": 12,
+     "max": 12,
+     "mean": 12,
+     "p90": 12
+    },
+    "connections": {
+     "n": 5,
+     "median": 12,
+     "min": 12,
+     "max": 12,
+     "mean": 12,
+     "p90": 12
+    },
+    "phases": {
+     "password": {
+      "ms": {
+       "n": 5,
+       "median": 71,
+       "min": 69.7,
+       "max": 74,
+       "mean": 71.88,
+       "p90": 74
+      },
+      "requests": {
+       "n": 5,
+       "median": 2,
+       "min": 2,
+       "max": 2,
+       "mean": 2,
+       "p90": 2
+      }
+     },
+     "send_code": {
+      "ms": {
+       "n": 5,
+       "median": 83.8,
+       "min": 82.8,
+       "max": 93.9,
+       "mean": 86.86,
+       "p90": 93.9
+      },
+      "requests": {
+       "n": 5,
+       "median": 2,
+       "min": 2,
+       "max": 2,
+       "mean": 2,
+       "p90": 2
+      }
+     },
+     "verify": {
+      "ms": {
+       "n": 5,
+       "median": 264.6,
+       "min": 259.3,
+       "max": 280.1,
+       "mean": 266.66,
+       "p90": 280.1
+      },
+      "requests": {
+       "n": 5,
+       "median": 8,
+       "min": 8,
+       "max": 8,
+       "mean": 8,
+       "p90": 8
+      }
+     }
+    },
+    "captchaAttempts": {
+     "n": 5,
+     "median": 1,
+     "min": 1,
+     "max": 1,
+     "mean": 1,
+     "p90": 1
+    }
+   },
+   "warm": {
+    "totalMs": {
+     "n": 5,
+     "median": 409.8,
+     "min": 400.5,
+     "max": 420.6,
+     "mean": 411.4,
+     "p90": 420.6
+    },
+    "requests": {
+     "n": 5,
+     "median": 12,
+     "min": 12,
+     "max": 12,
+     "mean": 12,
+     "p90": 12
+    },
+    "phases": {
+     "password": {
+      "ms": {
+       "n": 5,
+       "median": 75.6,
+       "min": 71.2,
+       "max": 78.1,
+       "mean": 74.84,
+       "p90": 78.1
+      },
+      "requests": {
+       "n": 5,
+       "median": 2,
+       "min": 2,
+       "max": 2,
+       "mean": 2,
+       "p90": 2
+      }
+     },
+     "send_code": {
+      "ms": {
+       "n": 5,
+       "median": 71.3,
+       "min": 69.4,
+       "max": 79.6,
+       "mean": 72.76,
+       "p90": 79.6
+      },
+      "requests": {
+       "n": 5,
+       "median": 2,
+       "min": 2,
+       "max": 2,
+       "mean": 2,
+       "p90": 2
+      }
+     },
+     "verify": {
+      "ms": {
+       "n": 5,
+       "median": 262.8,
+       "min": 259.2,
+       "max": 271.6,
+       "mean": 263.8,
+       "p90": 271.6
+      },
+      "requests": {
+       "n": 5,
+       "median": 8,
+       "min": 8,
+       "max": 8,
+       "mean": 8,
+       "p90": 8
+      }
+     }
+    }
+   },
+   "raw": {
+    "cold": [
+     {
+      "route": "direct",
+      "two_factor": true,
+      "phases": {
+       "password": {
+        "ms": 70.9,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2
+       },
+       "send_code": {
+        "ms": 83.4,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2,
+        "captcha_attempts": 1
+       },
+       "verify": {
+        "ms": 264.6,
+        "requests": 8,
+        "connections": 8,
+        "sim_requests": 8
+       }
+      },
+      "total": {
+       "ms": 418.9,
+       "requests": 12,
+       "connections": 12,
+       "sim_requests": 12
+      },
+      "result": {
+       "step": "success",
+       "mode": "direct",
+       "jwxt_ready": true
+      }
+     },
+     {
+      "route": "direct",
+      "two_factor": true,
+      "phases": {
+       "password": {
+        "ms": 71,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2
+       },
+       "send_code": {
+        "ms": 82.8,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2,
+        "captcha_attempts": 1
+       },
+       "verify": {
+        "ms": 280.1,
+        "requests": 8,
+        "connections": 8,
+        "sim_requests": 8
+       }
+      },
+      "total": {
+       "ms": 433.9,
+       "requests": 12,
+       "connections": 12,
+       "sim_requests": 12
+      },
+      "result": {
+       "step": "success",
+       "mode": "direct",
+       "jwxt_ready": true
+      }
+     },
+     {
+      "route": "direct",
+      "two_factor": true,
+      "phases": {
+       "password": {
+        "ms": 74,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2
+       },
+       "send_code": {
+        "ms": 90.4,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2,
+        "captcha_attempts": 1
+       },
+       "verify": {
+        "ms": 259.3,
+        "requests": 8,
+        "connections": 8,
+        "sim_requests": 8
+       }
+      },
+      "total": {
+       "ms": 423.7,
+       "requests": 12,
+       "connections": 12,
+       "sim_requests": 12
+      },
+      "result": {
+       "step": "success",
+       "mode": "direct",
+       "jwxt_ready": true
+      }
+     },
+     {
+      "route": "direct",
+      "two_factor": true,
+      "phases": {
+       "password": {
+        "ms": 73.8,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2
+       },
+       "send_code": {
+        "ms": 93.9,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2,
+        "captcha_attempts": 1
+       },
+       "verify": {
+        "ms": 269.2,
+        "requests": 8,
+        "connections": 8,
+        "sim_requests": 8
+       }
+      },
+      "total": {
+       "ms": 436.9,
+       "requests": 12,
+       "connections": 12,
+       "sim_requests": 12
+      },
+      "result": {
+       "step": "success",
+       "mode": "direct",
+       "jwxt_ready": true
+      }
+     },
+     {
+      "route": "direct",
+      "two_factor": true,
+      "phases": {
+       "password": {
+        "ms": 69.7,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2
+       },
+       "send_code": {
+        "ms": 83.8,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2,
+        "captcha_attempts": 1
+       },
+       "verify": {
+        "ms": 260.1,
+        "requests": 8,
+        "connections": 8,
+        "sim_requests": 8
+       }
+      },
+      "total": {
+       "ms": 413.6,
+       "requests": 12,
+       "connections": 12,
+       "sim_requests": 12
+      },
+      "result": {
+       "step": "success",
+       "mode": "direct",
+       "jwxt_ready": true
+      }
+     }
+    ],
+    "warm": [
+     {
+      "route": "direct",
+      "two_factor": true,
+      "phases": {
+       "password": {
+        "ms": 78.1,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2
+       },
+       "send_code": {
+        "ms": 79.6,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2,
+        "captcha_attempts": 1
+       },
+       "verify": {
+        "ms": 262.2,
+        "requests": 8,
+        "connections": 8,
+        "sim_requests": 8
+       }
+      },
+      "total": {
+       "ms": 419.9,
+       "requests": 12,
+       "connections": 12,
+       "sim_requests": 12
+      },
+      "result": {
+       "step": "success",
+       "mode": "direct",
+       "jwxt_ready": true
+      }
+     },
+     {
+      "route": "direct",
+      "two_factor": true,
+      "phases": {
+       "password": {
+        "ms": 75.7,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2
+       },
+       "send_code": {
+        "ms": 71.3,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2,
+        "captcha_attempts": 1
+       },
+       "verify": {
+        "ms": 262.8,
+        "requests": 8,
+        "connections": 8,
+        "sim_requests": 8
+       }
+      },
+      "total": {
+       "ms": 409.8,
+       "requests": 12,
+       "connections": 12,
+       "sim_requests": 12
+      },
+      "result": {
+       "step": "success",
+       "mode": "direct",
+       "jwxt_ready": true
+      }
+     },
+     {
+      "route": "direct",
+      "two_factor": true,
+      "phases": {
+       "password": {
+        "ms": 73.6,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2
+       },
+       "send_code": {
+        "ms": 69.4,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2,
+        "captcha_attempts": 1
+       },
+       "verify": {
+        "ms": 263.2,
+        "requests": 8,
+        "connections": 8,
+        "sim_requests": 8
+       }
+      },
+      "total": {
+       "ms": 406.2,
+       "requests": 12,
+       "connections": 12,
+       "sim_requests": 12
+      },
+      "result": {
+       "step": "success",
+       "mode": "direct",
+       "jwxt_ready": true
+      }
+     },
+     {
+      "route": "direct",
+      "two_factor": true,
+      "phases": {
+       "password": {
+        "ms": 75.6,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2
+       },
+       "send_code": {
+        "ms": 73.4,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2,
+        "captcha_attempts": 1
+       },
+       "verify": {
+        "ms": 271.6,
+        "requests": 8,
+        "connections": 8,
+        "sim_requests": 8
+       }
+      },
+      "total": {
+       "ms": 420.6,
+       "requests": 12,
+       "connections": 12,
+       "sim_requests": 12
+      },
+      "result": {
+       "step": "success",
+       "mode": "direct",
+       "jwxt_ready": true
+      }
+     },
+     {
+      "route": "direct",
+      "two_factor": true,
+      "phases": {
+       "password": {
+        "ms": 71.2,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2
+       },
+       "send_code": {
+        "ms": 70.1,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2,
+        "captcha_attempts": 1
+       },
+       "verify": {
+        "ms": 259.2,
+        "requests": 8,
+        "connections": 8,
+        "sim_requests": 8
+       }
+      },
+      "total": {
+       "ms": 400.5,
+       "requests": 12,
+       "connections": 12,
+       "sim_requests": 12
+      },
+      "result": {
+       "step": "success",
+       "mode": "direct",
+       "jwxt_ready": true
+      }
+     }
+    ]
+   }
+  },
+  "campus-80": {
+   "id": "campus-80",
+   "route": "direct",
+   "rttMs": 80,
+   "vpnRttMs": 80,
+   "unrouted": 0,
+   "cold": {
+    "totalMs": {
+     "n": 5,
+     "median": 1028.7,
+     "min": 1016,
+     "max": 1045,
+     "mean": 1031.2,
+     "p90": 1045
+    },
+    "requests": {
+     "n": 5,
+     "median": 12,
+     "min": 12,
+     "max": 12,
+     "mean": 12,
+     "p90": 12
+    },
+    "connections": {
+     "n": 5,
+     "median": 12,
+     "min": 12,
+     "max": 12,
+     "mean": 12,
+     "p90": 12
+    },
+    "phases": {
+     "password": {
+      "ms": {
+       "n": 5,
+       "median": 172,
+       "min": 169.7,
+       "max": 172.4,
+       "mean": 171.52,
+       "p90": 172.4
+      },
+      "requests": {
+       "n": 5,
+       "median": 2,
+       "min": 2,
+       "max": 2,
+       "mean": 2,
+       "p90": 2
+      }
+     },
+     "send_code": {
+      "ms": {
+       "n": 5,
+       "median": 194.6,
+       "min": 183.9,
+       "max": 196.8,
+       "mean": 191.4,
+       "p90": 196.8
+      },
+      "requests": {
+       "n": 5,
+       "median": 2,
+       "min": 2,
+       "max": 2,
+       "mean": 2,
+       "p90": 2
+      }
+     },
+     "verify": {
+      "ms": {
+       "n": 5,
+       "median": 665.2,
+       "min": 662.1,
+       "max": 676.6,
+       "mean": 668.28,
+       "p90": 676.6
+      },
+      "requests": {
+       "n": 5,
+       "median": 8,
+       "min": 8,
+       "max": 8,
+       "mean": 8,
+       "p90": 8
+      }
+     }
+    },
+    "captchaAttempts": {
+     "n": 5,
+     "median": 1,
+     "min": 1,
+     "max": 1,
+     "mean": 1,
+     "p90": 1
+    }
+   },
+   "warm": {
+    "totalMs": {
+     "n": 5,
+     "median": 1007.7,
+     "min": 998.1,
+     "max": 1024.1,
+     "mean": 1010.56,
+     "p90": 1024.1
+    },
+    "requests": {
+     "n": 5,
+     "median": 12,
+     "min": 12,
+     "max": 12,
+     "mean": 12,
+     "p90": 12
+    },
+    "phases": {
+     "password": {
+      "ms": {
+       "n": 5,
+       "median": 172.2,
+       "min": 170.6,
+       "max": 192.8,
+       "mean": 175.82,
+       "p90": 192.8
+      },
+      "requests": {
+       "n": 5,
+       "median": 2,
+       "min": 2,
+       "max": 2,
+       "mean": 2,
+       "p90": 2
+      }
+     },
+     "send_code": {
+      "ms": {
+       "n": 5,
+       "median": 171.8,
+       "min": 170.9,
+       "max": 176.1,
+       "mean": 172.42,
+       "p90": 176.1
+      },
+      "requests": {
+       "n": 5,
+       "median": 2,
+       "min": 2,
+       "max": 2,
+       "mean": 2,
+       "p90": 2
+      }
+     },
+     "verify": {
+      "ms": {
+       "n": 5,
+       "median": 662.6,
+       "min": 655.2,
+       "max": 672.7,
+       "mean": 662.32,
+       "p90": 672.7
+      },
+      "requests": {
+       "n": 5,
+       "median": 8,
+       "min": 8,
+       "max": 8,
+       "mean": 8,
+       "p90": 8
+      }
+     }
+    }
+   },
+   "raw": {
+    "cold": [
+     {
+      "route": "direct",
+      "two_factor": true,
+      "phases": {
+       "password": {
+        "ms": 171.2,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2
+       },
+       "send_code": {
+        "ms": 196.8,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2,
+        "captcha_attempts": 1
+       },
+       "verify": {
+        "ms": 675.1,
+        "requests": 8,
+        "connections": 8,
+        "sim_requests": 8
+       }
+      },
+      "total": {
+       "ms": 1043.1,
+       "requests": 12,
+       "connections": 12,
+       "sim_requests": 12
+      },
+      "result": {
+       "step": "success",
+       "mode": "direct",
+       "jwxt_ready": true
+      }
+     },
+     {
+      "route": "direct",
+      "two_factor": true,
+      "phases": {
+       "password": {
+        "ms": 169.7,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2
+       },
+       "send_code": {
+        "ms": 183.9,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2,
+        "captcha_attempts": 1
+       },
+       "verify": {
+        "ms": 662.4,
+        "requests": 8,
+        "connections": 8,
+        "sim_requests": 8
+       }
+      },
+      "total": {
+       "ms": 1016,
+       "requests": 12,
+       "connections": 12,
+       "sim_requests": 12
+      },
+      "result": {
+       "step": "success",
+       "mode": "direct",
+       "jwxt_ready": true
+      }
+     },
+     {
+      "route": "direct",
+      "two_factor": true,
+      "phases": {
+       "password": {
+        "ms": 172.4,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2
+       },
+       "send_code": {
+        "ms": 185.6,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2,
+        "captcha_attempts": 1
+       },
+       "verify": {
+        "ms": 665.2,
+        "requests": 8,
+        "connections": 8,
+        "sim_requests": 8
+       }
+      },
+      "total": {
+       "ms": 1023.2,
+       "requests": 12,
+       "connections": 12,
+       "sim_requests": 12
+      },
+      "result": {
+       "step": "success",
+       "mode": "direct",
+       "jwxt_ready": true
+      }
+     },
+     {
+      "route": "direct",
+      "two_factor": true,
+      "phases": {
+       "password": {
+        "ms": 172,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2
+       },
+       "send_code": {
+        "ms": 194.6,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2,
+        "captcha_attempts": 1
+       },
+       "verify": {
+        "ms": 662.1,
+        "requests": 8,
+        "connections": 8,
+        "sim_requests": 8
+       }
+      },
+      "total": {
+       "ms": 1028.7,
+       "requests": 12,
+       "connections": 12,
+       "sim_requests": 12
+      },
+      "result": {
+       "step": "success",
+       "mode": "direct",
+       "jwxt_ready": true
+      }
+     },
+     {
+      "route": "direct",
+      "two_factor": true,
+      "phases": {
+       "password": {
+        "ms": 172.3,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2
+       },
+       "send_code": {
+        "ms": 196.1,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2,
+        "captcha_attempts": 1
+       },
+       "verify": {
+        "ms": 676.6,
+        "requests": 8,
+        "connections": 8,
+        "sim_requests": 8
+       }
+      },
+      "total": {
+       "ms": 1045,
+       "requests": 12,
+       "connections": 12,
+       "sim_requests": 12
+      },
+      "result": {
+       "step": "success",
+       "mode": "direct",
+       "jwxt_ready": true
+      }
+     }
+    ],
+    "warm": [
+     {
+      "route": "direct",
+      "two_factor": true,
+      "phases": {
+       "password": {
+        "ms": 172.7,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2
+       },
+       "send_code": {
+        "ms": 170.9,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2,
+        "captcha_attempts": 1
+       },
+       "verify": {
+        "ms": 672.7,
+        "requests": 8,
+        "connections": 8,
+        "sim_requests": 8
+       }
+      },
+      "total": {
+       "ms": 1016.3,
+       "requests": 12,
+       "connections": 12,
+       "sim_requests": 12
+      },
+      "result": {
+       "step": "success",
+       "mode": "direct",
+       "jwxt_ready": true
+      }
+     },
+     {
+      "route": "direct",
+      "two_factor": true,
+      "phases": {
+       "password": {
+        "ms": 170.6,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2
+       },
+       "send_code": {
+        "ms": 171.9,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2,
+        "captcha_attempts": 1
+       },
+       "verify": {
+        "ms": 655.6,
+        "requests": 8,
+        "connections": 8,
+        "sim_requests": 8
+       }
+      },
+      "total": {
+       "ms": 998.1,
+       "requests": 12,
+       "connections": 12,
+       "sim_requests": 12
+      },
+      "result": {
+       "step": "success",
+       "mode": "direct",
+       "jwxt_ready": true
+      }
+     },
+     {
+      "route": "direct",
+      "two_factor": true,
+      "phases": {
+       "password": {
+        "ms": 172.2,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2
+       },
+       "send_code": {
+        "ms": 171.8,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2,
+        "captcha_attempts": 1
+       },
+       "verify": {
+        "ms": 662.6,
+        "requests": 8,
+        "connections": 8,
+        "sim_requests": 8
+       }
+      },
+      "total": {
+       "ms": 1006.6,
+       "requests": 12,
+       "connections": 12,
+       "sim_requests": 12
+      },
+      "result": {
+       "step": "success",
+       "mode": "direct",
+       "jwxt_ready": true
+      }
+     },
+     {
+      "route": "direct",
+      "two_factor": true,
+      "phases": {
+       "password": {
+        "ms": 170.8,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2
+       },
+       "send_code": {
+        "ms": 171.4,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2,
+        "captcha_attempts": 1
+       },
+       "verify": {
+        "ms": 665.5,
+        "requests": 8,
+        "connections": 8,
+        "sim_requests": 8
+       }
+      },
+      "total": {
+       "ms": 1007.7,
+       "requests": 12,
+       "connections": 12,
+       "sim_requests": 12
+      },
+      "result": {
+       "step": "success",
+       "mode": "direct",
+       "jwxt_ready": true
+      }
+     },
+     {
+      "route": "direct",
+      "two_factor": true,
+      "phases": {
+       "password": {
+        "ms": 192.8,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2
+       },
+       "send_code": {
+        "ms": 176.1,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2,
+        "captcha_attempts": 1
+       },
+       "verify": {
+        "ms": 655.2,
+        "requests": 8,
+        "connections": 8,
+        "sim_requests": 8
+       }
+      },
+      "total": {
+       "ms": 1024.1,
+       "requests": 12,
+       "connections": 12,
+       "sim_requests": 12
+      },
+      "result": {
+       "step": "success",
+       "mode": "direct",
+       "jwxt_ready": true
+      }
+     }
+    ]
+   }
+  },
+  "webvpn-80": {
+   "id": "webvpn-80",
+   "route": "webvpn",
+   "rttMs": 80,
+   "vpnRttMs": 80,
+   "unrouted": 0,
+   "cold": {
+    "totalMs": {
+     "n": 5,
+     "median": 1107.5,
+     "min": 1097.9,
+     "max": 1142.8,
+     "mean": 1116.3,
+     "p90": 1142.8
+    },
+    "requests": {
+     "n": 5,
+     "median": 13,
+     "min": 13,
+     "max": 13,
+     "mean": 13,
+     "p90": 13
+    },
+    "connections": {
+     "n": 5,
+     "median": 13,
+     "min": 13,
+     "max": 13,
+     "mean": 13,
+     "p90": 13
+    },
+    "phases": {
+     "password": {
+      "ms": {
+       "n": 5,
+       "median": 171.3,
+       "min": 170.3,
+       "max": 176.8,
+       "mean": 172.64,
+       "p90": 176.8
+      },
+      "requests": {
+       "n": 5,
+       "median": 2,
+       "min": 2,
+       "max": 2,
+       "mean": 2,
+       "p90": 2
+      }
+     },
+     "send_code": {
+      "ms": {
+       "n": 5,
+       "median": 182.9,
+       "min": 182.1,
+       "max": 184,
+       "mean": 182.92,
+       "p90": 184
+      },
+      "requests": {
+       "n": 5,
+       "median": 2,
+       "min": 2,
+       "max": 2,
+       "mean": 2,
+       "p90": 2
+      }
+     },
+     "verify": {
+      "ms": {
+       "n": 5,
+       "median": 753.7,
+       "min": 743.6,
+       "max": 782,
+       "mean": 760.74,
+       "p90": 782
+      },
+      "requests": {
+       "n": 5,
+       "median": 9,
+       "min": 9,
+       "max": 9,
+       "mean": 9,
+       "p90": 9
+      }
+     }
+    },
+    "captchaAttempts": {
+     "n": 5,
+     "median": 1,
+     "min": 1,
+     "max": 1,
+     "mean": 1,
+     "p90": 1
+    }
+   },
+   "warm": {
+    "totalMs": {
+     "n": 5,
+     "median": 1091.1,
+     "min": 1074.2,
+     "max": 1160,
+     "mean": 1101.74,
+     "p90": 1160
+    },
+    "requests": {
+     "n": 5,
+     "median": 13,
+     "min": 13,
+     "max": 13,
+     "mean": 13,
+     "p90": 13
+    },
+    "phases": {
+     "password": {
+      "ms": {
+       "n": 5,
+       "median": 171.7,
+       "min": 170.2,
+       "max": 191.7,
+       "mean": 178.22,
+       "p90": 191.7
+      },
+      "requests": {
+       "n": 5,
+       "median": 2,
+       "min": 2,
+       "max": 2,
+       "mean": 2,
+       "p90": 2
+      }
+     },
+     "send_code": {
+      "ms": {
+       "n": 5,
+       "median": 170.6,
+       "min": 168.8,
+       "max": 185.2,
+       "mean": 172.92,
+       "p90": 185.2
+      },
+      "requests": {
+       "n": 5,
+       "median": 2,
+       "min": 2,
+       "max": 2,
+       "mean": 2,
+       "p90": 2
+      }
+     },
+     "verify": {
+      "ms": {
+       "n": 5,
+       "median": 740.1,
+       "min": 734.9,
+       "max": 783.1,
+       "mean": 750.6,
+       "p90": 783.1
+      },
+      "requests": {
+       "n": 5,
+       "median": 9,
+       "min": 9,
+       "max": 9,
+       "mean": 9,
+       "p90": 9
+      }
+     }
+    }
+   },
+   "raw": {
+    "cold": [
+     {
+      "route": "webvpn",
+      "two_factor": true,
+      "phases": {
+       "password": {
+        "ms": 173.6,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2
+       },
+       "send_code": {
+        "ms": 182.9,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2,
+        "captcha_attempts": 1
+       },
+       "verify": {
+        "ms": 772.7,
+        "requests": 9,
+        "connections": 9,
+        "sim_requests": 9
+       }
+      },
+      "total": {
+       "ms": 1129.2,
+       "requests": 13,
+       "connections": 13,
+       "sim_requests": 13
+      },
+      "result": {
+       "step": "success",
+       "mode": "webvpn",
+       "jwxt_ready": true,
+       "warning": ""
+      }
+     },
+     {
+      "route": "webvpn",
+      "two_factor": true,
+      "phases": {
+       "password": {
+        "ms": 176.8,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2
+       },
+       "send_code": {
+        "ms": 184,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2,
+        "captcha_attempts": 1
+       },
+       "verify": {
+        "ms": 782,
+        "requests": 9,
+        "connections": 9,
+        "sim_requests": 9
+       }
+      },
+      "total": {
+       "ms": 1142.8,
+       "requests": 13,
+       "connections": 13,
+       "sim_requests": 13
+      },
+      "result": {
+       "step": "success",
+       "mode": "webvpn",
+       "jwxt_ready": true,
+       "warning": ""
+      }
+     },
+     {
+      "route": "webvpn",
+      "two_factor": true,
+      "phases": {
+       "password": {
+        "ms": 171.2,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2
+       },
+       "send_code": {
+        "ms": 183.1,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2,
+        "captcha_attempts": 1
+       },
+       "verify": {
+        "ms": 743.6,
+        "requests": 9,
+        "connections": 9,
+        "sim_requests": 9
+       }
+      },
+      "total": {
+       "ms": 1097.9,
+       "requests": 13,
+       "connections": 13,
+       "sim_requests": 13
+      },
+      "result": {
+       "step": "success",
+       "mode": "webvpn",
+       "jwxt_ready": true,
+       "warning": ""
+      }
+     },
+     {
+      "route": "webvpn",
+      "two_factor": true,
+      "phases": {
+       "password": {
+        "ms": 170.3,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2
+       },
+       "send_code": {
+        "ms": 182.1,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2,
+        "captcha_attempts": 1
+       },
+       "verify": {
+        "ms": 751.7,
+        "requests": 9,
+        "connections": 9,
+        "sim_requests": 9
+       }
+      },
+      "total": {
+       "ms": 1104.1,
+       "requests": 13,
+       "connections": 13,
+       "sim_requests": 13
+      },
+      "result": {
+       "step": "success",
+       "mode": "webvpn",
+       "jwxt_ready": true,
+       "warning": ""
+      }
+     },
+     {
+      "route": "webvpn",
+      "two_factor": true,
+      "phases": {
+       "password": {
+        "ms": 171.3,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2
+       },
+       "send_code": {
+        "ms": 182.5,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2,
+        "captcha_attempts": 1
+       },
+       "verify": {
+        "ms": 753.7,
+        "requests": 9,
+        "connections": 9,
+        "sim_requests": 9
+       }
+      },
+      "total": {
+       "ms": 1107.5,
+       "requests": 13,
+       "connections": 13,
+       "sim_requests": 13
+      },
+      "result": {
+       "step": "success",
+       "mode": "webvpn",
+       "jwxt_ready": true,
+       "warning": ""
+      }
+     }
+    ],
+    "warm": [
+     {
+      "route": "webvpn",
+      "two_factor": true,
+      "phases": {
+       "password": {
+        "ms": 170.6,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2
+       },
+       "send_code": {
+        "ms": 170.6,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2,
+        "captcha_attempts": 1
+       },
+       "verify": {
+        "ms": 759.5,
+        "requests": 9,
+        "connections": 9,
+        "sim_requests": 9
+       }
+      },
+      "total": {
+       "ms": 1100.7,
+       "requests": 13,
+       "connections": 13,
+       "sim_requests": 13
+      },
+      "result": {
+       "step": "success",
+       "mode": "webvpn",
+       "jwxt_ready": true,
+       "warning": ""
+      }
+     },
+     {
+      "route": "webvpn",
+      "two_factor": true,
+      "phases": {
+       "password": {
+        "ms": 186.9,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2
+       },
+       "send_code": {
+        "ms": 168.8,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2,
+        "captcha_attempts": 1
+       },
+       "verify": {
+        "ms": 735.4,
+        "requests": 9,
+        "connections": 9,
+        "sim_requests": 9
+       }
+      },
+      "total": {
+       "ms": 1091.1,
+       "requests": 13,
+       "connections": 13,
+       "sim_requests": 13
+      },
+      "result": {
+       "step": "success",
+       "mode": "webvpn",
+       "jwxt_ready": true,
+       "warning": ""
+      }
+     },
+     {
+      "route": "webvpn",
+      "two_factor": true,
+      "phases": {
+       "password": {
+        "ms": 170.2,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2
+       },
+       "send_code": {
+        "ms": 169.1,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2,
+        "captcha_attempts": 1
+       },
+       "verify": {
+        "ms": 734.9,
+        "requests": 9,
+        "connections": 9,
+        "sim_requests": 9
+       }
+      },
+      "total": {
+       "ms": 1074.2,
+       "requests": 13,
+       "connections": 13,
+       "sim_requests": 13
+      },
+      "result": {
+       "step": "success",
+       "mode": "webvpn",
+       "jwxt_ready": true,
+       "warning": ""
+      }
+     },
+     {
+      "route": "webvpn",
+      "two_factor": true,
+      "phases": {
+       "password": {
+        "ms": 171.7,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2
+       },
+       "send_code": {
+        "ms": 170.9,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2,
+        "captcha_attempts": 1
+       },
+       "verify": {
+        "ms": 740.1,
+        "requests": 9,
+        "connections": 9,
+        "sim_requests": 9
+       }
+      },
+      "total": {
+       "ms": 1082.7,
+       "requests": 13,
+       "connections": 13,
+       "sim_requests": 13
+      },
+      "result": {
+       "step": "success",
+       "mode": "webvpn",
+       "jwxt_ready": true,
+       "warning": ""
+      }
+     },
+     {
+      "route": "webvpn",
+      "two_factor": true,
+      "phases": {
+       "password": {
+        "ms": 191.7,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2
+       },
+       "send_code": {
+        "ms": 185.2,
+        "requests": 2,
+        "connections": 2,
+        "sim_requests": 2,
+        "captcha_attempts": 1
+       },
+       "verify": {
+        "ms": 783.1,
+        "requests": 9,
+        "connections": 9,
+        "sim_requests": 9
+       }
+      },
+      "total": {
+       "ms": 1160,
+       "requests": 13,
+       "connections": 13,
+       "sim_requests": 13
+      },
+      "result": {
+       "step": "success",
+       "mode": "webvpn",
+       "jwxt_ready": true,
+       "warning": ""
+      }
+     }
+    ]
+   }
+  }
+ }
+}

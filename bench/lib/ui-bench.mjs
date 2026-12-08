@@ -32,11 +32,14 @@ const INIT = `(() => {
  * @param {number} o.rounds                  tab 轮转轮数
  */
 export async function measureUi(pw, o) {
-  const browser = await pw[o.engine].launch();
+  // BENCH_CHROMIUM_CHANNEL=chrome 可改用本机 Google Chrome（Playwright 自带 Chromium 未下载时冒烟用；正式数据用自带版本）
+  const channel = o.engine === 'chromium' ? process.env.BENCH_CHROMIUM_CHANNEL : undefined;
+  const browser = await pw[o.engine].launch(channel ? { channel } : {});
   const blocked = [];
   const loads = [], switches = [];
   try {
-    for (let i = 0; i < o.loads; i++) {
+    // 第 0 次为预热（浏览器进程/磁盘缓存冷启动），不计入
+    for (let i = -1; i < o.loads; i++) {
       const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
       await ctx.route('**/*', r => { const u = new URL(r.request().url()); if (u.hostname === '127.0.0.1' || u.protocol === 'data:' || u.protocol === 'blob:') return r.continue(); blocked.push(u.href); return r.abort(); });
       await ctx.addInitScript({ content: INIT + `;window.__readyProbe = () => { try { return !!(${o.readyProbe}); } catch (_) { return false; } };` });
@@ -47,7 +50,7 @@ export async function measureUi(pw, o) {
       await page.waitForFunction(() => window.__ready !== undefined, null, { timeout: 60_000 });
       const nav = await page.evaluate(() => { const n = performance.getEntriesByType('navigation')[0]; return { domContentLoaded: n.domContentLoadedEventEnd, load: n.loadEventEnd, interactive: window.__ready, transfer: n.transferSize, decoded: n.decodedBodySize }; });
       await page.evaluate(() => window.__idle());
-      loads.push({ ...nav, errors });
+      if (i >= 0) loads.push({ ...nav, errors });
       if (i === o.loads - 1) {
         const res = await page.evaluate(async ({ tabs, sel, rounds }) => {
           const out = []; const visited = new Set([tabs[0]]); let cur = tabs[0];
@@ -55,9 +58,9 @@ export async function measureUi(pw, o) {
             if (t === cur) continue;
             const b = document.querySelector(sel.replace('{id}', t));
             if (!b) { out.push({ to: t, missing: true }); continue; }
-            const t0 = performance.now(); b.click(); await window.__raf2(); const t1 = performance.now();
+            const t0 = performance.now(); b.click(); const ts = performance.now(); await window.__raf2(); const t1 = performance.now();
             await window.__idle(); await window.__raf2(); const t2 = performance.now();
-            out.push({ from: cur, to: t, ms: t1 - t0, settledMs: t2 - t0, first: !visited.has(t) });
+            out.push({ from: cur, to: t, ms: t1 - t0, syncMs: ts - t0, settledMs: t2 - t0, first: !visited.has(t) });
             visited.add(t); cur = t;
           }
           return out;
@@ -67,5 +70,5 @@ export async function measureUi(pw, o) {
       await ctx.close();
     }
   } finally { await browser.close(); }
-  return { engine: o.engine, version: undefined, loads, switches, blocked };
+  return { engine: o.engine, version: browser.version(), channel: channel ?? 'bundled', loads, switches, blocked };
 }

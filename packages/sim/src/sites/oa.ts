@@ -2,7 +2,7 @@
 // 两条真实详情页 fixture（tests/fixtures/oa/detail_*.html）原样返回；其余为合成页面，结构与真实页一致。
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { html, respond, redirect, esc, type SimRequest, type SimResponse } from '../http.ts';
+import { html, respond, esc, type SimRequest, type SimResponse } from '../http.ts';
 import { oaAttachDecode } from '../codec.ts';
 import type { SimState } from '../state.ts';
 import type { Notice } from '../world.ts';
@@ -82,4 +82,3 @@ ${atts ? `<div class="fujian">附件：<br/>${atts}</div>` : ''}
 </div></body></html>`);
   }
 }
-void redirect;

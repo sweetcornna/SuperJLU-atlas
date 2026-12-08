@@ -121,7 +121,15 @@ function rssKB(pid) { const r = spawnSync('ps', ['-o', 'rss=', '-p', String(pid)
 function get(url, headers = {}, method = 'GET', body) {
   return new Promise((res, rej) => { const u = new URL(url); const q = http.request({ host: u.hostname, port: u.port, path: u.pathname + u.search, method, headers: { ...headers, ...(body ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) } : {}) }, agent: false }, r => { const c = []; r.on('data', d => c.push(d)); r.on('end', () => res({ status: r.statusCode, body: Buffer.concat(c), headers: r.headers })); }); q.on('error', rej); if (body) q.write(body); q.end(); });
 }
-async function v1Ui(server, headers) { return { home: await get(server.url, headers), data: await get(new URL('/api/data', server.url).toString(), headers) }; }
+// v1 UI：/?t=<token> → 302 / 并下发会话 Cookie；之后带 Cookie + X-SuperJLU-Token 访问
+async function v1Ui(server, headers) {
+  const first = await get(server.url, headers);
+  const cookie = [].concat(first.headers['set-cookie'] ?? []).map(c => c.split(';')[0]).join('; ');
+  const h = cookie ? { ...headers, cookie } : headers;
+  const home = first.status === 302 ? await get(new URL(first.headers.location, server.url).toString(), h) : first;
+  if (home.status !== 200 || !home.body.length) throw new Error('v1 首页取不到：' + home.status);
+  return { home, data: await get(new URL('/api/data', server.url).toString(), h), headers: h };
+}
 
 async function v1Memory() {
   const sim = await createSim({ rttMs: 0, vpnRttMs: 0, certDir: scratchDir('certs') });
@@ -134,15 +142,16 @@ async function v1Memory() {
     const pid = srv.info.pid, H = { 'X-SuperJLU-Token': srv.info.token };
     await new Promise(r => setTimeout(r, 500));
     const idle = rssKB(pid);
-    await v1Ui(srv.info, H);
+    const { headers: HC } = await v1Ui(srv.info, H);
     const afterPage = rssKB(pid);
     const t0 = performance.now();
-    const rf = await get(new URL('/api/refresh', srv.info.url).toString(), H, 'POST', '{}');
+    const rf = await get(new URL('/api/refresh', srv.info.url).toString(), HC, 'POST', '{}');
     const refreshMs = performance.now() - t0;
     const afterSync = rssKB(pid);
-    for (let k = 0; k < 3; k++) await get(new URL('/api/data', srv.info.url).toString(), H);
+    for (let k = 0; k < 3; k++) await get(new URL('/api/data', srv.info.url).toString(), HC);
     const afterData = rssKB(pid);
-    samples.push({ pid, idleKB: idle, afterPageKB: afterPage, afterSyncKB: afterSync, afterDataKB: afterData, refreshStatus: rf.status, refreshMs });
+    samples.push({ pid, idleKB: idle, afterPageKB: afterPage, afterSyncKB: afterSync, afterDataKB: afterData, refreshStatus: rf.status, refreshOk: JSON.parse(rf.body.toString()).ok === true, refreshMs });
+    if (rf.status !== 200) throw new Error('UI 进程内同步失败 ' + rf.status + rf.body.toString().slice(0, 300));
     srv.proc.kill('SIGTERM');
     rmSync(home, { recursive: true, force: true });
   }
@@ -165,19 +174,19 @@ async function v1UiSuite() {
     const { home: page, data } = await v1Ui(srv.info, H);
     out.datasets[ds] = { homeHtmlBytes: page.body.length, homeHtmlGzip: gzipSync(page.body).length, homeHtmlBrotli: brotliCompressSync(page.body).length,
       apiDataBytes: data.body.length, apiDataGzip: gzipSync(data.body).length, apiDataBrotli: brotliCompressSync(data.body).length, engines: {} };
-    for (const engine of ['chromium', 'webkit']) {
+    for (const engine of opt('--engines', 'chromium,webkit').split(',')) {
       try {
         const r = await measureUi(pw, { engine, url: srv.info.url, tabs: ['kb', 'cj', 'xy', 'js', 'ks', 'oa', 'sz'], tabSelector: 'nav button[data-t="{id}"]',
           readyProbe: "document.querySelector('#grid') && document.querySelector('#grid').querySelectorAll('*').length > 20", loads: quick ? 2 : ITER, rounds: quick ? 3 : 10 });
         const sw = r.switches.filter(s => !s.missing);
         const byTab = Object.fromEntries(['kb', 'cj', 'xy', 'js', 'ks', 'oa', 'sz'].map(t => [t, {
           first: sw.find(s => s.to === t && s.first) ?? null,
-          steadyMs: summarize(sw.filter(s => s.to === t && !s.first).map(s => s.ms)), steadySettledMs: summarize(sw.filter(s => s.to === t && !s.first).map(s => s.settledMs)) }]));
+          steadyMs: summarize(sw.filter(s => s.to === t && !s.first).map(s => s.ms)), steadySyncMs: summarize(sw.filter(s => s.to === t && !s.first).map(s => s.syncMs)), steadySettledMs: summarize(sw.filter(s => s.to === t && !s.first).map(s => s.settledMs)) }]));
         out.datasets[ds].engines[engine] = {
           interactiveMs: summarize(pick(r.loads, 'interactive')), domContentLoadedMs: summarize(pick(r.loads, 'domContentLoaded')), loadMs: summarize(pick(r.loads, 'load')),
-          switchMs: summarize(sw.filter(s => !s.first).map(s => s.ms)), switchSettledMs: summarize(sw.filter(s => !s.first).map(s => s.settledMs)),
+          switchMs: summarize(sw.filter(s => !s.first).map(s => s.ms)), switchSettledMs: summarize(sw.filter(s => !s.first).map(s => s.settledMs)), switchSyncMs: summarize(sw.filter(s => !s.first).map(s => s.syncMs)),
           firstVisitMs: summarize(sw.filter(s => s.first).map(s => s.ms)), byTab, pageErrors: [...new Set(r.loads.flatMap(l => l.errors))], blocked: [...new Set(r.blocked)], missingTabs: r.switches.filter(s => s.missing).map(s => s.to) };
-        out.engines[engine] = pw[engine].name();
+        out.engines[engine] = `${r.version}（${r.channel}）`;
         log('ui', ds, engine, out.datasets[ds].engines[engine].interactiveMs, out.datasets[ds].engines[engine].switchMs);
       } catch (e) { out.datasets[ds].engines[engine] = { error: String(e).slice(0, 500) }; log('ui', ds, engine, 'ERROR', e); }
     }

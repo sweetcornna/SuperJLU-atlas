@@ -4,7 +4,6 @@ import { html, json, redirect, cookie, respond, type SimRequest, type SimRespons
 import type { SimState, IeduSession } from '../state.ts';
 import type { CasSite } from './cas.ts';
 import type { Row } from '../world.ts';
-import { rng } from '../rng.ts';
 
 const BASE = 'https://iedu.jlu.edu.cn';
 const PORTAL = '/jwapp/sys/emaphome/portal/index.do';
@@ -177,9 +176,7 @@ export class IeduSite {
     const app = this.appOf(path);
     if (app && app !== 'jwpubapp' && !s.apps.has(app) && !path.startsWith('/jwapp/code/')) return respond(403, '<html><body><h1>403 Forbidden</h1></body></html>', 'text/html;charset=UTF-8');
     if (req.method === 'GET' && !isMeta && !path.endsWith('kxjscx.do') && !path.includes('rxylgpacx.do')) return respond(405, 'Method Not Allowed', 'text/plain');
-    void path;
     const out = ep(req.form.size ? req.form : req.query, s, req);
     return 'status' in (out as SimResponse) && 'body' in (out as SimResponse) ? out as SimResponse : json(out);
   }
 }
-export const _test = { hash01, rng };

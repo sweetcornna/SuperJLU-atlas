@@ -67,7 +67,7 @@ if (query) {
     `| 空教室查询（无缓存：元数据发现 + 方案试探） | ${rng(query.rooms.cold.ms)} ms，${med(query.rooms.cold.requests)} 个往返，${query.rooms.cold.rooms} 间 |`,
     `| 空教室查询（profile 缓存命中） | ${rng(query.rooms.warm.ms)} ms，${med(query.rooms.warm.requests)} 个往返 |`,
     `| 空教室查询（再次） | ${rng(query.rooms.warm2.ms)} ms，${med(query.rooms.warm2.requests)} 个往返 |`, '',
-    '空教室查询含网络（RTT 30 ms）。v1 首次查询会把 4 个元数据模块 × 4 种取法全部试一遍，模拟器对其中不存在的返回 404：', '',
+    '空教室查询含网络（RTT 30 ms）。v1 首次查询先进入应用，再由 `emap.discover` 不论命中与否抓取全部 13 个候选视图脚本（上限 30 个），然后按 `META_MODULES` 依次试探元数据接口（POST / GET ?*json=1 / GET），直到命中 kxjscx 之外的可用模块为止。下列地址在模拟器上 404（模拟器只实现 `kxjscx.do` 元数据与 `cxkxjs.do`；真实服务器上存在的视图脚本还会把其引用的脚本继续入队，所以这个往返数是下限估计）：', '',
     ...(query.roomsUnroutedProbes ?? []).map(u => '- `' + u + '`'), '');
 }
 
