@@ -26,7 +26,11 @@ test('R7 Windows #7 / Linux #7: one release-tag grammar gates every platform map
   const workflow = await readFile(new URL('../../.github/workflows/release.yml', import.meta.url), 'utf8');
   match(workflow, /node scripts\/build-common\/version\.mjs "\$version" >> "\$GITHUB_OUTPUT"/);
   const linux = await readFile(new URL('./build-linux.sh', import.meta.url), 'utf8');
-  match(linux, /build-common\/version\.mjs" "\$version" \| sed -n 's\/\^deb_version=\/\/p'/);
+  match(linux, /build-common\/version\.mjs" "\$3"\)/);
+  match(linux, /package_version=\$\(sed -n 's\/\^deb_version=\/\/p'/);
+  const pack = await readFile(new URL('../../apps/linux/packaging/build.sh', import.meta.url), 'utf8');
+  match(pack, /build-common\/version\.mjs" "\$version"\)/);
+  match(pack, /package_version=.*s\/\^deb_version=\/\/p/);
 });
 
 test('R5W-12 / R6W-8: Windows packages upgrade through alpha, beta and RC to stable', async () => {
