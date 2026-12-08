@@ -1,7 +1,7 @@
 // 考试页纯逻辑与 .ics 生成：ui-B13（倒计时按开始时间判"已结束"、不随时间刷新）的复现与回归；ICS 转义/折行的性质测试（种子可复现）。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { examTimes, examView, sortExams, nextBoundary } from '../../src/pages/exams/logic.ts';
+import { examTimes, examView, sortExams } from '../../src/pages/exams/logic.ts';
 import { examsIcs, escapeText, fold, trigger, utf8Base64 } from '../../src/pages/exams/ics.ts';
 import type { Exam } from '../../src/types.ts';
 import { rng } from './prng.ts';
@@ -56,7 +56,7 @@ test('与设备时区无关（TZ=America/Los_Angeles/UTC 下同样按上海时�
   assert.deepEqual([v.phase, v.big, v.unit, v.today], ['upcoming', '7', '小时后', true]);
 });
 
-test('排序：进行中 → 即将（开考早的在前）→ 待定 → 已结束（最近的在前）；下一个刷新边界', () => {
+test('排序：进行中 → 即将（开考早的在前）→ 待定 → 已结束（最近的在前）', () => {
   const now = at('2026-11-03T09:00:00');
   const list = [
     X({ id: 'done-old', name: 'A', date: '2026-10-17', start: '2026-10-17T13:30', end: '2026-10-17T15:30' }),
@@ -67,7 +67,6 @@ test('排序：进行中 → 即将（开考早的在前）→ 待定 → 已结
     X({ id: 'done-new', name: 'F', date: '2026-11-01', start: '2026-11-01T08:00', end: '2026-11-01T10:00' }),
   ].map(e => examView(e, now));
   assert.deepEqual(sortExams(list).map(v => v.exam.id), ['now', 'soon', 'later', 'tbd', 'done-new', 'done-old']);
-  assert.equal(nextBoundary(list, now.getTime()), Date.parse('2026-11-03T10:00:00+08:00'));
 });
 
 const unfold = (s: string) => s.replace(/\r\n /g, '');

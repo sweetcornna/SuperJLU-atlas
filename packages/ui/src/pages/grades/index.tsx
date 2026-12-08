@@ -10,7 +10,8 @@ import type { GpaRuleId, Grade, GradeTotals, Scheme } from '../../types.ts';
 import { PageHeader, IconButton, Button, Card, EmptyState, Skeleton, Banner, Badge, Icon, SearchField, Spinner, confirmDialog, openMenu } from '../../components/index.ts';
 import { REASON, excludedGroups, filterGrades, fmtCredit, fmtGpa, fmtPoint, fmtScore, groupByTerm, isFail, previewTotals, retakeLabel, ruleState, selectedBy, sortTerms, termLabel, type ExcludeReason, type Preview } from './logic.ts';
 import { openExcluded, openImport, openRules, openSaveScheme, setSource } from './sheets.tsx';
-import { editing, query, termSel, RULE_SHORT } from './store.ts';
+import { SyncBanner } from '../_shared/SyncBanner.tsx';
+import { editing, ownerOf, query, termSel, RULE_SHORT } from './store.ts';
 
 const app = () => ctx.app;
 
@@ -25,9 +26,17 @@ async function doSync() {
   } catch (e) { toast(errorText(e), { kind: 'error' }); }
 }
 
-export function startEdit(from: Scheme) {
-  const grades = state.value.grades;
-  editing.value = { from, selected: new Set(grades.filter(g => selectedBy(from, g)).map(g => g.key)), initial: from };
+/**
+ * 进入编辑：初始勾选以核心 compute 的结果为准（有学分的课 = 没被标成 not-selected 的课），保证"打开就和当前汇总一致"，
+ * 不依赖 UI 侧对核心 selectedBy 的镜像（核心还有按培养方案补全课程性质后的旧键回退）。0 学分的课不参与计算，按方案镜像显示。
+ */
+export function startEdit(base: Scheme, asNew: boolean) {
+  const st = state.value, grades = st.grades;
+  let notSel: Set<string>;
+  try { notSel = new Set(app().grades.compute({ scheme: base.id }).excluded.filter(e => e.reason === 'not-selected').map(e => e.key)); }
+  catch { notSel = new Set(grades.filter(g => !selectedBy(base, g)).map(g => g.key)); }
+  const selected = new Set(grades.filter(g => (g.credit > 0 ? !notSel.has(g.key) : selectedBy(base, g))).map(g => g.key));
+  editing.value = { from: asNew ? { ...base, id: '', name: '', builtin: false } : base, initial: new Set(selected), selected, owner: ownerOf(st) };
 }
 
 async function schemeMenu(el: Element) {
@@ -43,8 +52,8 @@ async function schemeMenu(el: Element) {
   ], '成绩方案');
   if (!v) return;
   if (v.kind === 'use' && v.id && v.id !== cur.id) await app().settings.set('defaultScheme', v.id).catch(e => toast(errorText(e), { kind: 'error' }));
-  else if (v.kind === 'new') startEdit({ ...cur, id: '', name: '', builtin: false });
-  else if (v.kind === 'edit') startEdit(cur);
+  else if (v.kind === 'new') startEdit(cur, true);
+  else if (v.kind === 'edit') startEdit(cur, false);
   else if (v.kind === 'delete') {
     const ok = await confirmDialog({ title: '删除方案「' + cur.name + '」？', message: '只删除这个自定义方案的勾选记录，不影响成绩本身。删除后改用「所有课程」方案。', confirm: '删除', danger: true });
     if (!ok) return;
@@ -56,6 +65,15 @@ async function schemeMenu(el: Element) {
 async function termMenu(el: Element, terms: string[]) {
   const v = await openMenu<string>(el, [{ value: 'all', label: '全部学期', checked: termSel.value === 'all' }, ...terms.map(t => ({ value: t, label: termLabel(t), checked: termSel.value === t }))], '选择学期');
   if (v !== undefined) termSel.value = v;
+}
+
+async function sourceMenu(el: Element) {
+  const st = state.value;
+  const v = await openMenu<'school' | 'import'>(el, [
+    { value: 'school', label: '教务成绩', checked: st.gradeSource === 'school', hint: '从教务同步' },
+    { value: 'import', label: '导入的成绩单', checked: st.gradeSource === 'import', ...(st.importedFile ? { hint: st.importedFile } : {}) },
+  ], '成绩来源');
+  if (v && v !== st.gradeSource) void setSource(v);
 }
 
 async function moreMenu(el: Element) {
@@ -98,6 +116,11 @@ function Summary({ t, preview, scheme, rule, terms, gradeCount }: { t: GradeTota
           <span class="ink3">规则</span><span class="gr-chip-v">{auto ? '自动 · ' : ''}{RULE_SHORT[rule]}</span>
           {rs === 'unverified' && <Badge tone="warn">未核实</Badge>}<Icon name="chevron-down" size="sm" />
         </button>
+        {st.importedFile && (
+          <button type="button" class="gr-chip" aria-haspopup="menu" onClick={e => sourceMenu(e.currentTarget)} disabled={!!preview}>
+            <span class="ink3">来源</span><span class="gr-chip-v">{st.gradeSource === 'import' ? '导入的成绩单' : '教务成绩'}</span><Icon name="chevron-down" size="sm" />
+          </button>
+        )}
         {terms.length > 1 && (
           <button type="button" class="gr-chip" aria-haspopup="menu" onClick={e => termMenu(e.currentTarget, terms)}>
             <span class="ink3">学期</span><span class="gr-chip-v">{termSel.value === 'all' ? '全部' : termLabel(termSel.value, true)}</span><Icon name="chevron-down" size="sm" />
@@ -216,7 +239,7 @@ function EditBar({ visible }: { visible: Grade[] }) {
         <Button size="sm" variant="plain" onClick={() => setMany(() => true)}>全选</Button>
         <Button size="sm" variant="plain" onClick={() => setMany(() => false)}>全不选</Button>
         <Button size="sm" variant="plain" onClick={() => setMany(g => g.category === '必修')}>只选必修</Button>
-        <Button size="sm" variant="plain" onClick={() => setMany(g => selectedBy(ed.initial, g))}>恢复</Button>
+        <Button size="sm" variant="plain" onClick={() => setMany(g => ed.initial.has(g.key))}>恢复</Button>
       </div>
       <div class="gr-editbar-main">
         <Button size="sm" variant="secondary" onClick={() => { editing.value = null; }}>取消</Button>
@@ -237,7 +260,10 @@ function Loading() {
 
 function Body() {
   const st = state.value, a = app();
-  const grades = st.grades, ed = editing.value;
+  const grades = st.grades;
+  // 账号、演示模式或数据源变了：丢弃编辑中的方案（勾选的课程键属于原来的成绩）
+  const ed = editing.value && editing.value.owner === ownerOf(st) ? editing.value : null;
+  useEffect(() => { if (editing.value && !ed) editing.value = null; });
   const scheme = currentScheme(st.schemes, st.prefs.defaultScheme);
   const rule = useMemo(() => a.grades.effectiveRule(), [st.prefs.gpaRule, st.prefs.cohort, a]);
   const terms = useMemo(() => sortTerms(grades.map(g => g.term)), [grades]);
@@ -280,12 +306,7 @@ function Body() {
           {st.importedFile ? '「' + st.importedFile + '」' : '导入的成绩'}不会被教务同步覆盖；绩点按下面的规则重新计算。
         </Banner>
       )}
-      {err && !imported && (
-        <Banner kind={err.code === 'offline' ? 'offline' : err.code === 'session-expired' ? 'warn' : 'error'} title={err.code === 'session-expired' ? '登录已过期' : '成绩没有更新'}
-          action={err.code === 'session-expired' ? { label: '重新登录', run: () => goTab('more') } : st.account ? { label: '重试', run: () => void doSync() } : undefined}>
-          {err.message}{grades.length ? '。下面是上次同步的成绩。' : ''}
-        </Banner>
-      )}
+      {!imported && <SyncBanner errors={[err]} what="成绩" hasData={grades.length > 0} retry={() => void doSync()} />}
       {running && grades.length > 0 && !imported && <p class="gr-syncing t-footnote ink2" role="status"><Spinner size={14} />正在同步成绩…</p>}
       {!grades.length && running ? <Loading /> : !grades.length ? (
         <Card>

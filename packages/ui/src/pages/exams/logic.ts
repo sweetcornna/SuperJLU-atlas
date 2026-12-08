@@ -62,9 +62,3 @@ export function sortExams(views: ExamView[]): ExamView[] {
     || a.exam.name.localeCompare(b.exam.name, 'zh-CN'));
 }
 
-/** 下一次界面需要刷新的时刻（毫秒）：最近的开考/结束边界；没有则 null。分钟时钟之外，边界到来时立即刷新阶段。 */
-export function nextBoundary(views: ExamView[], nowMs: number): number | null {
-  let best: number | null = null;
-  for (const v of views) for (const t of [v.start, v.end]) if (t !== null && t > nowMs && (best === null || t < best)) best = t;
-  return best;
-}

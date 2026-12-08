@@ -4,7 +4,7 @@ import { state, ctx, hasCap, isMobile } from '../../app/context.ts';
 import { toast, errorText } from '../../app/toast.ts';
 import type { GpaRuleId, Grade, GradeTotals, Prefs, Scheme } from '../../types.ts';
 import { Badge, Button, Icon, Segmented, Spinner, Switch, TextField, confirmDialog, openSheet } from '../../components/index.ts';
-import { REASON, cohortText, delta, excludedGroups, fmtGpa, fmtPoint, fmtScore, ruleDiff, ruleState, schemeNameError, termLabel, type Preview, type RuleState } from './logic.ts';
+import { REASON, autoRule, cohortText, delta, excludedGroups, fmtGpa, fmtPoint, fmtScore, ruleDiff, ruleState, schemeNameError, termLabel, type Preview, type RuleState } from './logic.ts';
 import { editing, termSel, RULE_SHORT } from './store.ts';
 const app = () => ctx.app;
 
@@ -58,7 +58,7 @@ function RuleSheet() {
         <label class="gr-rule">
           <input type="radio" name="gpa-rule" value="auto" checked={pref === 'auto'} onChange={() => void setRule('auto')} />
           <span class="gr-rule-body">
-            <span class="gr-rule-name">自动（按入学年级）<Badge tone="accent">当前：{RULE_SHORT[pref === 'auto' ? eff : a.grades.effectiveRule()]}</Badge></span>
+            <span class="gr-rule-name">自动（按入学年级）<Badge tone="accent">{pref === 'auto' ? '当前：' : '会用：'}{RULE_SHORT[pref === 'auto' ? eff : autoRule(infos, states, st.prefs.cohort)]}</Badge></span>
             <span class="t-footnote ink2">按入学年级选择适用的吉大规则{st.prefs.cohort ? '（' + st.prefs.cohort + ' 级）' : '（未设置入学年级，按旧版）'}。</span>
           </span>
         </label>

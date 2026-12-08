@@ -2,7 +2,7 @@
 // （随机成绩 × 随机勾选 × 三种规则 × 学期筛选，种子可复现）、两规则逐课差异、方案名校验。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cohortText, delta, excludedGroups, filterGrades, fmtPoint, groupByTerm, isFail, previewTotals, retakeLabel, roundEven, ruleDiff, ruleState, schemeNameError, selectedBy, sortTerms, termLabel } from '../../src/pages/grades/logic.ts';
+import { autoRule, cohortText, delta, excludedGroups, filterGrades, fmtPoint, groupByTerm, isFail, previewTotals, retakeLabel, roundEven, ruleDiff, ruleState, schemeNameError, selectedBy, sortTerms, termLabel } from '../../src/pages/grades/logic.ts';
 import { builtinSchemes, computeGrades, createGradeRules, makeGrades, selectedBy as coreSelectedBy } from '../../../core/src/grades/index.ts';
 import type { GpaRuleId, Grade, Scheme } from '../../src/types.ts';
 import { rng } from './prng.ts';
@@ -70,6 +70,11 @@ test('规则状态：未配置新版 → 未启用（而不是隐藏）；旧版
   assert.equal(ruleState(nw, g, (x, r) => configured.pointOf(x, r, 2025)), 'unverified');
   assert.equal(ruleState({ ...nw, summary: '按配置的表换算。' }, g, () => null), 'disabled', '一门都换算不出 → 未启用');
   assert.equal(cohortText(nw.cohorts), '2025 级及以后');
+  // 「自动」选择：新版未启用 → 旧版；启用且年级在范围内 → 新版；年级未知 → 旧版
+  assert.equal(autoRule(rules.info, st as never, 2030), 'jlu-2016');
+  const st2 = { 'jlu-2016': 'unverified', 'jlu-new': 'unverified', reported: 'verified' } as const;
+  assert.deepEqual([autoRule(configured.info, st2, 2025), autoRule(configured.info, st2, 2024), autoRule(configured.info, st2, null)], ['jlu-new', 'jlu-2016', 'jlu-2016']);
+  assert.deepEqual([2025, 2024, null].map(c => configured.effective('auto', c)), ['jlu-new', 'jlu-2016', 'jlu-2016'], '与核心 effective(auto) 一致');
   assert.equal(cohortText({ from: 2020, to: 2024 }), '2020–2024 级');
   assert.equal(cohortText(null), null);
 });

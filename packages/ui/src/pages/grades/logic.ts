@@ -65,6 +65,12 @@ export function ruleState(info: GpaRuleInfo, grades: readonly Grade[], pointOf: 
   if (probe.length && probe.every(g => pointOf(g, info.id) === null)) return 'disabled';
   return info.verified ? 'verified' : 'unverified';
 }
+/** 「自动」会选哪条规则：与核心 cohortRule 同口径——新版启用且入学年级落在它的适用范围内才用新版，否则旧版。 */
+export function autoRule(infos: readonly GpaRuleInfo[], states: Readonly<Record<GpaRuleId, RuleState>>, cohort: number | null): GpaRuleId {
+  const nw = infos.find(i => i.id === 'jlu-new');
+  const r = nw?.cohorts;
+  return nw && states['jlu-new'] !== 'disabled' && r && cohort !== null && cohort >= (r.from ?? -Infinity) && cohort <= (r.to ?? Infinity) ? 'jlu-new' : 'jlu-2016';
+}
 export function cohortText(c: GpaRuleInfo['cohorts']): string | null {
   if (!c || (c.from === undefined && c.to === undefined)) return null;
   if (c.from !== undefined && c.to !== undefined) return c.from === c.to ? `${c.from} 级` : `${c.from}–${c.to} 级`;

@@ -30,8 +30,7 @@ html[data-form=mobile] .ac-job-actions{display:grid;grid-template-columns:1fr}
 .ac-group[data-depth="1"]>.ac-group-head{--depth-pad:16px}
 .ac-group[data-depth="2"]>.ac-group-head{--depth-pad:32px}
 .ac-group[data-depth="3"]>.ac-group-head,.ac-group[data-depth="4"]>.ac-group-head{--depth-pad:44px}
-.ac-group-head:hover:not(:disabled){background:var(--hover)}
-.ac-group-head:disabled{cursor:default;color:inherit}
+button.ac-group-head:hover{background:var(--hover)}
 .ac-group-head:focus-visible{outline-offset:-2px;border-radius:0}
 .ac-chev{color:var(--ink3);transition:transform var(--dur-fast) var(--ease-standard)}
 .ac-chev-pad{width:var(--icon-sm);flex:none}

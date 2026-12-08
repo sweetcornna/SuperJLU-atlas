@@ -6,9 +6,10 @@ import { goTab } from '../../app/nav.ts';
 import { toast, errorText } from '../../app/toast.ts';
 import type { PageProps } from '../../app/tabs.tsx';
 import type { Exam } from '../../types.ts';
-import { PageHeader, IconButton, Button, EmptyState, Skeleton, Banner, Badge, Icon, Card, Spinner } from '../../components/index.ts';
+import { PageHeader, IconButton, Button, EmptyState, Skeleton, Badge, Icon, Card, Spinner } from '../../components/index.ts';
 import { examView, sortExams, type ExamView } from './logic.ts';
 import { examsIcs, utf8Base64 } from './ics.ts';
+import { SyncBanner } from '../_shared/SyncBanner.tsx';
 
 async function saveIcs(list: Exam[], name: string) {
   const { ics, count } = examsIcs(list, clock.value);
@@ -73,12 +74,7 @@ function Body() {
           : <Button size="sm" variant="secondary" icon="download" onClick={() => saveIcs(pending.map(v => v.exam), 'SuperJLU-考试安排.ics')}>全部加入日历</Button>)}
         {st.account && <IconButton icon="sync" label={running ? '正在同步考试安排' : '同步考试安排'} disabled={running} onClick={doSync} />}
       </>} />
-      {err && (
-        <Banner kind={err.code === 'offline' ? 'offline' : err.code === 'session-expired' ? 'warn' : 'error'} title={err.code === 'session-expired' ? '登录已过期' : '考试安排没有更新'}
-          action={err.code === 'session-expired' ? { label: '重新登录', run: () => goTab('more') } : st.account ? { label: '重试', run: doSync } : undefined}>
-          {err.message}{st.exams.length ? '。下面是上次同步的安排。' : ''}
-        </Banner>
-      )}
+      <SyncBanner errors={[err]} what="考试安排" hasData={st.exams.length > 0} retry={doSync} />
       {running && st.exams.length > 0 && <p class="exam-syncing t-footnote ink2" role="status"><Spinner size={14} />正在同步考试安排…</p>}
       {!st.exams.length && running ? <ListSkeleton /> : !st.exams.length ? (
         <Card>

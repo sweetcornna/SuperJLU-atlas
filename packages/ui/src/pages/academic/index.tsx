@@ -1,7 +1,7 @@
 // 学业页：教务官方绩点、学业完成情况（课组进度树 + 课程状态筛选）、从教务更新、请教务重新计算（二次确认 + 任务进度；
 // "提交结果未知"单独提示先去教务核对，不当成普通可重试失败——修 ui-B17 进度从不显示）。
 import { signal } from '@preact/signals';
-import { useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useState } from 'preact/hooks';
 import { state, ctx } from '../../app/context.ts';
 import { goTab } from '../../app/nav.ts';
 import { toast, errorText } from '../../app/toast.ts';
@@ -9,20 +9,23 @@ import { hm, monthDay } from '../../app/time.ts';
 import type { PageProps } from '../../app/tabs.tsx';
 import type { CompletionGroup, ModuleId } from '../../types.ts';
 import { PageHeader, IconButton, Button, Card, EmptyState, Skeleton, Banner, Badge, Progress, Icon, Segmented, confirmDialog, openMenu } from '../../components/index.ts';
+import { SyncBanner } from '../_shared/SyncBanner.tsx';
 import { allCodes, classifyJob, countCourses, credit, progressOf, ratio, remaining, showsSubmitted, statusCounts, type CourseFilter, type JobPhase } from './logic.ts';
 
 // ---------- 重算任务（模块级：切走 tab 也继续轮询，回来状态还在） ----------
-interface Recalc { phase: JobPhase; progress: number | null; message: string; jobId?: string; seen: boolean }
+interface Recalc { phase: JobPhase; progress: number | null; message: string; jobId?: string; seen: boolean; owner: string }
+/** 任务属于哪个账号（演示模式单独算）：换账号/进出演示后旧任务的卡片不再显示，轮询也停止。 */
+const ownerOf = (s: { demo: boolean; account: { username: string } | null }) => (s.demo ? 'demo' : s.account?.username ?? '');
 export const recalc = signal<Recalc | null>(null);
 const POLL_MS = 1500, GIVE_UP_MS = 150_000;
 let pollToken = 0;
 
 async function startRecalc() {
-  const token = ++pollToken;
-  recalc.value = { phase: 'starting', progress: null, message: '正在请求教务重新计算…', seen: false };
+  const token = ++pollToken, owner = ownerOf(state.value);
+  recalc.value = { phase: 'starting', progress: null, message: '正在请求教务重新计算…', seen: false, owner };
   let jobId: string;
   try { jobId = (await ctx.app.academic.recalculate(true)).jobId; }
-  catch (e) { if (token === pollToken) recalc.value = { phase: 'failed', progress: null, message: errorText(e, '暂时无法请求计算，请检查登录与网络。'), seen: false }; return; }
+  catch (e) { if (token === pollToken) recalc.value = { phase: 'failed', progress: null, message: errorText(e, '暂时无法请求计算，请检查登录与网络。'), seen: false, owner }; return; }
   const t0 = Date.now();
   let seen = false;
   while (token === pollToken) {
@@ -32,16 +35,16 @@ async function startRecalc() {
     try { j = await ctx.app.academic.job(jobId); }
     catch (e) {
       // 读不到任务状态 ≠ 没提交：按结果未知处理
-      recalc.value = { phase: 'unknown', progress: recalc.value?.progress ?? null, message: errorText(e, '暂时读不到计算进度。'), jobId, seen };
+      recalc.value = { phase: 'unknown', progress: recalc.value?.progress ?? null, message: errorText(e, '暂时读不到计算进度。'), jobId, seen, owner };
       return;
     }
     if (token !== pollToken) return;
     seen ||= showsSubmitted(j);
     const phase = classifyJob(j, seen);
-    recalc.value = { phase, progress: progressOf(j), message: j.message ?? '', jobId, seen };
+    recalc.value = { phase, progress: progressOf(j), message: j.message ?? '', jobId, seen, owner };
     if (phase === 'done') { toast('教务已重新计算，学业数据已更新', { kind: 'ok' }); return; }
     if (phase !== 'running') return;
-    if (Date.now() - t0 > GIVE_UP_MS) { recalc.value = { phase: 'unknown', progress: progressOf(j), message: '等了很久仍未确认教务计算完成。', jobId, seen }; return; }
+    if (Date.now() - t0 > GIVE_UP_MS) { recalc.value = { phase: 'unknown', progress: progressOf(j), message: '等了很久仍未确认教务计算完成。', jobId, seen, owner }; return; }
   }
 }
 
@@ -72,7 +75,7 @@ async function openJwxt() {
 
 function RecalcCard() {
   const r = recalc.value;
-  if (!r) return null;
+  if (!r || r.owner !== ownerOf(state.value)) return null;
   const close = () => { pollToken++; recalc.value = null; };
   if (r.phase === 'starting' || r.phase === 'running') return (
     <Card class="ac-job" label="教务重新计算进度">
@@ -113,9 +116,10 @@ function GroupRow({ g, depth, filter, open, toggle }: { g: CompletionGroup; dept
   if (filter !== 'all' && !shown) return null;
   const id = 'acg-' + g.code;
   const hasBody = g.children.length > 0 || g.courses.length > 0;
+  const Head = hasBody ? 'button' : 'div'; // 没有明细的课组不是可点的按钮
   return (
     <li class="ac-group" data-depth={depth}>
-      <button type="button" class="ac-group-head" aria-expanded={hasBody ? (isOpen ? 'true' : 'false') : undefined} aria-controls={hasBody ? id : undefined} disabled={!hasBody} onClick={() => toggle(g.code)}>
+      <Head class="ac-group-head" {...(hasBody ? { type: 'button', 'aria-expanded': isOpen ? 'true' : 'false', 'aria-controls': id, onClick: () => toggle(g.code) } : {})}>
         {hasBody ? <Icon name="chevron-right" size="sm" class="ac-chev" /> : <span class="ac-chev-pad" />}
         <span class="ac-group-main">
           <span class="ac-group-name">{g.name}</span>
@@ -125,7 +129,7 @@ function GroupRow({ g, depth, filter, open, toggle }: { g: CompletionGroup; dept
           <span class="ac-earned">{credit(g.earned)}<span class="ink3"> / {credit(g.required)}</span></span>
           <span class={'t-caption ' + (done ? 'ac-ok' : 'ink3')}>{done ? '已满足' : g.required > 0 ? `差 ${credit(left)}` : ''}{g.inProgress > 0 ? ` · 在修 ${credit(g.inProgress)}` : ''}</span>
         </span>
-      </button>
+      </Head>
       {isOpen && hasBody && (
         <div class="ac-group-body" id={id}>
           {g.children.length > 0 && <ul class="ac-groups">{g.children.map(ch => <GroupRow key={ch.code} g={ch} depth={Math.min(depth + 1, 4)} filter={filter} open={open} toggle={toggle} />)}</ul>}
@@ -164,8 +168,9 @@ function Body() {
   const toggle = (code: string) => setOpen(s => { const n = new Set(s); if (n.has(code)) n.delete(code); else n.add(code); return n; });
   const running = ACADEMIC_MODULES.some(m => st.sync[m].status === 'running');
   const errs = ACADEMIC_MODULES.map(m => st.sync[m].status === 'error' ? st.sync[m].error : undefined).filter(e => e !== undefined);
-  const expired = errs.some(e => e.code === 'session-expired');
-  const job = recalc.value, busy = job?.phase === 'starting' || job?.phase === 'running';
+  const owner = ownerOf(st);
+  const job = recalc.value && recalc.value.owner === owner ? recalc.value : null, busy = job?.phase === 'starting' || job?.phase === 'running';
+  useEffect(() => { if (recalc.value && recalc.value.owner !== owner) { pollToken++; recalc.value = null; } }, [owner]);
   const left = c ? Math.max(0, c.totalRequired - c.totalEarned) : 0;
   const inProgress = c ? c.groups.reduce((s, g) => s + g.inProgress, 0) : 0;
 
@@ -188,12 +193,7 @@ function Body() {
         <IconButton icon="dots" label="更多学业操作" onClick={e => more(e.currentTarget as Element)} />
       </> : undefined} />
       <RecalcCard />
-      {errs.length > 0 && (
-        <Banner kind={errs.every(e => e.code === 'offline') ? 'offline' : expired ? 'warn' : 'error'} title={expired ? '登录已过期' : '学业数据没有更新'}
-          action={expired ? { label: '重新登录', run: () => goTab('more') } : st.account ? { label: '重试', run: () => void refresh() } : undefined}>
-          {[...new Set(errs.map(e => e.message))].join('；')}{c ? '。下面是上次保存的数据。' : ''}
-        </Banner>
-      )}
+      <SyncBanner errors={errs} what="学业数据" hasData={!!(c || og)} retry={() => void refresh()} />
       {!c && !og && running ? <Loading /> : !c && !og ? (
         <Card>
           <EmptyState icon="academic" title="还没有学业数据"
@@ -222,7 +222,7 @@ function Body() {
             {og && og.items.length ? (
               <>
                 <dl class="ac-ogpa-grid">{og.items.map(it => <div class="ac-ogpa-item" key={it.key}><dt class="t-footnote ink2">{it.label}</dt><dd class="num">{it.value}</dd></div>)}</dl>
-                <p class="t-caption ink3">来自{og.source} · {monthDay(og.fetchedAt)} {hm(og.fetchedAt)}。与「成绩」页按规则换算的绩点口径可能不同。</p>
+                <p class="t-caption ink3">来自{/[\u4e00-\u9fff]/.test(og.source) ? og.source : '教务系统'} · {monthDay(og.fetchedAt)} {hm(og.fetchedAt)}。与「成绩」页按规则换算的绩点口径可能不同。</p>
               </>
             ) : <p class="t-callout ink2">教务暂未提供官方绩点统计。「成绩」页可按教务单科绩点或吉大规则估算。</p>}
           </Card>
