@@ -52,6 +52,7 @@ export interface SavedState {
   gradeSource: AppState['gradeSource'];
   schemes: Scheme[];
   exams: Exam[];
+  examTerm?: string;
   officialGpa: OfficialGpa | null;
   completion: CompletionData | null;
   plan: PlanData | null;
@@ -65,6 +66,11 @@ export function blankSaved(prefs = defaultPrefs()): SavedState {
     gradeSource: 'school', schemes: [], exams: [], officialGpa: null, completion: null, plan: null,
     notices: [], subscriptions: [], sync: initialStatuses() };
 }
+export function hasLegacySchedule(record?: SavedState): record is SavedState & { migration: MigrationReport } {
+  return !!record?.migration && !record.migration.scheduleClaimed && record.migration.imported.includes('data/schedule_overlay.json') &&
+    Object.values(record.overlay.terms).some(ops => ops.length);
+}
+
 export function blankState(): AppState {
   return {
     ready: false, demo: false, account: null, savedAccounts: [], session: initialSession(), login: { step: 'idle' }, vpnLogin: { step: 'idle' },

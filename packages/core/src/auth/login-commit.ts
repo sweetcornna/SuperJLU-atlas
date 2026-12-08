@@ -2,12 +2,27 @@ import type { Prefs } from '../api.ts';
 import { flatMap, fromEntries } from '../compat.ts';
 import { clearSessionSite } from '../net/assembly.ts';
 import type { Route } from '../internal.ts';
-import { blankSaved, restoreStatuses, type StateArchive } from '../state.ts';
+import { blankSaved, hasLegacySchedule, restoreStatuses, type SavedState, type StateArchive } from '../state.ts';
+import type { OverlayDoc } from '../timetable/overlay.ts';
+import { termOverlay } from '../timetable/overlay.ts';
 import { accountId, inferredCohort, type Credential } from './credentials.ts';
 import { emptySession } from './sessions.ts';
 import { sessionSiteIds } from './sites.ts';
 
 export const sessionParts = ['direct', 'webvpn', 'cas', 'vpn'] as const;
+
+function mergeLegacyOverlay(current: OverlayDoc, legacy: OverlayDoc): OverlayDoc {
+  return { version: 2, terms: { ...current.terms, ...fromEntries(Object.entries(legacy.terms).map(([term, ops]) => {
+    const existing = termOverlay(current, term), ids = new Set(existing.map(op => op.id));
+    return [term, [...ops.filter(op => !ids.has(op.id)), ...existing]];
+  })) } };
+}
+
+function takeLegacySchedule(record: SavedState, offline: SavedState): SavedState {
+  return { ...record, overlay: mergeLegacyOverlay(record.overlay, offline.overlay),
+    termStarts: { ...offline.termStarts, ...record.termStarts },
+    overlayUndo: record.overlayUndo && { ...record.overlayUndo, before: mergeLegacyOverlay(record.overlayUndo.before, offline.overlay) } };
+}
 
 export function selectAccount(latest: StateArchive, username: string | null, route: Route, at: string) {
   const saved = latest.active;
@@ -22,6 +37,12 @@ export function selectAccount(latest: StateArchive, username: string | null, rou
       defaultScheme: next?.prefs.defaultScheme ?? 'comprehensive', gpaRule: next?.prefs.gpaRule ?? saved.prefs.gpaRule };
     record = next ? { ...next, prefs } : { ...blankSaved(prefs), termSyncedAt: {} };
   }
+  const offline = nextProfiles.get(null);
+  if (username && hasLegacySchedule(offline) && offline.migration.scheduleOwner === username) {
+    record = takeLegacySchedule(record, offline);
+    nextProfiles.set(null, { ...offline, overlay: { version: 2, terms: {} }, overlayUndo: undefined,
+      migration: { ...offline.migration, requiresLogin: false, scheduleClaimed: true } });
+  }
   const account = username === null ? null : record.account ?? { username, studentId: accountId(username) };
   const prefs = { ...record.prefs, route,
     cohort: record.explicitCohort ? record.prefs.cohort : inferredCohort(account?.studentId ?? account?.username) };
@@ -33,6 +54,9 @@ export function rollbackLogin(before: StateArchive, written: StateArchive, remem
   const owner = account!.username;
   const previous = before.active.account?.username ?? null;
   const existing = before.inactive.find(([id]) => id === owner)?.[1];
+  const offline = previous === null ? before.active : before.inactive.find(([id]) => id === null)?.[1];
+  const tookLegacy = hasLegacySchedule(offline) && offline.migration.scheduleOwner === owner &&
+    !hasLegacySchedule(written.inactive.find(([id]) => id === null)?.[1]);
   return (latest: StateArchive): StateArchive => {
     if ((latest.storageGeneration ?? 0) !== (written.storageGeneration ?? 0) || !latest.auth) return latest;
     const profiles = new Map(latest.inactive);
@@ -55,6 +79,12 @@ export function rollbackLogin(before: StateArchive, written: StateArchive, remem
       return { ...latest, inactive: [...profiles], auth: { ...latest.auth, credentials }, credentialRevisions };
     }
     let { active } = latest;
+    if (tookLegacy) {
+      const signedOut = profiles.get(null);
+      if (signedOut) profiles.set(null, { ...signedOut, overlay: offline.overlay, overlayUndo: offline.overlayUndo, migration: offline.migration });
+      const original = previous === owner ? before.active : existing;
+      if (original) active = { ...active, overlay: original.overlay, overlayUndo: original.overlayUndo, termStarts: original.termStarts };
+    }
     if (previous !== owner) {
       if (existing) profiles.set(owner, { ...active, prefs: existing.prefs });
       const restored = profiles.get(previous) ?? before.active;

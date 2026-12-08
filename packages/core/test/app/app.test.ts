@@ -8,6 +8,8 @@ import { makeGrades, restoreSchemes } from '../../src/grades/index.ts';
 import { normalizePlan, renderCompletion } from '../../src/jwxt/plan.ts';
 import { slotFrom } from '../../src/timetable/index.ts';
 import { blankSaved } from '../../src/state.ts';
+import type { StateArchive } from '../../src/state.ts';
+import { readOverlay } from '../../src/timetable/overlay.ts';
 import { request } from '../mcp/protocol-fixture.ts';
 import { createFixtureServer } from '../net/flow-fixtures.ts';
 import { makeHost, makeSchool } from './fake.ts';
@@ -124,7 +126,7 @@ function fakeLogin(school: ReturnType<typeof makeSchool>, restored?: string): No
 }
 
 function legacySchedule(remembered: boolean) {
-  const { host } = makeHost();
+  const { host, values } = makeHost();
   const school = makeSchool();
   const remote = createFixtureServer(true, ['A', 'B']);
   remote.requireSecondFactor = false;
@@ -142,7 +144,7 @@ function legacySchedule(remembered: boolean) {
   };
   host.legacy = { async list() { return Object.keys(files); }, async read(path) { return base64(JSON.stringify(files[path])); } };
   const open = () => createSuperJLU(host, { client: school.client, now: () => new Date('2026-09-07T00:00:00Z') });
-  return { open };
+  return { open, values };
 }
 
 test('C8-1：首次换号保留旧课表，原账号重登后自动合并', async () => {
@@ -181,8 +183,25 @@ test('C8-1：没有旧账号线索时保留迁入的备份供认领', async () =
   assert.deepEqual(app.state.get().slots.map(slot => slot.name), ['数学', '旧版自习']);
 });
 
+test('C8-1：已迁入的历史档案补认领时保留原账号已有的修改', async () => {
+  const { open, values } = legacySchedule(true);
+  const app = open();
+  await app.init();
+  const saved = values.get('core_state') as StateArchive;
+  const term = saved.active.term;
+  delete saved.active.migration!.scheduleOwner;
+  const existing = { id: 'atlas-add', op: 'add',
+    course: { name: '新版已有课', location: '新教室', weekday: 1, start: 6, end: 6, weeks: [1] } };
+  saved.inactive = [['A', { ...blankSaved(), account: { username: 'A' }, term,
+    overlay: readOverlay(JSON.stringify({ version: 2, terms: { [term]: [existing] } }), term) }]];
+  const reopened = open();
+  assert.equal((await reopened.auth.start('A', 'good', false)).step, 'success');
+  await reopened.sync.module('schedule');
+  assert.deepEqual(reopened.state.get().slots.map(slot => slot.name), ['数学', '旧版自习', '新版已有课']);
+});
+
 test('C8-2：新学期单刷考试保留正在上课的课表，并按学期保存考试', async () => {
-  const { host } = makeHost();
+  const { host, record } = makeHost();
   const school = makeSchool();
   school.responses.cxxszhxqkb![0]!.SKZC = '0'.repeat(20) + '1';
   school.responses.cxxsksap = [{ KCM: '旧学期考试' }];
@@ -195,6 +214,8 @@ test('C8-2：新学期单刷考试保留正在上课的课表，并按学期保�
   school.responses.cxxsksap = [{ KCM: '新学期考试' }];
   assert.equal((await app.sync.module('exams')).status, 'ok');
   assert.deepEqual(app.schedule.day('2027-01-25').map(slot => slot.name), ['数学']);
+  await app.widgets.publish();
+  assert.equal(record.widgets.at(-1)?.coveredThrough, '2027-01-31');
   assert.deepEqual(app.state.get().exams.map(exam => exam.name), ['新学期考试']);
   assert.match(await app.data!.exportCsv('exams', '2026-2027-1'), /旧学期考试/);
   assert.match(await app.data!.exportCsv('exams'), /新学期考试/);
@@ -498,16 +519,16 @@ test('R3-2：空培养方案同步失败并保留上次课程和课组', async (
 test('R3-6：跨学期先同步校历与考试，再同步课表', async () => {
   const { host } = makeHost();
   const school = makeSchool();
-  const options = { client: school.client };
+  const options = { client: school.client, now: () => new Date('2026-09-07T00:00:00Z') };
   const app = createSuperJLU(host, options);
   await app.sync.all();
   school.responses.dqxnxq = [{ DM: '2026-2027-2' }];
   school.responses.cxxljc = [{ XQKSRQ: '2027-03-01', ZZC: 20 }];
   school.responses.cxxsksap = [{ KCM: '新学期考试' }];
-  assert.equal((await app.sync.module('calendar')).status, 'ok');
+  assert.equal((await app.sync.module('calendar')).status, 'stale');
   assert.equal((await app.sync.module('exams')).status, 'ok');
-  assert.equal(app.state.get().calendar?.termStart, '2027-03-01');
-  assert.equal(app.state.get().slots.length, 0);
+  assert.equal(app.state.get().calendar?.termStart, '2026-09-07');
+  assert.equal(app.state.get().slots.length, 1);
   const reopened = createSuperJLU(host, options);
   await reopened.sync.module('schedule');
   assert.equal(reopened.schedule.week(1)[0]?.date, '2027-03-01');
@@ -815,6 +836,7 @@ test('R5-6：来回切换学期时只恢复该学期的真实同步记录', asyn
   const exams = await app.sync.module('exams');
   assert.equal(confirmed.status, 'ok');
   assert.equal(exams.status, 'ok');
+  instant = Date.parse('2027-01-25T00:00:00Z');
   await select(second, '2027-03-01');
   await select(third, '2027-09-06');
   await select(second, '2027-03-01');
@@ -824,13 +846,13 @@ test('R5-6：来回切换学期时只恢复该学期的真实同步记录', asyn
   assert.deepEqual(reopened.state.get().sync.schedule, { status: 'stale', at: null });
   assert.deepEqual(reopened.state.get().sync.exams, { status: 'stale', at: null });
   assert.deepEqual(record.widgets.at(-1)?.sessions, []);
-  assert.equal(record.widgets.at(-1)?.coveredThrough, '2027-01-24', '仍在已确认的旧学期范围内');
+  assert.equal(record.widgets.at(-1)?.coveredThrough, null);
 
   await select(first, '2026-09-07');
   await app.widgets.publish();
   assert.deepEqual(app.state.get().sync.schedule, confirmed);
   assert.deepEqual(app.state.get().sync.exams, exams);
-  assert.equal(record.widgets.at(-1)?.coveredThrough, '2027-01-24');
+  assert.equal(record.widgets.at(-1)?.coveredThrough, null);
 });
 
 test('R5-6：个人课可出现在小组件中，但不确认此前课表覆盖', async () => {
