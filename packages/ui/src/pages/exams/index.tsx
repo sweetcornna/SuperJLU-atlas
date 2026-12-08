@@ -7,7 +7,7 @@ import { toast, errorText } from '../../app/toast.ts';
 import type { PageProps } from '../../app/tabs.tsx';
 import type { Exam } from '../../types.ts';
 import { PageHeader, IconButton, Button, EmptyState, Skeleton, Badge, Icon, Card, Spinner } from '../../components/index.ts';
-import { examView, sortExams, type ExamView } from './logic.ts';
+import { examView, isPending, sortExams, type ExamView } from './logic.ts';
 import { examsIcs, utf8Base64 } from './ics.ts';
 import { SyncBanner } from '../_shared/SyncBanner.tsx';
 import { safeFileName } from '../../app/files.ts';
@@ -59,11 +59,15 @@ function Body() {
   const pending = views.filter(v => v.phase === 'upcoming' || v.phase === 'ongoing');
   const tbd = views.filter(v => v.phase === 'unscheduled');
   const done = views.filter(v => v.phase === 'finished');
-  const next = pending[0];
+  // R12-UI4：只公布了日期（今天或以后）的也计入待考；它们留在「时间待定」里，不倒计时。「最近」取日期最早的一场
+  const dated = tbd.filter(v => isPending(v.exam, now));
+  const first = dated.reduce<ExamView | undefined>((a, v) => (!a || v.exam.date! < a.exam.date! ? v : a), undefined);
+  const next = first && (!pending[0] || first.exam.date! < (pending[0].exam.date ?? '')) ? first : pending[0];
+  const count = pending.length + dated.length;
   const doSync = () => { app.sync.module('exams').then(s => { if (s.status === 'error' && s.error) toast(s.error.message, { kind: 'error' }); }, e => toast(errorText(e), { kind: 'error' })); };
 
   const subtitle = !st.exams.length ? undefined
-    : pending.length ? <>{pending.length} 场待考{next && <span class="exam-next"> · 最近：{next.exam.name} {next.phase === 'ongoing' ? '正在进行' : next.big === '明天' ? '明天' : next.big + ' ' + next.unit}</span>}</>
+    : count ? <>{count} 场待考{next && <span class="exam-next"> · 最近：{next.exam.name} {next.phase === 'unscheduled' ? next.when : next.phase === 'ongoing' ? '正在进行' : next.big === '明天' ? '明天' : next.big + ' ' + next.unit}</span>}</>
       : '没有待考的考试';
 
   const err = sync.status === 'error' ? sync.error : undefined;

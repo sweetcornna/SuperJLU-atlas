@@ -24,9 +24,14 @@ adoptCss('notices', css as string);
 const query = signal('');
 const filter = signal<Filter>('all');
 const busy = signal<'refresh' | 'more' | null>(null);
-const outcome = signal<{ f: Friendly; partial: boolean; more: boolean } | null>(null);
+// 手动刷新的结果（f 为 null = 成功）。R12-UI3：它和全量同步的结果（state.sync.notices）谁后完成横幅就显示谁——
+// 手动刷新成功也记下，盖住之前的同步失败；全量同步的通知部分跑完（running → 结束）就清掉它，改看同步结果。
+// 按完成先后而不比时间戳：同步时间来自核心时钟、只到秒。
+const outcome = signal<{ f: Friendly | null; partial: boolean; more: boolean } | null>(null);
 // R11：手动刷新遇到「登录已过期」后重新登录成功，过期横幅随之收起（登录后的自动同步会更新通知），与空教室 UI9-4/UI10-2 一致
-effect(() => { if (loginDone.value && outcome.peek()?.f.kind === 'session-expired') outcome.value = null; });
+effect(() => { if (loginDone.value && outcome.peek()?.f?.kind === 'session-expired') outcome.value = null; });
+let syncing = false;
+effect(() => { const run = state.value.sync.notices.status === 'running'; if (syncing && !run) outcome.value = null; syncing = run; });
 const exhausted = signal(false);
 
 const fail = (e: unknown) => { toast(classify(e).text, { kind: 'error' }); };
@@ -43,9 +48,12 @@ export async function refreshNotices(more = false) {
   const before = st.notices.map(n => n.id);
   busy.value = more ? 'more' : 'refresh';
   try {
-    await ctx.app.notices.refresh(more ? { more: true } : undefined);
-    outcome.value = null;
-    exhausted.value = more ? state.value.notices.length <= before.length : false;
+    const r = await ctx.app.notices.refresh(more ? { more: true } : undefined);
+    // 加载更多只取后面的页、没刷新列表顶部：只收起「加载更多」自己的失败，不盖住刷新 / 同步的失败
+    if (!more) outcome.value = { f: null, partial: false, more };
+    else if (outcome.peek()?.more) outcome.value = null;
+    // R12-UI1：按核心给的「来源还有下一页」决定，不按条数有没有增加猜（重开 App 后可能先翻到已缓存的页）
+    exhausted.value = more && !r.hasMore;
   } catch (e) {
     outcome.value = { f: classify(e), partial: isPartial(before, state.value.notices), more };
   } finally { busy.value = null; }
@@ -127,6 +135,7 @@ function ListSkeleton() {
 function OutcomeBanner() {
   const o = outcome.value, st = state.value;
   if (o) {
+    if (!o.f) return null;
     const retry = { label: '重试', run: () => void refreshNotices(o.more) };
     if (o.f.kind === 'session-expired') return <Banner kind="warn" title="登录已过期" action={{ label: '重新登录', run: () => void openLogin({ reason: 'expired' }) }}>重新登录后才能读取最新通知；下面是之前取到的通知。</Banner>;
     if (o.f.kind === 'need-vpn') return <Banner kind="warn" title="校外需要 WebVPN" action={{ label: '去切换', run: () => { goTab('more'); push({ name: 'network' }, 'more'); } }}>{o.f.text}</Banner>;
@@ -271,6 +280,8 @@ function DetailPage({ route }: PageProps) {
     ctx.app.notices.detail(id).then(r => { if (!dead) setD(r); }, e => { if (!dead) setErr(classify(e)); });
     return () => { dead = true; };
   }, [id, tries]);
+  // R12-UI2：正文「登录已过期」→ 重新登录成功后在本页重读原通知，横幅按这次的结果更新（同 UI10-2：先清 err，重复到达只重读一次）
+  useEffect(() => { if (err?.kind === 'session-expired') { setErr(null); setTries(t => t + 1); } }, [loginDone.value]);
   useEffect(() => { if (item && !item.read) { try { ctx.app.notices.markRead(id); } catch { /* 标记失败不影响阅读 */ } } }, [id]);
   const names = useMemo(() => new Map(channels().map(c => [c.id as string, c.name])), []);
   const n = d ?? item;

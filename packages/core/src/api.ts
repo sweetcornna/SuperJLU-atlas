@@ -198,7 +198,7 @@ export interface SuperJLU {
   };
   rooms: { setFavorite?(buildingId: string, favorite: boolean): Promise<void>; meta(): Promise<RoomMeta>; query(q: RoomQuery): Promise<Room[]>; search?(q: RoomSearch): Promise<RoomSearchResult>; day(date: string, buildingId: string): Promise<RoomDay[]>; };
   notices: {
-    refresh(opts?: { more?: boolean }): Promise<void>; search(q: string): NoticeItem[];
+    refresh(opts?: { more?: boolean }): Promise<{ hasMore: boolean /* 来源（OA 栏目）还有下一页：「加载更多」按它决定是否保留，不按条数是否增加猜 */ }>; search(q: string): NoticeItem[];
     detail(id: string): Promise<NoticeDetail>; image(id: string): Promise<{ mime: string; data: string }>;
     markRead(id: string): void;
     subscribe(keyword: string, sources?: NoticeSource[] | 'all', options?: { keywords?: string[]; depts?: string[]; channel?: NoticeChannel }): Promise<Subscription>; unsubscribe(id: string): Promise<void>;
