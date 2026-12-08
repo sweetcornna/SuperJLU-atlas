@@ -74,4 +74,3 @@ export function replayArchive(base: StateArchive, local: StateArchive, latest: S
     forgotten: [...new Set([...latest.forgotten ?? [], ...local.forgotten ?? []])],
   };
 }
-
