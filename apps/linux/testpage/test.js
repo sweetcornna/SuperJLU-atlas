@@ -106,6 +106,20 @@ if (portalCase === 'clear') {
   await test('S8 · reopen the saved plan', async () => {
     equal((await host.store.get('core_state')).round, 2);
   });
+} else if (portalCase === 'r8-wake') {
+  const now = Date.now();
+  const end = now + 2500;
+  const shanghai = ms => new Date(ms + 8 * 60 * 60_000).toISOString().slice(0, -1);
+  await test(`L8-1 ${end}`, async () => {
+    const at = shanghai(now + 1500);
+    const future = shanghai(now + 4000);
+    const expiresAt = shanghai(now + 60_000);
+    equal(await host.notify.schedule([
+      { id: 'class-ended', at, expiresAt: shanghai(end), title: '已经下课', body: '' },
+      { id: 'class-ongoing', at, expiresAt, title: '仍在上课', body: '' },
+      { id: 'class-future', at: future, expiresAt, title: '下一节课', body: '' },
+    ]), { coveredThrough: future, scheduled: 3, remaining: 0 });
+  });
 } else if (portalCase) {
   await test('R6L-4 · portal delivery with unknown permission', async () => {
     equal(await host.notify.permission(true), 'default');

@@ -67,7 +67,7 @@ if get_option('debug_bridge')
   test('L2/L3 wall clock and Shanghai renewal', clock_test)
   autostart_test = executable('autostart-test', 'tests/autostart-test.c', 'src/autostart.c',
     include_directories: include_directories('src'), dependencies: [gio])
-  test('L3 autostart is opt-in', autostart_test)
+  test('L3/L8-2 autostart entry and executable target', autostart_test)
   http_policy_test = executable('http-policy-test', 'tests/http-policy-test.c', 'src/http-policy.c',
     allowlist, include_directories: include_directories('src'),
     dependencies: [gio, json, soup])

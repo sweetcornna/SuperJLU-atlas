@@ -1,10 +1,28 @@
 #include "autostart.h"
+#include <gio/gio.h>
 #include <glib/gstdio.h>
 #include <errno.h>
 
 char *autostart_path(void)
 {
     return g_build_filename(g_get_user_config_dir(), "autostart", "io.github.sweetcornna.SuperJLU.desktop", NULL);
+}
+
+gboolean autostart_enabled(const char *path)
+{
+    g_autoptr(GKeyFile) file = g_key_file_new();
+    if (!g_key_file_load_from_file(file, path, G_KEY_FILE_NONE, NULL))
+        return FALSE;
+    g_autofree char *exec = g_key_file_get_string(file, G_KEY_FILE_DESKTOP_GROUP,
+        G_KEY_FILE_DESKTOP_KEY_EXEC, NULL);
+    g_auto(GStrv) argv = NULL;
+    if (!exec || !g_shell_parse_argv(exec, NULL, &argv, NULL))
+        return FALSE;
+    g_autoptr(GString) target = g_string_new(argv[0]);
+    // Exec represents literal percent signs with the %% field code.
+    g_string_replace(target, "%%", "%", 0);
+    g_autofree char *program = g_find_program_in_path(target->str);
+    return program != NULL;
 }
 
 gboolean autostart_set(const char *path, gboolean enabled, GError **error)

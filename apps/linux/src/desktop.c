@@ -316,6 +316,16 @@ static void portal_notification_probe(GObject *source, GAsyncResult *result, gpo
 static void show_notification(Desktop *desktop, const DesktopStorage *storage,
                               JsonObject *spec, HostReply reply, gpointer data)
 {
+    const char *expires_at = node_string(member(spec, "expiresAt"));
+    if (expires_at) {
+        g_autoptr(GTimeZone) zone = g_time_zone_new_identifier("Asia/Shanghai");
+        g_autoptr(GDateTime) expiry = g_date_time_new_from_iso8601(expires_at, zone);
+        if (expiry && g_date_time_to_unix_usec(expiry) <= g_get_real_time()) {
+            if (reply)
+                reply(NULL, NULL, data);
+            return;
+        }
+    }
     const char *id = node_string(member(spec, "id"));
     const char *title = node_string(member(spec, "title"));
     const char *body = node_string(member(spec, "body"));
@@ -1208,7 +1218,7 @@ static void settings_action(GSimpleAction *action G_GNUC_UNUSED, GVariant *value
         return;
     }
     char *path = autostart_path();
-    gboolean enabled = g_file_test(path, G_FILE_TEST_EXISTS);
+    gboolean enabled = autostart_enabled(path);
     gtk_alert_dialog_set_detail(dialog, enabled ?
         "登录时启动已开启。关闭窗口后，SuperJLU 仍在后台发送课前提醒。" :
         "登录时启动已关闭。开启后，SuperJLU 会在桌面登录时在后台启动并恢复课前提醒。");
