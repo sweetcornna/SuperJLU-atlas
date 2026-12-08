@@ -101,6 +101,46 @@ final class BridgeTests: XCTestCase {
         XCTAssertFalse(submitted)
     }
 
+    #if os(macOS)
+    @MainActor
+    func testMacRemindersExpireOnScheduleResume() async throws {
+        let fixture = try IsolatedStorage()
+        defer { fixture.remove() }
+        let store = DiskStore(root: fixture.root, keys: fixture.keys)
+        let system = FixtureNotificationCenter()
+        var now = try XCTUnwrap(SchoolTime.parse("2027-03-01T07:30:00"))
+        let notices = Notifications(store: store, test: true, center: system.delivery, now: { now })
+        let plan: [[String: Any]] = [
+            ["id": "ended-pending", "title": "已下课（待投递）", "body": "08:00 · 甲楼",
+             "at": "2027-03-01T07:55:00", "expiresAt": "2027-03-01T08:45:00"],
+            ["id": "ended-delivered", "title": "已下课（已投递）", "body": "08:00 · 乙楼",
+             "at": "2027-03-01T07:55:00", "expiresAt": "2027-03-01T08:45:00"],
+            ["id": "in-class", "title": "还在上课", "body": "08:30 · 丙楼",
+             "at": "2027-03-01T08:25:00", "expiresAt": "2027-03-01T09:15:00"],
+            ["id": "upcoming", "title": "还没开课", "body": "10:00 · 丁楼",
+             "at": "2027-03-01T09:55:00", "expiresAt": "2027-03-01T10:45:00"],
+            ["id": "legacy", "title": "旧版提醒", "body": "08:00 · 甲楼", "at": "2027-03-01T07:55:00"],
+        ]
+        _ = try await notices.schedule(plan, basis: nil)
+        let scheduled = Dictionary(uniqueKeysWithValues: system.requests.map { ($0.content.title, $0.identifier) })
+        XCTAssertEqual(scheduled.count, 5)
+        for title in ["已下课（已投递）", "旧版提醒"] {
+            system.deliver(try XCTUnwrap(scheduled[title]))
+        }
+
+        now = try XCTUnwrap(SchoolTime.parse("2027-03-01T08:45:00"))
+        let reopened = Notifications(store: DiskStore(root: fixture.root, keys: fixture.keys), test: true,
+                                     center: system.delivery, now: { now })
+        let started = ContinuousClock.now
+        try await reopened.resumeSchedule()
+        print("S15 reminder reconciliation: \(started.duration(to: .now))")
+        XCTAssertEqual(Set(system.requests.map(\.identifier)),
+                       Set(try ["还在上课", "还没开课"].map { try XCTUnwrap(scheduled[$0]) }))
+        XCTAssertEqual(system.deliveredRequests.map(\.identifier), [try XCTUnwrap(scheduled["旧版提醒"])])
+        XCTAssertEqual(system.removed, Set(try ["已下课（待投递）", "已下课（已投递）"].map { try XCTUnwrap(scheduled[$0]) }))
+    }
+    #endif
+
     @MainActor
     func testClearAllResumesAfterEveryDestructiveStep() async throws {
         let firstArchive = "quarantine-1-corrupt-first"
@@ -821,11 +861,17 @@ private final class FixtureNotificationCenter {
     private var waiting: (UNNotificationRequest, (Error?) -> Void)?
 
     var requests: [UNNotificationRequest] { lock.withLock { Array(recorded.values) } }
+    private var delivered: [String: UNNotificationRequest] = [:]
+    var deliveredRequests: [UNNotificationRequest] { lock.withLock { Array(delivered.values) } }
     var removed: Set<String> { lock.withLock { retired } }
     var delayedIdentifier: String? { lock.withLock { waiting?.0.identifier } }
 
     func delayNextAdd(_ started: @escaping () -> Void) { lock.withLock { onAdd = started } }
     func onRemove(_ callback: @escaping ([String]) -> Void) { lock.withLock { removal = callback } }
+
+    func deliver(_ identifier: String) {
+        lock.withLock { delivered[identifier] = recorded.removeValue(forKey: identifier) }
+    }
 
     func completeDelayedAdd() {
         let completion = lock.withLock {
@@ -838,7 +884,7 @@ private final class FixtureNotificationCenter {
     }
 
     var delivery: NotificationDeliveryCenter {
-        NotificationDeliveryCenter(pending: { self.requests }, delivered: { [] }, granted: { true },
+        NotificationDeliveryCenter(pending: { self.requests }, delivered: { self.deliveredRequests }, granted: { true },
             add: { request, complete in
                 let started = self.lock.withLock {
                     let callback = self.onAdd
@@ -852,7 +898,10 @@ private final class FixtureNotificationCenter {
             },
             remove: { ids in
                 let callback = self.lock.withLock {
-                    for id in ids { self.recorded.removeValue(forKey: id) }
+                    for id in ids {
+                        self.recorded.removeValue(forKey: id)
+                        self.delivered.removeValue(forKey: id)
+                    }
                     self.retired.formUnion(ids)
                     return self.removal
                 }

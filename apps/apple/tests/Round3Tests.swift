@@ -51,6 +51,13 @@ final class Round3Tests: XCTestCase {
         XCTAssertFalse(controller.isViewLoaded)
         XCTAssertTrue(center.delegate === controller.notifications)
     }
+
+    @MainActor
+    func testIOSCalendarExportAdvertisesFileSave() {
+        let capabilities = PhoneController().capabilities
+        XCTAssertTrue(capabilities.contains("file-save"))
+        XCTAssertTrue(capabilities.contains("share"))
+    }
     #endif
 }
 

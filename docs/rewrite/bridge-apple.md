@@ -44,7 +44,7 @@ if (!ok) throw Object.assign(new Error(error.message), { code: error.code })
 | `ui.ready` | 显示 WebView，记录首次就绪时间 | 同左 |
 | `back.handled` | `unsupported` | `unsupported` |
 
-`file.save` 的返回值是 `saved`、`shared` 或 `cancelled`。文件选择器取消时返回 `null`。
+`file.save` 的返回值是 `saved`、`shared` 或 `cancelled`。iOS 声明 `file-save` 与 `share`，课表及考试导出经系统分享面板交付 `.ics` 文件。文件选择器取消时返回 `null`。
 
 macOS 导航栏快捷键 ⌘1 至 ⌘7 分别发出 `open-tab:schedule`、`open-tab:grades`、`open-tab:exams`、`open-tab:academic`、`open-tab:rooms`、`open-tab:notices`、`open-tab:more`。⌘R 发出 `sync`，⌘, 发出 `settings`。窗口位置和大小由 AppKit 保存。Dock 徽标显示有效快照中今天尚未结束的课数。菜单栏在唤醒、时钟变更及日期变更时重算。菜单常驻，关闭主窗口后仍可打开。
 
@@ -92,11 +92,12 @@ iOS App、Widget 和 macOS App 各自打包隐私清单。三者用系统单调�
 - S12 临时文件、坏快照和过期隔离归档属于维护。维护错误记日志，后续启动或正常维护时重试。用户主动重置或忘记账号时，删除失败经桥返回给用户。iOS 整档重置中的共享钥匙串快照删除按上文续跑。
 - S13 提交系统通知、处理通知回调和请求小组件刷新时核对当前档案代次，计划提醒也核对当前计划。托盘和 WidgetKit 提供时间线时重新读取快照。iOS App 按档案代次清理旧快照，钥匙串不可用时按上文续跑。
 - S14 XCTest 通过正式 WebKit 桥加载构建出的正式界面，触发不可解密时的启动失败，点击“确认重置”，确认旧资料与提醒清除并打开新页面。
+- S15 核心用下课时间填入课程提醒的 `expiresAt`。macOS 的本地通知请求没有系统过期字段，宿主将下课时间存入 `userInfo`。应用启动和收到 `NSWorkspace.didWakeNotification` 时撤下已到期的待投递与已投递提醒，保留仍有效的迟到请求。应用在前台收到到期提醒时抑制展示。iOS 本地通知由系统定时投递，无需额外处理。 [Apple 本地通知请求](https://developer.apple.com/documentation/usernotifications/unnotificationrequest)
 
 
 ## CLI 与 MCP
 
-发布包中的命令位于 `SuperJLU.app/Contents/Helpers/superjlu`。若需终端入口，在自己的 PATH 目录内建立符号链接。示例假设应用装在 `/Applications`。
+发布包中的命令位于 `SuperJLU.app/Contents/Helpers/superjlu`。CLI 用 macOS 提供的可执行文件路径解析符号链接，再定位包内核心。通过绝对路径、符号链接或 PATH 中的 `superjlu` 启动均可。示例假设应用装在 `/Applications`。
 
 ```sh
 mkdir -p ~/.local/bin
