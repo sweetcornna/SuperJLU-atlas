@@ -16,13 +16,19 @@ export interface CompletionData {
   plan: string; totalRequired: number; totalEarned: number; groups: PlanNode[]; fetchedAt: string;
 }
 
-function planFlagStatus(row: Row) {
-  for (const field of ['SFTG', 'SFWC', 'SFXD']) {
-    const flag = fields(row, field);
-    if (/^(1|true)$/i.test(flag)) return '已修';
-    const status = displayedPlanStatus(flag);
-    if (status && status !== '未修') return status;
+function planStatus(row: Row) {
+  const code = fields(row, 'XDZTDM'), read = fields(row, 'XDZT'), completion = fields(row, 'WCZT', 'TGZT');
+  const status = displayedPlanStatus(s(row.XDZTDM_DISPLAY)) ?? displayedPlanStatus(read) ??
+    displayedPlanStatus(code) ?? displayedPlanStatus(completion);
+  if (status) return status;
+  const flags = ['SFTG', 'SFWC', 'SFXD'].map(field => fields(row, field));
+  for (const flag of flags) {
+    const text = displayedPlanStatus(flag);
+    if (flag !== '是' && text && text !== '未修') return text;
   }
+  // core-B28：没有配套展示文字的 XDZT=1 按成绩及选课判断。
+  const raw = code || read || completion || flags.find(Boolean);
+  return raw === '是' || raw === '1' && (code !== '' || read !== '1') ? '已修' : '';
 }
 
 export function normalizePlan(rows: Row[]): PlanCourse[] {
@@ -35,14 +41,13 @@ export function normalizePlan(rows: Row[]): PlanCourse[] {
     const key = JSON.stringify([code || name, groupCode || group]);
     if (known.has(key)) return [];
     known.add(key);
-    const status = first(row, 'XDZTDM_DISPLAY', 'XDZT_DISPLAY', 'XDZT', 'XDZTDM') || fields(row, 'WCZT', 'TGZT');
     return [{ code, name, groupCode, credit: finite(fields(row, 'XF', 'KCXF')) ?? 0,
       hours: fields(row, 'XS', 'ZXS', 'KCZXS'), nature: fields(row, 'KCXZDM', 'KCXZ'), category: fields(row, 'KCLBDM', 'KCLB'),
       term: fields(row, 'XNXQDM', 'XNXQ', 'JYXDXQ', 'XDXQ', 'JYXDXNXQ', 'KKXQ'), examType: fields(row, 'KSLXDM', 'KSLX'),
       dept: fields(row, 'KKDWDM', 'KKYXDM', 'KKDW'), group, score: fields(row, 'ZCJ', 'CJ', 'XSZCJMC', 'ZZCJ', 'ZSCJ'),
       selected: fields(row, 'SFXK'), substituteFrom: first(row, 'RDKCH') || fields(row, 'RDKCH'),
       substituteTo: first(row, 'TDKCH') || fields(row, 'TDKCH'),
-      statusRaw: displayedPlanStatus(status) ?? planFlagStatus(row) ?? status }];
+      statusRaw: planStatus(row) }];
   });
 }
 

@@ -7,6 +7,7 @@ const {examList}=require('../miniprogram/utils/academic');
 const {createGradeRules}=require('../miniprogram/vendor/core');
 const bookmark=require('../miniprogram/data/phone-bookmark');
 const {matrix,examples,groupRows,statusMatrix}=require('../../packages/core/test/jwxt/plan-matrix.cjs');
+const {recorded,parentRows,flatRows}=require('../../packages/core/test/jwxt/plan-replay.cjs');
 const origin='https://iedu.jlu.edu.cn';
 function fixture(){const t=new Date().toISOString();return {version:1,origin,capturedAt:t,data:{courses:[{name:'测试课程',teacher:'测试教师',location:'教一101',weekday:1,start:1,end:2,weeks:[1,2]}],grades:[],exams:[],calendar:{},periods:{},completion:null,updated:t,module_updated:{courses:t},failures:[]}};}
 const encode=p=>'SUPERJLU-PHONE-1\n'+JSON.stringify(p);
@@ -75,14 +76,8 @@ test('R16-3：学业完成接口只给平铺课组，微信导入后与 App 父�
  const {createSuperJLU}=await import('../../packages/core/src/index.ts');
  const {makeHost,makeSchool}=await import('../../packages/core/test/app/fake.ts');
  const {host}=makeHost(),{client,responses}=makeSchool();
- const replay=require('../../tests/fixtures/replay/replay.json');
- const recorded=Object.assign({},...Object.values(replay).map(({datas})=>datas));
- const parents=recorded.kzcx.rows;
- const flat=parents.map(({KZH,KZM,YQXF,WCXF})=>KZH==='G2'
-  ? {KZH,KZM:'学业完成接口的劳动教育',YQXF,WCXF:1}
-  : {KZH,KZM,YQXF,WCXF}).reverse();
  const schoolRows={grpyfacx:recorded.cxscfa.rows,cxxsscfa:recorded.cxscfa.rows,
-  kzcx:parents,cxscfakz:flat,cxscfakzkc:recorded.cxscfakzkc.rows,xscjcx:[]};
+  kzcx:parentRows,cxscfakz:flatRows,cxscfakzkc:recorded.cxscfakzkc.rows,xscjcx:[],cxxszhxqkb:[]};
  Object.assign(responses,schoolRows);
  const app=createSuperJLU(host,{client});
  const synced=await app.sync.all();
@@ -104,6 +99,8 @@ test('R16-3：学业完成接口只给平铺课组，微信导入后与 App 父�
  await calls.findLast(c=>c[0]==='modal')[1].success({confirm:true});
  const plan=page('plan');
  await plan.onShow();
+ const states=courses=>courses.map(c=>[c.code,c.status]).sort(([a],[b])=>a.localeCompare(b));
+ assert.deepEqual(states(plan.data.courses),states(app.plan.courses()));
  assert.deepEqual(plan.data.groups.map(credits),appGroups);
  const treeRequests=h.requests.filter(r=>r.url.endsWith('/kzcx.do'));
  assert.equal(treeRequests.length,1);

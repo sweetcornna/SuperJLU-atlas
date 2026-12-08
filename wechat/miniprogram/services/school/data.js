@@ -10,7 +10,7 @@ function course(r){
   const name=s(r.KCM),weekday=Number(r.SKXQ),start=Number(r.KSJC),end=Number(r.JSJC),weeks=[];
   [...s(r.SKZC)].forEach((x,i)=>{if(x==='1')weeks.push(i+1);});
   if(!name||!weeks.length||!Number.isInteger(weekday)||weekday<1||weekday>7||!Number.isInteger(start)||!Number.isInteger(end)||start<1||end<start||end>20)return null;
-  return {name,code:s(r.KCH)||undefined,classId:s(r.JXBID)||undefined,
+  return {name,code:s(r.KCH)||undefined,
     teacher:[...new Set(s(r.SKJS).split(',').map(x=>x.split('/')[0].trim()).filter(Boolean))].join(','),location:s(r.JASMC)||'待定',weekday,start,end,weeks};
 }
 function grades(rows) {
@@ -56,11 +56,7 @@ class SchoolData {
     await c.enter('wdkb');
     const terms=await c.query('wdkb','modules/jshkcb/dqxnxq.do',{},'dqxnxq');
     const term=terms[0]&&s(terms[0].DM);if(!term)throw failure('学校未返回当前学期，请稍后重试','SCHOOL_FORMAT_CHANGED');
-    let schoolCourses=data.courses||[];
-    await step('courses',async()=>{
-      schoolCourses=(await c.query('wdkb','modules/xskcb/cxxszhxqkb.do',{XNXQDM:term},'cxxszhxqkb')).map(course).filter(Boolean);
-      return schoolCourses.map(({classId,...slot})=>slot);
-    });
+    await step('courses',async()=>(await c.query('wdkb','modules/xskcb/cxxszhxqkb.do',{XNXQDM:term},'cxxszhxqkb')).map(course).filter(Boolean));
     await step('calendar',async()=>{const bits=term.split('-'),xq=bits.pop(),r=await c.query('wdkb','modules/xskcb/cxxljc.do',{XN:bits.join('-'),XQ:xq},'cxxljc');return calendar(r[0]||{},term);});
     await step('periods',async()=>{const p=periods(await c.query('wdkb','modules/jshkcb/jc.do',{},'jc'));if(!Object.keys(p).length)throw failure('学校未返回节次时间');return p;});
     await step('grades',async()=>{
@@ -110,8 +106,8 @@ class SchoolData {
       if(!this.context.XH||!this.context.PYFADM)throw failure('学校未提供个人培养方案参数');
       await c.enter('xywccx');
       const rows=await c.query('xywccx','modules/xywccx/cxscfakzkc.do',this.context,'cxscfakzkc',true);
-      const planGrades=(data.grades||[]).map(({code,name,score,term})=>({code,name,scoreText:score,term}));
-      const courses=resolvePlanCourses(normalizePlan(rows),planGrades,schoolCourses).filter(({course})=>course.name);
+      const planGrades=(data.grades||[]).map(({code,name,credit,score,term})=>({code,name,credit,scoreText:score,term}));
+      const courses=resolvePlanCourses(normalizePlan(rows),planGrades,data.courses||[]).filter(({course})=>course.name);
       if(data.completion&&!failures.includes('completion')){
         const querySetting=JSON.stringify([{name:'PYFADM',value:s(plan.PYFADM)||this.context.PYFADM,linkOpt:'AND',builder:'equal'}]);
         let treeRows=[];
