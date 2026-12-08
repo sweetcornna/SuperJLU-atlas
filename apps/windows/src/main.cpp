@@ -44,6 +44,7 @@ constexpr COLORREF light_background = SJ_COLORREF(SJ_LIGHT_BG);
 constexpr COLORREF dark_background = SJ_COLORREF(SJ_DARK_BG);
 constexpr auto millis100ns = 10'000ULL;
 constexpr auto day_ticks = 24 * 60 * 60 * 1000 * millis100ns;
+constexpr UINT tray_tick_ms = 15000;
 constexpr bool debug_build = ATLAS_DEBUG_BRIDGE != 0;
 
 std::wstring windows_error(const HostError& error) {
@@ -342,7 +343,7 @@ public:
             }
             arm_tray_refresh();
             quarantine_prune_due_ = utc_now() + day_ticks;
-            SetTimer(window_, tray_timer, 15000, nullptr);
+            SetTimer(window_, tray_timer, tray_tick_ms, nullptr);
             network_token_ = NetworkInformation::NetworkStatusChanged(
                 NetworkStatusChangedEventHandler([target = window_](const auto&) {
                     PostMessageW(target, network_changed, 0, 0);
@@ -1094,8 +1095,10 @@ private:
         } else if (tray_refreshing_ && op == L"stdio.args") return object({{L"tray", boolean(true)}});
         else if (tray_refreshing_ && op == L"tray.refresh.complete") {
             const auto ok = arg(args, 0).ValueType() == JsonValueType::Null;
-            if (!ok)
+            if (!ok) {
                 OutputDebugStringW(args.GetStringAt(0).c_str());
+                tray_refresh_due_ = utc_now() + tray_tick_ms * millis100ns;
+            }
             if constexpr (debug_build) {
                 if (options_.local_test == L"tray" || options_.local_test == L"tray-measure")
                     atomic_write(root_ / L"tray-test-complete.json",

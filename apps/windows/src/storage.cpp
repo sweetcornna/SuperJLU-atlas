@@ -422,10 +422,14 @@ void save_recovery(const fs::path& root, const Recovery& recovery) {
     atomic_write(root / generation_file, utf8(fields));
 }
 
-fs::path msix_private_root(const fs::path& shared, std::wstring_view family) {
-    require(!family.empty() && family.find_first_not_of(
+bool valid_package_family(std::wstring_view family) {
+    return !family.empty() && family.find_first_not_of(
         L"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.") == family.npos &&
-        family != L"." && family != L"..", L"crypto", L"旧 MSIX 包标识无效");
+        family.back() != L'.';
+}
+
+fs::path msix_private_root(const fs::path& shared, std::wstring_view family) {
+    require(valid_package_family(family), L"crypto", L"旧 MSIX 包标识无效");
     return shared.parent_path().parent_path() / L"Packages" / family / L"LocalCache/Local/SuperJLU/Atlas";
 }
 
@@ -756,6 +760,7 @@ std::optional<uint64_t> Storage::commit(std::wstring_view name, std::optional<ui
             std::max(recovery.notice.generation, high_water(root_).value_or(0)), encrypted_files(root_ / L"store"));
         recovery.rebase_records = true;
         recovery.phase = L"forget";
+        if (!recovery.notice.pending) recovery.notice.reason.clear();
     }
     const auto revision = forget ? recovery.floor() + 1 : current.revision + 1;
     const auto writer = GetCurrentProcessId();
@@ -1061,13 +1066,24 @@ void Storage::clear_for_user(std::wstring_view package_family) {
         return;
     }
     std::wstring family(package_family);
-    if (previous && !previous->package_family.empty()) family = previous->package_family;
+    if (previous && valid_package_family(previous->package_family)) family = previous->package_family;
     if (family.empty()) {
-        if (const auto source = read_file(root_ / migration_source_file))
-            family = winrt::to_hstring(std::string_view(reinterpret_cast<const char*>(source->data()), source->size()));
+        if (const auto source = read_file(root_ / migration_source_file)) {
+            const std::wstring saved(source->begin(), source->end());
+            if (valid_package_family(saved)) family = saved;
+        }
     }
     const auto water = high_water(root_);
-    const auto known = std::max(previous ? previous->notice.generation : 0, water.value_or(0));
+    auto known = std::max(previous ? previous->notice.generation : 0, water.value_or(0));
+    if (!family.empty()) {
+        const auto source = msix_private_root(root_, family);
+        const StorageLock source_lock(source, true);
+        known = std::max(known, high_water(source).value_or(0));
+        if (const auto state = read_file(source / generation_file)) {
+            if (const auto private_state = decode_recovery(*state))
+                known = std::max(known, private_state->notice.generation);
+        }
+    }
     // Upgrades without a watermark can still recover the generation from old record headers.
     const auto generation = next_generation(known, water || previous ? std::vector<fs::path>{} :
                                                                 encrypted_files(root_ / L"store"));

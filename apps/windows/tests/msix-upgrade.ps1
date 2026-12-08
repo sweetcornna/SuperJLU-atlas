@@ -12,7 +12,12 @@ $publisher = 'CN=SuperJLU Atlas Upgrade Smoke'
 $shared = Join-Path $env:LOCALAPPDATA 'SuperJLU\Atlas'
 $backup = "$shared.$tag.original"
 $testProfile = "$shared.$tag.test"
-$fixture = 'r6-msix-private-subscription'
+$fixture = 'r7-msix-private-subscription'
+$legacyVersion = '2.0.1.20002' # Previously emitted for 2.0.1-beta.20002.
+$releaseVersion = node "$PSScriptRoot/../../../scripts/build-windows/msix-version.mjs" '2.0.1-rc.3'
+if ($LASTEXITCODE -or [version]$releaseVersion -le [version]$legacyVersion) {
+    throw 'The published MSIX version must advance past the previous beta mapping'
+}
 
 Add-Type @'
 using System;
@@ -63,8 +68,8 @@ try {
     $virtualization = $properties.GetElementsByTagName('FileSystemWriteVirtualization',
         'http://schemas.microsoft.com/appx/manifest/desktop/windows10/6')[0]
     $properties.RemoveChild($virtualization) | Out-Null
-    $old.Package.Identity.Version = '2.0.0.0'
-    $manifest.Package.Identity.Version = '2.0.0.1'
+    $old.Package.Identity.Version = $legacyVersion
+    $manifest.Package.Identity.Version = $releaseVersion
     foreach ($stage in @('old', 'new')) {
         if ($stage -eq 'old') { $old.Save($manifestPath) } else { $manifest.Save($manifestPath) }
         $signed = "$scratch\$stage.msix"
@@ -76,7 +81,7 @@ try {
 
     Add-AppxPackage -Path "$scratch\old.msix"
     $older = Get-AppxPackage -Name $identity
-    if ($older.Version.ToString() -ne '2.0.0.0') { throw 'Old MSIX was not installed' }
+    if ($older.Version.ToString() -ne $legacyVersion) { throw 'Old MSIX was not installed' }
     Write-Host "Installed original MSIX $($older.PackageFullName)"
     $private = Join-Path $env:LOCALAPPDATA "Packages\$($older.PackageFamilyName)\LocalCache\Local\SuperJLU\Atlas"
     if (Test-Path $shared) { Move-Item $shared $backup }
@@ -85,11 +90,13 @@ try {
         if ($written.keyword -ne $fixture) { throw 'Could not create the synthetic archive' }
         New-Item -ItemType Directory -Path $private -Force | Out-Null
         Move-Item (Join-Path $shared 'store') $private
+        $store = New-Item -ItemType Directory -Path (Join-Path $shared 'store')
+        Set-Content -LiteralPath (Join-Path $store.FullName 'v-core_state.enc{915B6DA8-C575-4303-B658-B641CB1542E0}') -Value 'partial'
         $privateArchive = Join-Path $private 'store\v-core_state.enc'
         $hash = (Get-FileHash $privateArchive).Hash
         Add-AppxPackage -Path "$scratch\new.msix"
         $upgraded = Get-AppxPackage -Name $identity
-        if ($upgraded.Version.ToString() -ne '2.0.0.1' -or $upgraded.PackageFamilyName -ne $older.PackageFamilyName -or
+        if ($upgraded.Version.ToString() -ne $releaseVersion -or $upgraded.PackageFamilyName -ne $older.PackageFamilyName -or
             (Get-FileHash $privateArchive).Hash -ne $hash) { throw 'The in-place upgrade lost its private archive' }
         Write-Host "Upgraded MSIX $($upgraded.PackageFullName)"
         $proc = Get-Process -Id ([MsixUpgrade]::Start("$($upgraded.PackageFamilyName)!SuperJLU"))
@@ -103,7 +110,7 @@ try {
             }
             $listed = Run-Cli @('oa', 'subscribe', 'list', '--json')
             if ($fixture -notin $listed.keyword) { throw 'Portable CLI cannot read the migrated subscription' }
-            Write-Host 'PASS R6W-6: installed signed MSIX upgrade shared the migrated subscription with portable CLI'
+            Write-Host 'PASS R7W-1/7: a signed MSIX advanced past the legacy beta and migrated the subscription despite a leftover temp file'
         } finally {
             $profile = Join-Path $shared 'webview2'
             $browsers = Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" |

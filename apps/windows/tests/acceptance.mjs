@@ -138,6 +138,8 @@ async function trial(index) {
     });
     await page.locator('html[data-ready="1"][data-platform="windows"]').waitFor({ state: 'attached' });
     assert.equal(await page.evaluate(() => '__mockHost' in window), false);
+    assert(await page.locator('link[rel="modulepreload"][href*="chunks/"]').count() > 0,
+      'Windows index.html did not preload the initial module graph');
     const startup = await poll(() => readFile(join(root, 'startup.log'), 'utf8').catch(() => ''), 'Missing ui.ready');
 
     await page.getByRole('button', { name: '登录并同步' }).click();
