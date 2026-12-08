@@ -28,7 +28,7 @@
 原始报告与逐条复现：reviews/core-net-security.md、core-notices-codex.md、core-data-codex.md（会话 scratchpad，未入库）。修复分支 fix-core-net、fix-core-data，每条均有同名回归测试。
 
 ### QA 观察（v1 行为，新核心需确认）
-- QA-1 `jwxt.row_to_grade` 遇 `XF <= 0` 丢整行（0 学分课程成绩不显示）。
+- QA-1（fixed，C8-4）新版同步保留有效的 0 学分成绩，计算绩点时仍排除。
 - QA-2 一次同步同一应用最多进入 6 次、两个接口各请求 3 次（v1 64 次请求 vs Atlas 27 次）。
 - QA-3 全局刷新只取 OA 前 5 页（75 条）。
 - QA-4 空教室首次查询固定发 13 个视图脚本 + 16 个元数据请求。
