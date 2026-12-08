@@ -85,7 +85,7 @@ final class StorageTests: XCTestCase {
             try record.write(to: url, options: .atomic)
             let result = try await disk.getVersioned("record")
             XCTAssertTrue(result["value"] is NSNull, "Header byte \(offset)")
-            let reset = await disk.takeReset()
+            let reset = try await disk.pendingReset()?.reason
             XCTAssertEqual(reset, .corrupt)
         }
     }
@@ -95,21 +95,67 @@ final class StorageTests: XCTestCase {
         defer { fixture.remove() }
         let disk = DiskStore(root: fixture.root, keys: fixture.keys)
         try await disk.set("record", "fixture", encrypted: true)
+        try await disk.set("sibling", "fixture", encrypted: true)
+        let absent = try await disk.getVersioned("absent")
         let url = fixture.root.appendingPathComponent("store/record.enc")
         var data = try Data(contentsOf: url)
-        data[data.count - 1] ^= 1
+        data[0] ^= 1
         try data.write(to: url, options: .atomic)
         let reopened = DiskStore(root: fixture.root, keys: fixture.keys)
         let stale = try await reopened.compareAndSet("record", 1, "stale")
         XCTAssertNil(stale)
         let quarantined = try await disk.getVersioned("record")
         XCTAssertTrue(quarantined["value"] is NSNull)
-        XCTAssertEqual(quarantined["rev"] as? Int, 2)
-        let saved = try await disk.compareAndSet("record", 2, "fresh")
-        XCTAssertEqual(saved, 3)
+        let revision = try XCTUnwrap(quarantined["rev"] as? Int)
+        XCTAssertGreaterThan(revision, 1)
+        let sibling = try await reopened.compareAndSet("sibling", 1, "stale")
+        XCTAssertNil(sibling)
+        let missing = try await reopened.compareAndSet("absent", XCTUnwrap(absent["rev"] as? Int), "stale")
+        XCTAssertNil(missing)
+        let saved = try await disk.compareAndSet("record", revision, "fresh")
+        XCTAssertEqual(saved, revision + 1)
+    }
+
+    func testQuarantineExpiresAndForgetClearsItWithoutChangingCASGeneration() async throws {
+        let fixture = try IsolatedStorage()
+        defer { fixture.remove() }
+        let disk = DiskStore(root: fixture.root, keys: fixture.keys)
+        try await disk.set("core_state", ["saved": true], encrypted: true)
+        let expired = fixture.root.appendingPathComponent("quarantine-1-corrupt-old")
+        try privateDirectory(expired)
+        let time = Int(Date.now.timeIntervalSince1970)
+        let recent = fixture.root.appendingPathComponent("quarantine-\(time)-corrupt-new")
+        try privateDirectory(recent)
+        try await disk.expireQuarantine()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: expired.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: recent.path))
+        let revision = try await disk.compareAndSet("core_state", 1, ["forgotten": ["offline-fixture"]])
+        XCTAssertEqual(revision, 2)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: recent.path))
     }
 
     #if os(macOS)
+    func testRemovingArchiveKeychainFromSearchListKeepsExistingRecord() async throws {
+        let fixture = try IsolatedStorage()
+        defer { fixture.remove() }
+        var original: CFArray?
+        XCTAssertEqual(SecKeychainCopySearchList(&original), errSecSuccess)
+        let search = try XCTUnwrap(original as? [SecKeychain])
+        let keychain = try XCTUnwrap(fixture.keys.keychain)
+        defer { XCTAssertEqual(SecKeychainSetSearchList(search.filter { $0 != keychain } as CFArray), errSecSuccess) }
+        XCTAssertEqual(SecKeychainSetSearchList((search + [keychain]) as CFArray), errSecSuccess)
+        let implicit = Keychain(service: fixture.keys.service + "." + UUID().uuidString)
+        var explicit = implicit
+        explicit.keychain = keychain
+        try explicit.add(Data(0..<32))
+        let first = DiskStore(root: fixture.root, keys: implicit)
+        try await first.set("record", "still here", encrypted: true)
+        XCTAssertEqual(SecKeychainSetSearchList(search.filter { $0 != keychain } as CFArray), errSecSuccess)
+        let reopened = DiskStore(root: fixture.root, keys: implicit)
+        let value = try await reopened.get("record", encrypted: true) as? String
+        XCTAssertEqual(value, "still here")
+    }
+
     func testLegacyPlainAndEncryptedFilesAndSymlinks() async throws {
         let fixture = try IsolatedStorage()
         defer { fixture.remove() }
@@ -202,7 +248,7 @@ extension StorageTests {
         let disk = DiskStore(root: fixture.root, keys: fixture.keys)
         let state = try await disk.get("state", encrypted: true)
         XCTAssertTrue(state is NSNull)
-        let didReset = await disk.takeReset()
+        let didReset = try await disk.pendingReset()?.reason
         XCTAssertEqual(didReset, .keyMissing)
         let records = try await disk.list()
         XCTAssertEqual(records, [])
@@ -228,6 +274,23 @@ extension StorageTests {
         let value = try await disk.get("state", encrypted: true) as? Bool
         XCTAssertEqual(value, true)
         try fixture.assertItem(account: "storage-key", shared: false)
+        XCTAssertNil(try old.read())
+    }
+
+    func testSharedKeyMigratesWhenPrivateItemContainsAnotherKey() async throws {
+        let fixture = try IsolatedStorage()
+        defer { fixture.remove() }
+        let old = fixture.keys.sharedItem
+        let key = Data(0..<32)
+        try old.add(key)
+        try fixture.keys.add(Data(repeating: 42, count: 32))
+        let folder = fixture.root.appendingPathComponent("store")
+        try privateDirectory(folder)
+        try JLUT1.seal(Data("true".utf8), name: "state", key: key).write(to: folder.appendingPathComponent("state.enc"))
+        let disk = DiskStore(root: fixture.root, keys: fixture.keys)
+        let value = try await disk.get("state", encrypted: true) as? Bool
+        XCTAssertEqual(value, true)
+        XCTAssertEqual(try fixture.keys.read(), key)
         XCTAssertNil(try old.read())
     }
     #endif

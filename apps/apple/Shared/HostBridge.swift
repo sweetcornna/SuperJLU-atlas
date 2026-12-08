@@ -1,4 +1,5 @@
 import CoreGraphics
+import Darwin
 import Foundation
 import ImageIO
 import OSLog
@@ -18,11 +19,14 @@ final class AppleHost {
     let store: DiskStore
     let http: HTTP
     weak var ui: (any HostUI)?
-    var event: (([String: Any]) async -> Void)?
+    var event: (([String: Any]) async throws -> Void)?
     var startupFailed: ((String, String?) -> Void)?
     private let bundle: Bundle
     private let snapshots: SnapshotStore
     private var storeObserver: Int32 = 0
+    private var directoryObservers: [URL: (inode: ino_t, source: DispatchSourceFileSystemObject)] = [:]
+    private var canReceiveReset = false
+    private var deliveredReset: ResetNotice?
     #if os(macOS)
     private let legacy: LegacyStore
     #endif
@@ -38,20 +42,58 @@ final class AppleHost {
         #if os(macOS)
         legacy = legacyRoot.map { LegacyStore(root: $0, keys: legacyKeys ?? Keychain(service: "jlu-toolkit")) } ?? LegacyStore.userStore()
         #endif
-        notify_register_dispatch(store.changeNotification, &storeObserver, .main) { [weak self] _ in
-            Task { @MainActor in
-                guard let self else { return }
-                do {
-                    let names = try await self.store.changedNames()
-                    if !names.isEmpty { await self.event?(["type": "storeChanged", "names": names]) }
-                } catch {
-                    Logger(subsystem: appID, category: "store").error("Could not read store changes")
-                }
+        if platform != "headless" {
+            notify_register_dispatch(store.changeNotification, &storeObserver, .main) { [weak self] _ in
+                Task { @MainActor in await self?.storeDidChange() }
             }
+            watchStoreDirectories()
         }
     }
 
-    deinit { notify_cancel(storeObserver) }
+    deinit {
+        notify_cancel(storeObserver)
+        for observer in directoryObservers.values { observer.source.cancel() }
+    }
+
+    private func watchStoreDirectories() {
+        // Files are replaced inside store; the parent changes when store is created or isolated.
+        var watched = Set<URL>()
+        for target in [store.root, store.directory] {
+            var path = target
+            var info = stat()
+            while stat(path.path, &info) != 0 {
+                let parent = path.deletingLastPathComponent()
+                if parent.path == path.path { break }
+                path = parent
+            }
+            guard watched.insert(path).inserted, directoryObservers[path]?.inode != info.st_ino else { continue }
+            directoryObservers.removeValue(forKey: path)?.source.cancel()
+            let fd = open(path.path, O_EVTONLY | O_CLOEXEC)
+            guard fd >= 0 else { continue }
+            let source = DispatchSource.makeFileSystemObjectSource(
+                fileDescriptor: fd, eventMask: [.write, .rename, .delete, .revoke], queue: .main)
+            source.setEventHandler { [weak self] in
+                Task { @MainActor in await self?.storeDidChange() }
+            }
+            source.setCancelHandler { close(fd) }
+            directoryObservers[path] = (info.st_ino, source)
+            source.resume()
+        }
+        for path in Set(directoryObservers.keys).subtracting(watched) {
+            directoryObservers.removeValue(forKey: path)?.source.cancel()
+        }
+    }
+
+    private func storeDidChange() async {
+        watchStoreDirectories()
+        do {
+            let names = try await store.changedNames()
+            try await deliverReset()
+            if !names.isEmpty { try await event?(["type": "storeChanged", "names": names]) }
+        } catch {
+            Logger(subsystem: appID, category: "store").error("Could not read store changes")
+        }
+    }
 
     static func standard(platform: String, bundle: Bundle = .main, test: Bool = false) -> AppleHost {
         let root = appDataDirectory(test: test)
@@ -95,18 +137,36 @@ final class AppleHost {
 
     func call(_ op: String, _ values: [Any]) async throws -> Any {
         let result = try await perform(op, values)
-        if let reset = await store.takeReset() {
-            do { try snapshots.clear() }
-            catch { Logger(subsystem: appID, category: "store").error("Could not clear the old widget snapshot") }
-            await event?(["type": "storageReset", "reason": reset.rawValue])
+        if op == "store.getVersioned", values.first as? String == "core_state" {
+            canReceiveReset = store.recoverOnRead
+        }
+        if op == "ui.ready", platform != "headless" { try await store.expireQuarantine() }
+        if op.hasPrefix("store.") || op == "ui.ready" { try await deliverReset() }
+        return result
+    }
+
+    func pageStarting() {
+        canReceiveReset = false
+        deliveredReset = nil
+    }
+
+    private func deliverReset() async throws {
+        guard canReceiveReset, let event, let reset = try await store.pendingReset(),
+              canReceiveReset, reset != deliveredReset else { return }
+        deliveredReset = reset
+        do {
+            try snapshots.clear()
             #if os(macOS)
             DistributedNotificationCenter.default().postNotificationName(snapshotChangedNotification, object: nil,
                                                                           userInfo: nil, deliverImmediately: true)
             #else
             ui?.snapshotChanged()
             #endif
+            try await event(["type": "storageReset", "reason": reset.reason.rawValue])
+        } catch {
+            if deliveredReset == reset { deliveredReset = nil }
+            throw error
         }
-        return result
     }
 
     private func perform(_ op: String, _ values: [Any]) async throws -> Any {
