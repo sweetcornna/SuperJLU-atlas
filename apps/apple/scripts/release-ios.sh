@@ -21,6 +21,8 @@ time xcodebuild archive -project "$apple/SuperJLU.xcodeproj" -scheme SuperJLU-iO
   -archivePath "$archive" CODE_SIGN_STYLE=Automatic "DEVELOPMENT_TEAM=$APPLE_TEAM_ID" \
   ${version[@]+"${version[@]}"} "${auth[@]}" 2>&1 | signing_output
 
+"$apple/scripts/verify-release-assets.sh" "$archive/Products/Applications/SuperJLU.app"
+
 options="$work/ExportOptions.plist"
 plutil -create xml1 "$options"
 plutil -insert method -string app-store-connect "$options"

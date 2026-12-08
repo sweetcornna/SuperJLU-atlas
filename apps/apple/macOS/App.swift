@@ -35,6 +35,8 @@ final class DesktopApp: NSObject, NSApplicationDelegate {
         pendingLinks.removeAll()
     }
 
+    func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
+
     func applicationDidBecomeActive(_ notification: Notification) { controller?.shell.event(["type": "resume"]) }
     func applicationDidResignActive(_ notification: Notification) { controller?.shell.event(["type": "pause"]) }
 

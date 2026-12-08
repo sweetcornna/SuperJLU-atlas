@@ -28,6 +28,8 @@ cli="$app/Contents/Helpers/superjlu"
 dmg="$out/SuperJLU-macOS-universal.dmg"
 mkdir -p "$stage"
 ditto "$work/DerivedData/Build/Products/Release/SuperJLU.app" "$app"
+"$apple/scripts/verify-release-assets.sh" "$app"
+
 for binary in "$cli" "$app"; do
   codesign --force --options runtime --timestamp --sign "$identity" \
     --entitlements "$apple/Config/DeveloperID.entitlements" "$binary" 2>&1 | signing_output

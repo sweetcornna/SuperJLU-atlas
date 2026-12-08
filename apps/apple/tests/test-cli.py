@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the bundled executable with a synthetic Core API and loopback HTTP."""
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -20,7 +21,8 @@ with tempfile.TemporaryDirectory(prefix="cli-test-", dir=scratch) as tmp:
     command.symlink_to(bundle / "Contents" / "Helpers" / "superjlu")
 
     def run(*args, stdin=""):
-        return subprocess.run([command, *args], input=stdin, text=True, capture_output=True, timeout=15)
+        return subprocess.run([command, *args], input=stdin, text=True, capture_output=True, timeout=15,
+                              env={**os.environ, "SUPERJLU_SCHOOL_SIMULATOR": "http://127.0.0.1:18091"})
 
     today = run("today")
     assert (today.returncode, today.stdout, today.stderr) == (0, "clean\n", ""), today

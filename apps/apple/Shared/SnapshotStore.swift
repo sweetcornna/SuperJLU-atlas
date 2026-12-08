@@ -23,10 +23,17 @@ enum SnapshotRecord {
 
 struct SnapshotStore {
     #if os(iOS)
+    static let widgetService: String = {
+        #if DEBUG
+        appID + ".debug"
+        #else
+        appID
+        #endif
+    }()
     let item: Keychain
     private static let logger = Logger(subsystem: appID, category: "widget")
 
-    init(service: String = appID) {
+    init(service: String = widgetService) {
         item = Keychain(service: service, account: "widget-snapshot")
     }
 

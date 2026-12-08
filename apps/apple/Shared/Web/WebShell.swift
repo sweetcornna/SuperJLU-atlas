@@ -27,7 +27,17 @@ final class WebShell: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWith
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.setURLSchemeHandler(BundleScheme(directory: directory), forURLScheme: BundleScheme.scheme)
+        #if DEBUG
+        if let origin = DebugSchoolSimulator.origin {
+            let literal = String(decoding: try! encodedJSON(origin.absoluteString), as: UTF8.self)
+            config.userContentController.addUserScript(WKUserScript(
+                source: "globalThis.__appleSchoolSimulator = \(literal)",
+                injectionTime: .atDocumentStart, forMainFrameOnly: true
+            ))
+        }
+        #endif
         web = WKWebView(frame: .zero, configuration: config)
+        web.allowsBackForwardNavigationGestures = false
         super.init()
         web.navigationDelegate = self
         config.userContentController.addScriptMessageHandler(WeakHandler(self), contentWorld: .page, name: "superjlu")
@@ -82,6 +92,23 @@ final class WebShell: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWith
         let events = pending
         pending.removeAll()
         for (name, payload) in events { dispatch(name, payload) }
+        #if DEBUG
+        if DebugSchoolSimulator.origin != nil,
+           ProcessInfo.processInfo.arguments.contains("--school-simulator-e2e") {
+            guard let script = Bundle.main.url(forResource: "sim-flow", withExtension: "js", subdirectory: "testpage"),
+                  let source = try? String(contentsOf: script, encoding: .utf8) else { return }
+            Task { @MainActor [web] in
+                do {
+                    let value = try await web.callAsyncJavaScript(source, arguments: [:], in: nil, contentWorld: .page)
+                    startup.notice("Apple simulator flow \(String(describing: value), privacy: .public)")
+                    BridgeTestMode.capture(web)
+                } catch {
+                    let detail = (error as NSError).userInfo["WKJavaScriptExceptionMessage"] as? String ?? error.localizedDescription
+                    startup.error("Apple simulator flow failed: \(detail, privacy: .public)")
+                }
+            }
+        }
+        #endif
     }
 
     func event(_ payload: [String: Any]) { dispatch("superjlu:host-event", payload) }
@@ -111,14 +138,15 @@ final class WebShell: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWith
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         let url = action.request.url
-        if BundleScheme.owns(url), action.targetFrame?.isMainFrame == true {
+        if BundleScheme.owns(url), action.targetFrame != nil {
             decisionHandler(.allow)
         } else if action.targetFrame?.isMainFrame == false,
-                  url?.scheme == "about" || url?.scheme == "blob" {
+                  url?.absoluteString == "about:srcdoc" || url?.absoluteString == "about:blank"
+                    || url?.scheme == "blob" && url?.absoluteString.hasPrefix("blob:superjlu-app://bundle/") == true {
             decisionHandler(.allow)
         } else {
             decisionHandler(.cancel)
-            if action.navigationType == .linkActivated, action.sourceFrame.isMainFrame,
+            if ["http", "https"].contains(url?.scheme?.lowercased() ?? ""),
                let url, let link = try? externalURL(url.absoluteString) {
                 external?(link)
             }
