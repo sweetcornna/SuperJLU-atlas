@@ -68,12 +68,7 @@ extension Round3Tests {
         let file = try IsolatedStorage()
         defer { file.remove() }
         try Data("<title>fixture</title><main>启动错误夹具</main>".utf8).write(to: file.root.appendingPathComponent("index.html"))
-        #if os(iOS)
-        let snapshots = SnapshotStore(service: file.keys.service)
-        #else
-        let snapshots = SnapshotStore(root: file.root)
-        #endif
-        let host = AppleHost(platform: "test", store: DiskStore(root: file.root, keys: file.keys), snapshots: snapshots)
+        let host = AppleHost(platform: "test", store: DiskStore(root: file.root, keys: file.keys))
         let shell = WebShell(bridge: host, directory: file.root, elapsed: { 0 }, readyTimeout: .milliseconds(80))
         let firstReveal = expectation(description: "finished page is revealed without ready")
         shell.placeholderChanged = { if !$0 { firstReveal.fulfill() } }
@@ -103,12 +98,7 @@ extension Round3Tests {
         let file = try IsolatedStorage()
         defer { file.remove() }
         try Data("<title>fixture</title>".utf8).write(to: file.root.appendingPathComponent("index.html"))
-        #if os(iOS)
-        let snapshots = SnapshotStore(service: file.keys.service)
-        #else
-        let snapshots = SnapshotStore(root: file.root)
-        #endif
-        let host = AppleHost(platform: "test", store: DiskStore(root: file.root, keys: file.keys), snapshots: snapshots)
+        let host = AppleHost(platform: "test", store: DiskStore(root: file.root, keys: file.keys))
         let shell = WebShell(bridge: host, directory: file.root, elapsed: { 0 })
         var covering = true
         var error: String?
@@ -124,12 +114,7 @@ extension Round3Tests {
         let file = try IsolatedStorage()
         defer { file.remove() }
         try Data("<title>fixture</title><main>重新启动</main>".utf8).write(to: file.root.appendingPathComponent("index.html"))
-        #if os(iOS)
-        let snapshots = SnapshotStore(service: file.keys.service)
-        #else
-        let snapshots = SnapshotStore(root: file.root)
-        #endif
-        let host = AppleHost(platform: "test", store: DiskStore(root: file.root, keys: file.keys), snapshots: snapshots)
+        let host = AppleHost(platform: "test", store: DiskStore(root: file.root, keys: file.keys))
         let shell = WebShell(bridge: host, directory: file.root, elapsed: { 0 })
         let revealed = expectation(description: "front-end failure page was revealed")
         shell.placeholderChanged = { if !$0 { revealed.fulfill() } }
@@ -152,12 +137,7 @@ extension Round3Tests {
         let file = try IsolatedStorage()
         defer { file.remove() }
         try Data("<title>fixture</title>".utf8).write(to: file.root.appendingPathComponent("index.html"))
-        #if os(iOS)
-        let snapshots = SnapshotStore(service: file.keys.service)
-        #else
-        let snapshots = SnapshotStore(root: file.root)
-        #endif
-        let host = AppleHost(platform: "test", store: DiskStore(root: file.root, keys: file.keys), snapshots: snapshots)
+        let host = AppleHost(platform: "test", store: DiskStore(root: file.root, keys: file.keys))
         let writer = DiskStore(root: file.root, keys: file.keys)
         let shell = WebShell(bridge: host, directory: file.root, elapsed: { 0 })
         let loaded = expectation(for: NSPredicate { _, _ in shell.web.title == "fixture" }, evaluatedWith: nil)
@@ -178,18 +158,13 @@ extension Round3Tests {
     func testAtomicReplacementAndDirectoryMoveWithoutDarwinNotification() async throws {
         let file = try IsolatedStorage()
         defer { file.remove() }
-        #if os(iOS)
-        let snapshots = SnapshotStore(service: file.keys.service)
-        #else
-        let snapshots = SnapshotStore(root: file.root)
-        #endif
         let disk = DiskStore(root: file.root, keys: file.keys)
         let url = file.root.appendingPathComponent("store/core_state.enc")
         let key = Data(0..<32)
         try file.keys.add(key)
         try privateDirectory(url.deletingLastPathComponent())
         try JLUT1.seal(encodedJSON("previous"), name: "core_state", key: key).write(to: url)
-        let host = AppleHost(platform: "test", store: disk, snapshots: snapshots)
+        let host = AppleHost(platform: "test", store: disk)
         _ = try await host.call("store.getVersioned", ["core_state"])
         for directoryMove in [false, true] {
             let changed = expectation(description: directoryMove ? "Store directory moved" : "Record replaced")
@@ -210,19 +185,13 @@ extension Round3Tests {
     func testResetFromNativeReadSurvivesReopenAndInfoBeforeCoreListener() async throws {
         let fixture = try IsolatedStorage()
         defer { fixture.remove() }
-        #if os(iOS)
-        let snapshots = SnapshotStore(service: fixture.keys.service)
-        defer { try? snapshots.clear() }
-        #else
-        let snapshots = SnapshotStore(root: fixture.root)
-        #endif
         let original = DiskStore(root: fixture.root, keys: fixture.keys)
         try await original.set("notification-plan", [], encrypted: true)
         try Data("damaged".utf8).write(to: fixture.root.appendingPathComponent("store/notification-plan.enc"))
         _ = try await original.get("notification-plan", encrypted: true)
 
         let reopened = DiskStore(root: fixture.root, keys: fixture.keys)
-        let host = AppleHost(platform: "test", store: reopened, snapshots: snapshots)
+        let host = AppleHost(platform: "test", store: reopened)
         var events: [String] = []
         host.event = { if let reason = $0["reason"] as? String { events.append(reason) } }
         _ = try await host.call("info", [])
@@ -408,7 +377,7 @@ extension Round3Tests {
         let script = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "core.iife", withExtension: "js"))
         for dismiss in [false, true] {
             let disk = DiskStore(root: fixture.root, keys: fixture.keys)
-            let host = AppleHost(platform: "headless", store: disk, snapshots: SnapshotStore(root: fixture.root),
+            let host = AppleHost(platform: "headless", store: disk,
                                  legacyRoot: fixture.root.appendingPathComponent("legacy"), legacyKeys: fixture.keys)
             let runtime = try CoreRuntime(script: script, host: host)
             let reason = try await runtime.run("await core.init(); return core.state.get().storageReset?.reason;").toString()
@@ -440,7 +409,7 @@ extension Round3Tests {
             try data.write(to: path)
         }
         let disk = DiskStore(root: fixture.root, keys: fixture.keys)
-        let host = AppleHost(platform: "headless", store: disk, snapshots: SnapshotStore(root: fixture.root),
+        let host = AppleHost(platform: "headless", store: disk,
                              legacyRoot: root, legacyKeys: legacyKeys)
         let script = try XCTUnwrap(bundle.url(forResource: "core.iife", withExtension: "js"))
         let runtime = try CoreRuntime(script: script, host: host)

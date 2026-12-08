@@ -92,7 +92,10 @@ def verify(bundle, team):
     if bundle.suffix == ".app":
         required_reasons["FileTimestamp"] = "C617.1"
     verify_privacy(bundle, executable, required_reasons)
-    require("com.apple.security.application-groups" not in signed, "签名仍含 App Group")
+    app_group = "group.io.github.sweetcornna.superjlu"
+    group_key = "com.apple.security.application-groups"
+    require(signed.get(group_key) == [app_group] and app_group in allowed.get(group_key, []),
+            "签名或描述文件缺少小组件 App Group")
     require(signed.get("application-identifier") == allowed.get("application-identifier") == identifier,
             "签名、包 ID 和描述文件不匹配")
     require(team + ".*" in allowed.get("keychain-access-groups", []), "描述文件缺少钥匙串访问组通配权限")

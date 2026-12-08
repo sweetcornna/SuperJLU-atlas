@@ -4,7 +4,6 @@ import UIKit
 import UniformTypeIdentifiers
 import UserNotifications
 import WebKit
-import WidgetKit
 
 @MainActor
 final class PhoneController: UIViewController, HostUI, UIDocumentPickerDelegate {
@@ -86,8 +85,6 @@ final class PhoneController: UIViewController, HostUI, UIDocumentPickerDelegate 
         notifications.connect()
     }
 
-    func snapshotChanged() { WidgetCenter.shared.reloadAllTimelines() }
-
     func resume() {
         shell.event(["type": "resume"])
         Task {
@@ -124,7 +121,6 @@ final class PhoneController: UIViewController, HostUI, UIDocumentPickerDelegate 
         case "clipboard.read": return pasteboard.string ?? ""
         case "clipboard.clear": pasteboard.items = []
         case "notify.permission": return try await notifications.permission(request: args.optional(0) ?? false)
-        case "notify.schedule": return try await notifications.schedule(args.require(0))
         case "notify.show": try await notifications.show(Notice(args.require(0)))
         case "ui.setChrome":
             let values: [String: Any] = try args.require(0)

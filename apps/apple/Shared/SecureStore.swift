@@ -1,8 +1,12 @@
 import CryptoKit
 import Darwin
 import Foundation
+import OSLog
 import Security
 import notify
+#if os(iOS)
+import WidgetKit
+#endif
 
 enum JLUT1 {
     static let magic = Data("JLUT1".utf8)
@@ -58,11 +62,44 @@ private struct ArchiveState: Codable {
     var pending: ResetNotice?
     var movingTo: String?
     var clearing: Bool?
-    var lastClear: Int?
+    var completedCleanup: UUID?
 
     var baseRevision: Int { generation << 32 }
     static let sequenceLimit = 0xffff_ffff
     static let generationLimit = DiskRecord.maxRevision >> 32
+
+    var notificationEpoch: DiskStore.NotificationEpoch {
+        .init(generation: generation, cleanup: completedCleanup)
+    }
+}
+
+private struct ArchiveCleanup: Codable {
+    var id = UUID()
+    let generation: Int
+    var reset: StorageReset?
+    var quarantine: String?
+    var clear = false
+    var archives: [String] = []
+    var notifications: [String] = []
+    var coreRecord: Data?
+    var emptyPlan: Data?
+}
+
+struct GenerationWatermark {
+    static func encode(_ generation: Int) -> Data {
+        let word = withUnsafeBytes(of: UInt32(generation).bigEndian) { Data($0) }
+        return word + Data(SHA256.hash(data: word))
+    }
+
+    static func decode(_ bytes: Data) throws -> Int {
+        let word = bytes.prefix(4)
+        guard bytes.count == 36, Data(SHA256.hash(data: word)) == bytes.dropFirst(4) else {
+            throw HostFailure("io", "Invalid store generation watermark")
+        }
+        let generation = word.reduce(0) { ($0 << 8) | Int($1) }
+        guard generation <= ArchiveState.generationLimit else { throw HostFailure("io", "Invalid store generation") }
+        return generation
+    }
 }
 
 private struct KeychainRebinding: Error {}
@@ -102,31 +139,62 @@ private struct DiskRecord {
 }
 
 actor DiskStore {
-    struct Stamp: Equatable {
+    struct Stamp: Codable, Equatable {
         let inode: UInt64
         let seconds: Int
         let nanoseconds: Int
+    }
+
+    struct NotificationEpoch: Codable, Equatable {
+        let generation: Int
+        let cleanup: UUID?
+    }
+
+    struct NotificationPlan {
+        let epoch: NotificationEpoch
+        let stamp: Stamp?
+        let list: [[String: Any]]
+    }
+
+    private struct NotificationDelivery: Codable {
+        let epoch: NotificationEpoch
+        let plan: Stamp?
+        var retired = false
     }
 
     let root: URL
     let keys: Keychain
     nonisolated let changeNotification: String
     let recoverOnRead: Bool
+    nonisolated let snapshots: SnapshotStore
+    private let cleanupStep: (String) throws -> Void
+    private let withdraw: (([String]) -> Void)?
+    private let logger = Logger(subsystem: appID, category: "store")
+    private var checkedWatermark = false
     #if os(iOS)
     private var prepared = false
     private var checkedSharedKey = false
     #endif
     private var observed: [String: Stamp]?
 
-    init(root: URL, keys: Keychain, recoverOnRead: Bool = true) {
+    init(root: URL, keys: Keychain, recoverOnRead: Bool = true, snapshots: SnapshotStore? = nil,
+         withdraw: (([String]) -> Void)? = nil, cleanupStep: @escaping (String) throws -> Void = { _ in }) {
         self.root = root
         self.keys = keys
         self.recoverOnRead = recoverOnRead
+        #if os(iOS)
+        self.snapshots = snapshots ?? SnapshotStore(root: root, service: keys.service)
+        #else
+        self.snapshots = snapshots ?? SnapshotStore(root: root)
+        #endif
+        self.cleanupStep = cleanupStep
+        self.withdraw = withdraw
         let digest = SHA256.hash(data: Data(root.resolvingSymlinksInPath().path.utf8))
         changeNotification = appID + ".store." + Data(digest).base64EncodedString()
     }
 
     func pendingReset() throws -> ResetNotice? {
+        guard try pendingCleanup() == nil else { return nil }
         let state = try archiveState()
         guard let pending = state.pending, state.movingTo == nil else { return nil }
         // A crash can occur after core_state is committed and before the native marker is cleared.
@@ -137,6 +205,11 @@ actor DiskStore {
             return nil
         }
         return pending
+    }
+
+    func changedNamesIfReady() throws -> [String]? {
+        guard try pendingCleanup() == nil else { return nil }
+        return try changedNames()
     }
 
     func changedNames() throws -> [String] {
@@ -191,68 +264,412 @@ actor DiskStore {
         }
     }
 
-    func clearAll(snapshots: SnapshotStore) throws {
-        try withWriteLock {
-            try snapshots.clear()
-            var state = try archiveState()
-            try advanceGeneration(&state)
-            state.pending = nil
-            state.clearing = true
-            state.lastClear = state.generation
-            try save(state)
-            try finishReset(&state)
+    func clearAll() throws {
+        try withArchiveLock {
+            // A new explicit reset also supersedes an interrupted forget or isolation.
+            if let intent = try? pendingCleanup(), intent.clear {
+                try finishCleanup(intent)
+                return
+            }
+            var intent = ArchiveCleanup(generation: try nextGeneration())
+            intent.clear = true
+            intent.archives = try quarantineFolders().map(\.lastPathComponent).sorted()
+            try beginCleanup(&intent)
         }
     }
 
-    func lastClearGeneration() throws -> Int? { try archiveState().lastClear }
-
-    func publishSnapshot(_ data: Data, to snapshots: SnapshotStore) throws {
-        try withWriteLock { try snapshots.write(data) }
+    func changeSequence() throws -> UUID? {
+        guard try pendingCleanup() == nil else { return nil }
+        return try archiveState().completedCleanup
     }
 
-    func expireQuarantine() throws {
-        let expired = try quarantineFolders(expiredBefore: .now.addingTimeInterval(-30 * 24 * 3600))
-        if !expired.isEmpty {
-            try withWriteLock {
-                for folder in expired where FileManager.default.fileExists(atPath: folder.path) {
-                    try FileManager.default.removeItem(at: folder)
-                }
+    func generation() throws -> Int { try withWriteLock { try archiveState().generation } }
+
+    func notificationEpoch() throws -> NotificationEpoch {
+        try withWriteLock { try archiveState().notificationEpoch }
+    }
+
+    func withGeneration(_ generation: Int, _ action: () -> Void) throws {
+        try withWriteLock {
+            if try archiveState().generation == generation { action() }
+        }
+    }
+
+    #if os(iOS)
+    func reloadWidget(generation: Int) throws {
+        try withGeneration(generation) { WidgetCenter.shared.reloadAllTimelines() }
+    }
+    #endif
+
+    func publishSnapshot(_ data: [String: Any], basis: Int?) throws -> Int {
+        try withWriteLock {
+            let generation = try archiveState().generation
+            try checkBasis(basis, generation: generation)
+            var snapshot = data
+            snapshot["archiveGeneration"] = generation
+            snapshot["basis"] = basis
+            try snapshots.write(snapshot)
+            return generation
+        }
+    }
+
+    func publishNotificationPlan(_ list: [[String: Any]], basis: Int?) throws {
+        try withStorageLock {
+            let generation = try archiveState().generation
+            try checkBasis(basis, generation: generation)
+            #if os(iOS)
+            try prepareStorage()
+            let item = keys
+            #else
+            let item = try storageKeychain(repair: true)
+            #endif
+            let key = try retryKeychain { try item.storageKey(create: true) }
+            #if os(macOS)
+            if keys.keychain == nil, try readIfPresent(keychainBinding) == nil {
+                try bindKeychain(item, id: UUID())
             }
+            #endif
+            var plan: [String: Any] = ["list": list, "generation": generation]
+            plan["basis"] = basis
+            let url = try file("notification-plan", true)
+            let base = generation << 32
+            let previous = try readIfPresent(url).flatMap(DiskRecord.revision(in:)) ?? base
+            guard previous < base + ArchiveState.sequenceLimit else { throw HostFailure("io", "Reminder revision exhausted") }
+            let data = try DiskRecord(rev: previous + 1, value: plan).seal(name: "notification-plan", key: key)
+            try privateDirectory(directory)
+            try data.write(to: url, options: .atomic)
+            observed?["notification-plan"] = try stamp(url)
+            notify_post(changeNotification)
+        }
+    }
+
+    func notificationPlan() throws -> NotificationPlan {
+        try withStorageLock {
+            let epoch = try archiveState().notificationEpoch
+            let url = try file("notification-plan", true)
+            let version = try stamp(url)
+            let empty = NotificationPlan(epoch: epoch, stamp: version, list: [])
+            guard let data = try readIfPresent(url) else { return empty }
+            #if os(macOS)
+            let item = try storageKeychain(repair: true)
+            #else
+            let item = keys
+            #endif
+            guard let key = try readStorageKey(item, retryMissing: false) else { return empty }
+            do {
+                let record = try DiskRecord.open(data, name: "notification-plan", key: key)
+                if let stored = record.value as? [String: Any], stored["generation"] as? Int == epoch.generation,
+                   let list = stored["list"] as? [[String: Any]] {
+                    return NotificationPlan(epoch: epoch, stamp: version, list: list)
+                }
+                if let legacy = record.value as? [[String: Any]] {
+                    return NotificationPlan(epoch: epoch, stamp: version, list: legacy)
+                }
+                return empty
+            } catch {
+                logger.error("Could not read reminder plan: \(error.localizedDescription, privacy: .public)")
+                return empty
+            }
+        }
+    }
+
+    func currentPlan(_ plan: NotificationPlan) throws -> Bool {
+        try withWriteLock { try matches(plan) }
+    }
+
+    private func matches(_ plan: NotificationPlan) throws -> Bool {
+        try archiveState().notificationEpoch == plan.epoch && stamp(file("notification-plan", true)) == plan.stamp
+    }
+
+    func beginNotification(_ id: String, epoch: NotificationEpoch, plan: NotificationPlan? = nil,
+                           deliver: () -> Void) throws -> Bool {
+        try withWriteLock {
+            guard try archiveState().notificationEpoch == epoch, try plan.map(matches) ?? true else { return false }
+            var ledger = notificationLedger()
+            ledger[id] = NotificationDelivery(epoch: epoch, plan: plan?.stamp)
+            try saveLedger(ledger)
+            deliver()
+            return true
+        }
+    }
+
+    func permitsNotification(_ id: String) throws -> Bool {
+        try withWriteLock {
+            guard let delivery = notificationLedger()[id], !delivery.retired,
+                  try archiveState().notificationEpoch == delivery.epoch else { return false }
+            if let plan = delivery.plan { return try stamp(file("notification-plan", true)) == plan }
+            return true
+        }
+    }
+
+    func reconcileNotifications(_ plan: NotificationPlan, keep: Set<String>, observed: Set<String>,
+                                remove: ([String]) -> Void) throws -> Bool {
+        try withWriteLock {
+            guard try matches(plan) else { return false }
+            var ledger = notificationLedger()
+            let obsolete = ledger.filter { id, item in
+                item.retired || item.epoch != plan.epoch || (item.plan != nil && !keep.contains(id))
+            }
+            let legacy = observed.filter { ledger[$0] == nil && !keep.contains($0) }
+            let ids = Set(obsolete.keys).union(legacy)
+            if !ids.isEmpty {
+                remove(Array(ids))
+                for id in obsolete.keys { ledger.removeValue(forKey: id) }
+                try saveLedger(ledger)
+            }
+            return true
+        }
+    }
+
+    private var notificationLedgerURL: URL { root.appendingPathComponent("notification-deliveries.json") }
+
+    private func notificationLedger() -> [String: NotificationDelivery] {
+        do {
+            guard let data = try readIfPresent(notificationLedgerURL) else { return [:] }
+            return try JSONDecoder().decode([String: NotificationDelivery].self, from: data)
+        } catch {
+            logger.error("Could not read reminder IDs: \(error.localizedDescription, privacy: .public)")
+            return [:]
+        }
+    }
+
+    private func saveLedger(_ ledger: [String: NotificationDelivery]) throws {
+        try JSONEncoder().encode(ledger).write(to: notificationLedgerURL, options: .atomic)
+    }
+
+    private func retireNotifications(_ ids: [String]) throws {
+        guard !ids.isEmpty else { return }
+        var ledger = notificationLedger()
+        for id in ids { ledger[id]?.retired = true }
+        try saveLedger(ledger)
+    }
+
+    private func checkBasis(_ basis: Int?, generation: Int) throws {
+        guard let basis else { return }
+        guard basis >> 32 == generation, try revision("core_state", generation: generation) == basis else {
+            throw HostFailure("conflict", "Publication is based on an older archive revision")
+        }
+    }
+
+    private func revision(_ name: String, generation: Int) throws -> Int {
+        let fd = open(try file(name, true).path, O_RDONLY | O_CLOEXEC)
+        if fd < 0 {
+            if errno == ENOENT { return generation << 32 }
+            throw HostFailure("io", "Unable to read publication revision: \(errno)")
+        }
+        defer { close(fd) }
+        var header = Data(count: DiskRecord.headerBytes)
+        let count = header.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
+        guard count >= 0 else { throw HostFailure("io", "Unable to read publication revision: \(errno)") }
+        header.count = count
+        if let revision = DiskRecord.revision(in: header) { return revision }
+        if generation == 0 && header.starts(with: JLUT1.magic) { return 0 }
+        throw HostFailure("crypto", "Invalid revision header")
+    }
+
+    func maintain() {
+        #if os(iOS)
+        if FileManager.default.fileExists(atPath: sharedKeyCleanupURL.path) {
+            do { try withStorageLock { try migrateFromSharedGroup() } }
+            catch { logger.error("Could not retry shared key cleanup: \(error.localizedDescription, privacy: .public)") }
+        }
+        #endif
+        expireQuarantine()
+    }
+
+    func expireQuarantine() {
+        do {
+            try withArchiveLock {
+                let journal = root.appendingPathComponent("quarantine-expiry.json")
+                let saved = try readIfPresent(journal)
+                let prior = saved.flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
+                let expired = try quarantineFolders(expiredBefore: .now.addingTimeInterval(-30 * 24 * 3600))
+                let names = Set(prior.filter(validQuarantineName)).union(expired.map(\.lastPathComponent))
+                guard !names.isEmpty else { return }
+                try JSONEncoder().encode(names.sorted()).write(to: journal, options: .atomic)
+                var remaining: [String] = []
+                for name in names.sorted() {
+                    do { try removeIfPresent(root.appendingPathComponent(name)) }
+                    catch {
+                        remaining.append(name)
+                        logger.error("Could not expire quarantine: \(error.localizedDescription, privacy: .public)")
+                    }
+                }
+                if remaining.isEmpty { try removeIfPresent(journal) }
+                else { try JSONEncoder().encode(remaining).write(to: journal, options: .atomic) }
+            }
+        } catch {
+            logger.error("Could not expire quarantine: \(error.localizedDescription, privacy: .public)")
         }
     }
 
     nonisolated var directory: URL { root.appendingPathComponent("store", isDirectory: true) }
     private var archiveStateURL: URL { root.appendingPathComponent("store-state.json") }
+    private var cleanupURL: URL { root.appendingPathComponent("store-cleanup.json") }
+    private var watermarkURL: URL { root.appendingPathComponent("store-generation") }
 
     private func archiveState() throws -> ArchiveState {
-        guard let data = try readIfPresent(archiveStateURL) else { return ArchiveState() }
-        return try JSONDecoder().decode(ArchiveState.self, from: data)
+        guard let data = try readIfPresent(archiveStateURL) else {
+            if let watermark = try readIfPresent(watermarkURL), try GenerationWatermark.decode(watermark) > 0 {
+                throw HostFailure("crypto", "Archive metadata is missing")
+            }
+            return ArchiveState()
+        }
+        guard let state = try? JSONDecoder().decode(ArchiveState.self, from: data),
+              (0...ArchiveState.generationLimit).contains(state.generation) else {
+            throw HostFailure("crypto", "Invalid archive metadata")
+        }
+        return state
     }
 
     private func save(_ state: ArchiveState) throws {
         try JSONEncoder().encode(state).write(to: archiveStateURL, options: .atomic)
     }
 
-    private func finishReset(_ state: inout ArchiveState) throws {
-        if state.clearing == true {
+    private func pendingCleanup() throws -> ArchiveCleanup? {
+        guard let bytes = try readIfPresent(cleanupURL) else { return nil }
+        let intent = try JSONDecoder().decode(ArchiveCleanup.self, from: bytes)
+        guard (0...ArchiveState.generationLimit).contains(intent.generation),
+              intent.archives.allSatisfy(validQuarantineName),
+              intent.quarantine.map(validQuarantineName) ?? true else {
+            throw HostFailure("io", "Invalid archive cleanup intent")
+        }
+        return intent
+    }
+
+    private func validQuarantineName(_ name: String) -> Bool {
+        name.hasPrefix("quarantine-") && !name.contains("/")
+    }
+
+    private func saveWatermark(_ generation: Int) throws {
+        try GenerationWatermark.encode(generation).write(to: watermarkURL, options: .atomic)
+        checkedWatermark = true
+    }
+
+    private func nextGeneration() throws -> Int {
+        let state = try? archiveState()
+        let stored = try readIfPresent(watermarkURL)
+        let watermark = stored.flatMap { try? GenerationWatermark.decode($0) }
+        var highest = max(state?.generation ?? 0, watermark ?? 0, (try? pendingCleanup())?.generation ?? 0)
+        if watermark == nil && (state == nil || stored != nil) {
+            // Upgrading a pre-watermark archive with damaged metadata: recover evidence from record headers.
+            for folder in try [directory] + quarantineFolders() {
+                let files: [String]
+                do { files = try FileManager.default.contentsOfDirectory(atPath: folder.path) }
+                catch let error as CocoaError where error.code == .fileReadNoSuchFile { continue }
+                for name in files where name.hasSuffix(".enc") {
+                    if let data = try readIfPresent(folder.appendingPathComponent(name)),
+                       let revision = DiskRecord.revision(in: data) {
+                        highest = max(highest, revision >> 32)
+                    }
+                }
+            }
+        }
+        guard highest < ArchiveState.generationLimit else { throw HostFailure("io", "Store generation exhausted") }
+        return highest + 1
+    }
+
+    private func beginCleanup(_ intent: inout ArchiveCleanup) throws {
+        intent.notifications = notificationLedger().keys.sorted()
+        try JSONEncoder().encode(intent).write(to: cleanupURL, options: .atomic)
+        try cleanupStep("intent")
+        try finishCleanup(intent)
+    }
+
+    private func finishCleanup(_ intent: ArchiveCleanup) throws {
+        var state = intent.clear ? (try? archiveState()) ?? ArchiveState() : try archiveState()
+        if !intent.clear, !FileManager.default.fileExists(atPath: archiveStateURL.path) { try save(state) }
+        try saveWatermark(intent.generation)
+        if intent.clear, (try? archiveState()) == nil, FileManager.default.fileExists(atPath: archiveStateURL.path) {
+            try quarantineMetadata(archiveStateURL, intent)
+            try cleanupStep("metadata")
+        }
+        try snapshots.invalidate(intent.id)
+        try cleanupStep("snapshot-invalidated")
+        do { try snapshots.removeInvalidated() }
+        catch {
+            if intent.clear || intent.coreRecord != nil { throw error }
+            logger.error("Could not remove invalidated snapshot: \(error.localizedDescription, privacy: .public)")
+        }
+        try cleanupStep("snapshot")
+        if intent.clear {
             try removeIfPresent(directory)
-            for folder in try quarantineFolders() { try FileManager.default.removeItem(at: folder) }
+            try cleanupStep("archive")
+        } else if let folder = intent.quarantine {
+            let target = root.appendingPathComponent(folder, isDirectory: true)
+            if !FileManager.default.fileExists(atPath: target.path) {
+                try FileManager.default.moveItem(at: directory, to: target)
+                try cleanupStep("isolation")
+            }
+        } else {
+            if let record = intent.coreRecord {
+                try privateDirectory(directory)
+                try record.write(to: file("core_state", true), options: .atomic)
+            }
+            if let emptyPlan = intent.emptyPlan {
+                try emptyPlan.write(to: file("notification-plan", true), options: .atomic)
+            }
+            try cleanupStep("plan")
+        }
+        for folder in intent.archives {
+            try removeIfPresent(root.appendingPathComponent(folder))
+            try cleanupStep(folder)
+        }
+        if intent.clear {
             #if os(macOS)
-            try removeIfPresent(keychainBinding)
+            if let data = try? readIfPresent(keychainBinding), !validKeychainBinding(data) {
+                try quarantineMetadata(keychainBinding, intent)
+            } else {
+                try removeIfPresent(keychainBinding)
+            }
+            try cleanupStep("binding")
+            #else
+            try removeIfPresent(sharedKeyCleanupURL)
+            try cleanupStep("shared-key-marker")
             #endif
-            state.clearing = nil
-            try save(state)
-            notify_post(changeNotification)
+        }
+        try retireNotifications(intent.notifications)
+        if !intent.notifications.isEmpty { withdraw?(intent.notifications) }
+        try cleanupStep("notifications")
+        state.generation = intent.generation
+        if intent.clear {
+            state.pending = nil
+        } else if let reason = intent.reset {
+            state.pending = ResetNotice(generation: intent.generation, reason: reason)
+        }
+        state.clearing = nil
+        state.movingTo = nil
+        state.completedCleanup = intent.id
+        try save(state)
+        try removeIfPresent(cleanupURL)
+        notify_post(changeNotification)
+    }
+
+    private func quarantineMetadata(_ source: URL, _ intent: ArchiveCleanup) throws {
+        let folder = root.appendingPathComponent("quarantine-metadata-\(intent.id.uuidString)")
+        try privateDirectory(folder)
+        try FileManager.default.moveItem(at: source, to: folder.appendingPathComponent(source.lastPathComponent))
+    }
+
+    private func resumeCleanup() throws {
+        if let intent = try pendingCleanup() {
+            try finishCleanup(intent)
             return
         }
-        guard let target = state.movingTo else { return }
-        let quarantine = root.appendingPathComponent(target, isDirectory: true)
-        if !FileManager.default.fileExists(atPath: quarantine.path) {
-            try FileManager.default.moveItem(at: directory, to: quarantine)
+        let state = try archiveState()
+        if state.clearing == true || state.movingTo != nil {
+            // Resume an intent written by hosts before the cleanup file was introduced.
+            var intent = ArchiveCleanup(generation: state.generation)
+            intent.clear = state.clearing == true
+            intent.reset = state.pending?.reason
+            intent.quarantine = state.movingTo
+            if intent.clear { intent.archives = try quarantineFolders().map(\.lastPathComponent).sorted() }
+            try beginCleanup(&intent)
         }
-        state.movingTo = nil
-        try save(state)
-        notify_post(changeNotification)
+        if !checkedWatermark, try readIfPresent(watermarkURL) == nil {
+            try saveWatermark(state.generation)
+        }
+        checkedWatermark = true
     }
 
     private func removeIfPresent(_ file: URL) throws {
@@ -267,16 +684,25 @@ actor DiskStore {
     private func read<T>(_ body: (Bool) throws -> T) throws -> T {
         if recoverOnRead { try observeRecords() }
         while true {
+            if try pendingCleanup() != nil {
+                guard recoverOnRead else { throw HostFailure("crypto", "Storage reset is in progress") }
+                return try withStorageLock { try body(true) }
+            }
             let before = try archiveState()
             do {
-                if before.clearing == true {
+                if before.clearing == true || before.movingTo != nil || (recoverOnRead && !checkedWatermark) {
                     guard recoverOnRead else { throw HostFailure("crypto", "Storage reset is in progress") }
-                    return try withStorageLock { try body(true) }
+                    // Existing stores need their first watermark; an entirely new empty store can stay read-only.
+                    if before.clearing == true || before.movingTo != nil ||
+                        FileManager.default.fileExists(atPath: archiveStateURL.path) {
+                        try withWriteLock {}
+                        continue
+                    }
                 }
-                if let reason = before.pending?.reason, before.movingTo != nil { throw reason }
                 #if os(iOS)
                 if !prepared, !checkedSharedKey, recoverOnRead, FileManager.default.fileExists(atPath: directory.path) {
-                    if try readStorageKey(keys.sharedItem, retryMissing: false) != nil {
+                    if try readStorageKey(keys.sharedItem, retryMissing: false) != nil ||
+                        FileManager.default.fileExists(atPath: sharedKeyCleanupURL.path) {
                         return try withStorageLock {
                             try prepareStorage()
                             return try body(true)
@@ -287,7 +713,7 @@ actor DiskStore {
                 #endif
                 let result = try body(false)
                 let after = try archiveState()
-                if before.generation == after.generation { return result }
+                if before.generation == after.generation, before.completedCleanup == after.completedCleanup, try pendingCleanup() == nil { return result }
             } catch is KeychainRebinding {
                 return try withStorageLock { try body(true) }
             } catch let reason as StorageReset {
@@ -303,16 +729,21 @@ actor DiskStore {
         }
     }
 
-    private func withWriteLock<T>(_ body: () throws -> T) throws -> T {
+    private func withArchiveLock<T>(_ body: () throws -> T) throws -> T {
         try privateDirectory(root)
         let fd = open(root.appendingPathComponent("store.lock").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw HostFailure("io", "Unable to open store lock: \(errno)") }
         defer { close(fd) }
         guard flock(fd, LOCK_EX) == 0 else { throw HostFailure("io", "Unable to lock store: \(errno)") }
-        var state = try archiveState()
-        try finishReset(&state)
-        try observeRecords()
         return try body()
+    }
+
+    private func withWriteLock<T>(_ body: () throws -> T) throws -> T {
+        try withArchiveLock {
+            try resumeCleanup()
+            try observeRecords()
+            return try body()
+        }
     }
 
     private func withStorageLock<T>(_ body: () throws -> T) throws -> T {
@@ -359,10 +790,17 @@ actor DiskStore {
     }
 
     #if os(iOS)
+    private var sharedKeyCleanupURL: URL { root.appendingPathComponent("store-shared-key-cleanup") }
+
     func migrateFromSharedGroup(readInstalledKey: (() throws -> Data?)? = nil) throws {
         let files = try recordFiles()
         let shared = keys.sharedItem
-        guard !files.isEmpty, let old = try readStorageKey(shared, retryMissing: false) else { return }
+        let intent = sharedKeyCleanupURL
+        guard !files.isEmpty else { return }
+        guard let old = try readStorageKey(shared, retryMissing: false) else {
+            finishKeyMigrationJournal()
+            return
+        }
         let current = try readStorageKey(keys, retryMissing: false)
         let records = try files.map { name, url in (name, try Data(contentsOf: url)) }
         func authenticated(by key: Data) -> Set<String> {
@@ -382,7 +820,21 @@ actor DiskStore {
               authenticated(by: installed).isSuperset(of: oldRecords) else {
             throw HostFailure("crypto", "Could not verify storage key migration")
         }
-        try shared.delete()
+        try encodedJSON(["sourceAccessGroup": shared.accessGroup, "service": shared.service, "account": shared.account])
+            .write(to: intent, options: .atomic)
+        try cleanupStep("shared-key-intent")
+        do { try shared.delete() }
+        catch {
+            logger.error("Could not retire shared key: \(error.localizedDescription, privacy: .public)")
+            return
+        }
+        try cleanupStep("shared-key")
+        finishKeyMigrationJournal()
+    }
+
+    private func finishKeyMigrationJournal() {
+        do { try removeIfPresent(sharedKeyCleanupURL) }
+        catch { logger.error("Could not remove key migration intent: \(error.localizedDescription, privacy: .public)") }
     }
     #else
     private struct ArchiveKeychain: Codable {
@@ -391,6 +843,12 @@ actor DiskStore {
     }
 
     private var keychainBinding: URL { root.appendingPathComponent("store-keychain") }
+
+    private func validKeychainBinding(_ data: Data) -> Bool {
+        if (try? JSONDecoder().decode(ArchiveKeychain.self, from: data)) != nil { return true }
+        let path = String(decoding: data, as: UTF8.self)
+        return path.hasPrefix("/") || path.hasPrefix("~/")
+    }
 
     private func storageKeychain(repair: Bool) throws -> Keychain {
         if keys.keychain != nil { return keys }
@@ -570,15 +1028,29 @@ actor DiskStore {
             let writeKey = try key ?? retryKeychain { try keys.storageKey(create: true) }
             #endif
             let data = try next.seal(name: name, key: writeKey)
-            if name == "core_state", forgotAccount(previous: previous.value, next: value) {
-                for folder in try quarantineFolders() { try FileManager.default.removeItem(at: folder) }
-            }
             if name == "core_state", let pending = state.pending, confirmsReset(previous, pending) {
                 state.pending = nil
                 try save(state)
             }
-            try privateDirectory(directory)
-            try data.write(to: url, options: .atomic)
+            if name == "core_state", forgotAccount(previous: previous.value, next: value) {
+                var intent = ArchiveCleanup(generation: state.generation)
+                intent.archives = try quarantineFolders().map(\.lastPathComponent).sorted()
+                intent.coreRecord = data
+                let plan = try file("notification-plan", true)
+                if let existing = try readIfPresent(plan) {
+                    let prior = DiskRecord.revision(in: existing) ?? state.baseRevision
+                    guard prior < state.baseRevision + ArchiveState.sequenceLimit else {
+                        throw HostFailure("io", "Reminder revision exhausted")
+                    }
+                    intent.emptyPlan = try DiskRecord(rev: prior + 1, value: nil)
+                        .seal(name: "notification-plan", key: writeKey)
+                }
+                try beginCleanup(&intent)
+                state = try archiveState()
+            } else {
+                try privateDirectory(directory)
+                try data.write(to: url, options: .atomic)
+            }
             if name == "core_state", let pending = state.pending, confirmsReset(next, pending) {
                 state.pending = nil
                 try save(state)
@@ -591,18 +1063,11 @@ actor DiskStore {
 
     private func resetStore(_ reason: StorageReset, repair: Bool) throws {
         guard repair else { throw reason }
-        var state = try archiveState()
-        try advanceGeneration(&state)
-        state.pending = ResetNotice(generation: state.generation, reason: reason)
+        var intent = ArchiveCleanup(generation: try nextGeneration())
+        intent.reset = reason
         let timestamp = Int(Date.now.timeIntervalSince1970)
-        state.movingTo = "quarantine-\(timestamp)-\(reason.rawValue)-\(UUID().uuidString)"
-        try save(state)
-        try finishReset(&state)
-    }
-
-    private func advanceGeneration(_ state: inout ArchiveState) throws {
-        guard state.generation < ArchiveState.generationLimit else { throw HostFailure("io", "Store generation exhausted") }
-        state.generation += 1
+        intent.quarantine = "quarantine-\(timestamp)-\(reason.rawValue)-\(intent.id.uuidString)"
+        try beginCleanup(&intent)
     }
 
     private func recordFiles() throws -> [String: URL] {

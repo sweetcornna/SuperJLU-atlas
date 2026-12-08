@@ -1,20 +1,317 @@
 import Foundation
 import Security
+import UserNotifications
+import WebKit
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 import XCTest
 import zlib
 
 final class BridgeTests: XCTestCase {
     @MainActor
+    func testStalePublicationAfterResetReturnsConflict() async throws {
+        let fixture = try IsolatedStorage()
+        defer { fixture.remove() }
+        #if os(iOS)
+        let snapshots = SnapshotStore(root: fixture.root, service: fixture.keys.service)
+        #else
+        let snapshots = SnapshotStore(root: fixture.root)
+        #endif
+        func host() -> AppleHost {
+            AppleHost(platform: "headless", store: DiskStore(root: fixture.root, keys: fixture.keys))
+        }
+        let publisher = host()
+        let other = host()
+        try await publisher.store.set("core_state", "old", encrypted: true)
+        let read = try await publisher.store.getVersioned("core_state")
+        let basis = try XCTUnwrap(read["rev"] as? Int)
+        let snapshot: [String: Any] = ["v": 2, "timezone": "Asia/Shanghai", "sessions": [], "strings": [:], "theme": [:]]
+        _ = try await publisher.call("widget.publish", [snapshot, basis])
+        try await other.store.set("core_state", "unrelated change", encrypted: true)
+        XCTAssertNotNil(snapshots.read())
+        _ = try await other.call("store.clearAll", [])
+        let stale = await publisher.reply(["id": 1, "op": "widget.publish", "args": [snapshot, basis]])
+        XCTAssertEqual((stale["error"] as? [String: String])?["code"], "conflict")
+        XCTAssertNil(snapshots.read())
+        #if os(macOS)
+        let script = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "core.iife", withExtension: "js"))
+        let runtime = try CoreRuntime(script: script, host: publisher)
+        let jsCode = try await runtime.run("""
+            try { await HostBridge.widget.publish(\(String(decoding: try encodedJSON(snapshot), as: UTF8.self)), \(basis)); }
+            catch (error) { return error.code; }
+            """)
+        XCTAssertEqual(jsCode.toString(), "conflict")
+        #endif
+    }
+
+    @MainActor
+    func testInFlightSystemRegistrationIsWithdrawnAndCurrentPlanReplayed() async throws {
+        let fixture = try IsolatedStorage()
+        defer { fixture.remove() }
+        let first = DiskStore(root: fixture.root, keys: fixture.keys)
+        let other = DiskStore(root: fixture.root, keys: fixture.keys)
+        let system = FixtureNotificationCenter()
+        let publisher = Notifications(store: first, test: true, center: system.delivery)
+        let started = expectation(description: "Old system registration was submitted")
+        system.delayNextAdd { started.fulfill() }
+
+        let fire = Date.now.addingTimeInterval(3600).ISO8601Format()
+        func plan(_ title: String) -> [[String: Any]] { [["id": "same-id", "at": fire, "title": title, "body": "Fixture"]] }
+        let initial = try await first.getVersioned("core_state")
+        let oldBasis = try XCTUnwrap(initial["rev"] as? Int)
+        let schedule = Task { try await publisher.schedule(plan("old"), basis: oldBasis) }
+        await fulfillment(of: [started], timeout: 5)
+        let late = try XCTUnwrap(system.delayedIdentifier)
+        let journal = fixture.root.appendingPathComponent("notification-deliveries.json")
+        XCTAssertTrue(String(decoding: try Data(contentsOf: journal), as: UTF8.self).contains(late))
+        try await other.clearAll()
+        let fresh = try await other.getVersioned("core_state")
+        let newBasis = try XCTUnwrap(fresh["rev"] as? Int)
+        try await other.publishNotificationPlan(plan("new"), basis: newBasis)
+        system.completeDelayedAdd()
+        _ = try await schedule.value
+        XCTAssertEqual(system.requests.map { $0.content.title }, ["new"])
+        XCTAssertTrue(system.removed.contains(late))
+        let allowed = try await first.permitsNotification(late)
+        XCTAssertFalse(allowed)
+
+        let host = AppleHost(platform: "test", store: first, notificationCenter: system.delivery)
+        let ui = TestUI()
+        ui.capabilities = ["schedule-notifications"]
+        host.ui = ui
+        let stale = await host.reply(["id": 1, "op": "notify.schedule", "args": [plan("stale"), oldBasis]])
+        XCTAssertEqual((stale["error"] as? [String: String])?["code"], "conflict")
+        XCTAssertEqual(system.requests.map { $0.content.title }, ["new"])
+        try await other.set("core_state", "unrelated change", encrypted: true)
+        let reopened = Notifications(store: other, test: true, center: system.delivery)
+        try await reopened.resumeSchedule()
+        XCTAssertEqual(system.requests.map { $0.content.title }, ["new"])
+        let notice = try Notice(["id": "same-id", "title": "immediate", "body": "fixture"])
+        try await reopened.show(notice)
+        try await reopened.show(notice)
+        XCTAssertEqual(system.requests.filter { $0.content.title == "immediate" }.count, 1)
+        let epoch = try await other.notificationEpoch()
+        try await other.set("core_state", ["forgotten": ["fixture"]], encrypted: true)
+        let submitted = try await other.beginNotification("stale-show", epoch: epoch) {
+            XCTFail("A queued notification from before forgetting the account must not reach the system")
+        }
+        XCTAssertFalse(submitted)
+    }
+
+    @MainActor
+    func testClearAllResumesAfterEveryDestructiveStep() async throws {
+        let firstArchive = "quarantine-1-corrupt-first"
+        let secondArchive = "quarantine-2-corrupt-second"
+        var steps = ["intent", "metadata", "snapshot-invalidated", "snapshot", "archive", firstArchive, secondArchive, "notifications"]
+        #if os(macOS)
+        steps.append("binding")
+        #else
+        steps.append("shared-key-marker")
+        #endif
+        let started = ContinuousClock.now
+        for step in steps {
+            let fixture = try IsolatedStorage()
+            defer { fixture.remove() }
+            let interrupted = DiskStore(root: fixture.root, keys: fixture.keys, cleanupStep: {
+                if $0 == step { throw InjectedExit() }
+            })
+            try await interrupted.set("core_state", "old", encrypted: true)
+            let before = try await interrupted.getVersioned("core_state")
+            for folder in [firstArchive, secondArchive] {
+                try privateDirectory(fixture.root.appendingPathComponent(folder))
+            }
+            let snapshot: [String: Any] = ["v": 2, "timezone": "Asia/Shanghai", "sessions": [], "theme": [:], "strings": [:]]
+            _ = try await interrupted.publishSnapshot(snapshot, basis: before["rev"] as? Int)
+            let system = FixtureNotificationCenter()
+            let publisher = Notifications(store: interrupted, test: true, center: system.delivery)
+            let future = Date.now.addingTimeInterval(3600).ISO8601Format()
+            _ = try await publisher.schedule([["id": "fixture", "at": future, "title": "fixture", "body": "fixture"]],
+                                             basis: before["rev"] as? Int)
+            let identifier = try XCTUnwrap(system.requests.first?.identifier)
+            let state = fixture.root.appendingPathComponent("store-state.json")
+            try Data("{".utf8).write(to: state, options: .atomic)
+            let intent = fixture.root.appendingPathComponent("store-cleanup.json")
+            do {
+                try await interrupted.clearAll()
+                XCTFail("Missed cleanup crash point: \(step)")
+            } catch is InjectedExit {}
+            let data = try Data(contentsOf: intent)
+            XCTAssertTrue(String(decoding: data, as: UTF8.self).contains(identifier))
+            let reopened = DiskStore(root: fixture.root, keys: fixture.keys)
+            let after = try await reopened.getVersioned("core_state")
+            XCTAssertTrue(after["value"] is NSNull, step)
+            XCTAssertGreaterThan(try XCTUnwrap(after["rev"] as? Int), try XCTUnwrap(before["rev"] as? Int), step)
+            XCTAssertNil(reopened.snapshots.read(), step)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: intent.path), step)
+            for folder in [firstArchive, secondArchive] {
+                XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent(folder).path), step)
+            }
+            let notices = Notifications(store: reopened, test: true, center: system.delivery)
+            try await notices.resumeSchedule()
+            XCTAssertTrue(system.requests.isEmpty, step)
+            XCTAssertTrue(system.removed.contains(identifier), step)
+        }
+        print("R7A-5 resumed clearAll at \(steps.count) boundaries in \(started.duration(to: .now))")
+    }
+
+    @MainActor
+    func testSameGenerationForgetCleanupNotifiesOtherInstanceAfterRecovery() async throws {
+        let fixture = try IsolatedStorage()
+        defer { fixture.remove() }
+        let interrupted = DiskStore(root: fixture.root, keys: fixture.keys, cleanupStep: {
+            if $0 == "plan" { throw InjectedExit() }
+        })
+        try await interrupted.set("core_state", ["saved": true], encrypted: true)
+        let observer = DiskStore(root: fixture.root, keys: fixture.keys)
+        let host = AppleHost(platform: "test", store: observer)
+        _ = try await observer.changedNames()
+        let changed = expectation(description: "The observer sees the completed forget at the same generation")
+        host.event = { payload in
+            if payload["names"] as? [String] == ["core_state"] { changed.fulfill() }
+        }
+        do {
+            _ = try await interrupted.compareAndSet("core_state", 1, ["forgotten": ["test"]])
+            XCTFail("Missed forget crash point")
+        } catch is InjectedExit {}
+        let recovered = DiskStore(root: fixture.root, keys: fixture.keys)
+        let result = try await recovered.getVersioned("core_state")
+        XCTAssertEqual(result["rev"] as? Int, 2)
+        XCTAssertEqual((result["value"] as? [String: [String]])?["forgotten"], ["test"])
+        await fulfillment(of: [changed], timeout: 5)
+    }
+
+    @MainActor
+    func testClearAllAdvancesPastCorruptArchiveMetadata() async throws {
+        let fixture = try IsolatedStorage()
+        defer { fixture.remove() }
+
+        let disk = DiskStore(root: fixture.root, keys: fixture.keys)
+        let host = AppleHost(platform: "headless", store: disk)
+        _ = try await host.call("store.clearAll", [])
+        try await disk.set("core_state", ["account": "fixture"], encrypted: true)
+        let prior = try await disk.getVersioned("core_state")
+        let state = fixture.root.appendingPathComponent("store-state.json")
+        try Data("{".utf8).write(to: state, options: .atomic)
+        #if os(macOS)
+        try Data("{".utf8).write(to: fixture.root.appendingPathComponent("store-keychain"))
+        #endif
+        _ = try await host.call("store.clearAll", [])
+        let current = try await disk.getVersioned("core_state")
+        XCTAssertTrue(current["value"] is NSNull)
+        XCTAssertGreaterThan(try XCTUnwrap(current["rev"] as? Int), try XCTUnwrap(prior["rev"] as? Int))
+        let stale = try await disk.compareAndSet("core_state", XCTUnwrap(prior["rev"] as? Int), "stale")
+        XCTAssertNil(stale)
+        let quarantine = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: fixture.root, includingPropertiesForKeys: nil)
+            .first { $0.lastPathComponent.hasPrefix("quarantine-metadata-") })
+        XCTAssertEqual(try Data(contentsOf: quarantine.appendingPathComponent("store-state.json")), Data("{".utf8))
+        #if os(macOS)
+        XCTAssertEqual(try Data(contentsOf: quarantine.appendingPathComponent("store-keychain")), Data("{".utf8))
+        #endif
+    }
+
+    @MainActor
+    func testProductionBootErrorConfirmationClearsUnreadableArchiveAndReloads() async throws {
+        let fixture = try IsolatedStorage()
+        defer { fixture.remove() }
+        let disk = DiskStore(root: fixture.root, keys: fixture.keys)
+        try await disk.set("core_state", ["account": "fixture"], encrypted: true)
+        let system = FixtureNotificationCenter()
+        let publisher = Notifications(store: disk, test: true, center: system.delivery)
+        let future = Date.now.addingTimeInterval(3600).ISO8601Format()
+        _ = try await publisher.schedule([["id": "old", "at": future, "title": "old", "body": "old"]], basis: nil)
+        let reminder = try XCTUnwrap(system.requests.first?.identifier)
+        let withdrawn = expectation(description: "The scheduled reminder was withdrawn")
+        system.onRemove { if $0.contains(reminder) { withdrawn.fulfill() } }
+        try await disk.set("sentinel", "old archive", encrypted: true)
+        let active = disk.directory.appendingPathComponent("core_state.enc")
+        try Data("JLUT1".utf8).write(to: active, options: .atomic)
+        #if os(iOS)
+        // A mixed legacy migration makes startup return crypto before automatic isolation can run.
+        let privateKey = try XCTUnwrap(fixture.keys.read())
+        let sharedKey = Data(repeating: 42, count: 32)
+        try fixture.keys.sharedItem.add(sharedKey)
+        for (name, key) in [("private-record", privateKey), ("shared-record", sharedKey)] {
+            try JLUT1.seal(Data("true".utf8), name: name, key: key)
+                .write(to: disk.directory.appendingPathComponent(name + ".enc"))
+        }
+        let program = Bundle.main
+        let keys = fixture.keys
+        #else
+        let program = try XCTUnwrap(Bundle(url: Bundle(for: Self.self).bundleURL
+            .deletingLastPathComponent().appendingPathComponent("SuperJLU.app")))
+        // The archived data survived, but the account's key disappeared from the isolated keychain.
+        try fixture.removeStorageKey()
+        let keychain = try XCTUnwrap(fixture.keys.keychain)
+        let keys = Keychain(service: fixture.keys.service, userKeychains: { [keychain] })
+        #endif
+        let reopen = DiskStore(root: fixture.root, keys: keys)
+        #if os(macOS)
+        let platform = "macos"
+        #else
+        let platform = "ios"
+        #endif
+        let host = AppleHost(platform: platform, store: reopen, bundle: program,
+                             legacyRoot: fixture.root.appendingPathComponent("legacy"), loopbackPort: 1,
+                             legacyKeys: fixture.keys, notificationCenter: system.delivery)
+        let ui = TestUI()
+        host.ui = ui
+        let directory = try XCTUnwrap(program.resourceURL).appendingPathComponent("ui")
+        let started = ContinuousClock.now
+        let shell = WebShell(bridge: host, directory: directory, elapsed: { 0 }, readyTimeout: .seconds(25))
+        #if os(macOS)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 650),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = shell.web
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+        #else
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        let controller = UIViewController()
+        controller.view = shell.web
+        window.rootViewController = controller
+        window.isHidden = false
+        defer { window.isHidden = true }
+        #endif
+        func waitForPage(_ script: String) async throws {
+            let deadline = ContinuousClock.now + .seconds(10)
+            while ContinuousClock.now < deadline {
+                if (try? await shell.web.evaluateJavaScript(script)) as? Bool == true { return }
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            throw HostFailure("timeout", "The production WebView did not reach: " + script)
+        }
+        try await waitForPage("document.documentElement.dataset.failed === 'init'")
+        let details = try await shell.web.evaluateJavaScript("document.querySelector('.boot-error-diag').textContent") as? String
+        XCTAssertTrue(details?.contains("错误代码: crypto") == true, "\(details ?? "")")
+        ui.onReady = { shell.ready() }
+        let clearing = ContinuousClock.now
+        _ = try await shell.web.evaluateJavaScript("""
+            [...document.querySelectorAll('button')].find(b => b.textContent === '重置本地数据…').click();
+            [...document.querySelectorAll('button')].find(b => b.textContent === '确认重置').click();
+            """)
+        try await waitForPage("!document.documentElement.dataset.failed && window.__sj?.app.state.get().ready === true && Boolean(document.querySelector('#app')?.firstElementChild)")
+        await fulfillment(of: [withdrawn], timeout: 5)
+        print("R7A-1 production boot failure: \(started.duration(to: clearing)); clear and reload: \(clearing.duration(to: .now))")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: disk.directory.appendingPathComponent("sentinel.enc").path))
+        let value = try await reopen.get("core_state", encrypted: true)
+        XCTAssertNil((value as? [String: Any])?["account"])
+    }
+
+    @MainActor
     func testClearAllLeavesKeysAndInvalidatesCASWhenArchiveCannotBeOpened() async throws {
         let fixture = try IsolatedStorage()
         defer { fixture.remove() }
         #if os(iOS)
-        let snapshots = SnapshotStore(service: fixture.keys.service)
+        let snapshots = SnapshotStore(root: fixture.root, service: fixture.keys.service)
         #else
         let snapshots = SnapshotStore(root: fixture.root)
         #endif
         let disk = DiskStore(root: fixture.root, keys: fixture.keys)
-        let host = AppleHost(platform: "test", store: disk, snapshots: snapshots)
+        let host = AppleHost(platform: "test", store: disk)
         let firstKey = Data(0..<32)
         try fixture.keys.add(firstKey)
         try await disk.set("core_state", "old", encrypted: true)
@@ -41,7 +338,7 @@ final class BridgeTests: XCTestCase {
         #endif
 
         let reopen = DiskStore(root: fixture.root, keys: fixture.keys)
-        let reset = AppleHost(platform: "test", store: reopen, snapshots: snapshots)
+        let reset = AppleHost(platform: "test", store: reopen)
         #if os(iOS)
         let ui = TestUI()
         reset.ui = ui
@@ -60,9 +357,6 @@ final class BridgeTests: XCTestCase {
         await fulfillment(of: [changed], timeout: 5)
         XCTAssertFalse(FileManager.default.fileExists(atPath: quarantine.path))
         XCTAssertNil(snapshots.read())
-        #if os(iOS)
-        XCTAssertEqual(ui.snapshotChanges, 1)
-        #endif
         let notice = try await reopen.pendingReset()
         XCTAssertNil(notice)
         let names = try await reset.call("store.list", []) as? [String]
@@ -90,13 +384,7 @@ final class BridgeTests: XCTestCase {
         let fresh = try await reopen.get("core_state", encrypted: true)
         XCTAssertEqual(fresh as? String, "fresh")
 
-        // The snapshot is cleared before the new generation is committed.
-        try encodedJSON(["generation": 3, "clearing": true, "lastClear": 3]).write(to: state, options: .atomic)
-        let resumed = DiskStore(root: fixture.root, keys: fixture.keys)
-        let result = try await resumed.getVersioned("core_state")
-        XCTAssertTrue(result["value"] is NSNull)
-        XCTAssertEqual(result["rev"] as? Int, 3 << 32)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: resumed.directory.path))
+
     }
 
     @MainActor
@@ -106,12 +394,12 @@ final class BridgeTests: XCTestCase {
         let server = try await LocalHTTP.start()
         defer { server.stop() }
         #if os(iOS)
-        let snapshots = SnapshotStore(service: fixture.keys.service)
+        let snapshots = SnapshotStore(root: fixture.root, service: fixture.keys.service)
         #else
         let snapshots = SnapshotStore(root: fixture.root)
         #endif
         let host = AppleHost(platform: "test", store: DiskStore(root: fixture.root, keys: fixture.keys),
-                             snapshots: snapshots, legacyRoot: fixture.root.appendingPathComponent("legacy"),
+                             legacyRoot: fixture.root.appendingPathComponent("legacy"),
                              loopbackPort: Int(server.port))
         let ui = TestUI()
         host.ui = ui
@@ -126,6 +414,7 @@ final class BridgeTests: XCTestCase {
 
         let info = await invoke("info") as? [String: Any]
         XCTAssertEqual(info?["platform"] as? String, "test")
+        XCTAssertEqual(info?["textScale"] as? Int, 1)
         XCTAssertTrue((info?["capabilities"] as? [String])?.contains("store-cas") == true)
         _ = await invoke("store.set", ["bridge", ["a", true, 1]])
         let record = await invoke("store.get", ["bridge"]) as? [NSObject]
@@ -161,10 +450,10 @@ final class BridgeTests: XCTestCase {
         var largeSnapshot = snapshot
         largeSnapshot["strings"] = ["fixture": large]
         _ = await invoke("widget.publish", [largeSnapshot])
-        let stored = try XCTUnwrap(snapshots.item.read())
+        let stored = try XCTUnwrap(readIfPresent(snapshots.url))
         XCTAssertLessThan(stored.count, SnapshotRecord.compressionThreshold)
         XCTAssertEqual(snapshots.read()?.strings, ["fixture": large])
-        try fixture.assertItem(account: snapshots.item.account, shared: true)
+        XCTAssertNil(try snapshots.legacy.read())
         #else
         let stored = try Data(contentsOf: snapshots.url)
         #endif
@@ -173,11 +462,10 @@ final class BridgeTests: XCTestCase {
             _ = await invoke("widget.publish", [snapshot.merging(["v": version]) { _, new in new }], code: "denied")
         }
         #if os(iOS)
-        XCTAssertEqual(try snapshots.item.read(), stored)
-        XCTAssertEqual(ui.snapshotChanges, 2)
-        try snapshots.item.replace(Data("LZFSE".utf8))
+        XCTAssertEqual(try readIfPresent(snapshots.url), stored)
+        try Data("LZFSE".utf8).write(to: snapshots.url)
         XCTAssertNil(snapshots.read())
-        try snapshots.item.replace(try encodedJSON(snapshot.merging(["v": 99]) { _, new in new }))
+        try encodedJSON(snapshot.merging(["v": 99]) { _, new in new }).write(to: snapshots.url)
         XCTAssertNil(snapshots.read())
         #else
         XCTAssertEqual(try Data(contentsOf: snapshots.url), stored)
@@ -199,12 +487,13 @@ final class BridgeTests: XCTestCase {
             ("open.url", ["https://example.invalid"]), ("file.save", [["name": "x.txt", "mime": "text/plain", "data": ""]]),
             ("file.pick", [["accept": [".txt"], "maxBytes": 10]]), ("clipboard.write", ["test"]),
             ("clipboard.read", []), ("clipboard.clear", []), ("notify.permission", [false]),
-            ("notify.schedule", [[]]), ("notify.show", [["id": "fixture", "title": "test", "body": "test"]]),
+            ("notify.show", [["id": "fixture", "title": "test", "body": "test"]]),
             ("ui.setChrome", [["colorScheme": "dark", "background": "#262624"]]),
             ("ui.haptic", ["light"]), ("ui.setBadge", [0]), ("ui.ready", [])
         ]
         for (op, arguments) in native { _ = await invoke(op, arguments) }
         XCTAssertEqual(ui.calls, native.map(\.0))
+        _ = await invoke("notify.schedule", [[]], code: "unsupported")
         _ = await invoke("back.handled", [true], code: "unsupported")
         _ = await invoke("on", code: "unsupported")
         host.ui = nil
@@ -223,13 +512,9 @@ final class BridgeTests: XCTestCase {
         let key = try fixture.keys.storageKey(create: true)
         try JLUT1.seal(Data("42".utf8), name: "record", key: key)
             .write(to: directory.appendingPathComponent("record.enc"))
-        #if os(iOS)
-        let snapshots = SnapshotStore(service: fixture.keys.service)
-        #else
-        let snapshots = SnapshotStore(root: fixture.root)
-        #endif
+
         func makeHost() -> AppleHost {
-            AppleHost(platform: "headless", store: DiskStore(root: fixture.root, keys: fixture.keys), snapshots: snapshots)
+            AppleHost(platform: "headless", store: DiskStore(root: fixture.root, keys: fixture.keys))
         }
         let first = makeHost()
         let second = makeHost()
@@ -268,12 +553,8 @@ final class BridgeTests: XCTestCase {
             let record = try JLUT1.seal(Data("42".utf8), name: "record", key: Data(0..<32))
             try record.write(to: directory.appendingPathComponent("record.enc"))
             let disk = DiskStore(root: fixture.root, keys: fixture.keys)
-            #if os(iOS)
-            let snapshots = SnapshotStore(service: fixture.keys.service)
-            #else
-            let snapshots = SnapshotStore(root: fixture.root)
-            #endif
-            let host = AppleHost(platform: "headless", store: disk, snapshots: snapshots)
+
+            let host = AppleHost(platform: "headless", store: disk)
             var events: [[String: String]] = []
             host.event = { if let event = $0 as? [String: String] { events.append(event) } }
             let result = try await host.call("store.get", ["record"])
@@ -290,6 +571,23 @@ final class BridgeTests: XCTestCase {
     }
 
     #if os(iOS)
+    func testRetiredLegacyWidgetSnapshotStaysInvisible() async throws {
+        let fixture = try IsolatedStorage()
+        defer { fixture.remove() }
+        let disk = DiskStore(root: fixture.root, keys: fixture.keys)
+        let snapshots = disk.snapshots
+        let old: [String: Any] = ["v": 2, "timezone": "Asia/Shanghai", "sessions": [], "strings": [:], "theme": [:]]
+        try snapshots.legacy.add(encodedJSON(old))
+        XCTAssertNotNil(snapshots.read())
+        try await disk.clearAll()
+        XCTAssertNil(snapshots.read())
+        // An old Keychain copy can still exist until maintenance runs.
+        XCTAssertNotNil(try snapshots.legacy.read())
+        snapshots.retireLegacySnapshot()
+        XCTAssertNil(try snapshots.legacy.read())
+        _ = try SnapshotStore.shared()
+    }
+
     func testSnapshotRecordRoundTripsAcrossCompressionThreshold() throws {
         let threshold = SnapshotRecord.compressionThreshold
         for size in [0, 1, 255, threshold - 1, threshold, threshold + 1, 65_536, 262_144] {
@@ -411,15 +709,70 @@ final class BridgeTests: XCTestCase {
 @MainActor
 private final class TestUI: HostUI {
     var calls: [String] = []
-    var snapshotChanges = 0
-    var capabilities: [String] { [] }
-    var appAppearance: [String: Any] { [:] }
+    var onReady: (() -> Void)?
+    var capabilities: [String] = []
+    var appAppearance: [String: Any] {
+        ["colorScheme": "light", "reduceMotion": false,
+         "safeArea": ["top": 0, "right": 0, "bottom": 0, "left": 0]]
+    }
 
     func perform(_ operation: String, _ args: Arguments) async throws -> Any {
         if operation == "on" || operation == "back.handled" { throw HostFailure.unsupported(operation) }
         calls.append(operation)
+        if operation == "ui.ready" { onReady?() }
         return null
     }
 
-    func snapshotChanged() { snapshotChanges += 1 }
+}
+
+
+private struct InjectedExit: Error {}
+
+private final class FixtureNotificationCenter {
+    private let lock = NSLock()
+    private var recorded: [String: UNNotificationRequest] = [:]
+    private var retired = Set<String>()
+    private var onAdd: (() -> Void)?
+    private var removal: (([String]) -> Void)?
+    private var waiting: (UNNotificationRequest, (Error?) -> Void)?
+
+    var requests: [UNNotificationRequest] { lock.withLock { Array(recorded.values) } }
+    var removed: Set<String> { lock.withLock { retired } }
+    var delayedIdentifier: String? { lock.withLock { waiting?.0.identifier } }
+
+    func delayNextAdd(_ started: @escaping () -> Void) { lock.withLock { onAdd = started } }
+    func onRemove(_ callback: @escaping ([String]) -> Void) { lock.withLock { removal = callback } }
+
+    func completeDelayedAdd() {
+        let completion = lock.withLock {
+            let item = waiting
+            if let item { recorded[item.0.identifier] = item.0 }
+            waiting = nil
+            return item?.1
+        }
+        completion?(nil)
+    }
+
+    var delivery: NotificationDeliveryCenter {
+        NotificationDeliveryCenter(pending: { self.requests }, delivered: { [] }, granted: { true },
+            add: { request, complete in
+                let started = self.lock.withLock {
+                    let callback = self.onAdd
+                    self.onAdd = nil
+                    if callback != nil { self.waiting = (request, complete) }
+                    else { self.recorded[request.identifier] = request }
+                    return callback
+                }
+                if let started { started() }
+                else { complete(nil) }
+            },
+            remove: { ids in
+                let callback = self.lock.withLock {
+                    for id in ids { self.recorded.removeValue(forKey: id) }
+                    self.retired.formUnion(ids)
+                    return self.removal
+                }
+                callback?(ids)
+            })
+    }
 }

@@ -2,6 +2,8 @@
 
 ## 前端接入
 
+`AppInfo.textScale` 在 iOS 按当前 Dynamic Type 计算，每次调用重新读取。macOS 返回 1。Apple 构建使用共享 UI 脚本的 `injectPreload`，将启动时用到的核心模块写入 `modulepreload`。
+
 iOS 与 macOS 从 `superjlu-app://bundle/index.html` 加载包内界面。Xcode 使用 Node 26 和仓库根已安装的依赖，直接从源码构建 Apple 专用资源。构建输出位于 Xcode 的目标目录。Apple 构建移除浏览器模拟宿主，保留前端原有的代码分包和同源资源。macOS 包另带 CLI 所用的 `core.iife.js`，iOS 只带 WebView 使用的核心。自定义 scheme 由 WKURLSchemeHandler 提供，支持 ES 模块、动态导入和 WebCrypto。响应 CSP 只允许同源脚本，宿主拦截主框、子框及新窗口的外部导航，把 HTTP(S) 交给系统浏览器。iOS 的 WebKit 侧滑历史保持关闭。通知正文使用无脚本的沙箱 iframe。WebView 不依赖本机 HTTP 服务。关于 scheme 的安全上下文判定，见 [WebKit SecurityOrigin](https://github.com/WebKit/WebKit/blob/main/Source/WebCore/page/SecurityOrigin.cpp)。
 
 WKScriptMessageHandlerWithReply 在 page world 暴露 `window.webkit.messageHandlers.superjlu`。发送对象，等待同一次 `postMessage` 返回的 Promise。桥检查消息处理器所属的 frame 和当前包内来源。宿主只允许主框导航至包内页面，子框只允许 `about:srcdoc` 或 `about:blank`。通知子框依靠无脚本的沙箱隔离，正文图片仍可使用 `blob:`。
@@ -35,7 +37,7 @@ if (!ok) throw Object.assign(new Error(error.message), { code: error.code })
 | `file.save/pick` | 系统分享表单或文稿选择器 | 系统保存或打开面板 |
 | `clipboard.write/read/clear` | 敏感写入用 `localOnly` 和到期时间 | 敏感文本带 ConcealedType / TransientType 标记，到期或退出时按写入序号清除敏感内容 |
 | `notify.permission/schedule/show` | 加密保存完整计划，按系统可用名额登记最早的课程提醒，前台及后台任务续排 | 加密保存完整计划并续排 |
-| `widget.publish` | 校验 v2，更新共享钥匙串中的快照，再通知 WidgetKit 刷新 | 写入应用数据目录，向菜单栏发送快照变更通知 |
+| `widget.publish` | 校验 v2，更新共享容器中的快照，再通知 WidgetKit 刷新 | 写入应用数据目录，向菜单栏发送快照变更通知 |
 | `ui.setChrome` | 背景用 `#RRGGBB`，`statusBar` 表示状态栏文字颜色 | 更新窗口外观与底色 |
 | `ui.haptic` | UIKit 触感 | `unsupported` |
 | `ui.setBadge` | UserNotifications 系统角标权限 | Dock 课表角标由菜单栏快照更新 |
@@ -52,21 +54,21 @@ macOS 导航栏快捷键 ⌘1 至 ⌘7 分别发出 `open-tab:schedule`、`open-
 
 `JLUT1` 文件依次为 5 字节标识、12 字节 nonce、密文、16 字节认证标签。AES-256-GCM 的 AAD 是 UTF-8 `jlu-toolkit:<name>`。Atlas 使用服务 `io.github.sweetcornna.superjlu` 和账户 `storage-key`。macOS 旧版从 `jlu-toolkit/storage-key` 读取 Python keyring 保存的 base64 主密钥，`.enc` 的 AAD 名称取文件名去掉扩展名。旧版钥匙串可能弹出 macOS 授权。应用的 v2 登录钥匙串访问控制信任 App 主程序和其内置 CLI。
 
-iOS 使用 `AfterFirstUnlockThisDeviceOnly`。从共享组迁移时，宿主在写锁内核对活动档案能被哪把密钥解密。读回私有组密钥并验证原密文后才清除旧条目。两把密钥分别用于不同活动记录时保留两把密钥并报告错误。Widget 通过共享组读取 `widget-snapshot`。档案目录排除出备份。 [Apple 钥匙串说明](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains)
+iOS 主密钥使用 `AfterFirstUnlockThisDeviceOnly`。从共享钥匙串组迁移时，宿主在写锁内核对活动档案能被哪把密钥解密。读回私有组密钥并验证原密文后，记录源访问组、服务名和账户，再清理旧条目。两把密钥分别用于不同活动记录时保留两把密钥并返回 `crypto`。旧版导入目录只读。活动档案目录排除出备份。
 
-macOS 在钥匙串条目中保存档案 ID，并在 `store-keychain` 中记录该 ID 和路径线索。用户主目录内的钥匙串使用相对主目录的路径。路径失效时，从当前用户域的默认钥匙串和搜索列表查找同一档案 ID，验证原密文后才更新路径。早期只有路径或没有绑定的档案同样需要用密文确认密钥。找不到可验证的候选时返回 `crypto` 并保留数据。暂时不可用的密钥查询有限退避，取消、拒绝和找不到指定钥匙串均立即结束当前查询。持有 `store.lock` 时关闭钥匙串交互。
+macOS 在钥匙串条目中保存档案 ID，并在 `store-keychain` 中记录该 ID 和路径线索。用户主目录内的钥匙串使用相对主目录的路径。路径失效、路径对应的钥匙串确认缺少密钥，或该处密钥未通过认证时，从当前用户域的默认钥匙串和搜索列表检查其他同 ID 候选。通过原密文认证后才更新路径。早期只有路径或没有绑定的档案也用原密文确认密钥。其他候选存在暂时性读取错误时，先保留数据并返回 `crypto`。钥匙串查询按状态有限退避，宿主查询关闭交互。
 
-两端都声明 `store-cas`。修改档案的操作在 `store.lock` 上获取 `flock`。正常读取使用原子写入的记录，档案代次发生变化时重读。每条 `SJRV1` 记录把修订号和密文一起提交，修订号也参与 AES-GCM 认证。代次和序号分别占 21 位和 32 位，可用 JavaScript 安全整数传输。旧 `JLUT1` 记录从修订号 0 读起。删除写入带修订号的空记录，`store.list()` 跳过空记录。
+两端声明 `store-cas`，写入及发布使用 `store.lock` 的 `flock`。正常读取使用原子提交的密文，识别代次和清理提交变化后重读。`SJRV1` 把修订号和密文一起提交，修订号参与 AES-GCM 认证。代次占 21 位，记录序号占 32 位，JavaScript 可用安全整数传输。旧 `JLUT1` 记录从修订号 0 读起。删除写入带修订号的空记录，`store.list()` 跳过空记录。
 
-宿主先原子更新 `store-state.json`，记下新代次、待送达原因和隔离目标，再把 `store` 移入隔离目录。进程中途退出时，下次取得写锁后完成移动。隔离后，各记录从新代次开始，损坏的头部和过期归档都不影响 CAS。宿主清理旧快照并向已注册的核心交付提示。核心把提示持久化到 `core_state` 后接手，用户确认再清除。到期隔离档案在应用就绪时清理。核心提交忘记账号操作或删除 `core_state` 时清理隔离档案。
+`store-generation` 是 36 字节的独立高水位，包含 4 字节代次和 SHA-256 校验。`store.clearAll` 用它分配新代次，坏的档案状态或钥匙串路径文件移入隔离目录。已有正常档案在首次写入或读取到旧元数据时补记高水位。早期档案已损坏且从未写过高水位时，宿主也检查尚存的记录头。
 
-用户确认重置后，`store.clearAll` 在同一写锁内清除快照、提升代次、清掉待送达标记，并删除活动记录、隔离归档和 macOS 本地绑定文件。操作直接处理文件和原生缓存，无需读取主密钥。空档案也会提升代次并发送 `storeChanged`。图形宿主通过提醒队列撤销系统中的课程提醒。CLI 清除档案里保存的提醒计划，系统提醒由运行中的 macOS App 接到变更时撤销，App 已退出时在下次进入前台续排时撤销。
+`store-cleanup.json` 先提交清理意图，再作废快照、隔离或删除档案、清理指定目录及撤回通知。显式重置也清除待送达提示和钥匙串路径文件，保留包装密钥。忘记账号时，意图包含待提交的新加密记录，并作废这份资料产生的课表和提醒。它保持档案代次，更新 `core_state` 修订号。续跑和首次完成都会写清理完成标识。Darwin 通知、父目录与记录目录监视都能驱动 `storeChanged`，空档案重置也会通知其他实例。
 
-应用同时监听 Darwin 通知、`store` 和档案父目录。记录原子替换、目录创建和隔离都会触发文件标记比较。报告变化的记录名，目录换代后重新安装监听。
+快照包含来源修订和档案代次。两端在锁内核对 `basis`，相同才提交。`basis` 缺省按旧宿主行为处理。发布完成后，同代次的其他写入保留快照与提醒。macOS 在菜单更新时持锁读取最新快照。iOS App 和 Widget 通过 `group.io.github.sweetcornna.superjlu` 共享快照及作废标识，文件使用首次解锁后可读的数据保护。旧快照可从共享钥匙串读取，一旦发布或作废就会安排清理旧条目。下次设备签名时，App 与 Widget 的描述文件都需要包含该 App Group。
 
-快照使用 v2 和上海时区。iOS 对大于 32 KiB 的 JSON 使用 LZFSE。没有时区后缀的时间按上海解析。已确认覆盖持续到 `coveredThrough` 当天结束，同时受 `termBoundary` 限制。覆盖缺省、为 `null` 或已过期时，空状态提示“打开 SuperJLU 更新课表”。未知覆盖时已知课程照常显示，课程起止与跨日仍可刷新视图。圆形锁屏组件用“待更新”作为短文案。WidgetKit 在钥匙串首次解锁前暂不可读时请求 15 分钟后刷新，新快照发布也会触发刷新。
+快照使用 v2 和上海时区。iOS 对大于 32 KiB 的 JSON 使用 LZFSE。已确认覆盖持续到 `coveredThrough` 当天结束，同时受 `termBoundary` 限制。覆盖缺省、为 `null` 或到期时，空状态提示“打开 SuperJLU 更新课表”，已知课程照常显示。锁屏圆形组件用“待更新”。WidgetKit 在首次解锁前暂不可读时请求 15 分钟后刷新。
 
-两端将完整提醒计划保存在加密 KV，并按可用名额登记最早的提醒，最多 64 条。续排比较系统已有请求的时间和内容，对变化的同 ID 请求也做替换。返回的 `{coveredThrough, scheduled, remaining}` 来自系统确认后的请求，覆盖时间使用上海本地时间。iOS 进入前台及 BGAppRefresh 唤醒时续排。收到后台唤醒就先申请下一次，在续排成功后调整或取消。macOS 定时续排，在唤醒或时钟变动时重算。 [Apple 后台任务文档](https://developer.apple.com/documentation/uikit/using-background-tasks-to-update-your-app)
+提醒计划保存在加密档案。宿主按可用名额登记最早的提醒，最多 64 条，先保存系统 ID，再提交登记。登记返回后复核计划，撤回已被取代的登记并重放当前计划。启动、回到前台、档案变化、后台唤醒及桌面时钟变化都会续排。返回的 `{coveredThrough, scheduled, remaining}` 来自系统确认的请求，时间使用上海时区。图形进程在清理时向系统撤回；CLI 保存撤回清单，运行中的 App 收到变更后继续清理，App 退出时留给下一次启动。系统已接管的后台通知和 WidgetKit 缓存受操作系统调度。 [Apple 后台任务文档](https://developer.apple.com/documentation/uikit/using-background-tasks-to-update-your-app)
 
 macOS 旧版导入优先读取当前进程的 `$XDG_CONFIG_HOME/jlu-toolkit`，Finder 启动时探测 `~/.config/jlu-toolkit` 和 `~/Library/Application Support/jlu-toolkit`。Finder 启动的进程通常没有终端 shell 的变量。自定义目录可在 `~/.config/jlu-toolkit` 使用指向实际目录的符号链接，宿主只解析目录根的链接。目录探测、文件读取和钥匙串授权在后台串行执行，同一进程只读取一次旧密钥。
 
@@ -81,6 +83,14 @@ iOS App、Widget 和 macOS App 各自打包隐私清单。三者用系统单调�
 - S5 隔离档案保留 30 天。“忘记账号”和用户主动重置同时清理隔离档案。
 - S6 `WidgetSnapshot.coveredThrough` 为 `null` 或缺省表示从今天起没有已确认覆盖。继续显示已知的个人课程，空状态使用“打开 SuperJLU 更新课表”。
 - S7 接收进程同时监听文件和父目录变化，可发现原子替换及目录隔离，写方的主动通知作为补充。
+- S8 `widget.publish` 和 `notify.schedule` 可带 `store.getVersioned("core_state")` 的 `rev` 作为 `basis`。宿主在写锁内比较，过期时返回 `conflict`，两种桥均保留错误码。相等时随产物保存 `basis`，缺省按 v1.3 处理。后来写入的同代资料不会让已提交产物过期。系统登记以持久计划为准，登记后复查，替换时撤回并重放。启动和 `storeChanged` 都对账。
+- S9 `clearAll` 无需解密活动档案，也无需读取凭据服务。独立、原子更新且带校验的高水位为损坏的档案元数据分配新代次，旧 CAS 读数失效。
+- S10 重置、忘记账号、隔离和迁移在删除前提交意图。记录清理对象、目标、来源和系统通知 ID，按实际操作的各个删除阶段注入进程中断，重开后从磁盘恢复。
+- S11 清理续跑完成后通知其他实例，同代次操作也发 `storeChanged`。系统通知 ID 在登记前持久化，用于恢复时撤回。
+- S12 临时文件、坏快照和过期隔离归档属于维护。维护错误记日志，后续启动或正常维护时重试。用户主动重置或忘记账号时，删除失败经桥返回给用户。
+- S13 提交系统通知、处理通知回调和提供小组件时间线时核对当前档案代次，计划提醒也核对当前计划。托盘刷新重新读取成功提交的快照。
+- S14 XCTest 通过正式 WebKit 桥加载构建出的正式界面，触发不可解密时的启动失败，点击“确认重置”，确认旧资料与提醒清除并打开新页面。
+
 
 ## CLI 与 MCP
 
