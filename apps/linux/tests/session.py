@@ -13,11 +13,14 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from keyring.backends.SecretService import Keyring
 from secretstorage import dbus_init, get_default_collection
 
+from mcp_readonly import check_mcp_readonly
+
 exe, output = (Path(arg).resolve() for arg in sys.argv[1:])
 output.mkdir(parents=True, exist_ok=True)
 config = Path(os.environ['XDG_CONFIG_HOME'])
 assert (config.parent / 'private-test-session').is_file()
 assert 'DBUS_SESSION_BUS_ADDRESS' in os.environ
+check_mcp_readonly(exe)
 legacy = config / 'jlu-toolkit'
 old_data = config.parent / 'old-data'
 (old_data / 'data').mkdir(parents=True)
