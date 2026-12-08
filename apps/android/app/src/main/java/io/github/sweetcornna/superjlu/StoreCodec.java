@@ -10,9 +10,14 @@ import javax.crypto.spec.GCMParameterSpec;
 
 final class StoreCodec {
     private static final byte[] DATA_MAGIC = "JLUT1".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] RECORD_MAGIC = "JLUT2".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] KEY_MAGIC = "JLUK1".getBytes(StandardCharsets.US_ASCII);
     private static final int NONCE_SIZE = 12;
     private static final int TAG_SIZE = 16;
+    private static final int RECORD_HEADER = RECORD_MAGIC.length + Long.BYTES + 1;
+    static final long MAX_REVISION = (1L << 53) - 1;
+
+    record Record(long rev, boolean deleted, byte[] data) {}
 
     static Cipher cipher() throws GeneralSecurityException {
         return Cipher.getInstance("AES/GCM/NoPadding");
@@ -34,6 +39,38 @@ final class StoreCodec {
         cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, blob, offset, NONCE_SIZE));
         cipher.updateAAD(aad(name));
         return cipher.doFinal(blob, offset + NONCE_SIZE, blob.length - offset - NONCE_SIZE);
+    }
+
+    static byte[] sealRecord(SecretKey key, String name, byte[] nonce, byte[] data, long revision, boolean deleted)
+            throws GeneralSecurityException {
+        byte[] header = ByteBuffer.allocate(RECORD_HEADER).put(RECORD_MAGIC).putLong(revision)
+                .put((byte) (deleted ? 1 : 0)).array();
+        Cipher cipher = cipher();
+        cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(128, nonce));
+        cipher.updateAAD(aad(name));
+        cipher.updateAAD(header);
+        byte[] encrypted = cipher.doFinal(data);
+        return ByteBuffer.allocate(header.length + nonce.length + encrypted.length)
+                .put(header).put(nonce).put(encrypted).array();
+    }
+
+    static Record openRecord(SecretKey key, String name, byte[] blob) throws GeneralSecurityException {
+        if (Arrays.equals(DATA_MAGIC, Arrays.copyOf(blob, DATA_MAGIC.length))) {
+            return new Record(1, false, open(key, name, blob));
+        }
+        check(blob, RECORD_MAGIC, RECORD_HEADER + NONCE_SIZE + TAG_SIZE);
+        ByteBuffer header = ByteBuffer.wrap(blob, RECORD_MAGIC.length, Long.BYTES + 1);
+        long revision = header.getLong();
+        byte flags = header.get();
+        if (revision < 1 || revision > MAX_REVISION || (flags != 0 && flags != 1)) {
+            throw new GeneralSecurityException("存储修订头无效");
+        }
+        Cipher cipher = cipher();
+        cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, blob, RECORD_HEADER, NONCE_SIZE));
+        cipher.updateAAD(aad(name));
+        cipher.updateAAD(blob, 0, RECORD_HEADER);
+        int offset = RECORD_HEADER + NONCE_SIZE;
+        return new Record(revision, flags == 1, cipher.doFinal(blob, offset, blob.length - offset));
     }
 
     static byte[] wrap(Cipher cipher, byte[] master) throws GeneralSecurityException {

@@ -18,6 +18,7 @@ final class HostProtocol {
     private final MainActivity activity;
     private final ShellApp app;
     private final SystemOperations system;
+    final String storeSource = java.util.UUID.randomUUID().toString();
     private final java.util.Set<HttpExchange> requests = ConcurrentHashMap.newKeySet();
     private boolean closed;
 
@@ -95,9 +96,20 @@ final class HostProtocol {
             case "info" -> reply.success(activity.info());
             case "http.request" -> http(a.getJSONObject(0), reply);
             case "store.get" -> run(app.state, reply, () -> app.store.get(a.getString(0)));
-            case "store.set" -> run(app.state, reply, () -> { app.store.set(a.getString(0), a.get(1)); return null; });
-            case "store.delete" -> run(app.state, reply, () -> { app.store.delete(a.getString(0)); return null; });
+            case "store.set" -> run(app.state, reply, () -> { app.store.set(a.getString(0), a.get(1), storeSource); return null; });
+            case "store.delete" -> run(app.state, reply, () -> { app.store.delete(a.getString(0), storeSource); return null; });
             case "store.list" -> run(app.state, reply, () -> app.store.list());
+            case "store.getVersioned" -> run(app.state, reply, () -> {
+                var record = app.store.getVersioned(a.getString(0));
+                return WireJson.object("value", record.value(), "rev", record.rev());
+            });
+            case "store.compareAndSet" -> run(app.state, reply, () -> {
+                if (!(a.get(1) instanceof Number n) || n.doubleValue() != n.longValue()
+                        || n.longValue() < 0 || n.longValue() > StoreCodec.MAX_REVISION) {
+                    throw new IllegalArgumentException("存储修订号无效");
+                }
+                return app.store.compareAndSet(a.getString(0), n.longValue(), a.get(2), storeSource);
+            });
             case "prefs.get" -> run(app.state, reply, () -> app.store.pref(a.getString(0)));
             case "prefs.set" -> run(app.state, reply, () -> {
                 String name = a.getString(0);
@@ -136,7 +148,7 @@ final class HostProtocol {
             case "ui.setChrome" -> { activity.chrome(a.getJSONObject(0)); reply.success(null); }
             case "ui.haptic" -> { system.haptic(a.getString(0)); reply.success(null); }
             case "ui.ready" -> { activity.ready(); reply.success(null); }
-            case "ui.failed" -> { activity.failed(); reply.success(null); }
+            case "ui.failed" -> { activity.failed(a.getString(0), a.optString(1)); reply.success(null); }
             case "back.handled", "host.back.handled" -> { activity.handledBack(a.getBoolean(0)); reply.success(null); }
             case "legacy.list", "legacy.read", "ui.setBadge" ->
                     throw new HostFailure("unsupported", "Android 不支持此操作");

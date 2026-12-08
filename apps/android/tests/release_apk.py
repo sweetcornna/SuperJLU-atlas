@@ -12,7 +12,8 @@ with ZipFile(sys.argv[1]) as apk:
     resources = b"".join(apk.read(name) for name in files if name.startswith("res/") and name.endswith(".xml"))
     for marker in (b"__mockHost", b"__androidE2E", b"androidSimulatorPort"):
         assert marker not in scripts, marker
-    for marker in (b"superjlu.simulatorPort", b"superjlu.testpage", b"superjlu.testCase", b"setWebContentsDebuggingEnabled", b"127.0.0.1"):
+    for marker in (b"superjlu.simulatorPort", b"superjlu.testpage", b"superjlu.testCase",
+                   b"StoreRaceService", b"setWebContentsDebuggingEnabled", b"127.0.0.1"):
         assert marker not in dex, marker
     for encoding in ("ascii", "utf-16-le"):
         assert "127.0.0.1".encode(encoding) not in resources

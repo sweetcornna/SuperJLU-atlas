@@ -17,14 +17,14 @@ public final class WidgetSnapshot {
     private final JSONObject strings;
     private final JSONObject theme;
     private final boolean hasSchedule;
-    private final long termBoundary;
+    private final long refreshAfter;
 
-    private WidgetSnapshot(List<Session> sessions, JSONObject strings, JSONObject theme, boolean hasSchedule, long termBoundary) {
+    private WidgetSnapshot(List<Session> sessions, JSONObject strings, JSONObject theme, boolean hasSchedule, long refreshAfter) {
         this.sessions = sessions;
         this.strings = strings;
         this.theme = theme;
         this.hasSchedule = hasSchedule;
-        this.termBoundary = termBoundary;
+        this.refreshAfter = refreshAfter;
     }
 
     static WidgetSnapshot empty() {
@@ -40,6 +40,8 @@ public final class WidgetSnapshot {
         JSONArray raw = data.getJSONArray("sessions");
         long termBoundary = data.isNull("termBoundary") ? Long.MAX_VALUE
                 : SchoolTime.parse(data.getString("termBoundary") + "T00:00:00");
+        long coverageEnd = data.isNull("coveredThrough") ? Long.MAX_VALUE
+                : SchoolTime.nextMidnight(SchoolTime.parse(data.getString("coveredThrough") + "T00:00:00"));
         var sessions = new ArrayList<Session>(raw.length());
         for (int i = 0; i < raw.length(); i++) {
             JSONObject row = raw.getJSONObject(i);
@@ -50,10 +52,10 @@ public final class WidgetSnapshot {
         }
         sessions.sort(Comparator.comparingLong(Session::start));
         return new WidgetSnapshot(sessions, data.getJSONObject("strings"), data.getJSONObject("theme"),
-                !data.isNull("termStart") || !sessions.isEmpty(), termBoundary);
+                !data.isNull("termStart") || !sessions.isEmpty(), Math.min(termBoundary, coverageEnd));
     }
 
-    public boolean needsUpdate(long now) { return now >= termBoundary; }
+    public boolean needsUpdate(long now) { return now >= refreshAfter; }
 
     public boolean hasSchedule() { return hasSchedule; }
 
@@ -100,7 +102,7 @@ public final class WidgetSnapshot {
     public long nextBoundary(long now) {
         long boundary = SchoolTime.nextMidnight(now);
         if (needsUpdate(now)) return boundary;
-        boundary = Math.min(boundary, termBoundary);
+        boundary = Math.min(boundary, refreshAfter);
         for (Session session : sessions) {
             if (session.start() > now) boundary = Math.min(boundary, session.start());
             if (session.end() > now) boundary = Math.min(boundary, session.end());

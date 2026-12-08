@@ -46,6 +46,14 @@ public final class HostRegression extends Instrumentation {
                 case "R3A-9" -> expiredRemindersAreDiscarded();
                 case "R3A-10" -> appLinkOpensBrowser();
                 case "R3A-11" -> exportSurvivesActivityRecreation();
+                case "v13-ui-failed-reload" -> failedPageCanReloadAndReconnect();
+                case "v13-store-cas" -> versionedStoreBridge();
+                case "v13-store-cas-multiprocess" -> interleavedUpdatesAcrossProcesses();
+                case "v13-store-changed" -> otherStoreInstanceNotifiesPage();
+                case "v13-storage-reset" -> unreadableWrappedKeyIsQuarantined();
+                case "v13-storage-reset-corrupt" -> corruptArchiveStartsAndNotifiesCore();
+                case "v13-csp" -> frameCspMatchesUi();
+                case "v13-widget-measure" -> widgetRefreshMeasurements();
                 default -> throw new AssertionError("Unknown case " + name);
             }
             result.putString("stream", "\nPASS " + name + "\n");
@@ -81,8 +89,168 @@ public final class HostRegression extends Instrumentation {
     private void startupFailureRevealsPage() throws Exception {
         launch();
         var protocol = new HostProtocol(activity, operations());
-        check(bridge(protocol, "ui.failed").getBoolean("ok"), "ui.failed was rejected");
+        check(bridge(protocol, "ui.failed", "init", "io").getBoolean("ok"), "ui.failed was rejected");
         waitFor(this::pageVisible);
+    }
+
+    private void failedPageCanReloadAndReconnect() throws Exception {
+        startupFailureRevealsPage();
+        waitFor(() -> "\"function\"".equals(webValue("typeof fixtureCall")));
+        webValue("window.previousDocument = true");
+        runOnMainSync(() -> activity.web.reload());
+        waitFor(() -> "true".equals(webValue("!window.previousDocument && typeof fixtureCall === 'function'")));
+        webValue("fixtureCall('ui.ready').then(() => document.body.dataset.reply = 'ok'); true");
+        waitFor(() -> pageVisible() && "\"ok\"".equals(webValue("document.body.dataset.reply")));
+    }
+
+    private void versionedStoreBridge() throws Exception {
+        launch();
+        var protocol = new HostProtocol(activity, operations());
+        check(bridge(protocol, "info").getJSONObject("result").getJSONArray("capabilities").toString()
+                .contains("\"store-cas\""), "missing CAS capability");
+        String key = "v13-" + java.util.UUID.randomUUID();
+        var absent = bridge(protocol, "store.getVersioned", key).getJSONObject("result");
+        check(absent.getLong("rev") == 0 && absent.isNull("value"), absent.toString());
+        check(bridge(protocol, "store.set", key, "one").getBoolean("ok"), "set");
+        var first = bridge(protocol, "store.getVersioned", key).getJSONObject("result");
+        check(first.getLong("rev") == 1 && first.getString("value").equals("one"), first.toString());
+        check(bridge(protocol, "store.compareAndSet", key, 0, "stale").isNull("result"), "stale CAS wrote");
+        check(bridge(protocol, "store.compareAndSet", key, 1, 2).getLong("result") == 2, "CAS revision");
+        check(bridge(protocol, "store.delete", key).getBoolean("ok"), "delete");
+        var removed = bridge(protocol, "store.getVersioned", key).getJSONObject("result");
+        check(removed.getLong("rev") == 3 && removed.isNull("value"), removed.toString());
+        check(!bridge(protocol, "store.list").getJSONArray("result").toString().contains(key), "listed tombstone");
+        check(bridge(protocol, "store.compareAndSet", key, 2, "stale").isNull("result"), "ABA after delete");
+        check(bridge(protocol, "store.compareAndSet", key, 3, "recreated").getLong("result") == 4, "recreate");
+    }
+
+    private void otherStoreInstanceNotifiesPage() throws Exception {
+        launch();
+        waitFor(() -> "\"function\"".equals(webValue("typeof fixtureCall")));
+        var other = new HostProtocol(activity, operations());
+        check(bridge(other, "store.set", "v13-notice-a", 1).getBoolean("ok"), "set a");
+        check(bridge(other, "store.set", "v13-notice-b", 2).getBoolean("ok"), "set b");
+        check("0".equals(webValue("fixtureEvents.length")), "dispatched before ready");
+        webValue("fixtureCall('ui.ready'); true");
+        waitFor(() -> "true".equals(webValue("['v13-notice-a','v13-notice-b'].every(name => "
+                + "fixtureEvents.some(e => e.type === 'storeChanged' && e.names.includes(name)))")));
+        webValue("fixtureCall('store.set','v13-self',1).then(() => fixtureCall('store.get','v13-self'))"
+                + ".then(() => document.body.dataset.wrote = 'yes'); true");
+        waitFor(() -> "\"yes\"".equals(webValue("document.body.dataset.wrote")));
+        check("false".equals(webValue("fixtureEvents.some(e => e.names?.includes('v13-self'))")), "self notification");
+    }
+
+    private void interleavedUpdatesAcrossProcesses() throws Exception {
+        launch();
+        waitFor(() -> "\"function\"".equals(webValue("typeof fixtureCall")));
+        webValue("fixtureCall('ui.ready'); true");
+        waitFor(this::pageVisible);
+        String key = "race-" + java.util.UUID.randomUUID();
+        app().store.set(key, 0, "seed");
+        var sockets = new ArrayBlockingQueue<android.os.Messenger>(1);
+        var replies = new ArrayBlockingQueue<Bundle>(1);
+        var connection = new android.content.ServiceConnection() {
+            public void onServiceConnected(android.content.ComponentName name, android.os.IBinder binder) {
+                sockets.add(new android.os.Messenger(binder));
+            }
+            public void onServiceDisconnected(android.content.ComponentName name) {}
+        };
+        var activity = this.activity;
+        check(activity.bindService(new Intent(activity, StoreRaceService.class), connection,
+                android.content.Context.BIND_AUTO_CREATE), "bind second process");
+        try {
+            var second = sockets.poll(5, TimeUnit.SECONDS);
+            check(second != null, "second process did not bind");
+            var request = android.os.Message.obtain();
+            request.replyTo = new android.os.Messenger(new android.os.Handler(android.os.Looper.getMainLooper(), response -> {
+                replies.add(response.getData());
+                return true;
+            }));
+            request.getData().putString("name", key);
+            request.getData().putLong("firstRevision", 1);
+            request.arg1 = 40;
+            second.send(request);
+            int local = StoreRaceService.increment(app().store, key, 40, 1);
+            Bundle remote = replies.poll(10, TimeUnit.SECONDS);
+            check(remote != null && !remote.containsKey("error"), "worker: " + remote);
+            check(remote.getInt("pid") != android.os.Process.myPid(), "same process");
+            int conflicts = local + remote.getInt("conflicts");
+            check(conflicts >= 1, "the two writers started with different revisions");
+            var finalRecord = app().store.getVersioned(key);
+            check(((Number) finalRecord.value()).intValue() == 80 && finalRecord.rev() == 81, finalRecord.toString());
+            waitFor(() -> "true".equals(webValue("fixtureEvents.some(e => e.names?.includes('" + key + "-peer'))")));
+            android.util.Log.i("SuperJLUStoreRace", "pid=" + android.os.Process.myPid() + " worker=" + remote.getInt("pid")
+                    + " value=" + finalRecord.value() + " revision=" + finalRecord.rev() + " conflicts=" + conflicts);
+        } finally {
+            activity.unbindService(connection);
+        }
+    }
+
+    private void unreadableWrappedKeyIsQuarantined() throws Exception {
+        String key = "v13-reset";
+        var fixture = storeFixture();
+        app().store = new HostStore(fixture);
+        app().store.set(key, "encrypted", null);
+        app().store.internal("v13-private", "encrypted");
+        var wrapped = new File(fixture.getFilesDir(), "host/storage-key.wrapped");
+        byte[] archive = java.nio.file.Files.readAllBytes(wrapped.toPath());
+        archive[archive.length - 1] ^= 1;
+        java.nio.file.Files.write(wrapped.toPath(), archive);
+        app().store = new HostStore(fixture);
+
+        launch();
+        waitFor(() -> "\"function\"".equals(webValue("typeof fixtureCall")));
+        var protocol = new HostProtocol(activity, operations());
+        check(bridge(protocol, "store.get", key).isNull("result"), "restored ciphertext is still live");
+        check(bridge(protocol, "store.get", key).getBoolean("ok"), "could not start with empty store");
+        check(app().store.internal("v13-private") == JSONObject.NULL, "old widget/host state is still live");
+        check("0".equals(webValue("fixtureEvents.length")), "reset dispatched before ready");
+        webValue("fixtureCall('ui.ready'); true");
+        waitFor(() -> "1".equals(webValue("fixtureEvents.filter(e => e.type === 'storageReset' && e.reason === 'key-missing').length")));
+        check(bridge(protocol, "store.set", key, "new").getBoolean("ok"), "failed to recreate archive");
+        check("new".equals(bridge(protocol, "store.get", key).getString("result")), "new archive not readable");
+        check(Arrays.stream(fixture.getNoBackupFilesDir().listFiles()).anyMatch(dir ->
+                new File(dir, "store/" + key + ".enc").isFile()
+                        && new File(dir, "host/storage-key.wrapped").isFile()), "quarantine missing original");
+        check("1".equals(webValue("fixtureEvents.filter(e => e.type === 'storageReset').length")), "duplicate reset");
+    }
+
+    private android.content.Context storeFixture() {
+        var root = new File(app().getCacheDir(), java.util.UUID.randomUUID().toString());
+        return new android.content.ContextWrapper(app()) {
+            @Override public File getFilesDir() { return new File(root, "files"); }
+            @Override public File getNoBackupFilesDir() { return new File(root, "no-backup"); }
+        };
+    }
+
+    private void corruptArchiveStartsAndNotifiesCore() throws Exception {
+        var fixture = storeFixture();
+        app().store = new HostStore(fixture);
+        app().store.set("core_state", "encrypted", null);
+        var record = new File(fixture.getFilesDir(), "store/core_state.enc");
+        java.nio.file.Files.write(record.toPath(), new byte[]{0});
+        launchCore();
+        waitFor(() -> pageVisible() && "\"corrupt\"".equals(webValue(
+                "window.__androidE2E?.app.state.get().storageReset?.reason")));
+        check(Arrays.stream(fixture.getNoBackupFilesDir().listFiles()).anyMatch(dir ->
+                new File(dir, "store/core_state.enc").isFile()), "corrupt ciphertext was not isolated");
+    }
+
+    private void frameCspMatchesUi() throws Exception {
+        launch();
+        var request = new android.webkit.WebResourceRequest() {
+            public android.net.Uri getUrl() { return android.net.Uri.parse(WebAssets.ORIGIN + "/"); }
+            public boolean isForMainFrame() { return true; }
+            public boolean isRedirect() { return false; }
+            public boolean hasGesture() { return false; }
+            public String getMethod() { return "GET"; }
+            public java.util.Map<String, String> getRequestHeaders() { return java.util.Collections.emptyMap(); }
+        };
+        var assets = new WebAssets(activity, WebAssets.ORIGIN, () -> {}, operations());
+        var response = assets.shouldInterceptRequest(activity.web, request);
+        String csp = response.getResponseHeaders().get("Content-Security-Policy");
+        response.getData().close();
+        check(csp.contains("frame-src 'self';"), csp);
     }
 
     private boolean pageVisible() {
@@ -95,17 +263,41 @@ public final class HostRegression extends Instrumentation {
     }
 
     private void corruptCoreStateTimesOut() throws Exception {
-        var record = new File(app().getFilesDir(), "store/core_state.enc");
-        byte[] previous = record.exists() ? java.nio.file.Files.readAllBytes(record.toPath()) : null;
-        try {
-            check(record.getParentFile().isDirectory() || record.getParentFile().mkdirs(), "store directory");
-            java.nio.file.Files.write(record.toPath(), new byte[]{0});
-            activity = (MainActivity) startActivitySync(new Intent(getTargetContext(), MainActivity.class)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("superjlu.simulatorPort", 18767));
-            waitFor(8000, () -> pageVisible() && webValue("document.body.innerText").contains("SuperJLU 启动失败"));
-        } finally {
-            if (previous == null) check(record.delete(), "fixture cleanup");
-            else java.nio.file.Files.write(record.toPath(), previous);
+        var fixture = storeFixture();
+        app().store = new HostStore(fixture);
+        app().store.set("core_state", "encrypted", null);
+        var record = new File(fixture.getFilesDir(), "store/core_state.enc");
+        check(record.delete() && record.mkdir(), "fixture IO failure");
+        long start = SystemClock.elapsedRealtime();
+        launchCore();
+        waitFor(4200, () -> pageVisible() && webValue("document.body.innerText").contains("重新启动"));
+        check(SystemClock.elapsedRealtime() - start < 5000, "page used the startup timeout");
+        check(record.delete(), "remove injected directory");
+        webValue("[...document.querySelectorAll('button')].find(b => b.textContent === '重新启动').click(); true");
+        waitFor(() -> pageVisible() && "true".equals(webValue("document.documentElement.hasAttribute('data-ready')")));
+    }
+
+    private void launchCore() {
+        activity = (MainActivity) startActivitySync(new Intent(getTargetContext(), MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("superjlu.simulatorPort", 18779));
+    }
+
+    private void widgetRefreshMeasurements() throws Exception {
+        var app = app();
+        var manager = android.appwidget.AppWidgetManager.getInstance(app);
+        int count = 0;
+        for (Class<?> provider : new Class<?>[]{TodayWidget.class, NextWidget.class, WeekWidget.class}) {
+            count += manager.getAppWidgetIds(new android.content.ComponentName(app, provider)).length;
+        }
+        check(count > 0, "the emulator needs a pinned SuperJLU widget");
+        check(app.state.submit(() -> Widgets.load(app).hasSchedule()).get(), "sync the fixture schedule first");
+        for (int trial = 1; trial <= 5; trial++) {
+            long elapsed = app.state.submit(() -> {
+                long start = SystemClock.elapsedRealtimeNanos();
+                Widgets.refresh(app);
+                return (SystemClock.elapsedRealtimeNanos() - start) / 1000;
+            }).get();
+            android.util.Log.i("SuperJLUWidgetMeasure", "trial=" + trial + " widgets=" + count + " total_us=" + elapsed);
         }
     }
 
