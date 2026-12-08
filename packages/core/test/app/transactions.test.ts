@@ -1285,6 +1285,7 @@ test('R4-7：写前发现已被另一个实例更新时拒绝旧记录', async (
   const { host, values } = makeHost();
   const app = createSuperJLU(host, { now });
   await app.settings.set('theme', 'dark');
+  await app.widgets.publish();
   const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
   const get = host.store.get;
   app.state.subscribe(state => {
