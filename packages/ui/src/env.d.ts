@@ -2,6 +2,3 @@
 declare const __SJ_DEV__: boolean;
 declare const __SJ_VERSION__: string;
 declare module '*.css';
-declare module '#core' {
-  export { createSuperJLU } from './fake/index.ts';
-}

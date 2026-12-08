@@ -5,7 +5,7 @@ import './styles/base.css';
 import './styles/components.css';
 import './styles/shell.css';
 import './pages/schedule/schedule.css';
-import type { createSuperJLU as CreateCore } from '#core';
+import type { FakeSeed } from './fake/index.ts';
 import type { AppInfo, HostBridge, HostEvent } from './types.ts';
 import { detectHostKind, createHost } from './bridge/index.ts';
 import { bindApp, info, viewport, startClock, setNowSource, ctx } from './app/context.ts';
@@ -47,13 +47,14 @@ async function boot() {
   info.value = i;
   applyPlatform(i);
   const q = new URLSearchParams(location.search);
-  let opts: Parameters<typeof CreateCore>[1] = {};
+  // 只有 mock 宿主（浏览器开发/测试）才传这些；seed/latency 是 FakeApp 专有，真实核心只认 now（多余字段被忽略）。
+  let opts: { now?: () => Date; seed?: FakeSeed; latency?: number } = {};
   if (kind === 'mock') {
     // 开发/截图/测试：?seed=student|demo|empty|loading|error|noterm&now=2026-10-27T10:20:00%2B08:00&latency=0
     const nowQ = q.get('now'), off = nowQ ? Date.parse(nowQ) - Date.now() : 0;
     const now = () => new Date(Date.now() + off);
     if (nowQ && Number.isFinite(off)) setNowSource(now);
-    opts = { now, seed: (q.get('seed') as NonNullable<typeof opts>['seed']) ?? 'student', latency: q.has('latency') ? +q.get('latency')! : 450 };
+    opts = { now, seed: (q.get('seed') as FakeSeed | null) ?? 'student', latency: q.has('latency') ? +q.get('latency')! : 450 };
   }
   const { createSuperJLU } = await corePromise;
   const app = createSuperJLU(host, opts);
