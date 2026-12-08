@@ -31,7 +31,7 @@ else
     command: [thumbnailer, '-s', '256', '@INPUT@', '@OUTPUT@'])
   assets = custom_target('assets', output: 'assets.c', depfile: 'assets.d', command: [python,
     files('tools/assets.py'), meson.current_source_dir(), glib_compile_resources, npm, '@OUTPUT@', '@DEPFILE@',
-    get_option('debug_bridge') ? 'debug' : 'release'])
+    get_option('debug_bridge') ? 'debug' : 'release'], env: {'RELEASE_VERSION': version})
 endif
 allowlist = custom_target('allowlist', input: files('../../packages/core/src/allowlist.ts'), output: 'allowlist.h',
   command: [python, files('tools/allowlist.py'), '@INPUT@', '@OUTPUT@'])

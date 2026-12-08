@@ -1,6 +1,30 @@
 #!/bin/sh
 set -eu
+check_cli() {
+    expected=$1
+    shift
+    cli=$(env -u DISPLAY -u WAYLAND_DISPLAY "$@" --version --json)
+    mcp=$(printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"release-check","version":"1"}}}' |
+        env -u DISPLAY -u WAYLAND_DISPLAY "$@" mcp)
+    python3 - "$expected" "$cli" "$mcp" <<'PYTHON'
+import json
+import sys
+
+expected, cli, mcp = sys.argv[1:]
+actual = json.loads(cli)['version']
+assert actual == expected, f'CLI version {actual}, expected {expected}'
+actual = json.loads(mcp)['result']['serverInfo']['version']
+assert actual == expected, f'MCP version {actual}, expected {expected}'
+print(f'CLI and MCP: version {expected}')
+PYTHON
+}
+if [ "$1" = --cli ]; then
+    shift
+    check_cli "$@"
+    exit
+fi
 exe=$(realpath "$1")
+version=${2:-$(cat "$(dirname "$exe")/version")}
 resources=$(gresource list "$exe")
 printf '%s\n' "$resources" | grep -qx /superjlu/ui/main.js
 printf '%s\n' "$resources" | grep -qx /superjlu/core.iife.js
@@ -23,5 +47,5 @@ printf '%s\n' "$resources" | while IFS= read -r resource; do
             ;;
     esac
 done
-env -u DISPLAY -u WAYLAND_DISPLAY SUPERJLU_SIMULATOR_BASE=ignored "$exe" --version
+check_cli "$version" "$exe"
 echo 'Release: real UI and IIFE present; simulator and mock hooks absent'

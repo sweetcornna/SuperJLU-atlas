@@ -29,4 +29,6 @@ path.write_text(json.dumps(manifest))
 PYTHON
 flatpak-builder --user --install-deps-from=flathub --state-dir="$work/state" --repo="$work/repo" \
     "$work/build" "$manifest"
+sh "$root/apps/linux/tests/release.sh" --cli "$version" \
+    flatpak-builder --run "$work/build" "$manifest" /app/bin/superjlu
 flatpak build-bundle "$work/repo" "$out/SuperJLU-${version}-$(uname -m).flatpak" "$app_id" master
