@@ -3,6 +3,8 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { before, test } from 'node:test';
 import { createContext, runInContext } from 'node:vm';
+import * as fc from 'fast-check';
+import { PortableSearchParams } from '../../src/net/globals.ts';
 import { makeHost } from './fake.ts';
 
 const workspace = new URL('../../', import.meta.url);
@@ -76,4 +78,104 @@ test('REV3-20：ESM 主包不含 Excel 解析器或 GB18030 映射，首次导�
     const bytes = readFileSync(new URL('../import/' + name, import.meta.url));
     assert.equal((await app.grades.importFile(name, bytes.toString('base64'))).count, 3);
   }
+});
+
+test('R2-5：三种正式包在空 VM 中初始化、演示课表、绩点、ICS 和 MCP', () => {
+  const testCode = `
+    import assert from 'node:assert/strict';
+    import { readFileSync } from 'node:fs';
+    import { SourceTextModule, createContext, runInContext } from 'node:vm';
+    import { makeHost } from './test/app/fake.ts';
+    for (const format of ['esm', 'cjs', 'iife']) {
+      const { host, record } = makeHost();
+      const context = createContext({ host });
+      const path = new URL('dist/core.' + format + '.js', import.meta.url);
+      if (format === 'esm') {
+        const modules = new Map();
+        function load(url) {
+          if (modules.has(url.href)) return modules.get(url.href);
+          const compiled = new SourceTextModule(readFileSync(url, 'utf8'), {
+            identifier: url.href, context,
+            async importModuleDynamically(specifier, owner) {
+              const imported = link(specifier, owner);
+              if (imported.status === 'unlinked') await imported.link(link);
+              if (imported.status === 'linked') await imported.evaluate();
+              return imported;
+            },
+          });
+          modules.set(url.href, compiled);
+          return compiled;
+        }
+        function link(specifier, owner) { return load(new URL(specifier, owner.identifier)); }
+        const esm = load(path);
+        await esm.link(link);
+        await esm.evaluate();
+        context.bundle = esm.namespace;
+      } else {
+        if (format === 'cjs') context.module = { exports: {} };
+        runInContext(readFileSync(path, 'utf8'), context);
+        context.bundle = format === 'iife' ? context.SuperJLUCore : context.module.exports;
+      }
+      const result = await runInContext(\`(async () => {
+        const app = bundle.createSuperJLU(host, { now: () => new Date('2026-09-07T00:00:00Z') });
+        await app.init();
+        await app.demo.enter();
+        const week = app.schedule.week(app.schedule.currentWeek()).length;
+        const gpa = app.grades.compute({ scheme: 'comprehensive' }).gpa;
+        const ics = app.schedule.exportIcs();
+        await app.mcp.handle({ jsonrpc: '2.0', id: 1, method: 'initialize',
+          params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'vm', version: '1' } } });
+        await app.mcp.handle({ jsonrpc: '2.0', method: 'notifications/initialized' });
+        const response = await app.mcp.handle({ jsonrpc: '2.0', id: 2, method: 'tools/call',
+          params: { name: 'compute_gpa', arguments: {} } });
+        const count = (await app.grades.importFile('成绩.csv', 'v86zzCyzybyoLNGnt9YKsuLK1Cw5MCwy')).count;
+        return JSON.stringify([typeof TextDecoder, typeof URL, typeof document,
+          app.state.get().ready, week, gpa, ics.startsWith('BEGIN:VCALENDAR'), response.result.structuredContent.gpa, count]);
+      })()\`, context);
+      assert.deepEqual(JSON.parse(result), ['undefined', 'undefined', 'undefined', true, 13, 3.662, true, 3.662, 1], format);
+      assert.equal(record.network, 0, format);
+    }
+  `;
+  execFileSync(process.execPath, ['--experimental-vm-modules', '--input-type=module', '--disable-warning=ExperimentalWarning', '--eval', testCode], { cwd: workspace });
+});
+
+test('R2-7 / R2-16：无 URL 的压缩包拒绝 OA 分页参数变化并保留 CLI 过期退出码', async () => {
+  const { host } = makeHost();
+  const calls: string[] = [];
+  let unauthorized = false;
+  host.http.request = async req => {
+    calls.push(req.url);
+    const target = new URL(req.url);
+    target.searchParams.set('startPage', '2');
+    return { url: req.url, status: unauthorized ? 401 : 302, headers: unauthorized ? [] : [['location', target.href]], body: '' };
+  };
+  const context = createContext({ host, setTimeout, clearTimeout });
+  runInContext(file('dist/core.iife.js'), context);
+  const result = await runInContext(`(async () => {
+    const app = SuperJLUCore.createSuperJLU(host);
+    try { await app.notices.refresh(); } catch (error) { return error.message; }
+  })()`, context);
+  assert.match(result, /OA.*地址/);
+  assert.equal(calls.length, 1);
+  unauthorized = true;
+  const expired = await runInContext(`(async () => {
+    const app = SuperJLUCore.createSuperJLU(host);
+    const lines = [];
+    const code = await app.cli.run(['oa', 'notices', '--refresh', '--json'], { out: line => lines.push(line), err: line => lines.push(line) });
+    return JSON.stringify({ code, lines });
+  })()`, context);
+  const output = JSON.parse(expired);
+  assert.equal(output.code, 3);
+  assert.match(output.lines.join(''), /登录已过期/);
+  assert.equal(calls.length, 2);
+});
+
+test('R2-7：兼容 URLSearchParams 的有序条目和重复键与原生一致', () => {
+  const key = fc.constantFrom('startPage', 'channelId', '重复', 'a+b');
+  fc.assert(fc.property(fc.array(fc.tuple(key, fc.string()), { maxLength: 12 }), entries => {
+    const encoded = new URLSearchParams(entries).toString();
+    const params = new PortableSearchParams(encoded);
+    assert.deepEqual([...params], entries);
+    assert.equal(params.toString(), encoded);
+  }), { seed: 20261208, numRuns: 300 });
 });

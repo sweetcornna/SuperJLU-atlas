@@ -1,6 +1,7 @@
 import type { Exam, NoticeSource, OfficialGpa, Period } from '../api.ts';
 import type { HostBridge } from '../host.ts';
 import type { Persist } from '../internal.ts';
+import { normalizeUsername } from '../auth/credentials.ts';
 import { finite, makeGrades, restoreSchemes } from '../grades/index.ts';
 import { base64Bytes, utf8 } from '../import/bytes.ts';
 import { parseCsv } from '../import/csv-rows.ts';
@@ -75,7 +76,8 @@ const noticeSource = (channel: string): NoticeSource => /^\d+$/.test(channel) ||
 
 export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, persist: Persist, at: string, current?: SavedState | null,
   importLegacyOa?: (value: LegacyOaFile) => Promise<void>,
-  save?: (state: SavedState) => Promise<void>): Promise<{ state: SavedState; report: MigrationReport } | null> {
+  save?: (state: SavedState) => Promise<void>,
+  decisions: { sessionHandled?: boolean; forgotten?: string[] } = {}): Promise<{ state: SavedState; report: MigrationReport } | null> {
   if (!save) current ??= await persist.get<SavedState>(STATE_KEY);
   const previous = current?.migration ?? await persist.get<MigrationReport>(MIGRATION_KEY);
   if (previous?.complete || current && !previous) return null;
@@ -116,8 +118,18 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
     read(['network-route.json'], text => s(json(text).mode)),
     read(['credentials.enc', 'credentials.json'], async text => {
       const value = json(text);
-      const username = s(value.username) || s(arrayRows(value.accounts)[0]?.username);
-      if (await persist.get('credentials') === null) await persist.set('credentials', value);
+      const username = normalizeUsername(s(value.username) || s(arrayRows(value.accounts)[0]?.username));
+      const allowed = (name: unknown) => !decisions.forgotten?.includes(normalizeUsername(s(name)));
+      const previous = await persist.get<Row>('credentials');
+      const existing = previous ? [previous, ...arrayRows(previous.accounts)] : [];
+      const candidates = (Array.isArray(value.accounts) ? arrayRows(value.accounts) : [value]).filter(entry => allowed(entry.username));
+      const unique = new Map<string, Row>();
+      for (const entry of [...existing, ...candidates]) {
+        const username = normalizeUsername(s(entry.username));
+        if (username && entry.password && !unique.has(username)) unique.set(username, { username, password: entry.password });
+      }
+      const rows = [...unique.values()];
+      if (rows.length) await persist.set('credentials', { ...rows[0], accounts: rows });
       return username;
     }),
     dataJson('schedule_meta', row => s(row.term)),
@@ -168,13 +180,14 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
   const selectedRoute = route === 'webvpn' || route === 'direct' ? route :
     route === 'auto' && files.has('session-vpn.enc') ? 'webvpn' : state.prefs.route;
   const defaults = defaultPrefs();
-  if (!current || state.prefs.route === defaults.route) state.prefs.route = selectedRoute;
-  if (state.prefs.theme === defaults.theme && (theme?.theme === 'light' || theme?.theme === 'dark')) state.prefs.theme = theme.theme;
-  if (theme?.favorites && !state.prefs.roomFavorites.length) state.prefs.roomFavorites = theme.favorites;
-  if (state.prefs.applyAdjustments === defaults.applyAdjustments && typeof settings?.apply_adjustments === 'boolean') {
+  const edited = new Set(state.edited);
+  if (!edited.has('route') && (!current || state.prefs.route === defaults.route)) state.prefs.route = selectedRoute;
+  if (!edited.has('theme') && state.prefs.theme === defaults.theme && (theme?.theme === 'light' || theme?.theme === 'dark')) state.prefs.theme = theme.theme;
+  if (!edited.has('roomFavorites') && theme?.favorites && !state.prefs.roomFavorites.length) state.prefs.roomFavorites = theme.favorites;
+  if (!edited.has('applyAdjustments') && state.prefs.applyAdjustments === defaults.applyAdjustments && typeof settings?.apply_adjustments === 'boolean') {
     state.prefs.applyAdjustments = settings.apply_adjustments;
   }
-  if (credentials && !state.account) state.account = { username: credentials };
+  if (credentials && !state.account && !decisions.sessionHandled && !decisions.forgotten?.includes(credentials)) state.account = { username: credentials };
   const legacyTerm = summary || schoolCalendar?.termId || state.migration?.term || state.term;
   state.term ||= legacyTerm;
   if (validDay(s(settings?.first_monday))) {
@@ -196,7 +209,7 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
     const terms = { ...before.terms };
     for (const [term, ops] of Object.entries(oldOverlay.terms)) {
       const existing = termOverlay(before, term);
-      if (Object.hasOwnProperty.call(before.terms, term) && !existing.length) continue;
+      if (edited.has('overlay:' + term) || Object.hasOwnProperty.call(before.terms, term) && !existing.length) continue;
       const ids = new Set(existing.map(op => op.id));
       terms[term] = [...ops.filter(op => !ids.has(op.id)), ...existing];
     }
@@ -212,7 +225,8 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
   state.completion ??= completion ?? null;
   state.plan ??= plan ?? null;
   await Promise.all([
-    ...['session', 'session-cas', 'session-vpn', 'session-pay', 'session-ilearn', 'session-xsxk', 'session-lib'].map(key =>
+    ...(decisions.sessionHandled || decisions.forgotten?.includes(state.account?.username ?? credentials ?? '') ? [] :
+      ['session', 'session-cas', 'session-vpn', 'session-pay', 'session-ilearn', 'session-xsxk', 'session-lib']).map(key =>
       read([key + '.enc', key + '.json'], async raw => {
         const value = json(raw);
         if (!Array.isArray(value.cookies)) throw new Error('会话格式无效');
@@ -224,14 +238,14 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
       if (await persist.get(GPA_ENDPOINT) === null) await persist.set(GPA_ENDPOINT, path);
     }),
     dataJson('schedule_overlay.undo', row => {
-      if (state.overlayUndo) return;
       const term = s(row.term) || legacyTerm;
+      if (state.overlayUndo || edited.has('overlay:' + term)) return;
       state.overlayUndo = { term, before: { version: 2, terms: { ...state.overlay.terms,
         [term]: [...(readOverlay(JSON.stringify({ ops: row.ops }), term).terms[term] ?? []), ...(state.overlay.terms[term] ?? [])] } } };
     }),
     dataJson('oa_source_prefs', row => {
       const channels = stringList(row.order || row.enabled).map(noticeSource);
-      if (channels.length) state.prefs.noticeChannels = [...new Set(channels)];
+      if (!edited.has('noticeChannels') && channels.length) state.prefs.noticeChannels = [...new Set(channels)];
     }),
     dataJson('oa_subscriptions', row => {
       const introduced = arrayRows(row.rules).flatMap(rule => {
@@ -244,7 +258,7 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
           createdAt: s(rule.created) || at,
         }));
       });
-      const subscriptions = new Map(introduced.map(item => [item.id, item]));
+      const subscriptions = new Map(introduced.filter(item => !edited.has('subscription:' + item.id)).map(item => [item.id, item]));
       for (const item of state.subscriptions) subscriptions.set(item.id, item);
       state.subscriptions = [...subscriptions.values()];
     }),
@@ -267,7 +281,7 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
   if (schemeKeys || schemeRules) {
     const imported = restoreSchemes(schemeKeys as Parameters<typeof restoreSchemes>[0], schemeRules as Parameters<typeof restoreSchemes>[1]);
     const schemes = new Map(state.schemes.map(scheme => [scheme.id, scheme]));
-    for (const scheme of imported) if (!schemes.has(scheme.id)) schemes.set(scheme.id, scheme);
+    for (const scheme of imported) if (!edited.has('scheme:' + scheme.id) && !schemes.has(scheme.id)) schemes.set(scheme.id, scheme);
     state.schemes = [...schemes.values()];
   }
   report.skipped = all.filter(path => !checked.has(path));

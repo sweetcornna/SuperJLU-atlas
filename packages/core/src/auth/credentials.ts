@@ -1,7 +1,7 @@
 import type { Persist } from '../internal.ts';
 
-interface Credential { username: string; password: string; }
-type Saved = Partial<Credential> & { accounts?: Credential[] };
+export interface Credential { username: string; password: string; }
+export type CredentialRecord = Partial<Credential> & { accounts?: Credential[] };
 
 export function normalizeUsername(username: string): string {
   return username.trim().replace(/@(?:mails?\.)?jlu\.edu\.cn$/i, '');
@@ -10,12 +10,11 @@ export function normalizeUsername(username: string): string {
 export class Credentials {
   #persist: Persist;
   #accounts: Credential[] = [];
-  #writes: Promise<void> = Promise.resolve();
 
   constructor(persist: Persist) { this.#persist = persist; }
 
-  async restore(): Promise<void> {
-    const saved = await this.#persist.get<Saved>('credentials');
+  async restore(record?: CredentialRecord | null): Promise<void> {
+    const saved = record === undefined ? await this.#persist.get<CredentialRecord>('credentials') : record;
     const accounts = Array.isArray(saved?.accounts) ? saved.accounts : [saved];
     const unique = new Map<string, Credential>();
     for (const entry of accounts) {
@@ -32,22 +31,12 @@ export class Credentials {
     return username ? this.#accounts.find(entry => entry.username === username) : this.#accounts[0];
   }
 
-  #save(): Promise<void> {
-    const accounts = this.#accounts;
-    const result = this.#writes.then(() => accounts.length
-      ? this.#persist.set('credentials', { ...accounts[0], accounts })
-      : this.#persist.delete('credentials'));
-    this.#writes = result.catch(() => {});
-    return result;
-  }
+  install(record: CredentialRecord | null): void { this.#accounts = record?.accounts ?? []; }
 
-  remember(credential: Credential): Promise<void> {
-    this.#accounts = [credential, ...this.#accounts.filter(entry => entry.username !== credential.username)];
-    return this.#save();
-  }
-
-  forget(username: string): Promise<void> {
-    this.#accounts = this.#accounts.filter(entry => entry.username !== normalizeUsername(username));
-    return this.#save();
+  next(remember?: Credential, forget?: string): CredentialRecord | null {
+    const removed = remember?.username ?? (forget === undefined ? undefined : normalizeUsername(forget));
+    const accounts = this.#accounts.filter(entry => entry.username !== removed);
+    if (remember) accounts.unshift(remember);
+    return accounts.length ? { ...accounts[0], accounts } : null;
   }
 }

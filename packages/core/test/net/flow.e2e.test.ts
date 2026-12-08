@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createNetwork } from '../../src/net/index.ts';
-import { SessionExpiredError } from '../../src/internal.ts';
+import { ParseError, SessionExpiredError } from '../../src/internal.ts';
 import { createFixtureServer } from './flow-fixtures.ts';
 
 const root = 'https://iedu.jlu.edu.cn/';
@@ -55,7 +55,12 @@ test('debug simulator login with 2FA, persistence, concurrent expiry and manual 
   assert.equal(await net.auth.check(), 'ok');
   await net.auth.logout({ forgetPassword: true });
   assert.equal(net.session().jwxt, 'none');
-  assert.equal(fake.storage.size, 0);
+  const afterLogout = fake.storage.get('session');
+  assert.deepEqual(afterLogout, { version: 3, owner: null, route: 'direct', remembered: null });
+  const restarted = createNetwork(fake.host, fake.persist, options);
+  await restarted.restore();
+  assert.equal(restarted.username(), undefined);
+  assert.deepEqual(restarted.savedAccounts(), []);
 });
 
 test('core-B25 resumes a read-only academic POST after CAS renewal and re-entry', async () => {
@@ -71,18 +76,19 @@ test('core-B25 resumes a read-only academic POST after CAS renewal and re-entry'
 
   fake.invalidateJwxt();
   const before = fake.requests.length;
-  await assert.rejects(net.client.emap('xywccx', 'modules/xywccx/bysc.do'), SessionExpiredError);
-  assert.equal(fake.requests.length - before, 1);
+  await assert.rejects(net.client.emap('xywccx', 'modules/xywccx/bysc.do'), ParseError);
+  assert.equal(fake.requests.length - before, 0);
   assert.equal(fake.exchanges, 1);
 });
 
-test('v1 session and standalone CAS records resume with the saved account', async () => {
+test('R2-2：旧会话仅复用标明同一账号的 CAS 记录', async () => {
   const fake = createFixtureServer();
   fake.storage.set('session', {
     username: 'student',
     cookies: [{ name: 'JSESSIONID', value: 'edu-0', domain: 'iedu.jlu.edu.cn', path: '/', secure: true }],
   });
   fake.storage.set('session-cas', {
+    username: 'student',
     cookies: [{ name: 'CASTGC', value: 'login', domain: 'cas.jlu.edu.cn', path: '/tpass', secure: true }],
   });
   const net = createNetwork(fake.host, fake.persist);
@@ -93,7 +99,7 @@ test('v1 session and standalone CAS records resume with the saved account', asyn
   fake.invalidateJwxt();
   assert.equal((await net.client.request('GET', root)).status, 200);
   assert.equal(fake.exchanges, 1);
-  assert.equal(fake.storage.get('session').version, 2);
+  assert.equal(fake.storage.get('session').version, 3);
 });
 
 test('REV1-6 EMAP re-enters only when the _WEU cookie changes', async () => {

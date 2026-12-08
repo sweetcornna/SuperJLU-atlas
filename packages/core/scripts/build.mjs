@@ -28,9 +28,9 @@ for (const [format, target] of [['esm', 'es2020'], ['iife', 'es2020'], ['cjs', '
   const name = `core.${format}.js`;
   const result = await build({
     absWorkingDir: root,
-    ...(format === 'cjs' ? { stdin: cjs } : format === 'iife' ? { stdin: iife, inject: ['./src/import/iife-globals.ts'] } :
+    ...(format === 'cjs' ? { stdin: cjs } : format === 'iife' ? { stdin: iife } :
       { entryPoints: { 'core.esm': 'src/index.ts' }, splitting: true, chunkNames: 'chunks/[name]-[hash]', outdir: 'dist' }),
-    ...(format === 'esm' ? {} : { outfile: `dist/${name}` }), bundle: true, format, target, platform: 'neutral', minify: true, legalComments: 'inline',
+    ...(format === 'esm' ? {} : { outfile: `dist/${name}` }), bundle: true, inject: ['./src/net/globals.ts'], format, target, platform: 'neutral', minify: true, legalComments: 'inline',
     // Production headless hosts load globalThis.SuperJLUCore.createSuperJLU.
     globalName: format === 'iife' ? 'SuperJLUCore' : undefined, metafile: true,
   });

@@ -38,7 +38,7 @@ export interface JwxtResult {
 }
 export type JwxtModule = keyof JwxtResult;
 
-export function createJwxtBatch(client: SchoolClient, persist: Persist, clock: Clock, cached: { term?: string; grades?: Grade[]; studentId?: string } = {}) {
+export function createJwxtBatch(client: SchoolClient, persist: Persist, clock: Clock, cached: { term?: string; grades?: Grade[]; studentId?: string; shareTerm?: (fetch: () => Promise<string>) => Promise<string> } = {}) {
   const calls: Partial<Record<ModuleId, number>> = {};
   const now = () => localISO(clock.now());
   const callFor = (owner: ModuleId): EmapCall => (app, endpoint, form) => {
@@ -56,12 +56,13 @@ export function createJwxtBatch(client: SchoolClient, persist: Persist, clock: C
   const empty: Block = { rows: [], total: 0 };
   let termRequest: Promise<string> | undefined;
   function term(owner: ModuleId): Promise<string> {
-    return termRequest ??= (async () => {
+    const read = async () => {
       const list = await optional(load(owner, 'wdkb', 'modules/jshkcb/dqxnxq', 'dqxnxq'), empty);
       const value = s(list.rows[0]?.DM) || cached.term;
       if (!value) throw new ParseError('calendar', '教务未返回当前学期');
       return value;
-    })();
+    };
+    return termRequest ??= cached.shareTerm ? cached.shareTerm(read) : read();
   }
 
   let planRequest: Promise<Row> | undefined, completionRequest: Promise<Row> | undefined;
@@ -172,5 +173,5 @@ export function createJwxtBatch(client: SchoolClient, persist: Persist, clock: C
       return { term: value, items: data.rows.map(parseAdjustment).filter(present) };
     },
   };
-  return { fetch, calls, student: () => student };
+  return { fetch, term, calls, student: () => student };
 }
