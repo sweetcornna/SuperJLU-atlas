@@ -19,8 +19,12 @@ export const sel = <T,>(f: (s: AppState) => T) => computed(() => f(state.value))
 export const platform = computed<Platform>(() => info.value.platform);
 export const isMobile = computed(() => platform.value === 'ios' || platform.value === 'android' || platform.value === 'wechat');
 export const viewport = signal({ w: typeof innerWidth === 'number' ? innerWidth : 1280, h: typeof innerHeight === 'number' ? innerHeight : 800 });
-/** 导航形态：宽屏一律侧边栏（含平板），窄屏底部 tab。 */
-export const navMode = computed<'tabs' | 'sidebar'>(() => (viewport.value.w >= layout.wideBreakpoint ? 'sidebar' : 'tabs'));
+/** 导航形态：桌面宿主（macOS/Windows/Linux，最小窗宽 720）始终侧边栏；移动端与浏览器按宽度——宽屏（平板/横屏）侧边栏，窄屏底部 tab。 */
+export const navMode = computed<'tabs' | 'sidebar'>(() => {
+  const p = platform.value;
+  if (p === 'macos' || p === 'windows' || p === 'linux') return 'sidebar';
+  return viewport.value.w >= layout.wideBreakpoint ? 'sidebar' : 'tabs';
+});
 export const sidebarCompact = computed(() => navMode.value === 'sidebar' && viewport.value.w < 900);
 export const hasCap = (c: AppInfo['capabilities'][number]) => info.value.capabilities.includes(c);
 

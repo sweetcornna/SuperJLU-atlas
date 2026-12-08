@@ -11,6 +11,7 @@ html:has(.nav-tabs){--toast-offset:calc(var(--tabbar-h) + 12px)}
 html[data-form=mobile] .stack-page{scrollbar-width:none}
 .stack-page.pushed{background:var(--bg);animation:sj-push-in var(--dur-page) var(--ease-emphasized)}
 html[data-platform=android] .stack-page.pushed{animation:sj-rise var(--dur-base) var(--ease-decelerate)}
+html[data-platform=ios] .stack-page.pushed{touch-action:pan-y;box-shadow:-8px 0 24px rgba(0,0,0,.08)}
 html[data-form=desktop] .stack-page.pushed{animation:sj-fade-in var(--dur-base) var(--ease-standard)}
 @keyframes sj-push-in{from{transform:translateX(28%);opacity:.6}to{transform:none;opacity:1}}
 .stack-bar{position:sticky;top:0;z-index:calc(var(--z-sticky) + 1);height:0}

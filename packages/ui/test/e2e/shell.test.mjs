@@ -1,7 +1,7 @@
 // 外壳：tab 切换保留 DOM 且 <16ms、移动端「更多」进入考试/学业、子页栈与返回键顺序、Esc、快捷键、深链、主题。
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { launch, startServer, open, VIEW, weekLabel } from './helpers.mjs';
+import { launch, startServer, open, VIEW, weekLabel, touchPath } from './helpers.mjs';
 
 let browser, srv;
 before(async () => { browser = await launch(); srv = await startServer(); });
@@ -124,5 +124,25 @@ test('首帧不等网络：ui.ready 之前没有任何 http 请求', async () =>
   const ready = ops.indexOf('ui.ready'), http = ops.indexOf('http.request');
   assert.ok(ready >= 0);
   assert.ok(http === -1 || http > ready, ops.join(','));
+  await ctx.close();
+});
+
+test('桌面最小窗宽 720：仍是侧边栏（紧凑），不会退化成手机底栏', async () => {
+  const { page, ctx } = await open(browser, srv.url, { platform: 'windows' }, { viewport: { width: 720, height: 520 } });
+  assert.equal(await page.locator('.sidebar.compact').count(), 1);
+  assert.equal(await page.locator('.tabbar').count(), 0);
+  await ctx.close();
+});
+
+test('iOS：子页从左边缘右滑返回；短距离拖动弹回', async () => {
+  const { page, ctx } = await open(browser, srv.url, { platform: 'ios' }, VIEW.iphone);
+  await page.locator('.tab', { hasText: '更多' }).click();
+  await page.getByRole('button', { name: /关于 SuperJLU/ }).click();
+  await page.waitForSelector('.stack-page.pushed');
+  await touchPath(page, [[6, 400], [30, 402], [60, 404]]);
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('.stack-page.pushed').count(), 1, '拖动不够远：弹回');
+  await touchPath(page, [[6, 400], [60, 402], [140, 404], [220, 405]]);
+  await page.waitForSelector('.stack-page.pushed', { state: 'detached' });
   await ctx.close();
 });

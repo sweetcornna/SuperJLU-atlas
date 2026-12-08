@@ -11,6 +11,39 @@ import { Sidebar, TabBar, OverlayHost, ToastHost, Banner, IconButton, Spinner, S
 
 const isMac = () => platform.value === 'macos' || platform.value === 'ios' || (platform.value === 'web-dev' && /Mac/.test(navigator.platform));
 
+/**
+ * iOS 左边缘右滑返回：从屏幕左缘 24px 内起手、以横向为主的拖动，页面跟手平移；
+ * 松手时超过 1/3 宽度或速度够快就出栈，否则弹回。其他平台不启用（Android 用返回键，桌面用 ⌘[ / 返回按钮）。
+ */
+function edgeSwipe(e: PointerEvent) {
+  if (platform.value !== 'ios' || e.pointerType === 'mouse' || e.clientX > 24) return;
+  const page = (e.currentTarget as HTMLElement);
+  const x0 = e.clientX, y0 = e.clientY, t0 = e.timeStamp, w = page.clientWidth || innerWidth;
+  let dx = 0, horiz: boolean | null = null;
+  const move = (m: PointerEvent) => {
+    dx = Math.max(0, m.clientX - x0);
+    const dy = m.clientY - y0;
+    if (horiz === null && (dx > 8 || Math.abs(dy) > 8)) horiz = dx > Math.abs(dy) * 1.2;
+    if (!horiz) return;
+    page.style.transition = 'none';
+    page.style.transform = `translateX(${dx}px)`;
+  };
+  const end = (u: PointerEvent) => {
+    page.removeEventListener('pointermove', move);
+    page.removeEventListener('pointerup', end);
+    page.removeEventListener('pointercancel', end);
+    if (!horiz) return;
+    const v = dx / Math.max(1, u.timeStamp - t0);
+    const done = u.type === 'pointerup' && (dx > w / 3 || (dx > 40 && v > 0.5));
+    page.style.transition = 'transform var(--dur-base) var(--ease-standard)';
+    page.style.transform = done ? `translateX(${w}px)` : '';
+    if (done) setTimeout(() => { page.style.transition = ''; page.style.transform = ''; pop(); }, 180);
+  };
+  page.addEventListener('pointermove', move);
+  page.addEventListener('pointerup', end);
+  page.addEventListener('pointercancel', end);
+}
+
 function TabView({ id, active, stack }: { id: TabId; active: boolean; stack: Route[] }) {
   const [mod, setMod] = useState<PageModule | null>(() => { const m = loadTab(id); return m instanceof Promise ? null : m; });
   const [err, setErr] = useState<unknown>(null);
@@ -25,7 +58,7 @@ function TabView({ id, active, stack }: { id: TabId; active: boolean; stack: Rou
       {stack.map((r, i) => {
         const Sub = mod.routes?.[r.name];
         return (
-          <div class="stack-page pushed" key={r.name + i} hidden={i !== stack.length - 1} data-depth={i + 1}>
+          <div class="stack-page pushed" key={r.name + i} hidden={i !== stack.length - 1} data-depth={i + 1} onPointerDown={edgeSwipe}>
             <div class="stack-bar"><button type="button" class="back-btn" onClick={pop}><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chevron-left" /></svg><span>{i === 0 ? label : '返回'}</span></button></div>
             {Sub ? <Sub tab={id} active={active && i === stack.length - 1} route={r} /> : <div class="page"><Banner kind="warn">找不到这个页面（{r.name}）</Banner></div>}
           </div>
