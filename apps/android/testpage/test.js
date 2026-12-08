@@ -3,7 +3,7 @@ const output = document.querySelector('#results');
 const status = document.querySelector('#status');
 const tests = [];
 const portReady = new Promise(resolve => addEventListener('message', event => {
-  if (event.data === 'superjlu:android' && event.ports.length === 1 && event.source === null) resolve(event.ports[0]);
+  if (event.data === 'superjlu:port' && event.ports.length === 1 && event.source === null) resolve(event.ports[0]);
 }));
 const pending = new Map(), listeners = [];
 let id = 0;
@@ -51,7 +51,7 @@ function snapshot() {
 let sample;
 test('info + secure context', async () => {
   const info = await call('info');
-  expect(isSecureContext && info.platform === 'android' && info.debug);
+  expect(isSecureContext && info.platform === 'android' && info.debug && navigator.userAgent.includes('SuperJLU-Android'));
   expect(['widgets','notifications','schedule-notifications','file-save','file-pick','share','haptics']
     .every(c => info.capabilities.includes(c)));
   expect(info.safeArea.top >= 0 && ['light', 'dark'].includes(info.colorScheme));
@@ -134,6 +134,7 @@ test('http.request repeat-order, cookie, redirect, POST, HEAD and allowlist', as
   expect(echoed.status === 200 && atob(echoed.body) === 'local');
   expect((await request('/head', {method: 'HEAD'})).body === '');
   await denied('http.request', 'denied', {method: 'GET', url: 'https://blocked.invalid/', headers: [], timeoutMs: 500});
+  await denied('http.request', 'denied', {method: 'GET', url: 'http://127.0.0.1:18765/', headers: [], timeoutMs: 500});
 });
 test('http.request concurrent + overall timeout', async () => {
   const slow = request('/slow', {timeoutMs: 300}).then(() => 'unexpected', e => e.code);

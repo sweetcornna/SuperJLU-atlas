@@ -99,7 +99,7 @@ final class HostProtocol {
                 }
                 return null;
             });
-            case "image.decodeGray" -> run(app.files, reply, () -> SystemOperations.decodeGray(a.getString(0)));
+            case "image.decodeGray" -> run(app.files, reply, () -> SystemOperations.decodeGray(a.getString(0), a.optJSONObject(1)));
             case "open.url" -> { system.open(a.getString(0)); reply.success(null); }
             case "file.save" -> {
                 JSONObject data = a.getJSONObject(0);
@@ -146,7 +146,7 @@ final class HostProtocol {
         long began = SystemClock.elapsedRealtime();
         var result = new CompletableFuture<JSONObject>();
         var work = app.network.submit(() -> {
-            try { result.complete(RawHttp.request(request, timeout, began)); }
+            try { result.complete(RawHttp.request(request, timeout, began, activity.loopbackPort())); }
             catch (Exception error) { result.completeExceptionally(error); }
         });
         var deadline = app.deadlines.schedule(() -> {

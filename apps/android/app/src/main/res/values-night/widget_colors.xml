@@ -1,4 +1,4 @@
 <resources>
-    <color name="widget_surface">#262624</color>
-    <color name="widget_text">#FAF9F5</color>
+    <color name="widget_surface">@color/sj_surface</color>
+    <color name="widget_text">@color/sj_ink</color>
 </resources>

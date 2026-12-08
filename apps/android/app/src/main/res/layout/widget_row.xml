@@ -1,4 +1,9 @@
-<TextView xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/widget_row_text" android:layout_width="match_parent"
-    android:layout_height="wrap_content" android:minHeight="24dp" android:maxLines="2"
-    android:textColor="@color/widget_text" android:textSize="11sp" />
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+    <TextView android:id="@+id/widget_row_text" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:maxLines="1" android:ellipsize="end"
+        android:textColor="@color/widget_text" android:textSize="@dimen/sj_text_subhead" />
+    <TextView android:id="@+id/widget_row_detail" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:maxLines="1" android:ellipsize="end"
+        android:textColor="@color/sj_ink2" android:textSize="@dimen/sj_text_caption" />
+</LinearLayout>

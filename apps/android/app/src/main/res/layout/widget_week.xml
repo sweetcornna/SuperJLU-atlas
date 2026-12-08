@@ -1,12 +1,12 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root" android:orientation="vertical"
     android:layout_width="match_parent" android:layout_height="match_parent"
-    android:padding="8dp" android:background="@drawable/widget_background">
+    android:padding="@dimen/sj_space_3" android:background="@drawable/widget_background">
     <TextView android:id="@+id/widget_heading" android:layout_width="match_parent"
         android:layout_height="wrap_content" android:maxLines="1" android:textColor="@color/widget_text"
-        android:textStyle="bold" android:textSize="12sp" />
+        android:textStyle="bold" android:fontFamily="serif" android:textSize="@dimen/sj_text_body" />
     <ListView android:id="@+id/widget_rows" android:layout_width="match_parent"
-        android:layout_height="0dp" android:layout_weight="1" android:dividerHeight="0dp" />
+        android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="@dimen/sj_space_1" android:divider="@android:color/transparent" android:dividerHeight="@dimen/sj_space_1" />
     <TextView android:id="@+id/widget_empty" android:layout_width="match_parent"
-        android:layout_height="wrap_content" android:textColor="@color/widget_text" android:textSize="11sp" />
+        android:layout_height="wrap_content" android:textColor="@color/widget_text" android:textSize="@dimen/sj_text_callout" />
 </LinearLayout>

@@ -1,6 +1,6 @@
 package io.github.sweetcornna.superjlu;
 
-import android.content.Context;
+import android.content.ActivityNotFoundException;
 import android.net.Uri;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -16,28 +16,44 @@ final class WebAssets extends WebViewClient {
     private static final String HOST = "appassets.superjlu.invalid";
     private static final Map<String, String> HEADERS = java.util.Collections.singletonMap(
             "Content-Security-Policy",
-            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+            "default-src 'self'; script-src 'self'; style-src 'self'; "
                     + "img-src 'self' data: blob:; frame-src 'self' data: blob:; "
                     + "base-uri 'none'; form-action 'none'; object-src 'none'");
 
-    private final Context context;
+    private final MainActivity activity;
     private final String entry;
     private final Runnable connect;
+    private final SystemOperations system;
 
-    WebAssets(Context context, String entry, Runnable connect) {
-        this.context = context;
+    WebAssets(MainActivity activity, String entry, Runnable connect, SystemOperations system) {
+        this.activity = activity;
         this.entry = entry;
         this.connect = connect;
+        this.system = system;
     }
 
     @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-        return request.isForMainFrame() || !(local(request.getUrl()) || inlineFrame(request.getUrl()));
+        Uri uri = request.getUrl();
+        if (local(uri)) {
+            if (request.isForMainFrame() && "/android-settings".equals(uri.getPath())) BackgroundSettings.show(activity);
+            return request.isForMainFrame();
+        }
+        if (!request.isForMainFrame() && inlineFrame(uri)) return false;
+        openExternal(uri);
+        return true;
     }
 
     @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
         Uri uri = request.getUrl();
         if (!request.isForMainFrame() && inlineFrame(uri)) return null;
-        if (!local(uri) || !"GET".equals(request.getMethod())) return error(403, "Forbidden");
+        if (!local(uri)) {
+            // Android can bypass shouldOverrideUrlLoading for frame requests. Never forward subresources.
+            boolean navigation = request.isForMainFrame() || request.getRequestHeaders().entrySet().stream()
+                    .anyMatch(h -> h.getKey().equalsIgnoreCase("Sec-Fetch-Mode") && h.getValue().equals("navigate"));
+            if (navigation) view.post(() -> openExternal(uri));
+            return error(403, "Forbidden");
+        }
+        if (!"GET".equals(request.getMethod())) return error(403, "Forbidden");
         String path = uri.getPath();
         if (path == null || path.contains("..") || path.contains("\\") || !path.startsWith("/")) {
             return error(404, "Not Found");
@@ -45,7 +61,7 @@ final class WebAssets extends WebViewClient {
         String asset = path.equals("/") ? "index.html" : path.substring(1);
         String suffix = asset.substring(asset.lastIndexOf('.') + 1);
         String mime = switch (suffix) {
-            case "js", "mjs" -> "application/javascript";
+            case "js", "mjs" -> "text/javascript";
             case "css" -> "text/css";
             case "html" -> "text/html";
             case "svg" -> "image/svg+xml";
@@ -58,7 +74,7 @@ final class WebAssets extends WebViewClient {
                 || mime.equals("image/svg+xml")) ? "UTF-8" : null;
         try {
             return new WebResourceResponse(mime == null ? "application/octet-stream" : mime, encoding,
-                    200, "OK", HEADERS, context.getAssets().open(asset));
+                    200, "OK", HEADERS, activity.getAssets().open(asset));
         } catch (IOException missing) {
             return error(404, "Not Found");
         }
@@ -66,6 +82,16 @@ final class WebAssets extends WebViewClient {
 
     @Override public void onPageFinished(WebView view, String url) {
         if (entry.equals(url)) connect.run();
+    }
+
+    private void openExternal(Uri uri) {
+        String scheme = uri.getScheme();
+        if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) return;
+        try {
+            system.open(uri.toString());
+        } catch (HostFailure | ActivityNotFoundException | java.net.URISyntaxException ignored) {
+            // The external navigation has already been rejected by the WebView.
+        }
     }
 
     private static boolean inlineFrame(Uri uri) {
