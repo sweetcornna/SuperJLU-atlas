@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 import pathlib
+import fcntl
+import hashlib
 import json
 import shutil
 import subprocess
@@ -12,16 +14,21 @@ output = pathlib.Path(sys.argv[4]).resolve()
 depfile = pathlib.Path(sys.argv[5])
 mode = sys.argv[6]
 root = source.parents[1]
-ui = root / 'packages/ui/dist'
-core = root / 'packages/core/dist/core.iife.js'
 ui_builder = root / 'scripts/build-linux/ui.mjs'
-for command in (['ci'], ['run', 'build', '-w', '@superjlu/core']):
-    subprocess.run([sys.argv[3], *command], cwd=root, check=True)
-subprocess.run(['node', ui_builder, mode], cwd=root, check=True)
+lockfile = root / 'package-lock.json'
+install_stamp = root / 'node_modules/.superjlu-linux-lock'
+lock = root / 'build/.superjlu-linux-npm.lock'
+lock.parent.mkdir(exist_ok=True)
+with lock.open('a') as install_lock:
+    fcntl.flock(install_lock, fcntl.LOCK_EX)
+    digest = hashlib.sha256(lockfile.read_bytes()).hexdigest()
+    if not install_stamp.exists() or install_stamp.read_text() != digest:
+        subprocess.run([sys.argv[3], 'ci'], cwd=root, check=True)
+        install_stamp.write_text(digest)
 
 with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
     work = pathlib.Path(tmp)
-    shutil.copytree(ui, work / 'ui')
+    subprocess.run(['node', ui_builder, mode, work], cwd=root, check=True)
     if mode == 'debug':
         shutil.copytree(source / 'testpage', work / 'testpage')
         shutil.copyfile(source / 'tests/online.js', work / 'online.js')
@@ -32,11 +39,10 @@ with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
     design = root / 'packages/design/generated'
     strings = json.loads((design / 'widget-strings.json').read_text())
     (work / 'desktop/widget.ini').write_text('[Widget]\n' + ''.join(f'{key}={value}\n' for key, value in strings.items()))
-    shutil.copyfile(core, work / 'core.iife.js')
     headless = (source / 'src/headless.js').read_text().replace('/*SIMULATOR_OPTIONS*/{}',
         '{ simulatorBase: globalThis.__sjSimulatorBase }' if mode == 'debug' else '{}')
     (work / 'headless.js').write_text(headless)
-    for script in ('transport.js', 'timers.js'):
+    for script in ('transport.js', 'timers.js', 'bridge.js'):
         shutil.copyfile(source / 'src' / script, work / script)
     resource = ET.Element('gresources')
     group = ET.SubElement(resource, 'gresource', prefix='/superjlu')
@@ -50,8 +56,8 @@ with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
     if not output.exists() or output.read_bytes() != generated:
         output.write_bytes(generated)
 
-inputs = [root / 'package-lock.json', root / 'package.json', ui_builder, icon]
-inputs += [source / 'src' / script for script in ('headless.js', 'transport.js', 'timers.js')]
+inputs = [lockfile, root / 'package.json', ui_builder, root / 'scripts/build-common/guard.mjs', icon]
+inputs += [source / 'src' / script for script in ('headless.js', 'transport.js', 'timers.js', 'bridge.js')]
 for path in [source / 'data/ui', root / 'packages/core/src', root / 'packages/core/scripts',
              root / 'packages/ui/src', root / 'packages/ui/scripts', root / 'packages/design',
              *([source / 'testpage'] if mode == 'debug' else [])]:

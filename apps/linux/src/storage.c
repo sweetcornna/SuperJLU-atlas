@@ -31,10 +31,14 @@ static gboolean key_lookup(const char *service, gboolean create, guint8 key[KEY_
 {
     g_autoptr(GError) cause = NULL;
     g_autoptr(SecretService) connection = secret_service_get_sync(SECRET_SERVICE_NONE, NULL, &cause);
-    g_autoptr(SecretCollection) collection = connection ? secret_collection_for_alias_sync(
-        connection, SECRET_COLLECTION_DEFAULT, SECRET_COLLECTION_NONE, NULL, &cause) : NULL;
+    if (!connection) {
+        fail(error, CRYPTO, "无法连接系统钥匙串。请启动并解锁支持 Secret Service 的钥匙串后重试。");
+        return FALSE;
+    }
+    g_autoptr(SecretCollection) collection = secret_collection_for_alias_sync(
+        connection, SECRET_COLLECTION_DEFAULT, SECRET_COLLECTION_NONE, NULL, &cause);
     if (!collection) {
-        fail(error, CRYPTO, cause ? cause->message : "Secret Service has no default collection");
+        fail(error, CRYPTO, "无法打开默认钥匙串。请在系统钥匙串中创建或解锁默认钥匙串后重试。");
         return FALSE;
     }
     g_autoptr(GHashTable) attributes = secret_attributes_build(&key_schema,
@@ -257,7 +261,8 @@ static JsonNode *legacy_read(const char *root, const char *path, GError **error)
             return NULL;
         }
     }
-    int fd = open(root, O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    /* The configured root may be a symlink; descendants remain relative to this fd. */
+    int fd = open(root, O_DIRECTORY | O_CLOEXEC);
     if (fd >= 0)
         fd = open_legacy_file(fd, parts);
     if (fd < 0) {
@@ -303,7 +308,7 @@ JsonNode *storage_run(const char *op, JsonArray *args, GError **error)
         if (g_str_equal(op, "legacy.read"))
             return legacy_read(legacy, name, error);
         g_autoptr(GPtrArray) names = g_ptr_array_new_with_free_func(g_free);
-        int fd = open(legacy, O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        int fd = open(legacy, O_DIRECTORY | O_CLOEXEC);
         if (fd >= 0)
             list_legacy_dir(fd, "", names);
         else if (errno != ENOENT) {

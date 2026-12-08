@@ -40,9 +40,11 @@ struct Tray {
     GDBusConnection *bus;
     guint item, menu, watch;
     gboolean available;
+    TrayProbed probed;
+    gpointer probe_data;
     GCancellable *registration;
     GVariant *pixmap;
-    char *title, *open, *quit, *summary;
+    char *title, *open, *quit, *settings, *summary;
 };
 
 static GVariant *icon_pixmap(Tray *tray)
@@ -102,12 +104,13 @@ static GVariant *menu_layout(Tray *tray, int id, int depth)
     g_variant_builder_init(&props, G_VARIANT_TYPE_VARDICT);
     g_variant_builder_init(&children, G_VARIANT_TYPE("av"));
     if (id != 0) {
-        const char *label = id == 1 ? tray->open : tray->quit;
+        const char *label = id == 1 ? tray->open : id == 2 ? tray->quit : tray->settings;
         g_variant_builder_add(&props, "{sv}", "label", g_variant_new_string(label));
     } else {
         g_variant_builder_add(&props, "{sv}", "children-display", g_variant_new_string("submenu"));
         if (depth != 0) {
             g_variant_builder_add(&children, "v", menu_layout(tray, 1, 0));
+            g_variant_builder_add(&children, "v", menu_layout(tray, 3, 0));
             g_variant_builder_add(&children, "v", menu_layout(tray, 2, 0));
         }
     }
@@ -126,7 +129,7 @@ static void method(GDBusConnection *bus G_GNUC_UNUSED, const char *sender G_GNUC
         gint id, depth;
         g_variant_get_child(args, 0, "i", &id);
         g_variant_get_child(args, 1, "i", &depth);
-        if (id < 0 || id > 2) {
+        if (id < 0 || id > 3) {
             g_dbus_method_invocation_return_error_literal(invocation, G_DBUS_ERROR,
                 G_DBUS_ERROR_INVALID_ARGS, "Unknown menu item");
             return;
@@ -144,7 +147,8 @@ static void method(GDBusConnection *bus G_GNUC_UNUSED, const char *sender G_GNUC
         g_variant_get_child(args, 1, "&s", &event);
         if (g_str_equal(event, "clicked")) {
             if (id == 1) g_application_activate(tray->app);
-            if (id == 2) g_application_quit(tray->app);
+            if (id == 2) g_action_group_activate_action(G_ACTION_GROUP(tray->app), "quit", NULL);
+            if (id == 3) g_action_group_activate_action(G_ACTION_GROUP(tray->app), "settings", NULL);
         }
     }
     g_dbus_method_invocation_return_value(invocation, NULL);
@@ -157,8 +161,10 @@ static void registered(GObject *source, GAsyncResult *result, gpointer data)
     g_autofree Registration *call = data;
     g_autoptr(GCancellable) cancel = call->cancel;
     g_autoptr(GVariant) reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), result, NULL);
-    if (!g_cancellable_is_cancelled(cancel))
+    if (!g_cancellable_is_cancelled(cancel)) {
         call->tray->available = reply != NULL;
+        call->tray->probed(call->tray->probe_data);
+    }
 }
 
 static void cancel_registration(Tray *tray)
@@ -183,10 +189,13 @@ static void appeared(GDBusConnection *bus, const char *name G_GNUC_UNUSED, const
 
 static void vanished(GDBusConnection *bus G_GNUC_UNUSED, const char *name G_GNUC_UNUSED, gpointer data)
 {
-    cancel_registration(data);
+    Tray *tray = data;
+    cancel_registration(tray);
+    tray->probed(tray->probe_data);
 }
 
-Tray *tray_new(GDBusConnection *bus, GApplication *app, GKeyFile *labels)
+Tray *tray_new(GDBusConnection *bus, GApplication *app, GKeyFile *labels,
+              TrayProbed probed, gpointer data)
 {
     if (!bus)
         return NULL;
@@ -195,9 +204,12 @@ Tray *tray_new(GDBusConnection *bus, GApplication *app, GKeyFile *labels)
     Tray *tray = g_new0(Tray, 1);
     tray->app = app;
     tray->bus = bus;
+    tray->probed = probed;
+    tray->probe_data = data;
     tray->title = g_key_file_get_string(labels, "Tray", "Title", NULL);
     tray->open = g_key_file_get_string(labels, "Tray", "Open", NULL);
     tray->quit = g_key_file_get_string(labels, "Tray", "Quit", NULL);
+    tray->settings = g_key_file_get_string(labels, "Tray", "Settings", NULL);
     tray->summary = g_strdup("");
     tray->item = g_dbus_connection_register_object(bus, ITEM_PATH, node->interfaces[0], &vtable, tray, NULL, NULL);
     tray->menu = g_dbus_connection_register_object(bus, MENU_PATH, node->interfaces[1], &vtable, tray, NULL, NULL);
@@ -216,6 +228,7 @@ void tray_free(Tray *tray)
     g_dbus_connection_unregister_object(tray->bus, tray->item);
     g_free(tray->open);
     g_free(tray->quit);
+    g_free(tray->settings);
     g_free(tray->title);
     g_free(tray->summary);
     g_clear_pointer(&tray->pixmap, g_variant_unref);

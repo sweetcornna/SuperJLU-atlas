@@ -1,0 +1,7 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = remove ] && [ -r /sys/kernel/security/apparmor/profiles ] &&
+   grep -q '^superjlu (' /sys/kernel/security/apparmor/profiles; then
+    apparmor_parser -R /etc/apparmor.d/superjlu
+fi

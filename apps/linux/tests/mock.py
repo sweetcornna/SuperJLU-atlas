@@ -102,7 +102,10 @@ interfaces = '''<node>
 def invoke(connection, sender, path, interface, method, args, invocation):
     if method == 'RegisterStatusNotifierItem':
         (root / 'tray.txt').write_text(f'{sender} {args[0]}\n')
-        invocation.return_value(None)
+        def finish_register():
+            invocation.return_value(None)
+            return False
+        GLib.timeout_add(1200, finish_register)
     elif method in ('AddNotification', 'RemoveNotification'):
         with (root / 'notifications.txt').open('a') as log:
             key = args[0] if interface == 'org.freedesktop.portal.Notification' else args[1]

@@ -6,80 +6,6 @@
 static const char *const errors[] = {"denied", "not_found", "timeout", "network", "tls",
     "cancelled", "unsupported", "io", "crypto", "internal"};
 
-JsonNode *json_string(const char *text)
-{
-    return json_node_init_string(json_node_alloc(), text);
-}
-
-JsonNode *json_bytes(GBytes *bytes)
-{
-    gsize size;
-    const guint8 *data = g_bytes_get_data(bytes, &size);
-    g_autofree char *encoded = g_base64_encode(data, size);
-    return json_string(encoded);
-}
-
-JsonNode *json_object_node(JsonObject *object)
-{
-    JsonNode *node = json_node_new(JSON_NODE_OBJECT);
-    json_node_take_object(node, object);
-    return node;
-}
-
-JsonNode *json_array_node(JsonArray *array)
-{
-    JsonNode *node = json_node_new(JSON_NODE_ARRAY);
-    json_node_take_array(node, array);
-    return node;
-}
-
-const char *node_string(JsonNode *node)
-{
-    return node && json_node_get_value_type(node) == G_TYPE_STRING ? json_node_get_string(node) : NULL;
-}
-
-JsonObject *node_object(JsonNode *node)
-{
-    return node && JSON_NODE_HOLDS_OBJECT(node) ? json_node_get_object(node) : NULL;
-}
-
-JsonArray *node_array(JsonNode *node)
-{
-    return node && JSON_NODE_HOLDS_ARRAY(node) ? json_node_get_array(node) : NULL;
-}
-
-gint64 node_int(JsonNode *node)
-{
-    return node && json_node_get_value_type(node) == G_TYPE_INT64 ? json_node_get_int(node) : 0;
-}
-
-gboolean node_bool(JsonNode *node)
-{
-    return node && json_node_get_value_type(node) == G_TYPE_BOOLEAN && json_node_get_boolean(node);
-}
-
-JsonNode *member(JsonObject *object, const char *key)
-{
-    return object ? json_object_get_member(object, key) : NULL;
-}
-
-JsonNode *arg(JsonArray *args, guint index)
-{
-    return args && index < json_array_get_length(args) ? json_array_get_element(args, index) : NULL;
-}
-
-void host_fail(HostReply reply, gpointer data, HostCode code, const char *message)
-{
-    g_autoptr(GError) error = g_error_new_literal(HOST_ERROR, code, message);
-    reply(NULL, error, data);
-}
-
-void reply_string(HostReply reply, gpointer data, const char *text)
-{
-    g_autoptr(JsonNode) node = json_string(text);
-    reply(node, NULL, data);
-}
-
 static void app_info(Host *host, HostReply reply, gpointer data)
 {
     JsonObject *info = json_object_new();
@@ -110,8 +36,22 @@ static void app_info(Host *host, HostReply reply, gpointer data)
     reply(node, NULL, data);
 }
 
-static void decode_gray(const char *encoded, JsonObject *options, HostReply reply, gpointer data)
+#define MAX_IMAGE_PIXELS (4 * 1024 * 1024)
+
+static void image_size(GdkPixbufLoader *loader, int width, int height, gpointer data)
 {
+    gboolean *oversize = data;
+    if ((gint64)width * height > MAX_IMAGE_PIXELS) {
+        *oversize = TRUE;
+        /* PNG and JPEG loaders stop before allocating pixels when the target is zero. */
+        gdk_pixbuf_loader_set_size(loader, 0, 0);
+    }
+}
+
+static JsonNode *decode_gray(JsonArray *args, GError **error)
+{
+    const char *encoded = node_string(arg(args, 0));
+    JsonObject *options = node_object(arg(args, 1));
     gboolean mask = g_strcmp0(node_string(member(options, "mask")), "rgb-lt-50") == 0;
     gsize size = 0;
     g_autofree guint8 *bytes = encoded ? g_base64_decode(encoded, &size) : NULL;
@@ -121,21 +61,24 @@ static void decode_gray(const char *encoded, JsonObject *options, HostReply repl
     else if (size >= 3 && !memcmp(bytes, "\xff\xd8\xff", 3))
         format = "jpeg";
     if (!format) {
-        host_fail(reply, data, DENIED, "Expected a PNG or JPEG image");
-        return;
+        g_set_error_literal(error, HOST_ERROR, DENIED, "Expected a PNG or JPEG image");
+        return NULL;
     }
-    g_autoptr(GError) error = NULL;
-    g_autoptr(GdkPixbufLoader) loader = gdk_pixbuf_loader_new_with_type(format, &error);
+    g_autoptr(GError) cause = NULL;
+    g_autoptr(GdkPixbufLoader) loader = gdk_pixbuf_loader_new_with_type(format, &cause);
     if (!loader) {
-        host_fail(reply, data, IO, error->message);
-        return;
+        g_set_error_literal(error, HOST_ERROR, IO, cause->message);
+        return NULL;
     }
-    gboolean written = gdk_pixbuf_loader_write(loader, bytes, size, &error);
+    gboolean oversize = FALSE;
+    g_signal_connect(loader, "size-prepared", G_CALLBACK(image_size), &oversize);
+    gboolean written = gdk_pixbuf_loader_write(loader, bytes, size, &cause);
     gboolean closed = gdk_pixbuf_loader_close(loader, NULL);
     GdkPixbuf *pixbuf = gdk_pixbuf_loader_get_pixbuf(loader);
-    if (!written || !closed || !pixbuf) {
-        host_fail(reply, data, IO, error ? error->message : "Invalid image data");
-        return;
+    if (oversize || !written || !closed || !pixbuf) {
+        g_set_error_literal(error, HOST_ERROR, IO, oversize ? "Image dimensions exceed 4194304 pixels" :
+            cause ? cause->message : "Invalid image data");
+        return NULL;
     }
     int width = gdk_pixbuf_get_width(pixbuf), height = gdk_pixbuf_get_height(pixbuf);
     int channels = gdk_pixbuf_get_n_channels(pixbuf), stride = gdk_pixbuf_get_rowstride(pixbuf);
@@ -157,11 +100,10 @@ static void decode_gray(const char *encoded, JsonObject *options, HostReply repl
     }
     g_autoptr(GBytes) image = g_bytes_new_take(gray, count);
     JsonObject *result = json_object_new();
-    g_autoptr(JsonNode) node = json_object_node(result);
     json_object_set_int_member(result, "width", width);
     json_object_set_int_member(result, "height", height);
     json_object_set_member(result, "pixels", json_bytes(image));
-    reply(node, NULL, data);
+    return json_object_node(result);
 }
 
 typedef struct {
@@ -169,23 +111,39 @@ typedef struct {
     JsonArray *args;
     HostReply reply;
     gpointer data;
-} StorageCall;
+} WorkCall;
+
+static GThreadPool *storage_pool;
+
+static void finish_work(GTask *task, JsonNode *node, GError *error)
+{
+    if (error)
+        g_task_return_error(task, error);
+    else
+        g_task_return_pointer(task, node, (GDestroyNotify)json_node_unref);
+}
+
+static void image_thread(GTask *task, gpointer source G_GNUC_UNUSED, gpointer data,
+                         GCancellable *cancel G_GNUC_UNUSED)
+{
+    WorkCall *call = data;
+    GError *error = NULL;
+    JsonNode *node = decode_gray(call->args, &error);
+    finish_work(task, node, error);
+}
 
 static void storage_thread(gpointer data, gpointer unused G_GNUC_UNUSED)
 {
     g_autoptr(GTask) task = data;
-    StorageCall *call = g_task_get_task_data(task);
-    g_autoptr(GError) error = NULL;
+    WorkCall *call = g_task_get_task_data(task);
+    GError *error = NULL;
     JsonNode *result = storage_run(call->op, call->args, &error);
-    if (error)
-        g_task_return_error(task, g_steal_pointer(&error));
-    else
-        g_task_return_pointer(task, result, (GDestroyNotify)json_node_unref);
+    finish_work(task, result, error);
 }
 
-static void storage_done(GObject *object G_GNUC_UNUSED, GAsyncResult *result, gpointer data)
+static void work_done(GObject *object G_GNUC_UNUSED, GAsyncResult *result, gpointer data)
 {
-    g_autofree StorageCall *call = data;
+    g_autofree WorkCall *call = data;
     g_autoptr(GError) error = NULL;
     g_autoptr(JsonNode) node = g_task_propagate_pointer(G_TASK(result), &error);
     call->reply(node, error, call->data);
@@ -193,30 +151,41 @@ static void storage_done(GObject *object G_GNUC_UNUSED, GAsyncResult *result, gp
     g_free(call->op);
 }
 
-static void queue_storage(const char *op, JsonArray *args, HostReply reply, gpointer data)
+static void queue_work(const char *op, JsonArray *args, HostReply reply, gpointer data, gboolean image)
 {
-    static GThreadPool *pool;
-    if (!pool)
-        pool = g_thread_pool_new(storage_thread, NULL, 1, FALSE, NULL);
-    StorageCall *call = g_new0(StorageCall, 1);
-    *call = (StorageCall){g_strdup(op), args ? json_array_ref(args) : NULL, reply, data};
-    GTask *task = g_task_new(NULL, NULL, storage_done, call);
+    WorkCall *call = g_new(WorkCall, 1);
+    *call = (WorkCall){g_strdup(op), args ? json_array_ref(args) : NULL, reply, data};
+    GTask *task = g_task_new(NULL, NULL, work_done, call);
     g_task_set_task_data(task, call, NULL);
-    g_thread_pool_push(pool, task, NULL);
+    if (image) {
+        g_task_run_in_thread(task, image_thread);
+        g_object_unref(task);
+    } else {
+        if (!storage_pool)
+            storage_pool = g_thread_pool_new(storage_thread, NULL, 1, FALSE, NULL);
+        g_thread_pool_push(storage_pool, task, NULL);
+    }
+}
+
+void host_drain_storage(void)
+{
+    if (storage_pool)
+        g_thread_pool_free(g_steal_pointer(&storage_pool), FALSE, TRUE);
 }
 
 void host_dispatch(Host *host, const char *op, JsonArray *args, HostReply reply, gpointer data)
 {
     static const char *const storage_ops[] = {"store.get", "store.set", "store.delete", "store.list",
         "prefs.get", "prefs.set", "legacy.list", "legacy.read", NULL};
-    if (g_str_equal(op, "info"))
-        app_info(host, reply, data);
-    else if (g_str_equal(op, "http.request"))
+    if (g_str_equal(op, "info")) {
+        if (!host->desktop || !desktop_defer_info(host->desktop, reply, data))
+            app_info(host, reply, data);
+    } else if (g_str_equal(op, "http.request"))
         http_request(host, node_object(arg(args, 0)), reply, data);
     else if (g_strv_contains(storage_ops, op))
-        queue_storage(op, args, reply, data);
+        queue_work(op, args, reply, data, FALSE);
     else if (g_str_equal(op, "image.decodeGray"))
-        decode_gray(node_string(arg(args, 0)), node_object(arg(args, 1)), reply, data);
+        queue_work(op, args, reply, data, TRUE);
     else if (host->desktop)
         desktop_dispatch(host, op, args, reply, data);
     else if (g_str_equal(op, "notify.permission"))
