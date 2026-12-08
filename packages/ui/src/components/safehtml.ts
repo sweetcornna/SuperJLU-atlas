@@ -1,0 +1,34 @@
+// SafeHtml 的纯函数部分：srcdoc 模板与 CSP（node --test 可测）。DOM 清洗在 SafeHtml.tsx（浏览器里用惰性 DOMParser）。
+
+/** iframe 内文档自带的 CSP：不允许任何脚本、外链、字体、表单；图片只允许 blob:/data:。 */
+export const FRAME_CSP = "default-src 'none'; img-src blob: data:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'";
+/** sandbox 不含 allow-scripts / allow-forms / allow-popups / allow-top-navigation；allow-same-origin 只为让父页注入样式、量高度、拦截链接。 */
+export const FRAME_SANDBOX = 'allow-same-origin';
+
+export function srcdocFor(bodyHtml: string, lang = 'zh-CN'): string {
+  return '<!doctype html><html lang="' + lang + '"><head><meta charset="utf-8">'
+    + '<meta http-equiv="Content-Security-Policy" content="' + FRAME_CSP + '">'
+    + '<meta name="referrer" content="no-referrer"><meta name="color-scheme" content="light dark">'
+    + '</head><body>' + bodyHtml + '</body></html>';
+}
+
+/** 只放行 http(s) 外链；其它（javascript:、data:、file: …）一律忽略。 */
+export function safeLink(href: string | null | undefined): string | null {
+  if (!href) return null;
+  try { const u = new URL(href); return u.protocol === 'https:' || u.protocol === 'http:' ? u.href : null; } catch { return null; }
+}
+
+/** 清洗时直接移除的元素（连同内容）。 */
+export const DROP_TAGS = ['script', 'style', 'link', 'meta', 'base', 'iframe', 'frame', 'frameset', 'object', 'embed', 'form', 'input', 'button', 'textarea', 'select', 'template', 'svg', 'math', 'noscript', 'video', 'audio', 'source', 'track', 'canvas', 'portal'];
+
+/** 注入 iframe 的排版样式（颜色取父页 token 的当前值）。 */
+export function frameCss(v: Record<string, string>): string {
+  return `:root{color-scheme:${v.scheme};--ink:${v.ink};--ink2:${v.ink2};--line:${v.line};--accent:${v.accent};--surface:${v.surface}}
+html{background:transparent}body{margin:0;color:var(--ink);font:15px/1.7 ${v.font};word-break:break-word;overflow-wrap:anywhere}
+h1,h2,h3,h4{font-family:${v.serif};font-weight:500;line-height:1.35;margin:1.2em 0 .5em}h1{font-size:1.4em}h2{font-size:1.25em}h3{font-size:1.1em}
+p,ul,ol,table,blockquote{margin:0 0 .9em}ul,ol{padding-left:1.4em}a{color:var(--accent);text-decoration:underline;text-underline-offset:2px}
+img{max-width:100%;height:auto;border-radius:8px;display:block;margin:.6em 0}img[data-missing]{display:none}
+table{border-collapse:collapse;width:100%;font-size:.92em;display:block;overflow-x:auto}td,th{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+blockquote{border-left:3px solid var(--line);padding-left:12px;color:var(--ink2)}hr{border:0;border-top:1px solid var(--line);margin:1.2em 0}
+body>:first-child{margin-top:0}body>:last-child{margin-bottom:0}`;
+}
