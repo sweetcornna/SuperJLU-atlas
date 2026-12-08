@@ -676,6 +676,10 @@ void desktop_dispatch(Host *host, const char *op, JsonArray *args, HostReply rep
 #endif
         }
         reply(NULL, NULL, data);
+    } else if (g_str_equal(op, "ui.failed")) {
+        gtk_widget_set_visible(desktop->cover, FALSE);
+        g_print("SuperJLU startup error visible\n");
+        reply(NULL, NULL, data);
     } else if (g_str_equal(op, "ui.setChrome")) {
         const char *color = node_string(member(opts, "background"));
         const char *scheme = node_string(member(opts, "colorScheme"));

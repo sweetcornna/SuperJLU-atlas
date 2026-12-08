@@ -155,6 +155,10 @@ with (output / 'app.log').open('w') as log, (output / 'mock.log').open('w') as f
         until(lambda: ready() > before + 1, 'ui.ready after WebKit content process termination')
         assert 'loading the interface again' in (output / 'app.log').read_text()
         print('L7 · hidden instance restored after WebKit content process termination')
+        subprocess.run(['dbus-run-session', '--', sys.executable,
+                        str(Path(__file__).with_name('no-default-keyring.py')),
+                        exe, config.parent / 'startup-keyring'], check=True)
+        print('L11 · startup keyring error clears the native cover')
     finally:
         if app and app.poll() is None:
             app.terminate()

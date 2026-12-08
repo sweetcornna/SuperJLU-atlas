@@ -30,10 +30,16 @@ config.plugins.unshift(guard({
             // The native queue can be populated even before a notification daemon starts.
             return { ...value, capabilities: [...new Set([...value.capabilities, 'widgets', 'schedule-notifications'])] };
           };
-          return create({ ...host, info }, {
+          const app = create({ ...host, info }, {
             ...opts, widgetStyle: { theme: widgetTheme, strings: widgetStrings },
             ${debug ? 'simulatorBase: globalThis.__sjSimulatorBase,' : ''}
           });
+          const init = app.init;
+          app.init = () => init().catch(error => {
+            void window.webkit.messageHandlers.superjlu.postMessage({ id: 0, op: 'ui.failed', args: [] });
+            throw error;
+          });
+          return app;
         }`,
     }));
     if (!debug) {
