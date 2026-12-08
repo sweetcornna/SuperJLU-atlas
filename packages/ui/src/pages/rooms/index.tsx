@@ -316,7 +316,7 @@ function RoomsPage({ active }: PageProps) {
   );
   return (
     <div class="page rooms" data-active={active ? '' : undefined}>
-      <PageHeader title="教室" subtitle={st.demo ? '演示模式' : canQuery ? '查询空闲教室' : undefined} actions={canQuery && m ? <IconButton icon="sync" label="重新读取校区与楼宇" onClick={() => { meta.value = null; void loadMeta(); }} /> : undefined} />
+      <PageHeader title="教室" subtitle={st.demo ? '演示模式' : canQuery ? '查询空闲教室' : undefined} />
       {canQuery && !st.network.online && <Banner kind="offline" title="当前离线">空教室需要联网查询；联网后再试。</Banner>}
       {expired && !queryErr.value && <Banner kind="warn" title="登录已过期" action={{ label: '重新登录', run: () => void openLogin({ reason: 'expired' }) }}>重新登录后才能查询空教室。</Banner>}
       {body}
