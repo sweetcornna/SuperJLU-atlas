@@ -76,6 +76,28 @@ test('对照真实核心：提交前失败 → failed；提交请求断线 → u
   assert.equal(classifyJob(ec, true), 'unknown');
 });
 
+test('对照真实核心：教务已算完但刷新学业数据失败 → calculated（只需从教务更新，不再提交）', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  for (const onCalculated of [async () => '学业资料刷新失败，请从教务重新同步。', async () => { throw new Error('断网'); }]) {
+    let reads = 0;
+    const m = createAcademicModule({
+      client: fakeClient({
+        async emap<T>() { reads++; return { datas: { cxxsscfa: { rows: [{ XH: 's', PYFADM: 'p', CZSJ: reads > 1 ? 'T2' : 'T1' }] } } } as T; },
+        async request(_m, url) { return url.endsWith('/bysc.do') ? response('{"code":0}', url) : response(JSON.stringify({ datas: { byscjd: { rows: [{ ZS: '4', YWCS: '4' }] } } }), url); },
+      }), clock: { now: () => new Date() }, onCalculated,
+    });
+    const id = (await m.recalculate(true)).jobId;
+    await tick(); await tick();
+    t.mock.timers.tick(2000);
+    for (let i = 0; i < 6; i++) await tick();
+    const r = await m.job(id);
+    assert.equal(r.state, 'error', JSON.stringify(r));
+    assert.match(r.message ?? '', /^教务已重新计算/);
+    assert.equal(classifyJob(r, true), 'calculated', r.message);
+  }
+  assert.equal(classifyJob({ state: 'error', message: '教务已重新计算。学业资料刷新中断，请从教务重新同步。' }, false), 'calculated');
+});
+
 test('课组统计与进度', () => {
   const counts = statusCounts(COMPLETION_GROUPS);
   assert.equal(counts.all, counts.已修 + counts.在修 + counts.未修 + counts.未通过);

@@ -88,6 +88,12 @@ function RecalcCard() {
     </Card>
   );
   if (r.phase === 'done') return <Banner kind="info" title="教务已重新计算" onDismiss={close}>学业完成情况已更新为最新结果。</Banner>;
+  if (r.phase === 'calculated') return (
+    // 教务已算完，只是刷新学业数据失败：给「从教务更新」，不给重新提交
+    <Banner kind="warn" title="教务已重新计算，但学业数据没有更新" action={{ label: '从教务更新', run: () => { close(); void refresh(); } }} onDismiss={close}>
+      {r.message.replace(/^教务已重新计算。?/, '') || '刷新学业数据时中断。'}请点「从教务更新」读取最新结果，不需要再次计算。
+    </Banner>
+  );
   if (r.phase === 'failed') return (
     <Banner kind="error" title="没有提交成功" action={{ label: '重试', run: () => void askRecalc() }} onDismiss={close}>{r.message}（这次没有提交到教务，可以直接重试。）</Banner>
   );

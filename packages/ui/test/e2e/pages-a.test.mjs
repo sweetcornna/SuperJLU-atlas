@@ -261,6 +261,20 @@ test('学业：提交结果未知时先引导去教务核对，再次提交要�
     await clean(diag);
     await ctx.close();
   }
+  {
+    // 教务已算完、只是刷新学业数据失败：给「从教务更新」，不给重新提交
+    const { page, ctx, diag } = await open(browser, srv.url, { platform: 'macos', fake: { academic: 'refresh-fail' } });
+    await stubHost(page);
+    await goDesk(page, 'academic');
+    await page.waitForSelector('.ac-sum');
+    await startRecalc(page);
+    const b = page.locator('.page.academic .banner', { hasText: '教务已重新计算，但学业数据没有更新' });
+    await b.waitFor({ timeout: 20_000 });
+    assert.equal(await b.getByRole('button', { name: '从教务更新' }).count(), 1);
+    assert.equal(await page.getByRole('button', { name: /重新提交|重试/ }).count(), 0);
+    await clean(diag);
+    await ctx.close();
+  }
   const { page, ctx, diag } = await open(browser, srv.url, { platform: 'macos', fake: { academic: 'fail' } });
   await stubHost(page);
   await goDesk(page, 'academic');

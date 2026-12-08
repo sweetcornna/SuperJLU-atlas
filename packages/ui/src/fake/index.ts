@@ -36,14 +36,14 @@ function gradesFrom(rows: typeof D.GRADE_ROWS): Grade[] {
 /**
  * 测试/截图旋钮（只在 FakeApp 里有效）：页面加载前设置 globalThis.__SJ_FAKE__（Playwright addInitScript）。
  *   grades: N      用 N 门合成成绩替换演示成绩（长列表性能）
- *   academic: 'ok' | 'unknown' | 'fail'   学业重算任务的结局（默认 ok；unknown = 已提交但无法确认结果）
+ *   academic: 'ok' | 'unknown' | 'fail' | 'refresh-fail'   学业重算任务的结局（默认 ok；unknown = 已提交但无法确认结果；refresh-fail = 教务算完但刷新学业数据失败）
  *   exams: 'none'  已登录但教务没有考试安排
  *   errors: { 模块: 错误码 }   启动时这些模块处于同步失败
  *   persistence: 'error' | 'pending'   AppState.persistence（写盘失败 / 待写）
  *   init: 'fail'   app.init() 拒绝（模拟本机存储无法解密），用来看启动失败页与 ui.failed
  *   offline: true  启动即离线（AppState.network.online = false）
  */
-export interface FakeKnobs { grades?: number; academic?: 'ok' | 'unknown' | 'fail'; exams?: 'none'; errors?: Partial<Record<ModuleId, UserError['code']>>; persistence?: 'error' | 'pending'; init?: 'fail'; offline?: true }
+export interface FakeKnobs { grades?: number; academic?: 'ok' | 'unknown' | 'fail' | 'refresh-fail'; exams?: 'none'; errors?: Partial<Record<ModuleId, UserError['code']>>; persistence?: 'error' | 'pending'; init?: 'fail'; offline?: true }
 const knobs = (): FakeKnobs => ((globalThis as { __SJ_FAKE__?: FakeKnobs }).__SJ_FAKE__ ?? {});
 
 /** FakeApp 的极简 CSV 导入（逗号分隔、UTF-8、无引号转义）：只为前端开发看导入报告；真实解析见 packages/core/src/import。 */
@@ -464,6 +464,7 @@ export function createSuperJLU(host: HostBridge, opts: FakeOptions = {}): SuperJ
         if (outcome === 'fail') return { state: 'error', message: '暂时无法请求计算，请检查登录与网络。' };
         if (polls < 3) return { state: 'running', progress: polls * 30, message: polls ? '教务正在重新计算，请稍候。' : '正在请求教务重新计算。' };
         if (outcome === 'unknown') return { state: 'error', progress: 60, message: '尚未确认教务计算完成。请稍后从教务更新，或到教务网站查看。' };
+        if (outcome === 'refresh-fail') return { state: 'error', progress: 100, message: '教务已重新计算。学业资料刷新中断，请从教务重新同步。' };
         const c = state.get().completion ?? demoCompletion();
         set({ completion: { ...c, fetchedAt: nowIso() }, sync: { ...state.get().sync, completion: { status: 'ok', at: nowIso() }, plan: { status: 'ok', at: nowIso() } } });
         return { state: 'done', progress: 100, message: '教务已重新计算。' };

@@ -1,13 +1,15 @@
 // 学业页纯逻辑：重算任务状态分类（"提交结果未知"不能当成普通可重试失败）、课组进度与课程筛选。
 import type { CompletionGroup } from '../../types.ts';
 
-export type JobPhase = 'starting' | 'running' | 'done' | 'unknown' | 'failed';
+export type JobPhase = 'starting' | 'running' | 'done' | 'calculated' | 'unknown' | 'failed';
 export interface JobResult { state: 'running' | 'done' | 'error'; progress?: number; message?: string }
 
 /** 核心在"还没提交到教务"时的失败文案（academic/index.ts）：只有这些才是可以直接重试的普通失败。 */
 const NOT_SUBMITTED = /暂时无法请求计算|请检查登录与网络|请先登录|退出演示模式|请确认请求教务/;
 /** 已提交、结果无法确认（超时、轮询中断、账号切换…）的文案特征。 */
 const UNCONFIRMED = /尚未确认|未确认|结果未知|教务网站查看|不要重复提交/;
+/** 教务已确认算完、但随后刷新学业数据失败（核心：state=error，文案以「教务已重新计算。」开头）：不要再提交，只需从教务更新。 */
+const CALCULATED = /^教务已重新计算/;
 /** 进行中的文案里表明"已经提交给教务"的特征（核心先发"正在请求"，提交成功后才是"教务正在重新计算"）。 */
 const SUBMITTED = /教务正在|已完成计算|正在更新学业/;
 
@@ -20,6 +22,7 @@ export function classifyJob(j: JobResult, submittedSeen: boolean): JobPhase {
   if (j.state === 'running') return 'running';
   if (j.state === 'done') return 'done';
   const m = j.message ?? '';
+  if (CALCULATED.test(m)) return 'calculated';
   if (UNCONFIRMED.test(m)) return 'unknown';
   if (!submittedSeen && NOT_SUBMITTED.test(m)) return 'failed';
   return 'unknown';
