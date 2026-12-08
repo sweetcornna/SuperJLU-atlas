@@ -1,9 +1,6 @@
 name: Windows v1 vs Atlas benchmark
 
 on:
-  push:
-    branches: [ops-ci]
-    paths: [.github/workflows/bench-windows-v1.yml]
   workflow_dispatch:
   workflow_call:
 

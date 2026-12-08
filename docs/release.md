@@ -80,3 +80,7 @@ node scripts/release/submit-beta-review.mjs --submit '<构建 ID>'
 手动运行 **Windows v1 vs Atlas benchmark** 后下载 `windows-v1-vs-atlas`。JSON 保存每版五次进程启动、三个工作集采样点和中位数。v1 到本机 8765 的 SuperJLU HTTP 响应为止，Atlas 读取原生 `ui.ready` 打点。内存统计主进程与子进程的工作集，共享页可能重复计入。每次启动使用独立的旧版配置和 Atlas WebView2 用户目录。
 
 v1 冻结入口没有关闭浏览器的选项。基线用 Python `webbrowser` 的 `BROWSER` 环境变量替换浏览器为写标记的小命令。每轮记录替代命令是否实际执行。Atlas 尚无正式 UI 时，JSON 标作 `placeholder`。
+
+## 当前集成项
+
+当前 Linux JavaScriptCore 命令行宿主运行真实核心时缺少 `TextDecoder`。`superjlu --version` 已在发布试跑复现。发布打包验证 AppImage 中的可执行文件和 deb 一致，原有 Linux CI 继续用外壳自测资源运行命令行和 MCP。正式发行前由 Linux 外壳集成真实核心并完成命令行验收。

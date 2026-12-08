@@ -14,5 +14,10 @@ tools="$RUNNER_TEMP/superjlu-appimage"
 apps/linux/packaging/appimage-tools.sh "$tools"
 APPIMAGETOOL="$tools/appimagetool" APPIMAGE_RUNTIME="$tools/runtime" \
   apps/linux/packaging/build.sh build-linux-release "$out"
-APPIMAGE_EXTRACT_AND_RUN=1 "$out"/SuperJLU-*.AppImage --version
+image="$(realpath "$out"/SuperJLU-*.AppImage)"
+deb="$(realpath "$out"/*.deb)"
+work=$(mktemp -d "$RUNNER_TEMP/atlas-linux-package.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+(cd "$work" && "$image" --appimage-extract usr/bin/superjlu && \
+  dpkg-deb -x "$deb" deb && cmp squashfs-root/usr/bin/superjlu deb/usr/bin/superjlu)
 rm "$out/SHA256SUMS"

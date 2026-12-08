@@ -21,6 +21,10 @@ else:
 ')
   destination="platform=iOS Simulator,id=$device"
   signing=CODE_SIGN_IDENTITY=-
+else
+  python3 apps/apple/tests/http-fixture.py &
+  fixture_pid=$!
+  trap 'kill "$fixture_pid"' EXIT
 fi
 
 xcodebuild test -project apps/apple/SuperJLU.xcodeproj -scheme "SuperJLU-$platform" \
