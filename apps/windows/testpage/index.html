@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Windows 宿主自测</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { max-width: 850px; margin: 3rem auto; padding: 0 1.5rem; background: #faf9f5;
+         color: #262624; font: 15px/1.5 system-ui, sans-serif; }
+  h1 { font: 36px Georgia, serif; margin: 0 0 1rem; }
+  ol { column-count: 2; padding-left: 1.5rem; }
+  li { break-inside: avoid; }
+  [data-result="failed"] { color: #a54834; font-weight: 600; }
+  @media (prefers-color-scheme: dark) { body { background: #262624; color: #faf9f5; } }
+</style>
+<h1>Windows 宿主自测</h1>
+<p id="status" role="status">正在运行</p>
+<ol id="results"></ol>
+<script defer src="selftest.js"></script>
+</html>

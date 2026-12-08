@@ -1,0 +1,461 @@
+#include <windows.h>
+#include <shellapi.h>
+#include <shobjidl.h>
+#include <shlwapi.h>
+#include <wincodec.h>
+#include <winhttp.h>
+
+#include "desktop.h"
+
+#include <algorithm>
+#include <array>
+#include <cwchar>
+
+namespace atlas {
+namespace {
+class Clipboard {
+public:
+    explicit Clipboard(HWND owner) {
+        check_win(OpenClipboard(owner), L"io", L"打开剪贴板失败");
+    }
+    ~Clipboard() { CloseClipboard(); }
+    Clipboard(const Clipboard&) = delete;
+};
+
+void clipboard_data(UINT format, const void* data, size_t size) {
+    HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, size);
+    check_win(memory != nullptr, L"io", L"分配剪贴板内存失败");
+    void* mapped = GlobalLock(memory);
+    if (!mapped) {
+        const auto error = GetLastError();
+        GlobalFree(memory);
+        SetLastError(error);
+        check_win(false, L"io", L"锁定剪贴板内存失败");
+    }
+    memcpy(mapped, data, size);
+    GlobalUnlock(memory);
+    if (!SetClipboardData(format, memory)) {
+        const auto error = GetLastError();
+        GlobalFree(memory);
+        SetLastError(error);
+        check_win(false, L"io", L"写剪贴板失败");
+    }
+}
+
+std::wstring dialog_path(IFileDialog* dialog) {
+    winrt::com_ptr<IShellItem> item;
+    winrt::check_hresult(dialog->GetResult(item.put()));
+    PWSTR acquired = nullptr;
+    winrt::check_hresult(item->GetDisplayName(SIGDN_FILESYSPATH, &acquired));
+    const auto free = [](wchar_t* text) { CoTaskMemFree(text); };
+    const std::unique_ptr<wchar_t, decltype(free)> path(acquired, free);
+    return path.get();
+}
+
+bool show_dialog(IFileDialog* dialog, HWND owner, FILEOPENDIALOGOPTIONS options) {
+    FILEOPENDIALOGOPTIONS current{};
+    winrt::check_hresult(dialog->GetOptions(&current));
+    winrt::check_hresult(dialog->SetOptions(current | options | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR));
+    const auto result = dialog->Show(owner);
+    if (result == HRESULT_FROM_WIN32(ERROR_CANCELLED)) return false;
+    winrt::check_hresult(result);
+    return true;
+}
+
+std::wstring file_pattern(std::wstring_view accept) {
+    if (accept == L"*/*") return L"*.*";
+    if (accept == L"image/*") return L"*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff;*.webp";
+    if (accept == L"text/*") return L"*.txt;*.csv;*.html;*.md;*.ics";
+    if (accept == L"text/csv") return L"*.csv";
+    if (accept == L"application/json") return L"*.json";
+    if (accept == L"text/calendar") return L"*.ics";
+    if (accept == L"application/vnd.ms-excel") return L"*.xls";
+    if (accept == L"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") return L"*.xlsx";
+    if (!accept.starts_with(L'.')) {
+        wchar_t value[128]{};
+        DWORD size = sizeof(value);
+        const auto key = L"MIME\\Database\\Content Type\\" + std::wstring(accept);
+        if (RegGetValueW(HKEY_CLASSES_ROOT, key.c_str(), L"Extension", RRF_RT_REG_SZ,
+                         nullptr, value, &size) == ERROR_SUCCESS)
+            return std::wstring(L"*") + value;
+        return {};
+    }
+    if (accept.size() <= 1 || accept.find_first_not_of(
+        L".abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != accept.npos) return {};
+    return L"*" + std::wstring(accept);
+}
+
+uint64_t as_ticks(const FILETIME& time) {
+    return (uint64_t(time.dwHighDateTime) << 32) | time.dwLowDateTime;
+}
+
+uint64_t as_ticks(const SYSTEMTIME& time) {
+    FILETIME file{};
+    check_win(SystemTimeToFileTime(&time, &file), L"denied", L"日期时间无效");
+    return as_ticks(file);
+}
+
+constexpr int64_t minute = 60LL * 10'000'000;
+
+int digits(std::wstring_view s, size_t start, size_t count) {
+    int value = 0;
+    for (const auto c : s.substr(start, count)) {
+        require(c >= L'0' && c <= L'9', L"denied", L"日期时间无效");
+        value = 10 * value + c - L'0';
+    }
+    return value;
+}
+
+NOTIFYICONDATAW tray_data(HWND window) {
+    NOTIFYICONDATAW data{};
+    data.cbSize = sizeof(data);
+    data.hWnd = window;
+    data.uID = 1;
+    return data;
+}
+
+template<size_t N>
+void copy_label(wchar_t (&out)[N], std::wstring_view value) {
+    auto count = std::min(value.size(), N - 1);
+    if (count && IS_HIGH_SURROGATE(value[count - 1])) --count;
+    std::copy_n(value.data(), count, out);
+    out[count] = L'\0';
+}
+}  // namespace
+
+bool system_dark() {
+    DWORD light = 1;
+    DWORD size = sizeof(light);
+    RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                 L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size);
+    return light == 0;
+}
+
+JsonObject app_info(bool headless, bool debug) {
+    OSVERSIONINFOW version{sizeof(version)};
+    const auto ntdll = GetModuleHandleW(L"ntdll.dll");
+    using Version = LONG (WINAPI*)(OSVERSIONINFOW*);
+    const auto get_version = reinterpret_cast<Version>(GetProcAddress(ntdll, "RtlGetVersion"));
+    winrt::check_nt(get_version(&version));
+    const auto os = std::to_wstring(version.dwMajorVersion) + L"." +
+                    std::to_wstring(version.dwMinorVersion) + L"." + std::to_wstring(version.dwBuildNumber);
+    wchar_t locale[LOCALE_NAME_MAX_LENGTH]{};
+    GetUserDefaultLocaleName(locale, std::size(locale));
+    BOOL animations = TRUE;
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animations, 0);
+    const auto capabilities = headless ? array({str(L"legacy-import")}) :
+        array({str(L"tray"), str(L"notifications"), str(L"schedule-notifications"),
+               str(L"file-save"), str(L"file-pick"), str(L"legacy-import")});
+    return object({{L"platform", str(headless ? L"headless" : L"windows")}, {L"osVersion", str(os)},
+                   {L"appVersion", str(ATLAS_VERSION)}, {L"build", str(ATLAS_BUILD)},
+                   {L"locale", str(locale)}, {L"colorScheme", str(system_dark() ? L"dark" : L"light")},
+                   {L"reduceMotion", boolean(!animations)}, {L"debug", boolean(debug)},
+                   {L"capabilities", capabilities},
+                   {L"safeArea", object({{L"top", num(0)}, {L"right", num(0)}, {L"bottom", num(0)}, {L"left", num(0)}})}});
+}
+
+void open_url(std::wstring_view input) {
+    constexpr std::wstring_view control(L"\0\r\n\t", 4);
+    require(input.find_first_of(control) == input.npos, L"denied", L"无效的外部链接");
+    URL_COMPONENTSW url{};
+    url.dwStructSize = sizeof(url);
+    url.dwHostNameLength = url.dwUserNameLength = url.dwPasswordLength = DWORD(-1);
+    const std::wstring text(input);
+    require(WinHttpCrackUrl(text.c_str(), static_cast<DWORD>(text.size()), 0, &url) &&
+            (url.nScheme == INTERNET_SCHEME_HTTP || url.nScheme == INTERNET_SCHEME_HTTPS) &&
+            url.dwHostNameLength != 0 && url.dwUserNameLength == 0 && url.dwPasswordLength == 0,
+            L"denied", L"仅支持打开 HTTP 和 HTTPS 链接");
+    SHELLEXECUTEINFOW action{sizeof(action)};
+    action.fMask = SEE_MASK_FLAG_NO_UI;
+    action.lpVerb = L"open";
+    action.lpFile = text.c_str();
+    action.nShow = SW_SHOWNORMAL;
+    check_win(ShellExecuteExW(&action), L"io", L"打开系统浏览器失败");
+}
+
+JsonObject decode_gray(std::wstring_view encoded) {
+    const auto bytes = unbase64(encoded);
+    winrt::com_ptr<IStream> stream;
+    stream.attach(SHCreateMemStream(bytes.data(), static_cast<UINT>(bytes.size())));
+    require(static_cast<bool>(stream), L"io", L"无法创建图片流");
+    winrt::com_ptr<IWICImagingFactory> factory;
+    factory.capture(CoCreateInstance, CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER);
+    winrt::com_ptr<IWICBitmapDecoder> decoder;
+    winrt::check_hresult(factory->CreateDecoderFromStream(stream.get(), nullptr, WICDecodeMetadataCacheOnDemand, decoder.put()));
+    GUID type{};
+    winrt::check_hresult(decoder->GetContainerFormat(&type));
+    require(type == GUID_ContainerFormatJpeg || type == GUID_ContainerFormatPng, L"unsupported", L"仅支持 JPEG 和 PNG");
+    winrt::com_ptr<IWICBitmapFrameDecode> frame;
+    winrt::check_hresult(decoder->GetFrame(0, frame.put()));
+    winrt::com_ptr<IWICFormatConverter> converter;
+    winrt::check_hresult(factory->CreateFormatConverter(converter.put()));
+    winrt::check_hresult(converter->Initialize(frame.get(), GUID_WICPixelFormat8bppGray,
+                         WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom));
+    UINT width = 0, height = 0;
+    winrt::check_hresult(converter->GetSize(&width, &height));
+    const auto count = static_cast<uint64_t>(width) * height;
+    require(count <= UINT_MAX, L"io", L"灰度图超出 Windows 图片接口可处理的大小");
+    Bytes pixels(static_cast<size_t>(count));
+    winrt::check_hresult(converter->CopyPixels(nullptr, width, static_cast<UINT>(count), pixels.data()));
+    return object({{L"width", num(width)}, {L"height", num(height)}, {L"pixels", str(base64(pixels))}});
+}
+
+IJsonValue save_file(HWND owner, const JsonObject& spec) {
+    winrt::com_ptr<IFileSaveDialog> dialog;
+    dialog.capture(CoCreateInstance, CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER);
+    const auto name = spec.GetNamedString(L"name");
+    const auto filename = fs::path(std::wstring_view(name)).filename();
+    require(!filename.empty(), L"denied", L"无效的文件名");
+    winrt::check_hresult(dialog->SetFileName(filename.c_str()));
+    const auto ext = filename.extension().wstring();
+    if (ext.size() > 1) winrt::check_hresult(dialog->SetDefaultExtension(ext.c_str() + 1));
+    if (!show_dialog(dialog.get(), owner, FOS_OVERWRITEPROMPT | FOS_PATHMUSTEXIST)) return str(L"cancelled");
+    atomic_write(fs::path(dialog_path(dialog.get())), unbase64(spec.GetNamedString(L"data")));
+    return str(L"saved");
+}
+
+IJsonValue pick_file(HWND owner, const JsonObject& options) {
+    const auto max = options.GetNamedNumber(L"maxBytes");
+    require(max >= 0 && max <= 9007199254740991.0, L"denied", L"文件大小上限无效");
+    winrt::com_ptr<IFileOpenDialog> dialog;
+    dialog.capture(CoCreateInstance, CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER);
+    std::wstring filter;
+    const auto accepts = options.GetNamedArray(L"accept");
+    for (const auto& item : accepts) {
+        const auto pattern = file_pattern(item.GetString());
+        if (pattern.empty()) continue;
+        if (!filter.empty()) filter += L';';
+        filter += pattern;
+    }
+    if (accepts.Size()) {
+        require(!filter.empty(), L"unsupported", L"Windows 无法解析这些文件类型");
+        const COMDLG_FILTERSPEC types[] = {{L"允许的文件", filter.c_str()}};
+        winrt::check_hresult(dialog->SetFileTypes(1, types));
+    }
+    if (!show_dialog(dialog.get(), owner, FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST)) return nil();
+    const fs::path path(dialog_path(dialog.get()));
+    const auto data = read_file(path, static_cast<uint64_t>(max));
+    require(data.has_value(), L"not_found", L"文件已移走");
+    return object({{L"name", str(path.filename().wstring())}, {L"data", str(base64(*data))}});
+}
+
+std::wstring clipboard_read(HWND owner) {
+    Clipboard access(owner);
+    if (!IsClipboardFormatAvailable(CF_UNICODETEXT)) return {};
+    const auto data = GetClipboardData(CF_UNICODETEXT);
+    check_win(data != nullptr, L"io", L"读取剪贴板失败");
+    auto* text = static_cast<const wchar_t*>(GlobalLock(data));
+    check_win(text != nullptr, L"io", L"读取剪贴板文本失败");
+    const auto units = GlobalSize(data) / sizeof(wchar_t);
+    const std::wstring value(text, std::find(text, text + units, L'\0'));
+    GlobalUnlock(data);
+    return value;
+}
+
+DWORD clipboard_write(HWND owner, std::wstring_view text, bool sensitive) {
+    {
+        Clipboard access(owner);
+        check_win(EmptyClipboard(), L"io", L"清空剪贴板失败");
+        if (sensitive) {
+            const DWORD off = 0;
+            const DWORD on = 1;
+            clipboard_data(RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing"), &on, sizeof(on));
+            clipboard_data(RegisterClipboardFormatW(L"CanIncludeInClipboardHistory"), &off, sizeof(off));
+            clipboard_data(RegisterClipboardFormatW(L"CanUploadToCloudClipboard"), &off, sizeof(off));
+        }
+        const std::wstring value(text);
+        clipboard_data(CF_UNICODETEXT, value.c_str(), (value.size() + 1) * sizeof(wchar_t));
+    }
+    return GetClipboardSequenceNumber();
+}
+
+void clipboard_clear(HWND owner, std::optional<DWORD> unchanged) {
+    const auto same_write = [&] {
+        return GetClipboardOwner() == owner && GetClipboardSequenceNumber() == *unchanged;
+    };
+    if (unchanged && !same_write()) return;
+    Clipboard access(owner);
+    if (!unchanged || same_write())
+        check_win(EmptyClipboard(), L"io", L"清空剪贴板失败");
+}
+
+void set_badge(HWND owner, int count) {
+    winrt::com_ptr<ITaskbarList3> taskbar;
+    taskbar.capture(CoCreateInstance, CLSID_TaskbarList, nullptr, CLSCTX_INPROC_SERVER);
+    winrt::check_hresult(taskbar->HrInit());
+    if (count == 0) {
+        winrt::check_hresult(taskbar->SetOverlayIcon(owner, nullptr, nullptr));
+        return;
+    }
+    constexpr int size = 16;
+    BITMAPINFO bitmap{};
+    bitmap.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bitmap.bmiHeader.biWidth = size;
+    bitmap.bmiHeader.biHeight = -size;
+    bitmap.bmiHeader.biPlanes = 1;
+    bitmap.bmiHeader.biBitCount = 32;
+    bitmap.bmiHeader.biCompression = BI_RGB;
+    DWORD* pixels = nullptr;
+    const HDC dc = CreateCompatibleDC(nullptr);
+    const HBITMAP color = CreateDIBSection(dc, &bitmap, DIB_RGB_COLORS, reinterpret_cast<void**>(&pixels), nullptr, 0);
+    const auto original = SelectObject(dc, color);
+    const auto label = count > 99 ? std::wstring(L"99+") : std::to_wstring(count);
+    const auto brush = CreateSolidBrush(RGB(154, 68, 48));
+    RECT bounds{0, 0, size, size};
+    FillRect(dc, &bounds, brush);
+    DeleteObject(brush);
+    const HFONT font = CreateFontW(-9, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+                                   DEFAULT_CHARSET, 0, 0, NONANTIALIASED_QUALITY, 0, L"Segoe UI");
+    const auto old_font = SelectObject(dc, font);
+    SetTextColor(dc, RGB(255, 255, 255));
+    SetBkMode(dc, TRANSPARENT);
+    DrawTextW(dc, label.c_str(), -1, &bounds, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    GdiFlush();
+    for (int i = 0; i < size * size; ++i) pixels[i] |= 0xff000000;
+    const std::array<BYTE, 32> mask_bits{};
+    const auto mask = CreateBitmap(size, size, 1, 1, mask_bits.data());
+    ICONINFO ii{TRUE, 0, 0, mask, color};
+    const auto icon = CreateIconIndirect(&ii);
+    SelectObject(dc, old_font);
+    SelectObject(dc, original);
+    DeleteObject(font);
+    DeleteObject(mask);
+    DeleteObject(color);
+    DeleteDC(dc);
+    const auto result = taskbar->SetOverlayIcon(owner, icon, label.c_str());
+    DestroyIcon(icon);
+    winrt::check_hresult(result);
+}
+
+uint64_t utc_now() {
+    FILETIME now{};
+    GetSystemTimePreciseAsFileTime(&now);
+    return as_ticks(now);
+}
+
+uint64_t notification_time(std::wstring_view value) {
+    require(value.size() >= 16 && value[4] == L'-' && value[7] == L'-' &&
+            (value[10] == L'T' || value[10] == L' ') && value[13] == L':', L"denied", L"日期时间无效");
+    SYSTEMTIME time{};
+    time.wYear = static_cast<WORD>(digits(value, 0, 4));
+    time.wMonth = static_cast<WORD>(digits(value, 5, 2));
+    time.wDay = static_cast<WORD>(digits(value, 8, 2));
+    time.wHour = static_cast<WORD>(digits(value, 11, 2));
+    time.wMinute = static_cast<WORD>(digits(value, 14, 2));
+    size_t end = 16;
+    if (value.size() >= 19 && value[16] == L':') {
+        time.wSecond = static_cast<WORD>(digits(value, 17, 2));
+        end = 19;
+    }
+    if (end < value.size() && value[end] == L'.') {
+        const auto start = ++end;
+        while (end < value.size() && value[end] >= L'0' && value[end] <= L'9') ++end;
+        require(end > start, L"denied", L"日期时间无效");
+        const auto length = std::min<size_t>(3, end - start);
+        const auto fraction = digits(value, start, length);
+        time.wMilliseconds = static_cast<WORD>(fraction * (length == 3 ? 1 : length == 2 ? 10 : 100));
+    }
+    const auto suffix = value.substr(end);
+    if (suffix.empty()) {
+        SYSTEMTIME utc{};
+        check_win(TzSpecificLocalTimeToSystemTime(nullptr, &time, &utc), L"denied", L"本地日期时间无效");
+        return as_ticks(utc);
+    }
+    if (suffix == L"Z") return as_ticks(time);
+    require(suffix.size() == 6 && (suffix[0] == L'+' || suffix[0] == L'-') && suffix[3] == L':',
+            L"denied", L"日期时区无效");
+    const auto hours = digits(suffix, 1, 2);
+    const auto minutes = digits(suffix, 4, 2);
+    require(hours < 24 && minutes < 60, L"denied", L"日期时区无效");
+    const auto offset = ((hours * 60) + minutes) * minute;
+    return as_ticks(time) + (suffix[0] == L'+' ? -offset : offset);
+}
+
+std::wstring shanghai_now() {
+    const uint64_t wall = utc_now() + 480 * minute;
+    const FILETIME file{static_cast<DWORD>(wall), static_cast<DWORD>(wall >> 32)};
+    SYSTEMTIME time{};
+    FileTimeToSystemTime(&file, &time);
+    wchar_t iso[24]{};
+    swprintf_s(iso, L"%04u-%02u-%02uT%02u:%02u:%02u", time.wYear, time.wMonth, time.wDay,
+               time.wHour, time.wMinute, time.wSecond);
+    return iso;
+}
+
+Tray::Tray(HWND window) : window_(window) {}
+
+Tray::~Tray() {
+    auto data = tray_data(window_);
+    if (added_) Shell_NotifyIconW(NIM_DELETE, &data);
+}
+
+void Tray::add() {
+    auto data = tray_data(window_);
+    data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
+    data.uCallbackMessage = tray_message;
+    data.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+    copy_label(data.szTip, L"SuperJLU Atlas");
+    added_ = Shell_NotifyIconW(NIM_ADD, &data);
+    if (added_) {
+        data.uVersion = NOTIFYICON_VERSION_4;
+        Shell_NotifyIconW(NIM_SETVERSION, &data);
+        refresh();
+    }
+}
+
+void Tray::publish(const JsonObject& snapshot) {
+    require(snapshot.GetNamedNumber(L"v", 0) == 2 &&
+            snapshot.GetNamedString(L"timezone", L"") == L"Asia/Shanghai",
+            L"unsupported", L"托盘不支持该版本的课表快照");
+    const auto sessions = snapshot.GetNamedArray(L"sessions");
+    for (const auto& item : sessions) {
+        const auto course = item.GetObject();
+        const auto start = course.GetNamedString(L"start");
+        const auto end = course.GetNamedString(L"end");
+        require(start.size() >= 16 && end.size() >= 16, L"denied", L"课表时间无效");
+        course.GetNamedString(L"title");
+        course.GetNamedString(L"place");
+    }
+    sessions_ = sessions;
+    refresh();
+}
+
+void Tray::tip(std::wstring_view text) const {
+    auto data = tray_data(window_);
+    data.uFlags = NIF_TIP | NIF_SHOWTIP;
+    copy_label(data.szTip, text);
+    Shell_NotifyIconW(NIM_MODIFY, &data);
+}
+
+void Tray::refresh() {
+    if (!added_) return;
+    const auto now = shanghai_now();
+    for (const auto& item : sessions_) {
+        const auto course = item.GetObject();
+        const auto start = std::wstring(course.GetNamedString(L"start"));
+        const auto local_start = start.size() == 16 ? start + L":00" : start.substr(0, 19);
+        if (local_start >= now) {
+            tip(L"下一节 " + start.substr(11, 5) + L" " + std::wstring(course.GetNamedString(L"title")));
+            return;
+        }
+    }
+    tip(L"SuperJLU Atlas");
+}
+
+void Tray::show(const JsonObject& item) {
+    auto data = tray_data(window_);
+    data.uFlags = NIF_INFO;
+    data.dwInfoFlags = NIIF_INFO;
+    copy_label(data.szInfoTitle, item.GetNamedString(L"title"));
+    copy_label(data.szInfo, item.GetNamedString(L"body"));
+    const auto link = item.GetNamedString(L"deepLink", L"");
+    check_win(added_ && Shell_NotifyIconW(NIM_MODIFY, &data), L"io", L"显示 Windows 通知失败");
+    deep_link_ = std::wstring_view(link).starts_with(L"superjlu://") ? std::wstring(link) : L"";
+}
+
+std::wstring Tray::take_link() {
+    return std::exchange(deep_link_, {});
+}
+#include "../res/ui/tray_menu.inc"
+
+}  // namespace atlas

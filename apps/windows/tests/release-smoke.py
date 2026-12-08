@@ -1,0 +1,52 @@
+"""Measure the release placeholder first frame and check single-instance activation."""
+import ctypes
+from ctypes import wintypes
+import os
+from pathlib import Path
+import subprocess
+import sys
+from threading import Event
+import time
+
+
+exe = Path(sys.argv[1]).resolve()
+log = Path(os.environ["LOCALAPPDATA"]) / "SuperJLU/Atlas/startup.log"
+old = log.stat().st_mtime_ns if log.exists() else 0
+user = ctypes.WinDLL("user32", use_last_error=True)
+user.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+user.FindWindowW.restype = wintypes.HWND
+user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+user.IsWindowVisible.argtypes = [wintypes.HWND]
+user.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+user.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+
+
+def until(predicate, message, seconds=30):
+    deadline = time.monotonic() + seconds
+    while not predicate():
+        if time.monotonic() >= deadline or app.poll() is not None:
+            raise AssertionError(message)
+        Event().wait(.05)
+
+
+app = subprocess.Popen([exe])
+window = None
+try:
+    until(lambda: log.exists() and log.stat().st_mtime_ns > old, "Release shell did not reach ui.ready")
+    print("Release " + log.read_text().strip(), flush=True)
+    window = user.FindWindowW("SuperJLU.Atlas.Window", None)
+    pid = wintypes.DWORD()
+    user.GetWindowThreadProcessId(window, ctypes.byref(pid))
+    assert pid.value == app.pid
+    user.ShowWindow(window, 0)  # SW_HIDE
+    until(lambda: not user.IsWindowVisible(window), "Release window was not hidden")
+    subprocess.run([exe], check=True, timeout=10)
+    until(lambda: user.IsWindowVisible(window), "Second launch did not activate existing window")
+    print("Release single-instance activation passed", flush=True)
+finally:
+    if window and app.poll() is None:
+        user.PostMessageW(window, 0x0010, 0, 1)  # WM_CLOSE, explicit quit for this process
+        app.wait(timeout=10)
+    if app.poll() is None:
+        app.kill()
+        app.wait()
