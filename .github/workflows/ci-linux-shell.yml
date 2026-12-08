@@ -1,0 +1,80 @@
+name: Linux shell
+
+on:
+  push:
+    branches: [be-linux, rewrite/v2]
+    paths:
+      - 'apps/linux/**'
+      - 'packages/core/src/allowlist.ts'
+      - 'packages/core/dist/**'
+      - 'packages/ui/dist/**'
+      - '.github/workflows/ci-linux-shell.yml'
+  pull_request:
+    paths:
+      - 'apps/linux/**'
+      - 'packages/core/src/allowlist.ts'
+      - 'packages/core/dist/**'
+      - 'packages/ui/dist/**'
+      - '.github/workflows/ci-linux-shell.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  shell:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux SDK and test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            meson ninja-build libgtk-4-dev libwebkitgtk-6.0-dev libsoup-3.0-dev libsecret-1-dev \
+            libjson-glib-dev libgnutls28-dev glib-networking gnome-keyring python3-keyring \
+            python3-cryptography python3-gi xvfb xauth x11-utils imagemagick fonts-noto-cjk \
+            desktop-file-utils appstream rpm squashfs-tools
+      - name: Build and verify native bridge
+        run: |
+          meson setup build-linux-test apps/linux -Ddebug_bridge=true
+          meson compile -C build-linux-test
+          meson test -C build-linux-test --print-errorlogs
+          # Ubuntu's AppArmor policy blocks bubblewrap on the hosted test runner.
+          # Only this synthetic test instance receives the WebKit override.
+          WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 apps/linux/tests/run.sh build-linux-test/superjlu linux-test-results
+          env -u DISPLAY -u WAYLAND_DISPLAY build-linux-test/superjlu --version
+          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"ping"}' \
+            | env -u DISPLAY -u WAYLAND_DISPLAY build-linux-test/superjlu mcp \
+            | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["id"]==1 and "result" in r'
+      - name: Build Linux packages and measure the release shell
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          GSK_RENDERER: cairo
+          GDK_BACKEND: x11
+          GTK_A11Y: none
+        run: |
+          meson setup build-linux-release apps/linux --prefix=/usr
+          meson compile -C build-linux-release
+          desktop-file-validate apps/linux/data/*.desktop
+          appstreamcli validate --no-net apps/linux/data/*.metainfo.xml
+          apps/linux/packaging/appimage-tools.sh "$RUNNER_TEMP/superjlu-appimage"
+          APPIMAGETOOL="$RUNNER_TEMP/superjlu-appimage/appimagetool" \
+            APPIMAGE_RUNTIME="$RUNNER_TEMP/superjlu-appimage/runtime" \
+            apps/linux/packaging/build.sh build-linux-release linux-packages
+          env APPIMAGE_EXTRACT_AND_RUN=1 linux-packages/SuperJLU-*.AppImage --version
+          WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 dbus-run-session -- xvfb-run -a \
+            python3 apps/linux/tests/measure.py build-linux-release/superjlu 5 \
+            | tee linux-test-results/startup.txt
+          wc -c linux-packages/*
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-shell-test-results
+          path: |
+            linux-test-results/hostbridge.png
+            linux-test-results/*.txt
+            linux-test-results/*.log
+            build-linux-test/meson-logs/testlog.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-shell-packages
+          path: linux-packages/
