@@ -737,8 +737,7 @@ void Storage::finish_recovery() {
             if (!fs::exists(source)) return;
             const auto target = batch / relative;
             fs::create_directories(target.parent_path());
-            check_win(MoveFileExW(source.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH),
-                      L"io", L"隔离旧密文失败");
+            move_file(source, target, 0);
         };
         move(L"store");
         move(L"tray/store");

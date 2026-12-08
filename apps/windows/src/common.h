@@ -44,6 +44,7 @@ std::string utf8(const IJsonValue& value);
 std::optional<Bytes> read_file(const fs::path& path, std::optional<uint64_t> max = {});
 Bytes read_handle(HANDLE handle, std::optional<uint64_t> max = {});
 void write_all(HANDLE handle, std::span<const BYTE> data);
+void move_file(const fs::path& source, const fs::path& target, DWORD flags);
 void atomic_write(const fs::path& file, std::span<const BYTE> bytes);
 void atomic_write(const fs::path& file, std::string_view text);
 }  // namespace atlas

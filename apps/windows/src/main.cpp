@@ -770,7 +770,19 @@ private:
         const auto line = first_ready_ ? "process_start_to_ui_ready_ms=" + std::to_string(elapsed) + "\n" :
             "webview_reopen_to_ui_ready_ms=" + std::to_string((utc_now() - webview_started_) / millis100ns) + "\n";
         first_ready_ = false;
-        atomic_write(root_ / (options_.headless ? L"startup-headless.log" : L"startup.log"), line);
+        if (options_.headless) {
+            const auto path = root_ / L"startup-headless.log";
+            try {
+                winrt::file_handle log(CreateFileW(path.c_str(), FILE_APPEND_DATA,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                    OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
+                check_win(static_cast<bool>(log), L"io", path.c_str());
+                const auto entry = std::to_string(GetCurrentProcessId()) + " " + line;
+                write_all(log.get(), {reinterpret_cast<const BYTE*>(entry.data()), entry.size()});
+            } catch (const HostError& error) {
+                OutputDebugStringW(windows_error(error).c_str());
+            }
+        } else atomic_write(root_ / L"startup.log", line);
         OutputDebugStringA(line.c_str());
         if (!options_.headless) {
             atomic_write(root_ / L"webview-startup.log",
