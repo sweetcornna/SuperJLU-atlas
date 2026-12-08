@@ -20,7 +20,7 @@ export interface HttpRequest {
 }
 export interface HttpResponse {
   status: number;
-  headers: [string, string][];       // 保留重复头（多个 Set-Cookie）与原始顺序；名字小写
+  headers: [string, string][];       // 保留重复头（多个 Set-Cookie）与同名头的原始相对顺序；异名头顺序由宿主网络栈决定；名字小写
   body: string;                      // base64
   url: string;                       // 实际请求的 URL（不跟随重定向，等于请求 URL）
   timing?: { dnsMs?: number; connectMs?: number; tlsMs?: number; ttfbMs?: number; totalMs: number; reused?: boolean };
