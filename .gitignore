@@ -7,3 +7,17 @@ dist/
 build/
 jlu_cas_captcha*.jpg
 session.json
+
+# atlas
+node_modules/
+packages/*/dist/
+apps/*/build/
+apps/apple/*.xcodeproj/
+.DS_Store
+*.keystore
+*.jks
+*.p12
+*.p8
+*.mobileprovision
+.claude/
+.Codex/
