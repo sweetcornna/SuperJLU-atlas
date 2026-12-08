@@ -1,6 +1,7 @@
 import { elements, hasClass, parseHtml, textContent } from '../html/index.ts';
 import { upgradeSchoolUrl } from '../allowlist.ts';
 import type { Element } from '../html/index.ts';
+import { hashText } from '../timetable/index.ts';
 import type { NoticeItem, NoticeSource } from '../api.ts';
 import { ParseError } from '../internal.ts';
 import { byClass, byId, extractArticle, httpUrl } from './article.ts';
@@ -75,7 +76,8 @@ function divliId(url: URL): string {
   const numeric = divliArticle.exec(url.pathname)?.[1];
   if (numeric) return numeric;
   url.hash = '';
-  return url.href;
+  const href = url.href;
+  return href.length <= 900 ? href : '~' + hashText(href) + '-' + hashText([...href].reverse().join(''));
 }
 
 /** Older hospital lists used a row number when a URL had no site-issued number. */

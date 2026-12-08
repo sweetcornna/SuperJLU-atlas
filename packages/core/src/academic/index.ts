@@ -18,7 +18,7 @@ export interface AcademicSession { epoch: number | undefined; studentId: string 
 interface Context {
   client: SchoolClient; clock: Clock;
   /** Integrator refreshes completion and plan for the active account. */
-  onCalculated?: (session: AcademicSession) => Promise<void>;
+  onCalculated?: (session: AcademicSession) => Promise<string | void>;
   sessionEpoch?: () => number;
 }
 
@@ -56,7 +56,7 @@ export function createAcademicModule({ client, clock, onCalculated, sessionEpoch
   }
 
   async function run(id: string) {
-    let submitted = false;
+    let submitted = false, calculated = false;
     let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
     const epoch = jobs.get(id)?.epoch;
     function requireSameSession() {
@@ -111,15 +111,16 @@ export function createAcademicModule({ client, clock, onCalculated, sessionEpoch
         if (fieldString(latest, 'XH') !== XH) throw new SessionExpiredError('jwxt', '账号已切换');
         if (fieldString(latest, 'PYFADM') !== PYFADM || !stamp || stamp === fieldString(before, 'CZSJ')) continue;
         clearTimeout(deadlineTimer);
+        calculated = true;
         update(id, { state: 'running', progress: 100, message: '教务已完成计算，正在更新学业数据。' });
-        await onCalculated?.({ epoch, studentId: XH });
+        const failed = await onCalculated?.({ epoch, studentId: XH });
         requireSameSession();
-        finish(id, { state: 'done', progress: 100, message: '教务已重新计算。' });
+        finish(id, { state: failed ? 'error' : 'done', progress: 100, message: '教务已重新计算。' + (failed ?? '') });
         return;
       }
     } catch (error) {
       if (active === id) finish(id, {
-        ...jobs.get(id)?.result, state: 'error', message: submitted
+        ...jobs.get(id)?.result, state: 'error', message: calculated ? '教务已重新计算。学业资料刷新中断，请从教务重新同步。' : submitted
           ? (error instanceof ParseError && error.where === 'academic-response' ? error.message + unconfirmed : unconfirmed)
           : '暂时无法请求计算，请检查登录与网络。',
       });

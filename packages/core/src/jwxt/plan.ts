@@ -1,4 +1,4 @@
-import type { Completion, CompletionGroup, Grade } from '../api.ts';
+import type { Completion, CompletionGroup, Grade, PlanCourseQuery, PlanCourseView } from '../api.ts';
 import { finite, parseScore } from '../grades/index.ts';
 import type { TimetableSlot } from '../timetable/index.ts';
 import { fields, first, s } from './rows.ts';
@@ -20,13 +20,14 @@ export function normalizePlan(rows: Row[]): PlanCourse[] {
   return rows.flatMap(row => {
     const code = fields(row, 'KCH', 'KCDM'), name = fields(row, 'KCM', 'KCMC'), groupCode = fields(row, 'KZH', 'KZDM');
     if (!code && !name) return [];
-    const key = JSON.stringify([code || name, groupCode]);
+    const group = fields(row, 'KZM', 'KZMC');
+    const key = JSON.stringify([code || name, groupCode || group]);
     if (known.has(key)) return [];
     known.add(key);
     return [{ code, name, groupCode, credit: finite(fields(row, 'XF', 'KCXF')) ?? 0,
       hours: fields(row, 'XS', 'ZXS', 'KCZXS'), nature: fields(row, 'KCXZDM', 'KCXZ'), category: fields(row, 'KCLBDM', 'KCLB'),
       term: fields(row, 'XNXQDM', 'XNXQ', 'JYXDXQ', 'XDXQ', 'JYXDXNXQ', 'KKXQ'), examType: fields(row, 'KSLXDM', 'KSLX'),
-      dept: fields(row, 'KKDWDM', 'KKYXDM', 'KKDW'), group: fields(row, 'KZM', 'KZMC'), score: fields(row, 'ZCJ', 'CJ', 'XSZCJMC', 'ZZCJ', 'ZSCJ'),
+      dept: fields(row, 'KKDWDM', 'KKYXDM', 'KKDW'), group, score: fields(row, 'ZCJ', 'CJ', 'XSZCJMC', 'ZZCJ', 'ZSCJ'),
       selected: fields(row, 'SFXK'), substituteFrom: fields(row, 'RDKCH'), substituteTo: fields(row, 'TDKCH'),
       statusRaw: fields(row, 'XDZTDM', 'XDZT', 'WCZT', 'TGZT', 'SFTG', 'SFWC', 'SFXD') }];
   });
@@ -71,6 +72,8 @@ export function renderCompletion(meta: CompletionData | null, plan: PlanData | n
   for (const node of known.values()) groups.set(node.code, {
     code: node.code, name: node.name, required: node.required ?? 0, earned: node.earned ?? 0, inProgress: 0, children: [], courses: [],
   });
+  const groupsByName = new Map<string, CompletionGroup | null>();
+  for (const group of groups.values()) groupsByName.set(group.name, groupsByName.has(group.name) ? null : group);
   const roots: CompletionGroup[] = [];
   const linked = new Map<string, string>();
   for (const node of known.values()) {
@@ -101,9 +104,11 @@ export function renderCompletion(meta: CompletionData | null, plan: PlanData | n
       /已修|^(?:1|是|完成|已完成)$/.test(raw) || /^(?:已)?通过$/.test(raw) ? '已修' :
         score ? passed(score) ? '已修' : '未通过' :
           /^(?:1|是|true)$/i.test(course.selected) || selected.has(course.name) ? '在修' : '未修';
-    const group = groups.get(course.groupCode) ?? extras;
+    const group = groups.get(course.groupCode) ?? groupsByName.get(course.group) ?? extras;
     group.courses.push({ code: course.code, name: course.name, credit: course.credit, status,
-      score: score || undefined, term: course.term || grade?.term || undefined });
+      score: score || undefined, term: course.term || grade?.term || undefined,
+      nature: course.nature, category: course.category, hours: course.hours, examType: course.examType,
+      dept: course.dept, substituteFrom: course.substituteFrom, substituteTo: course.substituteTo });
   }
   if (plan) for (const slot of slots) {
     if (names.has(slot.name) || slot.code && codes.has(slot.code)) continue;
@@ -130,4 +135,15 @@ export function renderCompletion(meta: CompletionData | null, plan: PlanData | n
   return { plan: meta?.plan ?? '', totalRequired: meta?.totalRequired ?? roots.reduce((total, group) => total + group.required, 0),
     totalEarned: meta?.totalEarned ?? roots.reduce((total, group) => total + group.earned, 0),
     groups: roots, fetchedAt: meta?.fetchedAt ?? plan!.fetchedAt };
+}
+
+export function selectPlanCourses(groups: CompletionGroup[], query: PlanCourseQuery = {}): PlanCourseView[] {
+  const { status, term, nature, group: name } = query;
+  return groups.flatMap(group => [
+    ...group.courses.filter(course => (!status || course.status === status) && (!term || course.term?.includes(term)) &&
+      (!nature || course.nature?.includes(nature) || course.category?.includes(nature)) &&
+      (!name || group.name.includes(name)))
+      .map(course => ({ ...course, group: group.name, groupCode: group.code })),
+    ...selectPlanCourses(group.children, query),
+  ]);
 }

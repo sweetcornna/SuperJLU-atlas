@@ -146,3 +146,50 @@ test('REV2-7 building dictionaries can require pId rather than the room query ca
   assert.deepEqual((await mod.meta()).buildings.map(b => [b.id, b.campusId]), [['B1', '01'], ['B2', '02']]);
   assert.ok((await mod.day('2026-10-20', 'B1')).length > 0);
 });
+
+test('R3-16：POST 不受支持时实际发送元数据 GET ?*json=1', async () => {
+  const { createSuperJLU } = await import('../../src/index.ts');
+  const { makeHost } = await import('../app/fake.ts');
+  const { host } = makeHost();
+  const seen: string[] = [];
+  host.http.request = async req => {
+    const url = new URL(req.url);
+    const meta = url.pathname.endsWith('/modules/kxjscx.do');
+    if (meta) seen.push(req.method + ' ' + url.search);
+    const getMeta = meta && req.method === 'GET' && url.search === '?*json=1';
+    return { status: meta ? getMeta ? 200 : 405 : 200, url: req.url,
+      headers: [['set-cookie', '_WEU=fixture; Path=/']], body: getMeta ? btoa(JSON.stringify({ fields: ['KSZWS'] })) : '' };
+  };
+  const app = createSuperJLU(host);
+  assert.equal((await app.rooms.meta()).campuses[0]?.id, '01');
+  assert.deepEqual(seen, ['POST ', 'GET ?*json=1']);
+});
+
+test('R3-17：考试座位和元数据自定义字段用于表单与筛选', async () => {
+  const { ctx } = setup();
+  const emap = ctx.client.emap;
+  ctx.client.emap = async <T>(app, path, form) => {
+    if (!path.endsWith('/cxkxjs.do')) return emap<T>(app, path, form);
+    assert.deepEqual([form.KSZWS_MIN, form.SFKT], ['80', '1']);
+    return { rows: [
+      { JASDM: 'a', JASMC: 'A', KSRS: '90', SFKT: '1' },
+      { JASDM: 'b', JASMC: 'B', KSZWS: '40', SFKT: '1' },
+      { JASDM: 'c', JASMC: 'C', KSZWS: '100', SFKT: '0' },
+    ] } as T;
+  };
+  const rooms = createRoomsModule(ctx);
+  const found = await rooms.query({ date: '2026-09-07', campusId: '01', periods: [1, 2], minExamSeats: 80, extra: { SFKT: '1' } });
+  assert.deepEqual(found.map(room => [room.id, room.examSeats]), [['a', 90]]);
+});
+
+test('R3-10：多周范围解析展开、去重并排序', async () => {
+  const { default: fc } = await import('fast-check');
+  const { roomWeeks } = await import('../../src/rooms/search.ts');
+  fc.assert(fc.property(fc.array(fc.tuple(fc.integer({ min: 1, max: 53 }), fc.integer({ min: 1, max: 53 })),
+    { minLength: 1, maxLength: 12 }), pairs => {
+    const ranges = pairs.map(([a, b]) => [Math.min(a, b), Math.max(a, b)] as const);
+    const input = ranges.map(([a, b]) => `${a}-${b}`).join(',');
+    assert.deepEqual(roomWeeks(input), Array.from({ length: 53 }, (_, i) => i + 1)
+      .filter(week => ranges.some(([a, b]) => week >= a && week <= b)));
+  }));
+});

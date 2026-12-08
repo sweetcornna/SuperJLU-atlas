@@ -97,7 +97,7 @@ export function parseExam(row: Row): Exam | null {
   const end = start ? `${date}T${to}` : null;
   const place = s(row.JASMC) || '待定', seat = s(row.ZWH) || undefined, kind = s(row.KSMC) || undefined;
   const id = first(row, 'KSRWID', 'WID') || hashText(JSON.stringify([s(row.XNXQDM), name, date, start, place, seat, kind]));
-  return { id, name, date, start, end, place, seat, kind, status: start ? 'upcoming' : 'unscheduled' };
+  return { id, name, date, start, end, place, seat, kind, term: s(row.XNXQDM) || undefined, status: start ? 'upcoming' : 'unscheduled' };
 }
 
 function roomName(raw: string): string {

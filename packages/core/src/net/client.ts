@@ -8,7 +8,7 @@ import type { CookieJar } from './cookies.ts';
 import { CAS_SERVICE, IEDU_ORIGIN, PORTAL, casLoginUrl, emapIndex, looksLikeLogin, siteFor } from './sites.ts';
 import { CasRedirect, mayReplay, Transport } from './transport.ts';
 import type { TransportOptions } from './transport.ts';
-import { requireEmapPermission } from './emap-policy.ts';
+import { requireEmapPermission, roomMetaGet } from './emap-policy.ts';
 import { parseUrl } from './url.ts';
 
 export class NetworkClient implements SchoolClient {
@@ -149,13 +149,15 @@ export class NetworkClient implements SchoolClient {
     if (target.origin !== IEDU_ORIGIN || !target.pathname.startsWith('/jwapp/sys/')) {
       throw new ParseError('emap', '教务模块路径无效');
     }
-    const scope = app === 'kxjas' ? 'rooms' as const : undefined;
-    requireEmapPermission('POST', target, scope);
+    const isRoomMetaGet = app === 'kxjas' && target.pathname + target.search === roomMetaGet;
+    const method = isRoomMetaGet ? 'GET' : 'POST';
+    const scope = isRoomMetaGet ? 'rooms-meta' : app === 'kxjas' ? 'rooms' : undefined;
+    requireEmapPermission(method, target, scope);
     const epoch = this.#sessions.epoch;
     await this.#enterApp(app);
     if (epoch !== this.#sessions.epoch) throw new SessionExpiredError('jwxt');
-    const reply = await this.#request('POST', target.href, {
-      form,
+    const reply = await this.#request(method, target.href, {
+      form: isRoomMetaGet ? undefined : form,
       emapScope: scope,
       site: 'jwxt',
       idempotent: true, // Read-only module calls may resume after an expired session was replaced.

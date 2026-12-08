@@ -1,7 +1,12 @@
-import type { GpaRuleId, NoticeItem, SuperJLU } from '../api.ts';
-import { checkArguments, choice, flag, integer, required, shape, string, strings, ToolError } from './schema.ts';
+import type { GpaRuleId, NoticeItem, RoomSort, SuperJLU } from '../api.ts';
+import { checkArguments, choice, flag, integer, required, shape, string, stringMap, strings, ToolError } from './schema.ts';
 import type { Fields, Tool } from './schema.ts';
-import { array, bool, completion, dateForWeek, dateValue, either, examRows, groupsOf, int, nil, num, page, pageOf, paging, past, periodRange, shanghaiDate, sliceText, str } from './views.ts';
+import { queryNotices, resolveNoticeChannel } from '../notices/channels.ts';
+import { attendance } from '../timetable/attendance.ts';
+import { searchRooms } from '../rooms/search.ts';
+import { selectPlanCourses } from '../jwxt/plan.ts';
+import { examRows } from '../jwxt/exams-view.ts';
+import { array, bool, completion, dateValue, either, groupsOf, int, nil, num, page, pageOf, paging, past, periodRange, shanghaiDate, sliceText, str } from './views.ts';
 
 const text = (a: Fields, name: string, fallback = '') => (a[name] as string | undefined) ?? fallback;
 const number = (a: Fields, name: string, fallback = 0) => (a[name] as number | undefined) ?? fallback;
@@ -13,8 +18,8 @@ const scheme = string('方案 ID 或名称，可用 gpa_schemes 查看', 'compre
 const rule = choice('换算规则，auto 按入学年级选用，省略则使用 App 设置', 'auto', 'jlu-2016', 'jlu-new', 'reported');
 const campus = required(string('校区代码，可用 list_campuses 查看', '01'));
 const keyword = string('标题或单位关键词', '图书馆');
-const refresh = flag('是否显式联网刷新 App 当前关注的栏目，默认只读缓存');
-const session = shape({ slotId: str, date: str, start: str, end: str, week: int, name: str, place: str,
+const refresh = flag('是否显式联网刷新选定栏目，默认只读缓存');
+const session = shape({ slotId: str, date: either(str, nil), start: str, end: str, week: int, name: str, place: str,
   teacher: str, periods: array(int), color: str, adjusted: shape({ kind: str, detail: str }) }, ['adjusted']);
 const grade = shape({ key: str, legacyKey: str, term: str, name: str, code: str, nature: str, category: str,
   credit: num, scoreText: str, score: either(num, nil), reportedPoint: either(num, nil), passFail: bool,
@@ -73,23 +78,26 @@ export function toolsFor(app: SuperJLU): Map<string, Tool> {
   function add(name: string, description: string, properties: Tool['properties'], outputSchema: Fields, run: Tool['run'], openWorld = false) {
     entries.push({ name, description, properties, outputSchema, run, openWorld });
   }
-  const day = (date: string, args: Fields) => ({ date, ...page(app.schedule.day(date), args) });
+  const day = (query: Parameters<typeof attendance>[1], args: Fields) => {
+    const { date, items } = attendance(app, query);
+    return { date, ...page(items, args) };
+  };
   add('courses_today', '查询北京时间今天的课表。 Today’s classes.', paging, pageOf(session, { date: str }),
-    a => day(shanghaiDate(), a));
+    a => day({ date: shanghaiDate() }, a));
   add('courses_on_day', '按日期或教学周和星期查询课表。 Classes on a given day.',
-    { date: string('北京时间的日期', '2026-09-09', 10), week, weekday, ...paging }, pageOf(session, { date: str }), a => {
+    { date: string('北京时间的日期', '2026-09-09', 10), week, weekday, ...paging }, pageOf(session, { date: either(str, nil) }), a => {
       if (a.date !== undefined) {
         if (a.week !== undefined || a.weekday !== undefined) throw new ToolError('日期和教学周查询方式任选一个。');
         dateValue(text(a, 'date'));
-        return day(text(a, 'date'), a);
+        return day({ date: text(a, 'date') }, a);
       }
       if (a.week === undefined || a.weekday === undefined) throw new ToolError('请提供日期，或同时提供 week 和 weekday。');
-      return day(dateForWeek(app, number(a, 'week'), number(a, 'weekday')), a);
+      return day({ week: number(a, 'week'), weekday: number(a, 'weekday') }, a);
     });
   add('courses_in_week', '查询指定教学周，默认本周。 Weekly timetable.', { week, ...paging },
     pageOf(session, { week: either(int, nil) }), a => {
       const n = a.week as number | undefined ?? app.schedule.currentWeek();
-      return { week: n, ...page(n === null ? [] : app.schedule.week(n), a) };
+      return { week: n, ...page(n === null ? [] : attendance(app, { week: n }).items, a) };
     });
   add('next_class', '查询下一节课。 Next class.', {}, shape({ session: either(session, nil) }),
     () => ({ session: page([app.schedule.next()]).items[0] ?? null }));
@@ -130,12 +138,13 @@ export function toolsFor(app: SuperJLU): Map<string, Tool> {
       return { plan: sliceText(plan, 0, 1024), totalRequired, totalEarned, fetchedAt, ...page(rows, a) };
     });
   add('plan_courses', '查看本地培养方案课程，支持学期、修读状态及课组筛选。 Degree plan courses.',
-    { status: string('修读状态，如已修或在修', '已修'), term, group: string('课组名称', '基础'), ...paging },
-    pageOf(shape({ code: str, name: str, credit: num, status: str, term: str, score: str, group: str, groupCode: str }, ['term', 'score'])), a => {
-      const rows = groupsOf(completion(app)).flatMap(({ group }) =>
-        group.courses.map(c => ({ ...c, group: group.name, groupCode: group.code })));
-      return page(rows.filter(c => (!a.status || c.status === a.status)
-        && (!a.term || c.term?.includes(text(a, 'term'))) && (!a.group || c.group.includes(text(a, 'group')))), a);
+    { status: string('修读状态，如已修或在修', '已修'), term, group: string('课组名称', '基础'), nature: string('课程性质或类别', '必修'), ...paging },
+    pageOf(shape({ code: str, name: str, credit: num, status: str, term: str, score: str, group: str, groupCode: str,
+      nature: str, category: str, hours: str, examType: str, dept: str, substituteFrom: str, substituteTo: str },
+    ['term', 'score', 'nature', 'category', 'hours', 'examType', 'dept', 'substituteFrom', 'substituteTo'])), a => {
+      const data = completion(app);
+      const query = { status: text(a, 'status'), term: text(a, 'term'), group: text(a, 'group'), nature: text(a, 'nature') };
+      return page(app.plan?.courses(query) ?? selectPlanCourses(data.groups, query), a);
     });
   add('timetable_adjustments', '查看已同步的调课、停课或补课记录。 Timetable adjustments.', paging,
     pageOf(shape({ id: str, kind: str, course: str, detail: str, from: placement, to: placement }, ['from', 'to']),
@@ -151,31 +160,30 @@ export function toolsFor(app: SuperJLU): Map<string, Tool> {
   add('list_room_types', '列出教室类型代码。 List room types.', paging, pageOf(campusSchema),
     async a => page((await app.rooms.meta()).types, a), true);
   add('free_rooms', '按校区、日期和节次查询空教室，使用已保存的教务会话。 Find available rooms.',
-    { campus, ...today, week, weekday, periods: string('节次范围，默认 1-2', '3-4', 5),
+    { campus, ...today, week, weeks: string('教学周列表或范围', '1-3,5'), weekday, periods: string('节次范围，默认 1-2', '3-4', 5),
       building: string('楼栋代码，多个用逗号分隔', 'b1'), room_type: string('教室类型代码或名称', '普通'),
       seat_min: integer('最少普通座位数', 40, 0, Number.MAX_SAFE_INTEGER),
-      seat_max: integer('最多普通座位数', 120, 0, Number.MAX_SAFE_INTEGER), exclude_special: flag('排除专用教室'), ...paging },
+      seat_max: integer('最多普通座位数', 120, 0, Number.MAX_SAFE_INTEGER),
+      exam_seat_min: integer('最少考试座位数', 40, 0, Number.MAX_SAFE_INTEGER),
+      exam_seat_max: integer('最多考试座位数', 120, 0, Number.MAX_SAFE_INTEGER),
+      extra: stringMap('元数据筛选字段'), sort: choice('排序字段', 'name', 'building', 'seats', 'exam_seats', '-name', '-building', '-seats', '-exam_seats'),
+      exclude_special: flag('排除专用教室'), ...paging },
     pageOf(shape({ id: str, name: str, building: str, campusId: str, seats: either(num, nil), type: str,
-      freeUntilPeriod: either(int, nil) }, ['freeUntilPeriod']), { date: str }), async a => {
-      const byWeek = a.week !== undefined || a.weekday !== undefined;
-      if (byWeek && (a.date !== undefined || a.week === undefined || a.weekday === undefined)) {
-        throw new ToolError('请提供日期，或同时提供 week 和 weekday。');
-      }
-      const date = byWeek ? dateForWeek(app, number(a, 'week'), number(a, 'weekday')) : text(a, 'date', shanghaiDate());
-      dateValue(date);
-      const periods = periodRange(text(a, 'periods', '1-2'));
+      freeUntilPeriod: either(int, nil), examSeats: either(int, nil) }, ['freeUntilPeriod', 'examSeats']),
+    { date: either(str, nil), dates: array(str) }), async a => {
+      if (a.week !== undefined && a.weeks !== undefined) throw new ToolError('week 和 weeks 任选一个。');
+      const weeks = a.weeks as string | undefined ?? (a.week === undefined ? undefined : String(a.week));
+      if (a.date !== undefined && weeks !== undefined) throw new ToolError('日期和教学周任选一个。');
+      const date = weeks === undefined ? text(a, 'date', shanghaiDate()) : undefined;
       const buildingIds = text(a, 'building').split(',').map(s => s.trim()).filter(Boolean);
-      const minSeats = a.seat_min as number | undefined, maxSeats = a.seat_max as number | undefined;
-      if (minSeats !== undefined && maxSeats !== undefined && maxSeats < minSeats) throw new ToolError('最多座位数须大于或等于最少座位数。');
-      const roomType = text(a, 'room_type');
-      const [found, meta] = await Promise.all([
-        app.rooms.query({ date, periods, campusId: text(a, 'campus'),
-          buildingIds: buildingIds.length ? buildingIds : undefined, minSeats, excludeSpecial: a.exclude_special as boolean | undefined }),
-        roomType ? app.rooms.meta() : undefined,
-      ]);
-      const typeName = meta?.types.find(t => t.id === roomType)?.name;
-      return { date, ...page(found.filter(r => (!roomType || r.type === roomType || r.type === typeName) &&
-        (maxSeats === undefined || maxSeats === 0 || (r.seats !== null && r.seats <= maxSeats))), a) };
+      const query = { date, weeks, weekday: a.weekday as number | undefined, periods: periodRange(text(a, 'periods', '1-2')),
+        campusId: text(a, 'campus'), buildingIds: buildingIds.length ? buildingIds : undefined,
+        minSeats: a.seat_min as number | undefined, maxSeats: a.seat_max as number | undefined,
+        minExamSeats: a.exam_seat_min as number | undefined, maxExamSeats: a.exam_seat_max as number | undefined,
+        roomType: text(a, 'room_type') || undefined, extra: a.extra as Record<string, string> | undefined, sort: a.sort as RoomSort | undefined,
+        excludeSpecial: a.exclude_special as boolean | undefined };
+      const result = await (app.rooms.search?.(query) ?? searchRooms(app.rooms, app.state.get().calendar?.termStart ?? null, query));
+      return { date: result.results.length === 1 ? result.results[0]!.date : null, dates: result.results.map(row => row.date), ...page(result.items, a) };
     }, true);
   const searchArgs = { keyword, ...paging };
   add('search_notices', '搜索已缓存的 OA 和学院通知。 Search cached notices.',
@@ -196,9 +204,10 @@ export function toolsFor(app: SuperJLU): Map<string, Tool> {
         nextTextOffset: end < detail.text.length ? end : null, attachments: page(detail.attachments, a), images: page(detail.images, a) };
     }, true);
   add('oa_notices', '查询校内 OA 通知，默认只读缓存。 List OA notices.',
-    { ...searchArgs, category: choice('校内通知栏目 ID 或名称', 'oa', '校内通知', '179577', ''), refresh }, pageOf(notice), async a => {
-      if (a.refresh === true) await app.notices.refresh();
-      return page(search(app, text(a, 'keyword'), 'oa').map(noticeRow), a);
+    { ...searchArgs, category: string('校内通知栏目 ID 或名称', '179577'), refresh }, pageOf(notice), async a => {
+      const channel = resolveNoticeChannel(app, text(a, 'category'));
+      if (channel.startsWith('college:')) throw new ToolError('学院通知请使用 college_notices。');
+      return page((await queryNotices(app, { channel, keyword: text(a, 'keyword'), refresh: a.refresh === true })).map(noticeRow), a);
     }, true);
   add('college_notices', '列出学院栏目，或查询某个学院的通知。 List college channels or notices.',
     { ...searchArgs, college: string('学院栏目 ID 或名称，如 college:cs', '计算机'), refresh },
@@ -206,19 +215,15 @@ export function toolsFor(app: SuperJLU): Map<string, Tool> {
       const channels = listChannels(app).filter(c => c.id.startsWith('college:'));
       const college = text(a, 'college');
       if (!college) return { kind: 'channels', ...page(channels, a) };
-      const chosen = channels.find(c => c.id === college || c.id === 'college:' + college || c.name === college);
-      const matches = chosen ? [chosen] : channels.filter(c => c.name.includes(college));
-      if (matches.length !== 1) throw new ToolError('找不到唯一学院栏目，请先查看栏目 ID。');
-      const id = matches[0]!.id;
-      if (a.refresh === true) {
-        if (!app.state.get().prefs.noticeChannels.includes(id)) throw new ToolError('请先在 App 关注该学院栏目后再刷新。');
-        await app.notices.refresh();
-      }
-      return { kind: 'notices', ...page(search(app, text(a, 'keyword'), id).map(noticeRow), a) };
+      const channel = resolveNoticeChannel(app, college, true);
+      const rows = await queryNotices(app, { channel, keyword: text(a, 'keyword'), refresh: a.refresh === true });
+      return { kind: 'notices', ...page(rows.map(noticeRow), a) };
     }, true);
-  add('oa_new_matches', '查看缓存中命中订阅的 OA 通知，按发布时间筛选。 Cached OA subscription matches.',
+  add('oa_new_matches', '查看已记录的订阅命中，按命中时间筛选。 Saved subscription matches.',
     { since: string('北京时间起点，如 2026-09-09T08:00:00', '2026-09-09T08:00:00', 19), ...paging },
-    pageOf(shape({ ...noticeFields, matched: array(str) })), a => {
+    pageOf(shape({ ...noticeFields, matched: array(str), ruleId: str, matchedAt: str, keywordsHit: array(str) },
+      ['ruleId', 'matchedAt', 'keywordsHit']), { rules: array(shape({ id: str, keyword: str, createdAt: str,
+        sources: either(str, array(str)), keywords: array(str), depts: array(str), channel: str }, ['keywords', 'depts', 'channel'])) }), async a => {
       const since = text(a, 'since');
       if (since) {
         dateValue(since.slice(0, 10));
@@ -226,8 +231,13 @@ export function toolsFor(app: SuperJLU): Map<string, Tool> {
           throw new ToolError('since 须为北京时间 YYYY-MM-DDTHH:MM:SS。');
         }
       }
-      return page(search(app, '', 'oa').filter(n => n.matched.length && (!since || (n.publishedAt ?? '') > since))
-        .map(n => ({ ...noticeRow(n), matched: n.matched.slice(0, 10) })), a);
+      const rules = app.state.get().subscriptions;
+      const matches = await app.notices.matches?.(since);
+      const rows = matches?.map(item => ({ ...noticeRow(item), matched: item.matched, ruleId: item.ruleId,
+        matchedAt: item.matchedAt, keywordsHit: item.keywordsHit })) ??
+        search(app, '', 'oa').filter(item => item.matched.length && !since)
+          .map(item => ({ ...noticeRow(item), matched: item.matched }));
+      return { rules, ...page(rows, a) };
     });
   add('campus_links', '列出校园服务链接与 WebVPN 提示。 List campus links.', paging, pageOf(link),
     a => page(app.campus.links(), a));
@@ -235,7 +245,10 @@ export function toolsFor(app: SuperJLU): Map<string, Tool> {
     const s = app.state.get().session;
     return { ...s, needs_login: s.jwxt === 'none' || s.jwxt === 'expired' };
   };
-  add('sessions_status', '查看本地教务和 WebVPN 登录状态。 Local session status.', {}, state, localStatus);
+  add('sessions_status', '查看各站点的本地会话状态。 Local campus session status.', {},
+    shape({ jwxt: str, vpn: str, checkedAt: either(str, nil), needs_login: bool,
+      sites: array(shape({ id: str, name: str, state: str, checkedAt: either(str, nil) })) }, ['sites']),
+    () => ({ ...localStatus(), ...(app.sessions && { sites: app.sessions.list() }) }));
   add('session_status', '查看教务是否需要重新登录。 Check local sign-in status.', {}, state, localStatus);
   return new Map(entries.map(tool => [tool.name, tool]));
 }

@@ -173,3 +173,29 @@ test('REV2-3 assembled app discards recalculation refresh results after a route 
   assert.notEqual(core.state.get().sync.completion.status, 'ok');
   assert.notEqual(core.state.get().sync.plan.status, 'ok');
 });
+
+test('R3-9：教务已重算，学业数据刷新失败单独报告', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  let summaries = 0;
+  const core = createSuperJLU(makeHost().host, { client: fakeClient({
+    async emap<T>(_app, path) {
+      if (path.endsWith('cxxsscfa.do') && ++summaries <= 2) {
+        return { datas: { cxxsscfa: { rows: [{ XH: 's1', PYFADM: 'p1', CZSJ: 'T' + summaries }] } } } as T;
+      }
+      throw new Error('模拟刷新失败');
+    },
+    async request(_, url) {
+      return response(url.endsWith('/bysc.do') ? '{"code":0}' : '{"rows":[{"ZS":"4","YWCS":"4"}]}', url);
+    },
+  }) });
+  const { jobId } = await core.academic.recalculate(true);
+  await new Promise(resolve => setImmediate(resolve));
+  t.mock.timers.tick(2_000);
+  await new Promise(resolve => setImmediate(resolve));
+  t.mock.timers.tick(16);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(core.state.get().sync.plan.status, 'error');
+  const job = await core.academic.job(jobId);
+  assert.equal(job.state, 'error');
+  assert.match(job.message ?? '', /已重新计算.*刷新失败/);
+});

@@ -9,7 +9,8 @@ const roomActions = new Set([
 ]);
 const dictionary = /^\/jwapp\/code\/(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|5c3a6b1e-0f1d-4a7e-9b8e-jaslx000001)\.do$/i;
 export const academicRecalculate = Symbol('academic.recalculate');
-export type EmapScope = 'rooms' | 'rooms-entry' | typeof academicRecalculate;
+export const roomMetaGet = roomRoot + 'kxjscx.do?*json=1';
+export type EmapScope = 'rooms' | 'rooms-meta' | 'rooms-entry' | typeof academicRecalculate;
 const roomEntries = new Set(['/jwapp/sys/kxjas/*default/index.do', '/jwapp/sys/emaphome/portal/index.do']);
 
 export function requireRoomPath(url: URL): void {
@@ -23,6 +24,9 @@ export function requireEmapPermission(method: string, url: URL, scope?: EmapScop
   if (scope === 'rooms') {
     if (method !== 'POST') throw new ParseError('rooms', '教室查询跳转到不支持的接口');
     requireRoomPath(url);
+  }
+  if (scope === 'rooms-meta' && (method !== 'GET' || url.href !== origin + roomMetaGet)) {
+    throw new ParseError('rooms', '教室元数据跳转到不支持的接口');
   }
   if (scope === 'rooms-entry' && (method !== 'GET' || url.origin !== origin || !roomEntries.has(url.pathname)
       || url.username || url.password || url.search || url.hash)) {
