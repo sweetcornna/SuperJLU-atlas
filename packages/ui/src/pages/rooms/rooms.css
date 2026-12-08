@@ -8,6 +8,7 @@
 .pcell b{font-size:var(--fs-callout);font-weight:600;line-height:1.1}
 .pcell small{font-size:var(--fs-caption);color:var(--ink3);line-height:1.2}
 .pcell:hover{background:color-mix(in srgb,var(--surface-raised),var(--ink) 4%)}
+.pcell:hover:not([aria-pressed=true]) small{color:var(--ink2)} /* UI4-P3-2：深色下悬停底色变亮，ink3 只剩 4.16:1 */
 .pcell[aria-pressed=true]{background:var(--accent-fill);color:var(--on-accent);box-shadow:none}
 /* UI4-P3-2：选中节次的开始时间直接用 onAccent（原先 opacity .85 叠在 accentFill 上只有 4.06:1） */
 .pcell[aria-pressed=true] small{color:inherit}

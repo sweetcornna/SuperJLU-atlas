@@ -308,32 +308,42 @@ function contrastAudit() {
   return { bad: [...new Set(bad)], checked };
 }
 
+// 等过渡/动画结束再测（选中态、主题切换有 140ms 背景过渡，中途的颜色不是用户最终看到的）
+const settled = page => page.waitForFunction(() => document.getAnimations().every(a => a.playState !== 'running'), null, { timeout: 3000 });
+const audit = async page => { await settled(page); return page.evaluate(contrastAudit); };
+
 for (const scheme of ['light', 'dark']) {
   test(`UI4-P3-2 课表（含停课课块）、课程详情、空教室（含已选节次）、通知筛选胶囊：DOM 实测文字对比度达标（${scheme}）`, async () => {
     for (const [platform, view] of [['macos', VIEW.desktop], ['ios', VIEW.iphone]]) {
       const { page, ctx } = await open(browser, srv.url, { platform, scheme }, view);
       const where = s => scheme + '/' + platform + ' ' + s;
       await page.waitForSelector('.course.cancelled');
-      let a = await page.evaluate(contrastAudit);
+      let a = await audit(page);
       assert.ok(a.checked > 30, where('课表检查的文字太少：' + a.checked));
       assert.deepEqual(a.bad, [], where('课表'));
       await page.locator('.course.cancelled').first().click();
       await page.waitForSelector('.layer .cd-rows');
-      assert.deepEqual((await page.evaluate(contrastAudit)).bad, [], where('停课课程详情'));
+      assert.deepEqual((await audit(page)).bad, [], where('停课课程详情'));
       await page.keyboard.press('Escape');
       await page.waitForSelector('.layer', { state: 'detached' });
       await page.locator('.course:not(.cancelled)').first().click();
       await page.waitForSelector('.layer .cd-rows');
-      assert.deepEqual((await page.evaluate(contrastAudit)).bad, [], where('课程详情'));
+      assert.deepEqual((await audit(page)).bad, [], where('课程详情'));
       await page.keyboard.press('Escape');
       await page.waitForSelector('.layer', { state: 'detached' });
       await page.evaluate(() => { location.hash = '#/rooms'; });
       await page.waitForSelector('.pcell[aria-pressed="true"]');
-      a = await page.evaluate(contrastAudit);
+      a = await audit(page);
       assert.deepEqual(a.bad, [], where('空教室'));
+      if (platform === 'macos') {
+        // 悬停态（桌面）：未选中的节次格底色变亮
+        await page.locator('.pcell[aria-pressed="false"]').first().hover();
+        assert.deepEqual((await audit(page)).bad, [], where('空教室 悬停节次'));
+        await page.mouse.move(0, 0);
+      }
       await page.evaluate(() => { location.hash = '#/notices'; });
       await page.waitForSelector('.chip-count');
-      assert.deepEqual((await page.evaluate(contrastAudit)).bad, [], where('通知'));
+      assert.deepEqual((await audit(page)).bad, [], where('通知'));
       await ctx.close();
     }
   });
