@@ -29,6 +29,21 @@ int main(void)
     g_assert_true(autostart_set(path, TRUE, &error));
     g_assert_no_error(error);
     g_assert_true(autostart_enabled(path));
+    g_assert_true(g_key_file_load_from_file(file, path, G_KEY_FILE_NONE, &error));
+    g_assert_false(g_key_file_has_key(file, G_KEY_FILE_DESKTOP_GROUP, G_KEY_FILE_DESKTOP_KEY_HIDDEN, NULL));
+
+    // Ubuntu's Startup Applications writes this when the user unchecks SuperJLU.
+    const char *gnome_enabled = "X-GNOME-Autostart-enabled";
+    g_key_file_set_boolean(file, G_KEY_FILE_DESKTOP_GROUP, gnome_enabled, FALSE);
+    g_assert_true(g_key_file_save_to_file(file, path, &error));
+    g_assert_no_error(error);
+    g_assert_false(autostart_enabled(path));
+    g_assert_true(autostart_set(path, TRUE, &error));
+    g_assert_no_error(error);
+    g_assert_true(autostart_enabled(path));
+    g_assert_true(g_key_file_load_from_file(file, path, G_KEY_FILE_NONE, &error));
+    g_assert_false(g_key_file_has_key(file, G_KEY_FILE_DESKTOP_GROUP, gnome_enabled, NULL));
+
     g_assert_true(autostart_set(path, FALSE, &error));
     g_assert_no_error(error);
     g_assert_false(autostart_enabled(path));
