@@ -23,6 +23,7 @@ const courseFields = ['name', 'teacher', 'location', 'weekday', 'start', 'end', 
 const targetFields = ['id', 'op', 'target', 'slotId', 'jxbid', 'quiet', 'weeks', 'base'];
 const targetPattern = /\|([1-7])\|([1-9]|1\d|20)-([1-9]|1\d|20)$/;
 const keyFor = (slot: CourseSlot) => `${slot.name}|${slot.weekday}|${slot.periods.join('-')}`;
+const legacySources = new WeakMap<TimetableSlot, { id: string; prefix: string; room: string }>();
 const datesEqual = (a: number[], b: number[]) => a.length === b.length && a.every((week, i) => week === b[i]);
 const uniqueWeeks = (weeks: number[]) => [...new Set(weeks.filter(week => Number.isInteger(week) && week > 0 && week <= 30))].sort((a, b) => a - b);
 const str = (value: unknown, max: number) => typeof value === 'string' ? value.trim().slice(0, max) : '';
@@ -189,6 +190,7 @@ export function applyOverlay(base: TimetableSlot[], ops: LegacyOp[]) {
   let applied = 0;
   const issues: string[] = [];
   const byId = new Map<string, string[]>();
+  const missingCopies = new Set<string>();
   function issue(id: string, message: string) {
     issues.push(message);
     byId.set(id, [...byId.get(id) ?? [], message]);
@@ -197,6 +199,8 @@ export function applyOverlay(base: TimetableSlot[], ops: LegacyOp[]) {
     try {
       if (typeof operation.id !== 'string' || !operation.id) throw new Error();
       if (operation.op === 'add') {
+        // A rescheduled copy stays pending with the paired hide when its original occurrence is gone.
+        if (operation.origins && missingCopies.has(operation.id)) continue;
         slots = [...slots, { ...fromLegacy(operation.course, operation.id), origins: operation.origins }];
         applied++;
         continue;
@@ -214,7 +218,13 @@ export function applyOverlay(base: TimetableSlot[], ops: LegacyOp[]) {
         if (saved && (saved.location !== slot.place || saved.teacher !== slot.teacher ||
           (!subset ? !datesEqual(saved.weeks, slot.weeks) : subset.some(week => saved.weeks.includes(week) && !slot.weeks.includes(week))))) changed = true;
         const weeks = slot.weeks.filter(week => !selected.includes(week));
-        const unchanged = weeks.length ? [{ ...slot, weeks }] : [];
+        const unchanged: TimetableSlot[] = [];
+        const legacy = legacySources.get(slot);
+        if (weeks.length) {
+          const remainder = { ...slot, weeks };
+          if (legacy) legacySources.set(remainder, legacy);
+          unchanged.push(remainder);
+        }
         if (operation.op === 'hide') return unchanged;
         const row = toLegacy(slot);
         const patch = operation.set;
@@ -223,11 +233,20 @@ export function applyOverlay(base: TimetableSlot[], ops: LegacyOp[]) {
           weekday: Number(patch.weekday ?? row.weekday) as CourseSlot['weekday'], start: Number(patch.start ?? row.start),
           end: Number(patch.end ?? row.end), weeks: selected, color: patch.color ?? row.color, note: patch.note ?? row.note,
         };
-        const edited = fromLegacy(course, operation.id);
-        return [...unchanged, { ...edited, classId: slot.classId, code: slot.code, adjusted: slot.adjusted, origins: carryOccurrences(slot, course.weeks) }];
+        const edited = { ...fromLegacy(course, operation.id), classId: slot.classId, code: slot.code,
+          adjusted: slot.adjusted, origins: carryOccurrences(slot, course.weeks) };
+        if (!operation.slotId) {
+          const prefix = `legacy-edit:${JSON.stringify(operation.id)}:`;
+          // Keep the school room in the ID even when the v1 edit replaces the displayed room.
+          const room = prefix + JSON.stringify(slot.place) + ':';
+          edited.id = room + JSON.stringify([slot.id, slot.weeks[0]]);
+          legacySources.set(edited, { id: operation.id, prefix, room });
+        }
+        return [...unchanged, edited];
       });
       slots = next;
       if (hits) applied++;
+      if (!hits && operation.op === 'hide') missingCopies.add(operation.id + 'a');
       if (!hits && !operation.quiet) issue(operation.id, `${operation.target}：教务课表里已找不到这门课，修改暂未生效`);
       if (changed) issue(operation.id, `${operation.target}：教务更新了这门课，请核对个人修改`);
     } catch {
@@ -249,7 +268,8 @@ export function changeOverlay(ops: LegacyOp[], slots: TimetableSlot[], action: O
   if (action.op === 'ack' || action.op === 'detach' || action.op === 'remove') {
     const item = ops.find(operation => operation.id === action.id);
     if (!item) throw new Error('找不到这条课表修改');
-    const updated = action.op === 'remove' ? null : resolveEdit(item, action.op, slots);
+    const updated = action.op === 'remove' ? null : resolveEdit(item, action.op,
+      action.op === 'ack' ? applyOverlay(slots, ops.slice(0, ops.indexOf(item))).slots : slots);
     return flatMap(ops, operation => operation !== item ? [operation] : updated ? [updated] : []);
   }
   const slot = slots.find(item => item.id === action.id);
@@ -261,7 +281,8 @@ export function changeOverlay(ops: LegacyOp[], slots: TimetableSlot[], action: O
     return flatMap(ops, operation => operation !== addition ? [operation] : course.weeks.length ? [decodeOp({ ...addition, course })] : []);
   }
   const base = { weeks: slot.weeks, location: slot.place, teacher: slot.teacher };
-  const target = { id, target: keyFor(slot), slotId: slot.id, jxbid: slot.source === 'school' ? slot.classId : undefined, base, weeks: null };
+  const jxbid = slot.source === 'school' || legacySources.has(slot) ? slot.classId : undefined;
+  const target = { id, target: keyFor(slot), slotId: slot.id, jxbid, base, weeks: null };
   if (action.op === 'hide') {
     const weeks = action.weeks ? uniqueWeeks(action.weeks) : null;
     if (weeks && !weeks.some(week => slot.weeks.includes(week))) throw new Error('所选周次没有这门课');
@@ -279,27 +300,32 @@ export function changeOverlay(ops: LegacyOp[], slots: TimetableSlot[], action: O
 }
 
 function matchingTargets(slots: TimetableSlot[], item: Target) {
-  const exact = item.slotId && slots.find(slot => slot.id === item.slotId);
-  if (exact) return [exact];
+  const { slotId, base } = item;
+  const exact = slotId ? slots.filter(slot => slot.id === slotId) : [];
+  if (exact.length === 1) return exact;
+
   const match = targetPattern.exec(item.target)!;
   const [weekday, start, end] = match.slice(1).map(Number);
-  let matches = slots.filter(slot => {
-    if (slot.source !== 'school') return false;
-    if (!item.jxbid || !slot.classId) return !item.slotId && keyFor(slot) === item.target;
-    return item.jxbid === slot.classId && weekday === slot.weekday && start === slot.periods[0] && end === slot.periods[1];
+  const samePosition = (slot: TimetableSlot) => weekday === slot.weekday && start === slot.periods[0] && end === slot.periods[1];
+  if (!slotId) return slots.filter(slot => slot.source === 'school' && (item.jxbid && slot.classId
+    ? item.jxbid === slot.classId && samePosition(slot) : keyFor(slot) === item.target));
+
+  if (!base) return [];
+  const candidates = exact.length ? exact : slots.filter(slot => {
+    if (slot.source === 'school') return !!item.jxbid && item.jxbid === slot.classId && samePosition(slot);
+    const legacy = legacySources.get(slot);
+    if (!legacy) return false;
+    // Backups from earlier Atlas builds used one user ID for all rows of a v1 edit.
+    if (slotId === 'user:' + legacy.id) return keyFor(slot) === item.target;
+    return slotId.startsWith(legacy.prefix) && item.jxbid === slot.classId && samePosition(slot);
   });
-  // v1 edits cover all official rows at that position, subject to the selected weeks.
-  if (!item.slotId || matches.length <= 1) return matches;
-  const saved = item.base;
-  if (saved) {
-    const weeks = matches.filter(slot => datesEqual(saved.weeks, slot.weeks));
-    if (weeks.length) matches = weeks;
-    if (matches.length > 1) {
-      const rooms = matches.filter(slot => saved.location === slot.place);
-      if (rooms.length) matches = rooms;
-    }
-  }
-  return matches.length === 1 ? matches : [];
+  const overlaps = candidates.filter(slot => slot.weeks.some(week => base.weeks.includes(week)));
+  if (overlaps.length <= 1) return overlaps;
+  const rooms = overlaps.filter(slot => {
+    const legacy = legacySources.get(slot);
+    return legacy && slotId.startsWith(legacy.prefix) ? slotId.startsWith(legacy.room) : slot.place === base.location;
+  });
+  return rooms.length === 1 ? rooms : [];
 }
 
 function resolveEdit(item: LegacyOp, action: 'ack' | 'detach', slots: TimetableSlot[]): LegacyOp | null {

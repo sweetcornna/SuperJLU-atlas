@@ -48,18 +48,14 @@ type TermResponses = { [K in TermModule]: TermResult<K> | undefined } & {
 };
 const validTerm = (value: string) => /^\d{4}-\d{4}-[123]$/.test(value);
 
-function previousExamTerm(record: SavedState, current: string, calendar: Calendar | undefined, at: string): string | undefined {
+function previousExamTerm(record: SavedState, current: string, calendar: Calendar | null | undefined, at: string): string | undefined {
   const [first, next, semester] = current.split('-');
   const previous = semester === '1' ? `${Number(first) - 1}-${first}-2` : `${first}-${next}-${Number(semester) - 1}`;
   const oldExams = previous === record.term ? record.exams : record.history?.[previous]?.exams ?? [];
   const day = at.slice(0, 10);
   if (oldExams.some(exam => pendingExam(examStatus(exam, at), exam.date, day))) return previous;
 
-  const saved = current === record.term ? record.schoolCalendar : record.history?.[current]?.calendar;
-  // 单刷考试无校历时，用常规开学月份估计，避免为判定交界期另发校历请求。
-  const start = calendar?.termStart ?? saved?.termStart ??
-    (semester === '1' ? `${first}-09-01` : `${next}-${semester === '2' ? '03' : '07'}-01`);
-  return Math.abs(dayDiff(day, start)) <= 6 * 7 ? previous : undefined;
+  return calendar?.termStart && Math.abs(dayDiff(day, calendar.termStart)) <= 6 * 7 ? previous : undefined;
 }
 
 export function saveTermHistory(record: SavedState, term: string, updates: ArchivedTerm, syncedAt: TermSyncTimes) {
@@ -135,6 +131,8 @@ export function applyTermSync(record: SavedState, term: TermSelection | { error:
   record.termSyncedAt = { ...record.termSyncedAt };
   for (const [key, response] of entries) {
     if (!response) continue;
+    // A calendar read to check the exam boundary can populate the archive without changing the timetable's sync status.
+    if (examsOnly && key === 'calendar' && ('error' in response || response.value.termId !== currentTerm)) continue;
     if ('error' in response) {
       record.sync[key] = { status: 'error', at, error: errorFor(response.error) };
     } else {
@@ -347,12 +345,19 @@ export function createJwxtBatch(client: SchoolClient, persist: Persist, clock: C
       if ('error' in selection) return Promise.resolve({ error: selection.error });
       return loadTerm(selection.value, key, fetch[key]);
     }
-    const calendarTask = load('calendar');
-    const previousTask = requested.includes('exams') && 'value' in selection && !selection.unconfirmed
+    const checkPrevious = requested.includes('exams') && 'value' in selection && !selection.unconfirmed;
+    const record = checkPrevious ? state() : undefined;
+    const cachedCalendar = checkPrevious && record
+      ? selection.value === record.term ? record.schoolCalendar : record.history?.[selection.value]?.calendar
+      : undefined;
+    const calendarTask = checkPrevious && record && !cachedCalendar && !requested.includes('calendar')
+      ? loadTerm(selection.value, 'calendar', fetch.calendar) : load('calendar');
+    const previousTask = checkPrevious
       ? calendarTask.then(async result => {
         const record = state();
         if (!record) return;
-        const previous = previousExamTerm(record, selection.value, result && 'value' in result ? result.value : undefined, now());
+        const calendar = result && 'value' in result ? result.value : cachedCalendar;
+        const previous = previousExamTerm(record, selection.value, calendar, now());
         if (previous) return { ...await loadTerm(previous, 'exams', () => examsForTerm(previous)), term: previous };
       }) : undefined;
     const [schedule, calendar, adjustments, exams, previousExams] = await Promise.all([
