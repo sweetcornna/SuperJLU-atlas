@@ -21,6 +21,10 @@ final class Round3Tests: XCTestCase {
         json["coveredThrough"] = "2027-04-30"
         let bounded = try ScheduleSnapshot.decode(encodedJSON(json))
         XCTAssertTrue(bounded.isExpired(at: try XCTUnwrap(SchoolTime.parse("2027-04-01T00:00:00"))))
+        json["coveredThrough"] = NSNull()
+        json["termBoundary"] = NSNull()
+        let unknown = try ScheduleSnapshot.decode(encodedJSON(json))
+        XCTAssertNil(unknown.expiresAt)
     }
 
     #if os(iOS)
@@ -108,6 +112,61 @@ extension Round3Tests {
         shell.failed("启动错误夹具")
         XCTAssertFalse(covering)
         XCTAssertEqual(error, "启动错误夹具")
+    }
+
+    @MainActor
+    func testUIFailedRPCRevealsWebErrorPage() async throws {
+        let file = try IsolatedStorage()
+        defer { file.remove() }
+        try Data("<title>fixture</title><main>重新启动</main>".utf8).write(to: file.root.appendingPathComponent("index.html"))
+        #if os(iOS)
+        let snapshots = SnapshotStore(service: file.keys.service)
+        #else
+        let snapshots = SnapshotStore(root: file.root)
+        #endif
+        let host = AppleHost(platform: "test", store: DiskStore(root: file.root, keys: file.keys), snapshots: snapshots)
+        let shell = WebShell(bridge: host, directory: file.root, elapsed: { 0 })
+        let revealed = expectation(description: "front-end failure page was revealed")
+        shell.placeholderChanged = { if !$0 { revealed.fulfill() } }
+        shell.failureChanged = { XCTAssertNil($0, "The native error must not cover the rendered page") }
+        let loaded = expectation(for: NSPredicate { _, _ in shell.web.title == "fixture" }, evaluatedWith: nil)
+        await fulfillment(of: [loaded], timeout: 4)
+        let reply = try await shell.web.callAsyncJavaScript("""
+            return await window.webkit.messageHandlers.superjlu.postMessage({id: 1, op: "ui.failed", args: ["init", "internal"]});
+            """, arguments: [:], in: nil, contentWorld: .page) as? [String: Any]
+        XCTAssertEqual(reply?["ok"] as? Bool, true)
+        await fulfillment(of: [revealed], timeout: 2)
+        let retry = expectation(description: "location.reload starts a new page with its own launch cover")
+        shell.placeholderChanged = { if $0 { retry.fulfill() } }
+        _ = try await shell.web.evaluateJavaScript("location.reload()")
+        await fulfillment(of: [retry], timeout: 2)
+    }
+
+    @MainActor
+    func testOtherInstanceCommitReachesWebViewAsStoreChanged() async throws {
+        let file = try IsolatedStorage()
+        defer { file.remove() }
+        try Data("<title>fixture</title>".utf8).write(to: file.root.appendingPathComponent("index.html"))
+        #if os(iOS)
+        let snapshots = SnapshotStore(service: file.keys.service)
+        #else
+        let snapshots = SnapshotStore(root: file.root)
+        #endif
+        let host = AppleHost(platform: "test", store: DiskStore(root: file.root, keys: file.keys), snapshots: snapshots)
+        let writer = DiskStore(root: file.root, keys: file.keys)
+        let shell = WebShell(bridge: host, directory: file.root, elapsed: { 0 })
+        let loaded = expectation(for: NSPredicate { _, _ in shell.web.title == "fixture" }, evaluatedWith: nil)
+        await fulfillment(of: [loaded], timeout: 4)
+        _ = try await shell.web.callAsyncJavaScript("""
+            window.addEventListener("superjlu:host-event", e => {
+                if (e.detail.type === "storeChanged") document.title = e.detail.names.join();
+            });
+            """, arguments: [:], in: nil, contentWorld: .page)
+        _ = try await host.call("store.get", ["core_state"])
+        shell.ready()
+        try await writer.set("core_state", "external", encrypted: true)
+        let changed = expectation(for: NSPredicate { _, _ in shell.web.title == "core_state" }, evaluatedWith: nil)
+        await fulfillment(of: [changed], timeout: 4)
     }
 
     func testBundlePolicyAllowsNoticeFramesAndDisallowsBlobFrames() {

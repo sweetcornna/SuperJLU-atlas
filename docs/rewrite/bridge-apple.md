@@ -16,7 +16,11 @@ if (!ok) throw Object.assign(new Error(error.message), { code: error.code })
 
 请求 ID 使用数字或字符串。操作名采用 `host.ts` 的点分名称。参数按声明位置放在数组中，方法没有参数时传 `[]`。二进制统一用标准 base64。成功返回 `{id, ok: true, result}`。没有返回值时 `result` 是 `null`。失败返回 `{id, ok: false, error: {code, message}}`。
 
-`on(listener)` 在前端通过 `window.addEventListener('superjlu:host-event', callback)` 实现，`event.detail` 是 `HostEvent`。解绑使用同一个 callback。Apple 原生发送 `resume`、`pause`、`network`、`colorScheme`、`deepLink` 和 `command`。每次页面发出 `ui.ready` 后，宿主派发该页面启动期间暂存的事件。WebContent 终止时，宿主重新载入包内首页。页面可发 `ui.failed`（参数为可选的中文错误文本）显示启动错误并撤下遮罩。主页面载入后 8 秒仍未就绪时也撤下遮罩，有页面内容则直接显示，无内容则显示本机启动错误。安全区的初始值在 `info().safeArea`，后续变化通过 `superjlu:safe-area` DOM 事件发送，`detail` 是同样的四边数值。页面也可使用 `viewport-fit=cover` 和 CSS `env(safe-area-inset-*)`。
+`on(listener)` 在前端通过 `window.addEventListener('superjlu:host-event', callback)` 实现，`event.detail` 是 `HostEvent`。Apple 原生发送 `resume`、`pause`、`network`、`colorScheme`、`deepLink`、`command`、`storeChanged` 和 `storageReset`。在初始化时发现档案重置，宿主先派发 `storageReset`，再回复触发检测的存储请求。其他暂存事件在 `ui.ready` 后派发。WebContent 终止时，宿主重新载入包内首页。
+
+前端画好启动失败页后发送 `ui.failed(code, reason?)`。宿主撤下遮罩，在日志记录阶段和可选的错误短码，保留 WebView 内的重启和诊断按钮。页面执行 `location.reload()` 时重新显示遮罩，等待下一次 `ui.ready` 或 `ui.failed`。主页面载入后 8 秒仍未就绪时也撤下遮罩，有页面内容则直接显示，无内容则显示本机启动错误。
+
+安全区的初始值在 `info().safeArea`，后续变化通过 `superjlu:safe-area` DOM 事件发送，`detail` 是同样的四边数值。页面也可使用 `viewport-fit=cover` 和 CSS `env(safe-area-inset-*)`。
 
 | 操作 | iOS | macOS |
 | --- | --- | --- |
@@ -39,7 +43,7 @@ if (!ok) throw Object.assign(new Error(error.message), { code: error.code })
 
 `file.save` 的返回值是 `saved`、`shared` 或 `cancelled`。文件选择器取消时返回 `null`。
 
-macOS 导航栏快捷键 ⌘1 至 ⌘7 分别发出 `open-tab:schedule`、`open-tab:grades`、`open-tab:exams`、`open-tab:academic`、`open-tab:rooms`、`open-tab:notices`、`open-tab:more`。⌘R 发出 `sync`，⌘, 发出 `settings`。窗口位置和大小由 AppKit 保存。Dock 徽标显示有效快照中今天尚未结束的课数。菜单栏在唤醒、时钟变更及日期变更时重算。菜单常驻，关闭主窗口后仍可打开。同一用户再次启动时，进程锁让已有进程激活主窗口。
+macOS 导航栏快捷键 ⌘1 至 ⌘7 分别发出 `open-tab:schedule`、`open-tab:grades`、`open-tab:exams`、`open-tab:academic`、`open-tab:rooms`、`open-tab:notices`、`open-tab:more`。⌘R 发出 `sync`，⌘, 发出 `settings`。窗口位置和大小由 AppKit 保存。Dock 徽标显示有效快照中今天尚未结束的课数。菜单栏在唤醒、时钟变更及日期变更时重算。菜单常驻，关闭主窗口后仍可打开。
 
 ## HTTP、存储和课表快照
 
@@ -47,9 +51,13 @@ macOS 导航栏快捷键 ⌘1 至 ⌘7 分别发出 `open-tab:schedule`、`open-
 
 `JLUT1` 文件依次为 5 字节标识、12 字节 nonce、密文、16 字节认证标签。AES-256-GCM 的 AAD 是 UTF-8 `jlu-toolkit:<name>`。Atlas 使用服务 `io.github.sweetcornna.superjlu` 和账户 `storage-key`。macOS 旧版从 `jlu-toolkit/storage-key` 读取 Python keyring 保存的 base64 主密钥，`.enc` 的 AAD 名称取文件名去掉扩展名。旧版钥匙串可能弹出 macOS 授权。应用的 v2 登录钥匙串访问控制信任 App 主程序和其内置 CLI。
 
-iOS 使用 `AfterFirstUnlockThisDeviceOnly`。App 使用私有访问组保存 `storage-key`，首次加载时把旧版本的主密钥从共享组迁入私有组。Widget 只有共享访问组的权限，用于读取 `widget-snapshot`。档案目录排除出备份。已有密文而钥匙串确认没有主密钥时，宿主将旧 `store` 目录整体移至同一档案内的 `quarantine-<UUID>`，以空状态启动，并通过原生提示告知用户重新登录。宿主也发送 `{type: 'storageReset', reason: 'missingKey', message: '本机数据无法解密，已重置，请重新登录'}`，供前端接入。 [Apple 钥匙串共享说明](https://developer.apple.com/documentation/security/sharing-access-to-keychain-items-among-a-collection-of-apps)
+iOS 使用 `AfterFirstUnlockThisDeviceOnly`。App 使用私有访问组保存 `storage-key`，首次加载时把旧版本的主密钥从共享组迁入私有组。Widget 只有共享访问组的权限，用于读取 `widget-snapshot`。档案目录排除出备份。 [Apple 钥匙串共享说明](https://developer.apple.com/documentation/security/sharing-access-to-keychain-items-among-a-collection-of-apps)
 
-快照必须是 v2 和上海时区。大于 32 KiB 的 JSON 使用 LZFSE。没有时区后缀的时间按上海解析。快照会在上海午夜、课程起止和有效期截止时切换显示。旧快照按生成日起 14 天覆盖。新快照可提供 `coveredThrough`（包含该上海日期的整天，或排他的 ISO 时间点）。如果另有 `termBoundary`，按两个截止时间中较早者过期。过期后小组件和菜单栏提示“打开 SuperJLU 更新课表”，Dock 角标清空。WidgetKit 在钥匙串首次解锁前暂不可读时请求 15 分钟后刷新；新快照发布也会触发刷新。
+两端都声明 `store-cas`。读写在档案的 `store.lock` 上短暂获取 `flock`，CAS 在同一次持锁期间比较并提交。每条 `SJRV1` 记录同时写入修订号和 AES-GCM 密文，修订号参与认证。旧 `JLUT1` 记录从修订号 0 读起，下次写入自动使用新格式。删除写入带修订号的空记录，`store.list()` 跳过这些记录。一个实例写入后发出档案对应的 Darwin 通知，其他实例比较文件标记并上报改变的名称。
+
+主密钥缺失或密文认证失败时，将整个 `store` 目录原子移至 `quarantine-<reason>-<UUID>` 并清除旧小组件快照。空档案会保留可读取的隔离记录修订号，旧的 CAS 读数随隔离而失效。宿主发送 `storageReset`，理由为 `key-missing` 或 `corrupt`。重新登录的提示由前端统一呈现。
+
+快照必须是 v2 和上海时区。iOS 对大于 32 KiB 的 JSON 使用 LZFSE。没有时区后缀的时间按上海解析。快照会在上海午夜、课程起止和有效期截止时切换显示。旧快照省略 `coveredThrough` 时默认覆盖生成日起 14 天。新快照按 `coveredThrough` 覆盖到该上海日期结束，显式 `null` 表示没有覆盖截止日期。如果另有 `termBoundary`，按已知截止时间中较早者过期。过期后小组件和菜单栏提示“打开 SuperJLU 更新课表”，空间受限的圆形锁屏组件显示“待更新”，Dock 角标清空。WidgetKit 在钥匙串首次解锁前暂不可读时请求 15 分钟后刷新，新快照发布也会触发刷新。
 
 两端将完整提醒计划保存在加密 KV，并登记最早的 64 条可用名额。iOS 进入前台及 BGAppRefresh 唤醒时续排，macOS 定时续排并在唤醒或时钟变动时重算。`notify.schedule` 返回 `{coveredThrough, scheduled, remaining}`，覆盖时间为最后一条已登记提醒的上海本地时间。 [Apple 后台任务文档](https://developer.apple.com/documentation/uikit/using-background-tasks-to-update-your-app)
 
@@ -67,7 +75,9 @@ ln -s /Applications/SuperJLU.app/Contents/Helpers/superjlu ~/.local/bin/superjlu
 ~/.local/bin/superjlu today
 ```
 
-macOS App、CLI 和 MCP 在整个进程生命周期内使用同一个档案锁。运行 CLI 或 MCP 之前需退出正在使用同一档案的 App 或命令。JavaScriptCore 加载 `Contents/Resources/core.iife.js`。工厂使用 `globalThis.SuperJLUCore.createSuperJLU`。宿主同时注入全局 `HostBridge`，并将它作为工厂参数。初始化后普通命令交给 `core.cli.run(argv, io)`。支持 stdout、stderr、提示和命令退出码。密码提示由终端关闭回显。
+macOS App、CLI 和长驻 MCP 可同时运行，通过同一档案的修订号提交改动。JavaScriptCore 加载 `Contents/Resources/core.iife.js`。工厂使用 `globalThis.SuperJLUCore.createSuperJLU`。宿主同时注入全局 `HostBridge`，并将它作为工厂参数。初始化后普通命令交给 `core.cli.run(argv, io)`。支持 stdout、stderr、提示和命令退出码。密码提示由终端关闭回显。
+
+CLI 接受显式文件路径与标准输入 `-`，原样读取 CSV 字节，输出用 UTF-8 原子写入普通文件。路径以启动 CLI 的工作目录解析，支持 `~`。禁止向 Atlas 档案、旧版档案、`~/.ssh` 和用户钥匙串目录写入，检查以解析符号链接后的路径为准。MCP 通过 `JLU_SCHEDULE_CSV`、`JLU_GRADES_CSV`、`JLU_EXAMS_CSV` 读取启动者指定的普通文件。
 
 以 `argv: ["mcp"]` 启动命令时，每行输入一个 UTF-8 JSON-RPC 消息。每条响应各占 stdout 一行，诊断走 stderr，通知可无响应。协议方法由核心 `mcp.handle` 处理。无窗口模式支持 HTTP、加密和偏好、旧版导入、灰度以及快照写入。界面、通知、剪贴板、文件选择等窗口相关操作返回 `unsupported`。单建 `superjlu` target 用于开发，运行时使用 App 包内的副本以找到核心。
 
@@ -86,7 +96,9 @@ xcodebuild -project apps/apple/SuperJLU.xcodeproj -scheme SuperJLU-iOS \
 
 ### 学校模拟器验收
 
-先启动仓库内的 `packages/sim`。该用例使用模拟器固定学期，并通过正式核心完成图形码、微信码、全量同步和提醒设置。UI 主线程渲染完成后，原生记录 `ui.ready`。前端分支尚未提供登录和提醒设置页面，因此本用例从 Debug WebView 调用同一核心 API。XCTest 接受 iOS 模拟器的通知授权，并检查桌面课程组件和截图。
+先启动仓库内的 `packages/sim`。用 `--school-simulator-acceptance` 启动 Debug App 时，验收脚本在实际 WKWebView 中操作登录表单、微信码、七页导航和外观选项。图形码走应用的自动识别流程。通过同步状态检查十项全量同步，并记录启动、登录、同步、七页往返耗时、刷新发布和应用进程的物理内存。也统计 WebView 控制台错误与外部资源。启用 `SUPERJLU_ACCEPTANCE_SHOTS=1` 后，每页保存一份浅色与深色截图。iOS 默认写进应用的 `Documents/acceptance`，macOS 可通过 `SUPERJLU_ACCEPTANCE_OUTPUT` 指定输出目录。
+
+独立的 `SimulatorFlow` 继续验证提醒授权与主屏幕 WidgetKit 实例。
 
 ```sh
 node packages/sim/src/cli.ts --rtt 30 --vpn-rtt 80 --cert-dir "$SCRATCH/sim-certs"
@@ -94,8 +106,10 @@ TEST_RUNNER_SUPERJLU_SCHOOL_SIMULATOR="$SIM_URL" xcodebuild test \
   -project apps/apple/SuperJLU.xcodeproj -scheme SimulatorFlow \
   -destination "id=$SIMULATOR_ID" -derivedDataPath "$SCRATCH/ios" \
   -parallel-testing-enabled NO CODE_SIGN_IDENTITY=-
-SUPERJLU_SCHOOL_SIMULATOR="$SIM_URL" SUPERJLU_TEST_CAPTURE="$SCRATCH/mac-schedule.png" \
-  "$MAC_APP/Contents/MacOS/SuperJLU" --school-simulator-e2e
+SIMCTL_CHILD_SUPERJLU_SCHOOL_SIMULATOR="$SIM_URL" SIMCTL_CHILD_SUPERJLU_ACCEPTANCE_SHOTS=1 \
+  xcrun simctl launch "$SIMULATOR_ID" io.github.sweetcornna.superjlu --school-simulator-acceptance
+SUPERJLU_SCHOOL_SIMULATOR="$SIM_URL" SUPERJLU_ACCEPTANCE_OUTPUT="$SCRATCH/mac" SUPERJLU_ACCEPTANCE_SHOTS=1 \
+  "$MAC_APP/Contents/MacOS/SuperJLU" --school-simulator-acceptance
 
 SUPERJLU_SCHOOL_SIMULATOR="$SIM_URL" "$MAC_APP/Contents/Helpers/superjlu" today --json
 ```

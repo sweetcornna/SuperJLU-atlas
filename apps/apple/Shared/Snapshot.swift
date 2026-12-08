@@ -41,7 +41,8 @@ struct ScheduleSnapshot: Decodable {
         let legacyEnd = generatedAt.flatMap {
             calendar.date(byAdding: .day, value: 14, to: calendar.startOfDay(for: $0))
         }
-        expiresAt = [explicitEnd ?? legacyEnd, termBoundary].compactMap { $0 }.min()
+        let coverageEnd = container.contains(.coveredThrough) ? explicitEnd : legacyEnd
+        expiresAt = [coverageEnd, termBoundary].compactMap { $0 }.min()
         sessions = try container.decode([Session].self, forKey: .sessions)
         strings = try container.decode([String: String].self, forKey: .strings)
         theme = try container.decode([String: [String: String]].self, forKey: .theme)
@@ -62,7 +63,7 @@ struct ScheduleSnapshot: Decodable {
 
     func currentOrNext(at date: Date) -> Session? {
         guard !isExpired(at: date) else { return nil }
-        return sessions.first { $0.end > date }
+        return sessions.first { $0.end > date && !isExpired(at: $0.start) }
     }
 
     func today(at date: Date) -> [Session] {

@@ -42,10 +42,27 @@ final class WebShell: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWith
                 injectionTime: .atDocumentStart, forMainFrameOnly: true
             ))
         }
+        if SimulatorAcceptance.active {
+            config.userContentController.addUserScript(WKUserScript(
+                source: SimulatorAcceptance.monitor, injectionTime: .atDocumentStart, forMainFrameOnly: true
+            ))
+        }
         #endif
         web = WKWebView(frame: .zero, configuration: config)
         web.allowsBackForwardNavigationGestures = false
         super.init()
+        bridge.event = { [weak self] payload in
+            guard let self else { return }
+            if payload["type"] as? String == "storageReset" {
+                // A store reply can discover a reset while core.init() is still awaiting that reply.
+                _ = try? await self.web.callAsyncJavaScript(
+                    "window.dispatchEvent(new CustomEvent('superjlu:host-event', {detail: payload}))",
+                    arguments: ["payload": payload], in: nil, contentWorld: .page)
+            } else {
+                self.event(payload)
+            }
+        }
+        bridge.startupFailed = { [weak self] code, reason in self?.uiFailed(code: code, reason: reason) }
         web.navigationDelegate = self
         config.userContentController.addScriptMessageHandler(WeakHandler(self), contentWorld: .page, name: "superjlu")
         #if DEBUG
@@ -78,11 +95,15 @@ final class WebShell: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWith
     }
 
     func loadPage() {
+        preparePage()
+        navigation = web.load(URLRequest(url: URL(string: "superjlu-app://bundle/index.html")!))
+    }
+
+    private func preparePage() {
         readyDeadline?.cancel()
         pageReady = false
         failureChanged?(nil)
         setCover(true)
-        navigation = web.load(URLRequest(url: URL(string: "superjlu-app://bundle/index.html")!))
     }
 
     func ensurePage() {
@@ -100,6 +121,14 @@ final class WebShell: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWith
         setCover(false)
         failureChanged?(message)
         startup.error("startup.error: \(message, privacy: .private)")
+    }
+
+    private func uiFailed(code: String, reason: String?) {
+        readyDeadline?.cancel()
+        setCover(false)
+        failureChanged?(nil)
+        let detail = reason.flatMap { $0.range(of: #"^[a-z][a-z0-9-]{0,31}$"#, options: .regularExpression) == nil ? nil : $0 }
+        startup.error("ui.failed phase=\(code, privacy: .public) reason=\(detail ?? "-", privacy: .public)")
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
@@ -122,14 +151,18 @@ final class WebShell: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWith
         readyDeadline?.cancel()
         failureChanged?(nil)
         setCover(false)
+        let launchElapsed = elapsed()
         if !loggedLaunch {
             loggedLaunch = true
-            startup.notice("ui.ready elapsed_ms=\(self.elapsed(), privacy: .public)")
+            startup.notice("ui.ready elapsed_ms=\(launchElapsed, privacy: .public)")
         }
         let events = pending
         pending.removeAll()
         for (name, payload) in events { dispatch(name, payload) }
         #if DEBUG
+        if SimulatorAcceptance.active {
+            Task { @MainActor [web] in await SimulatorAcceptance.run(web, elapsed: launchElapsed) }
+        }
         if DebugSchoolSimulator.origin != nil,
            ProcessInfo.processInfo.arguments.contains("--school-simulator-e2e") {
             guard let script = Bundle.main.url(forResource: "sim-flow", withExtension: "js", subdirectory: "testpage"),
@@ -167,6 +200,14 @@ final class WebShell: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWith
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         loadPage()
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        // location.reload() originates in the UI, so it has no WKNavigation from loadPage().
+        if self.navigation !== navigation {
+            preparePage()
+            self.navigation = navigation
+        }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

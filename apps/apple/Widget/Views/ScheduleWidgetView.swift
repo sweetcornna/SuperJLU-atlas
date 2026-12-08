@@ -32,7 +32,8 @@ struct ScheduleWidgetView: View {
                     if let next = entry.next {
                         Text(next.start, format: WidgetWords.clock).font(SJType.Mobile.caption.font).monospacedDigit()
                     } else {
-                        Text("无课").font(SJType.Mobile.caption.font)
+                        Text(entry.snapshot?.isExpired(at: entry.date) == true ? "待更新" : "无课")
+                            .font(SJType.Mobile.caption.font)
                     }
                 }
             }.accessibilityLabel(entry.next?.title ?? empty)

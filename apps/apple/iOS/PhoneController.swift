@@ -14,7 +14,6 @@ final class PhoneController: UIViewController, HostUI, UIDocumentPickerDelegate 
     private let startupError = UILabel()
     lazy var notifications = Notifications(store: bridge.store, test: BridgeTestMode.active)
     private var pickerReply: CheckedContinuation<URL?, Never>?
-    private var resetNoticePending = false
     private var statusStyle: UIStatusBarStyle = .default
     private lazy var pasteboard = BridgeTestMode.active ? UIPasteboard.withUniqueName() : .general
 
@@ -88,24 +87,7 @@ final class PhoneController: UIViewController, HostUI, UIDocumentPickerDelegate 
 
     func snapshotChanged() { WidgetCenter.shared.reloadAllTimelines() }
 
-    func storageReset() {
-        resetNoticePending = true
-        shell.event(["type": "storageReset", "reason": "missingKey", "message": Self.resetMessage])
-        showResetNotice()
-    }
-
-    private static let resetMessage = "本机数据无法解密，已重置，请重新登录"
-
-    private func showResetNotice() {
-        guard resetNoticePending, viewIfLoaded?.window != nil, presentedViewController == nil else { return }
-        resetNoticePending = false
-        let alert = UIAlertController(title: Self.resetMessage, message: nil, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "好", style: .default))
-        present(alert, animated: true)
-    }
-
     func resume() {
-        showResetNotice()
         shell.event(["type": "resume"])
         Task {
             do { try await notifications.resumeSchedule() }
@@ -163,9 +145,6 @@ final class PhoneController: UIViewController, HostUI, UIDocumentPickerDelegate 
             try await notifications.badge(count)
         case "ui.ready":
             shell.ready()
-            showResetNotice()
-        case "ui.failed":
-            shell.failed(args.optional(0) ?? "SuperJLU 启动失败")
         default:
             throw HostFailure.unsupported(op)
         }
