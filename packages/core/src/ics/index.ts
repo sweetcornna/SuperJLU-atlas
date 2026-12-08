@@ -1,7 +1,8 @@
 import type { Session } from '../api.ts';
 import { hashText, sessionKey } from '../timetable/index.ts';
 
-const escapeText = (text: string): string => text.replace(/[\\;,]/g, '\\$&').replace(/\r\n|[\r\n]/g, '\\n');
+const escapeText = (text: string): string => text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, '')
+  .replace(/[\\;,]/g, '\\$&').replace(/\r\n|[\r\n]/g, '\\n');
 const timestamp = (value: string): string => value.replace(/[:-]/g, '');
 function fold(line: string): string {
   let bytes = 0;

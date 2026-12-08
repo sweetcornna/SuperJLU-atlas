@@ -9,6 +9,7 @@ import type { MigrationReport } from './migrate/index.ts';
 import type { TimetableAdjustment, TimetableSlot } from './timetable/index.ts';
 import { defaultPeriods } from './timetable/index.ts';
 import type { OverlayDoc } from './timetable/overlay.ts';
+import { cleanSavedOverlay } from './timetable/overlay.ts';
 import { builtinSchemes } from './grades/index.ts';
 
 export const STATE_KEY = 'core_state';
@@ -107,7 +108,10 @@ export function normalizeSaved(record: SavedState, at: string): SavedState {
   const { termStart, ...rest } = record;
   return { ...blankSaved(), ...rest, term: record.term || record.schoolCalendar?.termId || '', prefs: { ...defaultPrefs(), ...record.prefs },
     termStarts: { ...(termStart ? { [record.term || record.schoolCalendar?.termId || '']: termStart } : {}), ...record.termStarts },
-    sync: restoreStatuses(record.sync, at) };
+    sync: restoreStatuses(record.sync, at),
+    // F-3：已持久化的个人课表修改与撤销快照在加载时清洗，备份导出与撤销都读取清洗后的记录
+    overlay: cleanSavedOverlay(record.overlay ?? blankSaved().overlay),
+    ...(record.overlayUndo ? { overlayUndo: { term: record.overlayUndo.term, before: cleanSavedOverlay(record.overlayUndo.before) } } : {}) };
 }
 
 const activeWrites = new WeakMap<HostBridge['store'], Promise<unknown>>();

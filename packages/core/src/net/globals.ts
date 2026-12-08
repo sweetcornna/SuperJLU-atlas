@@ -125,7 +125,7 @@ class PortableHttpURL {
     if (scheme && scheme !== 'http:' && scheme !== 'https:' || !scheme && !previous) throw new TypeError('无效的 HTTP URL');
     this.protocol = scheme ?? previous!.protocol;
     const absolute = scheme || main.startsWith('//');
-    const spec = /^(?:\/\/([^/?#]*))?([^?#]*)(\?[^#]*)?(#.*)?$/.exec(source.slice(scheme?.length ?? 0))!;
+    const spec = /^(?:\/\/([^/?#]*))?([^?#]*)(\?[^#]*)?(#[\s\S]*)?$/.exec(source.slice(scheme?.length ?? 0))!;
     const path = spec[2]!;
     if (absolute) {
       const authority = /^(([^@]*)(?:@))?([a-z\d.-]+|\[[a-f\d:.]+\])(?::(\d*))?$/i.exec(spec[1] ?? '');
@@ -142,7 +142,8 @@ class PortableHttpURL {
       this.port = previous!.port;
       this.username = previous!.username;
       this.password = previous!.password;
-      this.pathname = !path ? previous!.pathname : urlPath(path.startsWith('/') ? path : previous!.pathname.replace(/[^/]*$/, '') + path);
+      const priorPath = previous!.pathname;
+      this.pathname = !path ? priorPath : urlPath(path.startsWith('/') ? path : priorPath.slice(0, priorPath.lastIndexOf('/') + 1) + path);
     }
     this.search = escapeUrl(spec[3] ?? (!absolute && !path ? previous!.search : ''));
     this.hash = escapeUrl(spec[4] ?? '');
