@@ -18,6 +18,7 @@ import { Shell } from './app/Shell.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import type { BootPhase } from './app/bootError.ts';
 import { noticeStorageReset } from './app/storageReset.ts';
+import { loadTextSize, startTextScale } from './app/fontScale.ts';
 
 const root = document.documentElement;
 
@@ -71,6 +72,9 @@ async function boot() {
   bootInfo = i;
   info.value = i;
   applyPlatform(i);
+  // 字号档位与核心并行读取，首帧前生效（UI4-P2-5）
+  const textSizeLoaded = loadTextSize(host);
+  startTextScale();
   // 只有 mock 宿主（浏览器开发/测试）才传这些；seed/latency 是 FakeApp 专有，真实核心只认 now（多余字段被忽略）。
   // __SJ_MOCK__：packages/ui 自己的构建（npm run build/test/perf/smoke）为 true；平台发布构建（options() 默认）为 false，整段被剔除。
   let opts: { now?: () => Date; seed?: FakeSeed; latency?: number } = {};
@@ -86,7 +90,7 @@ async function boot() {
   const { createSuperJLU } = await corePromise;
   phase = 'init';
   const app = createSuperJLU(host, opts);
-  await app.init();
+  await Promise.all([app.init(), textSizeLoaded]);
   phase = 'render';
   bindApp(host, app);
   // 契约 v1.3：宿主重置了无法解密的本机数据 → 核心置 AppState.storageReset（持久，等确认）→ 一次性提示，看过后 dismissStorageReset

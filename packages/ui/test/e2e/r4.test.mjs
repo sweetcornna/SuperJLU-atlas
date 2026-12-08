@@ -348,3 +348,128 @@ for (const scheme of ['light', 'dark']) {
     }
   });
 }
+
+
+// ---------------- UI4-P2-5 字号：rem + 应用内档位 × 宿主系统倍率；200% 文字的重排审计 ----------------
+const rootPx = page => page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
+
+test('UI4-P2-5 更多 › 外观 › 字号：选「特大」后根字号与正文一起放大，存进 host.prefs，重新载入后保持', async () => {
+  const { page, ctx, diag } = await open(browser, srv.url, { platform: 'macos' });
+  assert.equal(await rootPx(page), 16);
+  const body0 = await page.locator('.page-title, h1').first().evaluate(e => parseFloat(getComputedStyle(e).fontSize));
+  await page.locator('.side-item[data-tab="more"]').click();
+  await page.getByRole('radiogroup', { name: '字号' }).getByRole('radio', { name: '特大' }).click();
+  assert.equal(await rootPx(page), 16 * 1.4);
+  assert.deepEqual((await calls(page, 'prefs.set')).filter(a => a[0] === 'ui-text-size').at(-1), ['ui-text-size', 'xlarge']);
+  await page.reload();
+  await page.waitForSelector('html[data-ready]');
+  assert.equal(await rootPx(page), 16 * 1.4, '重新载入后保持（mock 宿主的 prefs 存在 sessionStorage）');
+  const body1 = await page.locator('.page-title, h1').first().evaluate(e => parseFloat(getComputedStyle(e).fontSize));
+  assert.ok(Math.abs(body1 / body0 - 1.4) < 0.02, '标题字号随根字号缩放：' + body0 + ' → ' + body1);
+  await clean(diag);
+  await ctx.close();
+});
+
+test('UI4-P2-5 宿主系统字号倍率 × 应用内档位；回到前台时倍率变化立即生效；输入框不小于 16px', async () => {
+  const { page, ctx, diag } = await open(browser, srv.url, { platform: 'ios', extra: 'textScale=1.5' }, VIEW.iphone);
+  assert.equal(await rootPx(page), 24);
+  await page.evaluate(() => window.__mockHost.setInfo({ textScale: 2 }));
+  await emit(page, { type: 'resume' });
+  await page.waitForFunction(() => getComputedStyle(document.documentElement).fontSize === '32px');
+  await page.evaluate(() => window.__mockHost.setInfo({ textScale: 0.5 }));
+  await emit(page, { type: 'resume' });
+  await page.waitForFunction(() => parseFloat(getComputedStyle(document.documentElement).fontSize) < 16);
+  // iOS：输入框字号 < 16px 时聚焦会整页放大
+  await page.evaluate(() => { location.hash = '#/rooms'; });
+  const f = await page.locator('.field-input').first().evaluate(e => parseFloat(getComputedStyle(e).fontSize));
+  assert.ok(f >= 16, 'field-input ' + f);
+  await clean(diag);
+  await ctx.close();
+});
+
+test('UI4-P2-5 通知正文 iframe 是独立文档：正文字号按根字号倍率换算后传入（15px × 倍率），宿主倍率变化后重新注入', async () => {
+  const { page, ctx, diag } = await open(browser, srv.url, { platform: 'ios', extra: 'textScale=2' }, VIEW.iphone);
+  await page.evaluate(() => { location.hash = '#/notices'; });
+  await page.locator('.nrow-btn').first().click();
+  await page.waitForSelector('.stack-page.pushed iframe.safehtml');
+  const framePx = () => page.evaluate(() => { const d = document.querySelector('.stack-page.pushed iframe.safehtml')?.contentDocument; return d?.body ? getComputedStyle(d.body).fontSize : null; });
+  await page.waitForFunction(() => { const d = document.querySelector('.stack-page.pushed iframe.safehtml')?.contentDocument; return d?.body && getComputedStyle(d.body).fontSize === '30px'; });
+  assert.equal(await framePx(), '30px', '15px 正文 × 2');
+  await page.evaluate(() => window.__mockHost.setInfo({ textScale: 1 }));
+  await emit(page, { type: 'resume' });
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.stack-page.pushed iframe.safehtml').contentDocument.body).fontSize === '15px');
+  await clean(diag);
+  await ctx.close();
+});
+
+/**
+ * 200% 文字的审计：每个可见文字元素
+ *   - 截断：overflow 非 visible（含 ellipsis / line-clamp）且内容尺寸超出盒子；
+ *   - 重叠：不同元素的文字字身框（行中线 ± 半个字号）在宽、高上都相交超过 2px（同一固定层 / 内容区内比较）；
+ * 以及 tab 内容区横向溢出。ALLOW 里是逐个选择器的豁免与理由（回复里也列出）。
+ */
+function reflowAudit(ALLOW) {
+  const allowed = el => ALLOW.some(s => el.closest(s));
+  // content-visibility:auto 的屏外区块不排版（成绩页按学期分块），先展开再量
+  for (const e of document.querySelectorAll('.tabview:not([hidden]) *')) if (getComputedStyle(e).contentVisibility === 'auto') e.style.contentVisibility = 'visible';
+  // 底栏 / 侧栏是固定层，页面内容本来就在它下面滚动：只比较同一区域内的文字
+  const region = el => el.closest('.tabbar, .sidebar, .tabview');
+  // 视觉隐藏（.vh、收起侧栏里的标签：1px + clip-path）的文字只给读屏用，不算截断 / 重叠
+  const hiddenVisually = el => { for (let e = el; e && e !== document.body; e = e.parentElement) { const cs = getComputedStyle(e); if (cs.clipPath === 'inset(50%)' || (e.offsetWidth <= 1 && e.offsetHeight <= 1)) return true; } return false; };
+  const visible = el => el.getClientRects().length && !el.closest('[hidden],[aria-hidden="true"],.vh,svg,.layer:not([data-top])') && getComputedStyle(el).visibility !== 'hidden' && !hiddenVisually(el);
+  const texts = [];
+  for (const el of document.querySelectorAll('.main .tabview:not([hidden]) *, .tabbar *, .sidebar *')) {
+    if (!visible(el)) continue;
+    const nodes = [...el.childNodes].filter(n => n.nodeType === 3 && n.textContent.trim());
+    if (nodes.length) texts.push({ el, nodes });
+  }
+  const truncated = [], overlap = [], overflow = [];
+  const name = el => el.tagName.toLowerCase() + (el.className && typeof el.className === 'string' ? '.' + el.className.trim().split(/\s+/).join('.') : '') + '「' + el.textContent.trim().slice(0, 10) + '」';
+  for (const { el } of texts) {
+    if (allowed(el)) continue;
+    for (let e = el; e && e !== document.body; e = e.parentElement) {
+      const cs = getComputedStyle(e);
+      const clip = cs.overflowX !== 'visible' || cs.overflowY !== 'visible' || cs.textOverflow === 'ellipsis' || cs.webkitLineClamp !== 'none';
+      if (!clip) continue;
+      if (e.classList.contains('stack-page') || e.classList.contains('main') || /auto|scroll/.test(cs.overflowY) || /auto|scroll/.test(cs.overflowX)) break; // 可滚动容器不算截断
+      if (e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1) { truncated.push(name(el) + ' 被 ' + name(e) + ' 截断'); break; }
+    }
+  }
+  // 重叠按「字身框」算：每行文字矩形取垂直中线 ± 半个字号。Range 给的是字体内容区（衬线 / CJK 字体约 1.3–1.5em），
+  // 行高收紧（1.1）的大号数字会和上一行的内容区相交，但字形本身并不重叠；水平方向仍用真实宽度
+  const emBox = (x, fs) => { const mid = (x.top + x.bottom) / 2; return { left: x.left, right: x.right, top: mid - fs / 2, bottom: mid + fs / 2 }; };
+  const boxes = texts.filter(t => !allowed(t.el)).map(t => { const fs = parseFloat(getComputedStyle(t.el).fontSize); return { t, rects: t.nodes.flatMap(n => { const r = document.createRange(); r.selectNodeContents(n); return [...r.getClientRects()].filter(x => x.width > 0 && x.height > 0).map(x => emBox(x, fs)); }) }; });
+  for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+    const a = boxes[i], b = boxes[j];
+    if (a.t.el.contains(b.t.el) || b.t.el.contains(a.t.el) || region(a.t.el) !== region(b.t.el)) continue;
+    for (const p of a.rects) for (const q of b.rects) {
+      const w = Math.min(p.right, q.right) - Math.max(p.left, q.left), h = Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top);
+      if (w > 2 && h > 2) { overlap.push(name(a.t.el) + ' × ' + name(b.t.el)); break; }
+    }
+  }
+  for (const sp of document.querySelectorAll('.tabview:not([hidden]) .stack-page:not([hidden])')) if (sp.scrollWidth > sp.clientWidth + 1) overflow.push(name(sp) + ' 横向溢出 ' + (sp.scrollWidth - sp.clientWidth) + 'px');
+  return { checked: texts.length, truncated: [...new Set(truncated)], overlap: [...new Set(overlap)], overflow };
+}
+// 豁免（理由见回复「200% 审计白名单」）：课表网格属于二维时间表（WCAG 1.4.10 例外），课块内名称/地点按格子大小截断，完整信息在课块的可访问名称与点开的课程详情里
+const REFLOW_ALLOW = ['.wk-grid .course'];
+
+for (const [label, platform, view] of [['640×400 桌面窗口', 'windows', { viewport: { width: 640, height: 400 } }], ['320×568 手机', 'android', { viewport: { width: 320, height: 568 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true }]]) {
+  test(`UI4-P2-5 200% 文字（宿主倍率 2）× ${label}：7 页无横向溢出、文字无截断无重叠`, async () => {
+    const { page, ctx, diag } = await open(browser, srv.url, { platform, extra: 'textScale=2' }, view);
+    assert.equal(await rootPx(page), 32, '根字号应为 200%');
+    const problems = [];
+    for (const id of ['schedule', 'grades', 'exams', 'academic', 'rooms', 'notices', 'more']) {
+      await page.evaluate(t => { location.hash = '#/' + t; }, id);
+      await page.waitForSelector(`.tabview[data-tab="${id}"]:not([hidden]) .page`);
+      await page.waitForTimeout(350);
+      await settled(page);
+      const r = await page.evaluate(reflowAudit, REFLOW_ALLOW);
+      if (process.env.SJ_SHOTS_200) await page.screenshot({ path: `${process.env.SJ_SHOTS_200}/text200-${platform}-${id}.png`, fullPage: false });
+      assert.ok(r.checked > 5, id + ' 检查的文字太少');
+      for (const x of [...r.overflow, ...r.truncated, ...r.overlap]) problems.push(id + ': ' + x);
+    }
+    assert.deepEqual(problems, []);
+    await clean(diag);
+    await ctx.close();
+  });
+}

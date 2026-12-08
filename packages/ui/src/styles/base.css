@@ -1,12 +1,14 @@
 /* 基础层：重置、排版、焦点、平台差异的全局变量。颜色/尺寸一律来自 tokens.css（packages/design 生成）。 */
 *,*::before,*::after{box-sizing:border-box}
-html{-webkit-text-size-adjust:100%;text-size-adjust:100%;height:100%;background:var(--bg);
+/* 根字号 = 浏览器默认（16px）× --text-scale（应用内字号档位 × 宿主系统倍率，见 app/fontScale.ts）。字号 / 行高 / 课表格子都是 rem（UI4-P2-5） */
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%;font-size:calc(var(--text-scale, 1) * 100%);height:100%;background:var(--bg);
   --safe-top:max(env(safe-area-inset-top,0px),var(--host-safe-top,0px));
   --safe-bottom:max(env(safe-area-inset-bottom,0px),var(--host-safe-bottom,0px));
   --safe-left:max(env(safe-area-inset-left,0px),var(--host-safe-left,0px));
   --safe-right:max(env(safe-area-inset-right,0px),var(--host-safe-right,0px));
-  --hit:var(--l-hit-target);--pad:var(--sp-4);--tabbar-h:var(--l-tab-bar-ios)}
-html[data-platform=android]{--hit:var(--l-hit-target-android);--tabbar-h:var(--l-tab-bar-android)}
+  --hit:var(--l-hit-target);--pad:var(--sp-4);--tabbar-h:max(var(--l-tab-bar-ios),calc(var(--icon) + .75rem + 13px))}
+/* 底栏高度：1× 时等于令牌值；放大字号时随标签行高增长（UI4-P2-5） */
+html[data-platform=android]{--hit:var(--l-hit-target-android);--tabbar-h:max(var(--l-tab-bar-android),calc(48px + 1rem))}
 html[data-form=desktop]{--hit:32px;--pad:var(--sp-6)}
 body{margin:0;min-height:100%;background:var(--bg);color:var(--ink);font-family:var(--font-sans);font-size:var(--fs-body);line-height:var(--lh-body);
   -webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;font-feature-settings:"tnum" 0;overflow:hidden;overscroll-behavior:none;

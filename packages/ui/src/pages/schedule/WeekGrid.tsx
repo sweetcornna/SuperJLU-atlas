@@ -13,6 +13,14 @@ export interface WeekGridProps {
 
 const LONG_PRESS_MS = 500, DOUBLE_TAP_MS = 350;
 
+/** 表头日期：常规显示「10/26」「今天」；大字号只显示日（「26」，今天也是日 + 强调底），见 schedule.css 的 .hd-pre / .hd-alt（UI4-P2-5） */
+function HeadDate({ date, today }: { date: string; today: boolean }) {
+  const sd = shortDate(date), cut = sd.indexOf('/') + 1, day = sd.slice(cut);
+  return today
+    ? <span class="hdate num"><span class="hd-pre">今天</span><span class="hd-alt">{day}</span></span>
+    : <span class="hdate num"><span class="hd-pre">{sd.slice(0, cut)}</span>{day}</span>;
+}
+
 export function WeekGrid(p: WeekGridProps) {
   const ref = useRef<HTMLDivElement>(null), track = useRef<HTMLDivElement>(null);
   const g = useRef<{ id: number; x: number; y: number; t: number; type: string; cell: HTMLElement | null; axis: 'x' | 'y' | null; timer: ReturnType<typeof setTimeout> | undefined; fired: boolean } | null>(null);
@@ -127,7 +135,7 @@ export function WeekGrid(p: WeekGridProps) {
           <div class="hcell corner" style={{ gridRow: 1, gridColumn: 1 }} aria-hidden="true">{p.dates ? <span class="t-caption ink3">{+p.dates[0]!.slice(5, 7)}月</span> : null}</div>
           {WEEKDAY_CN.map((w, i) => (
             <div class={'hcell' + (i === todayIdx ? ' today' : '')} style={{ gridRow: 1, gridColumn: i + 2 }}>
-              <span class="hday">{'周' + w}</span>{p.dates && <span class="hdate num">{i === todayIdx ? '今天' : shortDate(p.dates[i]!)}</span>}
+              <span class="hday"><span class="hd-pre">周</span>{w}</span>{p.dates && <HeadDate date={p.dates[i]!} today={i === todayIdx} />}
             </div>
           ))}
           {todayIdx >= 0 && <div class="today-col" style={{ gridRow: `1 / ${p.maxP + 2}`, gridColumn: todayIdx + 2 }} aria-hidden="true" />}

@@ -8,6 +8,8 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { DROP_TAGS, FRAME_SANDBOX, NEUTRAL_PREFIX, frameCss, neutralizeAttrs, safeLink, srcdocFor } from './safehtml.ts';
 import { scheme } from '../app/theme.ts';
+import { info } from '../app/context.ts';
+import { textSize } from '../app/fontScale.ts';
 
 export interface SafeHtmlProps {
   html: string;
@@ -84,15 +86,16 @@ export function SafeHtml({ html, images = [], loadImage, onLink, title = '正文
     return () => { dead = true; setTimeout(() => urls.forEach(u => URL.revokeObjectURL(u)), 0); };
   }, [html, images.map(i => i.id + i.url).join('|')]);
 
-  // 主题变化时重新注入样式
+  // 主题或字号变化时重新注入样式（iframe 是独立文档，rem 不跟父页走：正文 1× 时 15px，按父页根字号的倍率换算成像素传进去；UI4-P2-5）
   const theme = scheme.value;
-  useEffect(() => { applyStyle(); }, [theme, srcdoc]);
+  const scale = textSize.value + ':' + String((info.value as { textScale?: unknown }).textScale ?? '');
+  useEffect(() => { applyStyle(); }, [theme, srcdoc, scale]);
 
   function applyStyle() {
     const doc = frame.current?.contentDocument, win = frame.current?.contentWindow as (Window & typeof globalThis) | null;
     if (!doc || !win || !doc.body) return;
     const cs = getComputedStyle(document.documentElement), v = (k: string) => cs.getPropertyValue(k).trim();
-    const css = frameCss({ scheme: theme, ink: v('--ink'), ink2: v('--ink2'), line: v('--line'), accent: v('--accent'), surface: v('--surface'), font: v('--font-sans'), serif: v('--font-serif') });
+    const css = frameCss({ scheme: theme, ink: v('--ink'), ink2: v('--ink2'), line: v('--line'), accent: v('--accent'), surface: v('--surface'), font: v('--font-sans'), serif: v('--font-serif'), size: (parseFloat(cs.fontSize) || 16) * 15 / 16 + 'px' });
     try { const sheet = new win.CSSStyleSheet(); sheet.replaceSync(css); doc.adoptedStyleSheets = [sheet]; } catch { /* 旧引擎：保持无样式但安全 */ }
     setHeight(Math.ceil(doc.documentElement.scrollHeight));
   }

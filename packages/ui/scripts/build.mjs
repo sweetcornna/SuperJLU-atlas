@@ -16,7 +16,8 @@ export const DIST = join(UI, 'dist');
 // 先用 105 KB 作回归上限（超过就失败），目标值照常报告。
 // total 120 → 122 KB（FE-R4）：课程详情 / 启动失败页拆成按需块，首屏与启动必需各省约 1.3–2.6 KB，代价是每块约 0.3 KB 的压缩开销；
 // 外加 FE-R4 的新功能（错误边界、写盘失败说明、文件名清洗、空教室跨午夜等）。真实核心的总计从 237.8 KB 降到 209.6 KB（去掉 CLI / MCP / 实体全表）。
-export const BUDGET = { initial: 45 * 1024, total: 122 * 1024, startup: 100 * 1024, startupCeiling: 105 * 1024 };
+// 122 → 123 KB（UI4-P2-5）：字号设置 + 宿主倍率（fontScale / textScale，进首屏）、字号行高改 rem、7 个页面的大字号重排规则，合计约 +1.3 KB。
+export const BUDGET = { initial: 45 * 1024, total: 123 * 1024, startup: 100 * 1024, startupCeiling: 105 * 1024 };
 
 const args = process.argv.slice(2);
 const flag = n => args.includes('--' + n);

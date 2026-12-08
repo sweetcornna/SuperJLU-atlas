@@ -48,7 +48,7 @@ html[data-form=desktop] .demo-pill{top:auto;bottom:16px;left:auto;right:16px;tra
 .fact{display:flex;flex-direction:column;gap:2px;min-width:0}
 .fact dd{margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .account-card{display:flex;align-items:center;gap:var(--sp-3);margin-top:var(--sp-2)}
-.avatar{display:grid;place-items:center;width:48px;height:48px;border-radius:50%;background:var(--accent-soft);color:var(--accent);font:500 17px/1 var(--font-serif);flex:none}
+.avatar{display:grid;place-items:center;width:3rem;height:3rem;border-radius:50%;background:var(--accent-soft);color:var(--accent);font:500 1.0625rem/1 var(--font-serif);flex:none}
 .account-text{display:flex;flex-direction:column;gap:2px;min-width:0}
 .about-hero{display:flex;flex-direction:column;align-items:center;gap:var(--sp-2);padding:var(--sp-8) 0 var(--sp-4);color:var(--accent);text-align:center}
 .about-hero h1{color:var(--ink)}

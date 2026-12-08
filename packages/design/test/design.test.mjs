@@ -220,3 +220,27 @@ for (const mode of ['light', 'dark']) {
     assert.deepEqual(fails, []);
   });
 }
+
+// ---------- UI4-P2-5：字号与行高用 rem（根字号 = 应用内字号档位 × 宿主系统倍率） ----------
+test('UI4-P2-5 tokens.css：--fs-* / --lh-* 与课表格子尺寸用 rem，跟根字号缩放', () => {
+  const css = readFileSync(join(GEN, 'tokens.css'), 'utf8');
+  const vars = [...css.matchAll(/--(fs|lh)-[a-z0-9-]+:([^;}]+)/g)];
+  assert.ok(vars.length >= 36, '字阶变量数量不对：' + vars.length);
+  for (const [, , v] of vars) assert.match(v, /^[\d.]+rem$/, v);
+  for (const k of ['grid-row', 'grid-row-compact', 'grid-header', 'grid-period-col']) assert.match(css, new RegExp('--l-' + k + ':[\\d.]+rem'), k);
+  // 1rem = 16px 时与 tokens.json 的 px 值一致（原生端的 Swift / Android / C 常量仍用 px）
+  const body = /--fs-body:([\d.]+)rem/.exec(css);
+  assert.equal(+body[1] * 16, tokens.type.mobile.body[0]);
+});
+
+test('UI4-P2-5 页面 CSS 不再写死 px 字号 / 行高（输入框用 max(16px, 1rem) 防 iOS 聚焦放大）', () => {
+  const bad = [];
+  for (const r of uiCss()) {
+    for (const m of r.body.matchAll(/(?:^|;)\s*(font-size|line-height|font)\s*:([^;]+)/g)) {
+      const [, prop, val] = m;
+      const px = prop === 'font' ? /(?:^|\s)([\d.]+)px(?:\/|\s)/.exec(val) : /^\s*([\d.]+)px\s*$/.exec(val);
+      if (px) bad.push(r.file + ' ' + r.sels.join(',') + ' ' + prop + ':' + val.trim());
+    }
+  }
+  assert.deepEqual(bad, []);
+});

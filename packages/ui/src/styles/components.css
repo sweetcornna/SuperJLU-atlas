@@ -50,6 +50,11 @@ html[data-form=desktop] .card-pad{padding:var(--sp-5)}
 .row-icon{display:grid;place-items:center;width:28px;height:28px;border-radius:var(--r-sm);background:var(--bg-sunken);color:var(--ink2);flex:none}
 .row-text{display:flex;flex-direction:column;flex:1;min-width:0}
 .row-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 大字号（≥1.35×）：行标题换行不截断；放不下时右侧的值另起一行靠右（UI4-P2-5） */
+html[data-big-text] .row{flex-wrap:wrap}
+html[data-big-text] .row-text{flex-basis:8em}
+html[data-big-text] .row-title{white-space:normal;overflow-wrap:anywhere}
+html[data-big-text] .row-value{margin-left:auto}
 .row-sub{color:var(--ink3)}
 .row-value{color:var(--ink2);flex:none}
 .row-chev{color:var(--ink3)}
@@ -76,7 +81,7 @@ html[data-form=desktop] .row{min-height:40px}
 .banner-action{font-weight:600;font-size:var(--fs-callout);color:var(--accent);padding:2px var(--sp-2);border-radius:var(--r-sm);white-space:nowrap}
 .banner-action:hover{background:var(--hover)}
 .banner-x{color:var(--ink3);padding:2px;border-radius:var(--r-sm)}
-.badge{display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:var(--r-pill);font-size:var(--fs-caption);font-weight:600;line-height:1;background:var(--bg-sunken);color:var(--ink2);white-space:nowrap}
+.badge{display:inline-flex;align-items:center;height:1.25rem;padding:0 7px;border-radius:var(--r-pill);font-size:var(--fs-caption);font-weight:600;line-height:1;background:var(--bg-sunken);color:var(--ink2);white-space:nowrap}
 .badge-accent{background:var(--accent-soft);color:var(--accent)}
 .badge-ok{background:var(--ok-soft);color:var(--ok)}
 .badge-warn{background:var(--warn-soft);color:var(--warn)}
@@ -93,6 +98,7 @@ html[data-form=desktop] .row{min-height:40px}
 .seg-thumb{position:absolute;z-index:-1;top:2px;bottom:2px;left:2px;width:calc((100% - 4px) / var(--n));transform:translateX(calc(var(--i) * 100%));background:var(--surface-raised);border-radius:calc(var(--r-md) - 2px);box-shadow:var(--sh-sm);transition:transform var(--dur-base) var(--ease-emphasized)}
 .seg-opt{display:inline-flex;align-items:center;justify-content:center;gap:var(--sp-1);min-height:calc(var(--hit) - 8px);padding:0 var(--sp-3);font-size:var(--fs-subhead);font-weight:500;color:var(--ink2);border-radius:calc(var(--r-md) - 2px);white-space:nowrap}
 .seg-opt[aria-checked=true]{color:var(--ink);font-weight:600}
+html[data-big-text] .seg-opt{white-space:normal;overflow-wrap:anywhere;text-align:center;padding:var(--sp-1) var(--sp-2)}
 .seg-sm .seg-opt{min-height:30px;padding:0 var(--sp-2);font-size:var(--fs-footnote)}
 html[data-form=desktop] .seg-opt{min-height:26px}
 html[data-platform=android] .seg,html[data-platform=android] .seg-thumb,html[data-platform=android] .seg-opt{border-radius:var(--r-pill)}
@@ -107,7 +113,7 @@ html[data-form=desktop] .switch-thumb{width:16px;height:16px}
 html[data-form=desktop] .switch[aria-checked=true] .switch-thumb{transform:translateX(14px)}
 .field{display:flex;flex-direction:column;gap:var(--sp-1);min-width:0}
 .field-label{color:var(--ink2);font-weight:500}
-.field-input{width:100%;min-height:var(--hit);padding:0 var(--sp-3);background:var(--surface-raised);border:var(--bw-hairline) solid var(--control);border-radius:var(--r-field);font-size:16px;color:var(--ink);transition:border-color var(--dur-fast),box-shadow var(--dur-fast);appearance:none}
+.field-input{width:100%;min-height:var(--hit);padding:0 var(--sp-3);background:var(--surface-raised);border:var(--bw-hairline) solid var(--control);border-radius:var(--r-field);font-size:max(16px,1rem);color:var(--ink);transition:border-color var(--dur-fast),box-shadow var(--dur-fast);appearance:none}
 html[data-form=desktop] .field-input{min-height:34px;font-size:var(--fs-callout)}
 select.field-input{padding-right:var(--sp-8);background-image:linear-gradient(45deg,transparent 50%,var(--ink3) 50%),linear-gradient(135deg,var(--ink3) 50%,transparent 50%);background-position:calc(100% - 17px) 50%,calc(100% - 12px) 50%;background-size:5px 5px;background-repeat:no-repeat}
 .field-input::placeholder{color:var(--ink3)}
@@ -117,7 +123,7 @@ select.field-input{padding-right:var(--sp-8);background-image:linear-gradient(45
 .field-error .field-msg{color:var(--bad)}
 .search{position:relative;display:flex;align-items:center}
 .search-icon{position:absolute;left:10px;color:var(--ink3);pointer-events:none}
-.search-input{width:100%;min-height:calc(var(--hit) - 4px);padding:0 36px 0 34px;border:0;border-radius:var(--r-field);background:var(--bg-sunken);font-size:16px;color:var(--ink);appearance:none}
+.search-input{width:100%;min-height:calc(var(--hit) - 4px);padding:0 36px 0 34px;border:0;border-radius:var(--r-field);background:var(--bg-sunken);font-size:max(16px,1rem);color:var(--ink);appearance:none}
 html[data-form=desktop] .search-input{min-height:32px;font-size:var(--fs-callout)}
 .search-input::-webkit-search-cancel-button{display:none}
 .search-input:focus{box-shadow:0 0 0 2px var(--focus);outline:none}
@@ -180,12 +186,12 @@ html[data-form=mobile] .dialog-actions{display:grid;grid-template-columns:1fr 1f
 /* —— 底部 tab bar（iOS / Android 同一视觉，不同观感） —— */
 .tabbar{position:fixed;left:0;right:0;bottom:0;z-index:var(--z-nav);display:grid;grid-auto-flow:column;grid-auto-columns:1fr;height:calc(var(--tabbar-h) + var(--safe-bottom));padding:0 var(--safe-right) var(--safe-bottom) var(--safe-left);
   background:color-mix(in srgb,var(--surface) 88%,transparent);-webkit-backdrop-filter:saturate(1.6) blur(18px);backdrop-filter:saturate(1.6) blur(18px);border-top:var(--bw-hairline) solid var(--line)}
-.tab{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:var(--ink3);font-size:10px;font-weight:500;line-height:12px;padding-top:2px}
+.tab{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:var(--ink3);font-size:.625rem;font-weight:500;line-height:.75rem;padding-top:2px}
 .tab.on{color:var(--accent)}
 .tab-icon{position:relative;display:grid;place-items:center}
 .tab-icon .badge-dot{position:absolute;top:-1px;right:-4px}
 html[data-platform=android] .tabbar{background:var(--surface);-webkit-backdrop-filter:none;backdrop-filter:none;border-top:0;box-shadow:0 -1px 0 var(--line)}
-html[data-platform=android] .tab{gap:4px;font-size:12px;line-height:16px;color:var(--ink2)}
+html[data-platform=android] .tab{gap:4px;font-size:.75rem;line-height:1rem;color:var(--ink2)}
 html[data-platform=android] .tab-icon{width:56px;height:30px;border-radius:15px;transition:background-color var(--dur-base) var(--ease-standard)}
 html[data-platform=android] .tab.on{color:var(--ink);font-weight:600}
 html[data-platform=android] .tab.on .tab-icon{background:var(--accent-soft);color:var(--accent)}
@@ -193,7 +199,7 @@ html[data-platform=android] .tab.on .tab-icon{background:var(--accent-soft);colo
 /* —— 侧边栏（桌面 / 平板） —— */
 .sidebar{display:flex;flex-direction:column;gap:var(--sp-1);height:100%;padding:calc(var(--top-inset) + var(--sp-2)) var(--sp-2) var(--sp-3);background:var(--bg-sunken);border-right:var(--bw-hairline) solid var(--line);overflow:hidden auto}
 .side-brand{display:flex;align-items:center;gap:var(--sp-2);padding:var(--sp-1) var(--sp-2) var(--sp-3);color:var(--accent)}
-.side-brand-name{font:500 17px/1 var(--font-serif);color:var(--ink);letter-spacing:-.01em}
+.side-brand-name{font:500 1.0625rem/1 var(--font-serif);color:var(--ink);letter-spacing:-.01em}
 html[data-platform=macos] .side-brand{display:none}
 .side-items,.side-foot{display:flex;flex-direction:column;gap:2px}
 .side-items{flex:1}
@@ -224,7 +230,7 @@ html[data-platform=macos] .side-brand{display:none}
 .page-title{font:var(--fw-large-title) var(--fs-large-title)/var(--lh-large-title) var(--ff-large-title);letter-spacing:-.01em;color:var(--ink)}
 .page-sub{color:var(--ink2);margin-top:2px}
 .page-actions{display:flex;align-items:center;gap:var(--sp-1);margin-left:auto}
-html[data-platform=android] .page-title{font:500 22px/28px var(--font-sans);letter-spacing:0}
+html[data-platform=android] .page-title{font:500 1.375rem/1.75rem var(--font-sans);letter-spacing:0}
 html[data-form=desktop] .page-head{padding:calc(var(--top-inset) + var(--sp-4)) var(--pad) var(--sp-3)}
 html[data-form=desktop] .page-head-row{align-items:center}
 html[data-form=desktop] .page-title{font:var(--fw-title1) var(--fs-title1)/var(--lh-title1) var(--ff-title1)}

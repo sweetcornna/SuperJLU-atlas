@@ -1,7 +1,8 @@
 /* 课表页 */
-.schedule{--pcol:30px;--hdr:44px;--row:var(--l-grid-row-compact)}
-html[data-form=desktop] .schedule{--pcol:52px;--hdr:48px;--row:var(--l-grid-row)}
-@media (min-width:760px){.schedule{--pcol:46px;--row:var(--l-grid-row)}}
+/* 节次列宽 / 表头高 / 行高都用 rem：放大字号时格子跟着变大（UI4-P2-5） */
+.schedule{--pcol:1.875rem;--hdr:2.75rem;--row:var(--l-grid-row-compact)}
+html[data-form=desktop] .schedule{--pcol:3.25rem;--hdr:3rem;--row:var(--l-grid-row)}
+@media (min-width:760px){.schedule{--pcol:2.875rem;--row:var(--l-grid-row)}}
 .schedule .page-head-row{align-items:flex-end}
 .rel{color:var(--accent);font-weight:600}
 .wk-nav{display:flex;align-items:center;gap:2px}
@@ -15,7 +16,7 @@ html[data-form=mobile] .wk-nav .ibtn{width:36px}
 .now-card{display:flex;align-items:center;gap:var(--sp-3);width:100%;margin:0 0 var(--sp-3);padding:var(--sp-3) var(--sp-4);border-radius:var(--r-lg);background:var(--surface);border:var(--bw-hairline) solid var(--line);text-align:left;color:var(--ink);transition:background-color var(--dur-fast)}
 .now-card:hover:not(:disabled){background:var(--surface-raised)}
 .now-card.now{background:var(--accent-soft);border-color:transparent}
-.now-label{display:flex;align-items:center;gap:6px;flex:none;width:52px;color:var(--ink2);font-weight:600}
+.now-label{display:flex;align-items:center;gap:6px;flex:none;width:3.25rem;color:var(--ink2);font-weight:600}
 .now-card.now .now-label{color:var(--accent)}
 .live-dot{width:7px;height:7px;border-radius:50%;background:var(--accent-fill);animation:sj-pulse 2s var(--ease-standard) infinite}
 @keyframes sj-pulse{0%,100%{opacity:1}50%{opacity:.35}}
@@ -23,6 +24,7 @@ html[data-form=mobile] .wk-nav .ibtn{width:36px}
 .now-main{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
 .now-title{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .now-sub{color:var(--ink2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+html[data-big-text] .now-title,html[data-big-text] .now-sub{white-space:normal;overflow-wrap:anywhere}
 .now-card .progress{margin-top:6px;color:var(--accent-fill)}
 .now-chev{color:var(--ink3)}
 
@@ -31,7 +33,7 @@ html[data-form=mobile] .wk-nav .ibtn{width:36px}
 .grid-empty{margin-top:var(--sp-2)}
 .sync-line{position:relative;height:0}
 .sync-line .progress{position:absolute;left:0;right:0;top:-6px;height:2px;color:var(--accent-fill);background:transparent}
-.wk{position:relative;touch-action:pan-y;-webkit-user-select:none;user-select:none;overflow:hidden}
+.wk{position:relative;container-type:inline-size;touch-action:pan-y;-webkit-user-select:none;user-select:none;overflow:hidden}
 .wk-track{will-change:transform;transition:transform var(--dur-base) var(--ease-standard)}
 .wk-track.from-right{animation:sj-week-r var(--dur-page) var(--ease-decelerate)}
 .wk-track.from-left{animation:sj-week-l var(--dur-page) var(--ease-decelerate)}
@@ -43,11 +45,18 @@ html[data-form=mobile] .wk-nav .ibtn{width:36px}
 .hdate{font-size:var(--fs-caption);color:var(--ink3);white-space:nowrap}
 .hcell.today .hday{color:var(--accent)}
 .hcell.today .hdate{color:var(--on-accent);background:var(--accent-fill);border-radius:var(--r-pill);padding:0 6px;font-weight:600}
+/* 大字号：表头只留「一」「26」，字号再按网格宽度封顶（周末窄列 ≈ 7.8cqi）。课表是二维时间表，不能重排成单列（UI4-P2-5） */
+.hd-alt{display:none}
+html[data-big-text] .hd-pre{display:none}
+html[data-big-text] .hd-alt{display:inline}
+html[data-big-text] .hday{font-size:min(var(--fs-footnote),6.5cqi)}
+html[data-big-text] .hdate{font-size:min(var(--fs-caption),6cqi)}
+html[data-big-text] .hcell.today .hdate{padding:0 .15em}
 .corner{border-bottom:var(--bw-hairline) solid var(--line)}
 .today-col{background:var(--today);pointer-events:none}
 .pcell{display:flex;flex-direction:column;align-items:center;justify-content:flex-start;padding-top:6px;gap:1px;border-right:var(--bw-hairline) solid var(--line);color:var(--ink3)}
 .pnum{font-size:var(--fs-footnote);font-weight:600;color:var(--ink2)}
-.ptime{font-size:9px;letter-spacing:-.02em}
+.ptime{font-size:.5625rem;letter-spacing:-.02em}
 html[data-form=desktop] .ptime{font-size:var(--fs-caption)}
 .cell{position:relative;border-bottom:var(--bw-hairline) dashed color-mix(in srgb,var(--line) 70%,transparent)}
 .cell.brk,.pcell.brk{border-bottom:var(--bw-hairline) solid var(--line-strong)}
@@ -58,19 +67,19 @@ html[data-form=desktop] .cell:not(.taken):hover{background:var(--hover);cursor:c
 .cell[data-d="1"].hint::after{left:0;transform:none}
 
 .course{position:relative;z-index:2;display:flex;flex-direction:column;gap:1px;align-self:stretch;justify-self:start;width:calc(100% / var(--n) - 3px);margin:2px 0 1px calc(var(--i) * 100% / var(--n) + 2px);padding:4px 4px 4px 7px;overflow:hidden;
-  border-radius:var(--r-md);background:var(--c);color:var(--c-ink);text-align:left;font-size:11px;line-height:1.3;transition:transform var(--dur-instant),box-shadow var(--dur-fast);min-width:0}
+  border-radius:var(--r-md);background:var(--c);color:var(--c-ink);text-align:left;font-size:.6875rem;line-height:1.3;transition:transform var(--dur-instant),box-shadow var(--dur-fast);min-width:0}
 .course::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--c-bar)}
 .course:hover{box-shadow:var(--sh-sm)}
 .course:active{transform:scale(.97)}
-.c-name{font-weight:600;font-size:12px;line-height:1.25;overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;word-break:break-all}
+.c-name{font-weight:600;font-size:.75rem;line-height:1.25;overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;word-break:break-all}
 /* UI4-P3-2：课块/详情里的次要文字不再用 opacity 淡化（停课态 cancelledInk 叠 .92 后只有 3.98:1）；层次靠字号与字重 */
 .c-place{overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-all}
-.c-time{font-size:10px;margin-top:auto}
+.c-time{font-size:.625rem;margin-top:auto}
 .course.short .c-name{-webkit-line-clamp:2}
 .course.short .c-place{-webkit-line-clamp:1}
 html[data-form=desktop] .course{font-size:var(--fs-caption);padding:6px 6px 6px 9px}
 html[data-form=desktop] .c-name{font-size:var(--fs-footnote)}
-.c-mark{position:absolute;top:3px;right:3px;display:grid;place-items:center;width:15px;height:15px;border-radius:4px;font-size:10px;font-weight:700;line-height:1}
+.c-mark{position:absolute;top:3px;right:3px;display:grid;place-items:center;width:15px;height:15px;border-radius:4px;font-size:.625rem;font-weight:700;line-height:1}
 .c-mark.warn{background:var(--warn-soft);color:var(--warn)}
 .c-mark.bad{background:var(--bad-soft);color:var(--bad)}
 .c-mark.own{background:var(--surface-raised);color:var(--c-ink)}
