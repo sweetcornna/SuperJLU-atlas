@@ -39,7 +39,9 @@ public final class WidgetRows extends RemoteViewsService {
                 try {
                     return app.state.submit(() -> app.store.withLock(() -> {
                         if (!app.store.publicationStampLocked(Widgets.SNAPSHOT).equals(current.stamp())) return null;
-                        return WidgetRenderer.row(app, current.sessions().get(position));
+                        var row = WidgetRenderer.row(app, current.sessions().get(position));
+                        row.setOnClickFillInIntent(R.id.widget_course_row, new Intent());
+                        return row;
                     })).get();
                 } catch (java.util.concurrent.ExecutionException error) {
                     Log.e("SuperJLUWidget", "Could not render widget row", error.getCause());

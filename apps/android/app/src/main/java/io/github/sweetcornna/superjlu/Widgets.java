@@ -9,6 +9,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Build;
 import android.os.SystemClock;
 import android.util.Log;
 import android.widget.RemoteViews;
@@ -17,6 +18,7 @@ import org.json.JSONObject;
 
 final class Widgets {
     static final String SNAPSHOT = "widget-snapshot";
+    private static final String SCHEDULE_LINK = "superjlu://tab/schedule";
     private static final int MIDNIGHT_JOB = 0x534a;
     private static final Class<?>[] PROVIDERS = {TodayWidget.class, NextWidget.class, WeekWidget.class};
 
@@ -92,6 +94,13 @@ final class Widgets {
                 new Intent(context, WidgetReceiver.class).setAction(WidgetReceiver.TICK), PendingIntent.FLAG_IMMUTABLE);
     }
 
+    private static PendingIntent openCourseRow(Context context) {
+        var intent = new Intent(context, MainActivity.class).setAction(Intent.ACTION_VIEW)
+                .setData(Uri.parse(SCHEDULE_LINK)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        return PendingIntent.getActivity(context, 0, intent,
+                Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
+    }
+
     private record Rendering(int count, boolean needsUpdate) {}
 
     @SuppressWarnings("deprecation") // The collection service also serves API 24–30.
@@ -107,13 +116,14 @@ final class Widgets {
             }
             for (int id : ids) {
                 RemoteViews views = WidgetRenderer.render(context, kind, data, now);
-                views.setOnClickPendingIntent(R.id.widget_root, Reminders.open(context, "superjlu://tab/schedule"));
+                views.setOnClickPendingIntent(R.id.widget_root, Reminders.open(context, SCHEDULE_LINK));
                 if (kind != WidgetRenderer.NEXT) {
                     var rows = new Intent(context, WidgetRows.class)
                             .setData(new Uri.Builder().scheme("superjlu").authority("widget")
                                     .appendPath(Integer.toString(kind)).appendPath(Integer.toString(id)).build());
                     views.setRemoteAdapter(R.id.widget_rows, rows);
                     views.setEmptyView(R.id.widget_rows, R.id.widget_empty);
+                    views.setPendingIntentTemplate(R.id.widget_rows, openCourseRow(context));
                 }
                 manager.updateAppWidget(id, views);
                 if (kind != WidgetRenderer.NEXT) manager.notifyAppWidgetViewDataChanged(id, R.id.widget_rows);

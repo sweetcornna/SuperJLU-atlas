@@ -38,11 +38,15 @@ Android WebView 的 UA 包含 `SuperJLU-Android`。入口页加载完时，宿�
 
 三种 RemoteViews 读取同一加密快照。浅深色、字号、间距和圆角使用 `packages/design/generated/android`。核心的快照文案与主题来自 `widget-strings.json` 和 `widget-theme.json`。今日组件显示当天完整课表，本周组件显示本周未结束课程，下一节组件用系统 Chronometer 显示倒计时。日期按 Asia/Shanghai 计算。系统如果推迟刷新，下一节组件可能暂时保留刚结束的课程。
 
+**R8-P3-2** 点击今日和本周小组件的课程行会打开 `superjlu://tab/schedule`。列表的可变 `PendingIntent` 模板固定目标为 `MainActivity` 和课表链接，课程行携带空的填充 Intent。小组件根布局继续使用原有不可变 Intent。[Android 集合小组件文档](https://developer.android.com/develop/ui/views/appwidgets/collections)
+
 **S6** 快照有效期截止于 `coveredThrough` 次日零点或 `termBoundary` 当日零点，以先到者为准。`coveredThrough` 为 null 或缺省表示今天起的覆盖尚未确认。此时小组件显示「打开 SuperJLU 更新课表」，同时展示快照中当前学期的已知课程。覆盖到期或无法读取快照时也显示更新提示。覆盖在本周内结束时，「下一节」和「本周剩余」立即显示更新文案，今日组件仍显示已确认的当天课表。更新通知只发送给已固定相关小组件或启用锁屏下一节的用户，同一覆盖截止时间最多发送一次。提醒队列独立恢复。
 
 课程边界用 `RTC_WAKEUP` 和 `setAndAllowWhileIdle`。系统小组件更新周期为 30 分钟，另有午夜任务。回到应用、开机、改时间、切换时区和更新应用时重新登记。强行停止应用后，需重新打开应用恢复调度。
 
-通知分为「上课提醒」「通知更新」「下一节课」三个系统渠道。上课提醒整体替换。宿主从提醒文案读取上海时间的开课时刻，支持提前提醒跨过午夜。到期记录先在队列中消费，再投递通知。Android 12 及以上可在「更多 → 小组件与后台设置 → 准时提醒」授权精确闹钟。未授权时用 `setAndAllowWhileIdle`，远期提醒先设一次提前唤醒。每次唤醒重算下一次登记时间，按当前系统窗口估计使最迟投递时间落在预定时刻后 10 分钟内。调度仍受系统合批和休眠配额影响。非精确路径按快照中的下课时间丢弃过期提醒，已开课时显示「已开课 N 分钟」。旧计划缺少匹配的课程快照时保留到系统原有最长窗口结束。授权广播会重排待发提醒。Android 13 及以上启用提醒时申请通知权限。[Android 闹钟文档](https://developer.android.com/develop/background-work/services/alarms)
+通知分为「上课提醒」「通知更新」「下一节课」三个系统渠道。上课提醒整体替换。宿主从提醒文案读取上海时间的开课时刻，支持提前提醒跨过午夜。到期记录先在队列中消费，再投递通知。Android 12 及以上可在「更多 → 小组件与后台设置 → 准时提醒」授权精确闹钟。未授权时用 `setAndAllowWhileIdle`，远期提醒先设一次提前唤醒。每次唤醒重算下一次登记时间，按当前系统窗口估计使最迟投递时间落在预定时刻后 10 分钟内。调度仍受系统合批和休眠配额影响。授权广播会重排待发提醒。Android 13 及以上启用提醒时申请通知权限。[Android 闹钟文档](https://developer.android.com/develop/background-work/services/alarms)
+
+**S15** 核心用上海时间的下课时刻填写 `expiresAt`。精确和非精确闹钟投递前均核对该字段，到下课时刻即丢弃。仍在上课的迟到提醒显示「已开课 N 分钟」。旧计划缺省 `expiresAt` 时沿用原判断，包括非精确路径读取快照中的下课时间，以及找不到匹配课程时使用原有最长窗口。
 
 部分厂商 ROM 若拦截后台唤醒，需用户在系统界面操作。「更多 → 小组件与后台设置」按厂商品牌显示说明，并尝试打开对应后台管理页。厂商页面随系统版本变化，入口失效时打开应用信息页。
 
@@ -294,3 +298,20 @@ Android 15 的 `emulator-5554` 通过 46 个设备用例。整档清理另在 14
 | 深度休眠，提前 15 秒登记的非精确闹钟投递延迟 | 11.22 s |
 
 登录和同步使用本地学校模拟器，五轮均有 10 个模块成功，每轮 35 次请求。WebView 外部请求与控制台错误均为 0。S8 设备用例通过正式桥显式传入 `basis`。本分支基线的共享核心仍使用 v1.3 缺省参数，带修订号的正常发布随共享核心集成。
+
+## 第 8 轮回归
+
+`R8-P3-2` 用系统 `AppWidgetHost` 临时绑定今日和本周组件，发布样例课程，从成绩页逐个点击课程行，并核对课表页和收到的深链。`S15` 用没有小组件快照的提醒队列验证两个场景：仍在上课的迟到提醒发出，恰好下课的提醒被消费并丢弃。
+
+```sh
+export ANDROID_SERIAL=emulator-5554
+pkg=io.github.sweetcornna.superjlu
+runner="$pkg.test/$pkg.HostRegression"
+adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
+adb shell am instrument -w -e case R8-P3-2 "$runner"
+adb shell am instrument -w -e case S15 "$runner"
+```
+
+Android 15 的 `emulator-5554` 验证了全部 50 个设备用例入口，共 77 次运行。包括 14 个阶段的预期进程中断及逐个重启续做，以及禁用精确闹钟后再跑一次 S15。两个组件也在桌面直接点过课程行，均打开课表页。11 个 JVM 用例通过，Lint 为 0 个错误、102 个警告。
+
+点击到课表页就绪的单次设备用例耗时为今日 266 ms、本周 203 ms。桌面上 3 个固定小组件原生刷新 5 次，中位数 26.2 ms。未签名 release APK 为 349,885 字节，Debug APK 为 548,404 字节，androidTest APK 为 167,155 字节。
