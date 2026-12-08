@@ -63,6 +63,90 @@ finally:
         app.kill()
         app.wait()
 
+
+def test_third_window():
+    """Keep the mutex owned while withdrawing and replacing the ready window."""
+    proc_type = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT,
+                                 wintypes.WPARAM, wintypes.LPARAM)
+
+    class WindowClass(ctypes.Structure):
+        _fields_ = [("style", wintypes.UINT), ("proc", proc_type), ("class_extra", ctypes.c_int),
+                    ("window_extra", ctypes.c_int), ("instance", wintypes.HINSTANCE),
+                    ("icon", wintypes.HICON), ("cursor", wintypes.HANDLE), ("brush", wintypes.HBRUSH),
+                    ("menu", wintypes.LPCWSTR), ("name", wintypes.LPCWSTR)]
+
+    class CopyData(ctypes.Structure):
+        _fields_ = [("kind", ctypes.c_size_t), ("size", wintypes.DWORD), ("text", ctypes.c_void_p)]
+
+    class_name = "SuperJLU.Atlas.Window"
+    link = "superjlu://tab/notices"
+    attempts = []
+    accepting = False
+    user.DefWindowProcW.argtypes = proc_type._argtypes_
+    user.DefWindowProcW.restype = ctypes.c_ssize_t
+    user.RegisterClassW.argtypes = [ctypes.POINTER(WindowClass)]
+    user.RegisterClassW.restype = wintypes.ATOM
+    user.CreateWindowExW.argtypes = [wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
+                                     ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.HWND,
+                                     wintypes.HMENU, wintypes.HINSTANCE, ctypes.c_void_p]
+    user.CreateWindowExW.restype = wintypes.HWND
+    user.DestroyWindow.argtypes = [wintypes.HWND]
+    user.PeekMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND,
+                                 wintypes.UINT, wintypes.UINT, wintypes.UINT]
+    kernel.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+    kernel.GetModuleHandleW.restype = wintypes.HMODULE
+
+    @proc_type
+    def respond(hwnd, message, wparam, lparam):
+        if message == 0x004a:  # WM_COPYDATA
+            packet = ctypes.cast(lparam, ctypes.POINTER(CopyData)).contents
+            attempts.append((hwnd, ctypes.wstring_at(packet.text), packet.kind))
+            return int(accepting)
+        return user.DefWindowProcW(hwnd, message, wparam, lparam)
+
+    def pump():
+        # PeekMessage dispatches the synchronous WM_COPYDATA sent by the contender.
+        user.PeekMessageW(ctypes.byref(wintypes.MSG()), None, 0, 0, 1)
+        return attempts
+
+    instance = kernel.GetModuleHandleW(None)
+    assert user.RegisterClassW(ctypes.byref(WindowClass(proc=respond, instance=instance, name=class_name)))
+    mutex = kernel.CreateMutexW(None, True, r"Local\SuperJLU.Atlas.Window.Instance")
+    ready = kernel.CreateEventW(None, True, False, r"Local\SuperJLU.Atlas.Window.Created")
+
+    def create():
+        hwnd = user.CreateWindowExW(0, class_name, "Deep link fixture", 0, 0, 0, 0, 0,
+                                    None, None, instance, None)
+        assert hwnd and kernel.SetEvent(ready)
+        return hwnd
+
+    window = create()
+    contender = subprocess.Popen([exe, link])
+    try:
+        deadline = time.monotonic() + 10
+        while not pump() and time.monotonic() < deadline:
+            Event().wait(.01)
+        assert attempts == [(window, link, 0x534a4c55)], attempts
+        assert kernel.ResetEvent(ready) and user.DestroyWindow(window)
+        accepting = True
+        window = create()
+        deadline = time.monotonic() + 10
+        while contender.poll() is None and time.monotonic() < deadline:
+            pump()
+            Event().wait(.01)
+        assert contender.poll() == 0 and attempts[-1] == (window, link, 0x534a4c55) and len(attempts) >= 2, (
+            "R6W-7: the contender did not forward to the newly ready window", attempts)
+        print("PASS R6W-7: deep link reached the new owner while the mutex remained held", flush=True)
+    finally:
+        if contender.poll() is None:
+            contender.kill()
+            contender.wait()
+        user.DestroyWindow(window)
+        kernel.ResetEvent(ready)
+        kernel.ReleaseMutex(mutex)
+        kernel.CloseHandle(ready)
+        kernel.CloseHandle(mutex)
+
 # Recreate the interval after the ready event is signaled and the old window is destroyed.
 kernel = ctypes.WinDLL("kernel32", use_last_error=True)
 kernel.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
@@ -101,3 +185,5 @@ finally:
     if app.poll() is None:
         app.kill()
         app.wait()
+
+test_third_window()
