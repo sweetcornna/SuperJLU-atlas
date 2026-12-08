@@ -68,6 +68,7 @@ public final class HostRegression extends Instrumentation {
                 case "R6A-3" -> sameHeaderReplacementReachesPage(false);
                 case "R6A-3-marker" -> sameHeaderReplacementReachesPage(true);
                 case "R6A-4" -> lateReminderUsesClassStart();
+                case "R6A-4-idle" -> inexactAlarmDeliversInDoze();
                 case "R6A-5" -> commitForgottenAccount();
                 case "R6A-5-restart" -> finishForgottenAccountCleanup();
                 case "R6A-6" -> damagedLegacyHeaderCannotBlockManualReset();
@@ -640,6 +641,29 @@ public final class HostRegression extends Instrumentation {
         int flags = Integer.parseInt(alarm.group(2), 16);
         check(!alarm.group(1).equals("0") && (flags & (0x4 | 0x20)) != 0,
                 "inexact alarm does not allow delivery while idle: " + alarm.group());
+    }
+
+    private void inexactAlarmDeliversInDoze() throws Exception {
+        var app = app();
+        app.store = new HostStore(storeFixture());
+        check(!app.getSystemService(android.app.AlarmManager.class).canScheduleExactAlarms(), "run with exact alarms denied");
+        String id = "doze-" + java.util.UUID.randomUUID();
+        long due = System.currentTimeMillis() + 15_000;
+        var reminder = reminder(id, 0).put("at", Instant.ofEpochMilli(due).toString());
+        app.state.submit(() -> {
+            Reminders.replace(app, new JSONArray().put(reminder));
+            return null;
+        }).get();
+        try {
+            shell("dumpsys deviceidle force-idle deep");
+            check("IDLE".equals(shell("dumpsys deviceidle get deep").strip()), "device did not enter deep Doze");
+            waitFor(45_000, () -> notification(id) != null);
+            check("IDLE".equals(shell("dumpsys deviceidle get deep").strip()), "device left deep Doze before delivery");
+            android.util.Log.i("SuperJLUReminder", "doze_delivery_ms=" + (System.currentTimeMillis() - due));
+        } finally {
+            shell("dumpsys deviceidle unforce");
+            app.getSystemService(NotificationManager.class).cancel(id, 1);
+        }
     }
 
     private void quarantineRetentionAndExplicitRemoval() throws Exception {
