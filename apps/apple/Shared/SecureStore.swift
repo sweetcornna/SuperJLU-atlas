@@ -155,7 +155,8 @@ actor DiskStore {
     func getVersioned(_ name: String) throws -> [String: Any] {
         let url = try file(name, true)
         return try read { repair in
-            let record = try load(name, url, key: readKey(repair: repair), repair: repair)
+            var key = try readKey(repair: repair)
+            let record = try load(name, url, key: &key, repair: repair)
             return ["value": record.value ?? null, "rev": record.rev]
         }
     }
@@ -179,11 +180,11 @@ actor DiskStore {
     func list() throws -> [String] {
         try read { repair in
             let generation = try archiveState().generation
-            let key = try readKey(repair: repair)
+            var key = try readKey(repair: repair)
             let files = try recordFiles()
             var names: [String] = []
             for (name, url) in files {
-                if try load(name, url, key: key, repair: repair).value != nil { names.append(name) }
+                if try load(name, url, key: &key, repair: repair).value != nil { names.append(name) }
                 if repair, try archiveState().generation != generation { return [] }
             }
             return names.sorted()
@@ -407,23 +408,44 @@ actor DiskStore {
         }
         let records = try recordFiles()
         if records.isEmpty { return try retryKeychain { try keys.defaultScope() } }
+        let candidate = try findKeychain(binding: binding, including: hinted, repair: repair) { key in
+            try records.contains { name, url in
+                let data = try Data(contentsOf: url)
+                return (try? DiskRecord.decrypt(data, name: name, key: key)) != nil
+            }
+        }
+        guard let candidate else { throw HostFailure("crypto", "The location of the existing archive key is unknown") }
+        return candidate.scope
+    }
+
+    private func alternativeKeychain(to current: Keychain, repair: Bool,
+                                     authenticates: (Data) throws -> Bool) throws -> Data? {
+        guard keys.keychain == nil,
+              let data = try readIfPresent(keychainBinding),
+              let binding = try? JSONDecoder().decode(ArchiveKeychain.self, from: data) else { return nil }
+        return try findKeychain(binding: binding, excluding: current, repair: repair, authenticates: authenticates)?.key
+    }
+
+    private func findKeychain(binding: ArchiveKeychain?, including hinted: Keychain? = nil,
+                              excluding current: Keychain? = nil, repair: Bool,
+                              authenticates: (Data) throws -> Bool) throws -> (scope: Keychain, key: Data)? {
         let scopes = (hinted.map { [$0] } ?? []) + (try retryKeychain { try keys.candidateScopes() })
-            .filter { $0.keychain != hinted?.keychain }
+            .filter { $0.keychain != hinted?.keychain && $0.keychain != current?.keychain }
+        var unavailable: KeychainFailure?
         for scope in scopes {
             do {
-                if let binding, try !scope.archiveMarker(binding.id).exists() { continue }
-                guard let key = try readStorageKey(scope, retryMissing: false), try records.contains(where: { name, url in
-                    let data = try Data(contentsOf: url)
-                    return (try? DiskRecord.decrypt(data, name: name, key: key)) != nil
-                }) else { continue }
-            } catch let error as KeychainFailure where error.status != errSecUserCanceled && error.status != errSecAuthFailed {
-                continue
+                if let binding, try !retryKeychain({ try scope.archiveMarker(binding.id).exists() }) { continue }
+                guard let key = try readStorageKey(scope, retryMissing: binding != nil),
+                      try authenticates(key) else { continue }
+                if repair { try bindKeychain(scope, id: binding?.id ?? UUID()) }
+                else if recoverOnRead { throw KeychainRebinding() }
+                return (scope, key)
+            } catch let error as KeychainFailure {
+                unavailable = error
             }
-            if repair { try bindKeychain(scope, id: binding?.id ?? UUID()) }
-            else if recoverOnRead { throw KeychainRebinding() }
-            return scope
         }
-        throw HostFailure("crypto", "The location of the existing archive key is unknown")
+        if let unavailable { throw unavailable }
+        return nil
     }
 
     private func bindKeychain(_ scope: Keychain, id: UUID) throws {
@@ -440,7 +462,9 @@ actor DiskStore {
     private func readKey(repair: Bool) throws -> Data? {
         guard FileManager.default.fileExists(atPath: directory.path) else { return nil }
         #if os(macOS)
-        return try readKey(in: storageKeychain(repair: repair), repair: repair)
+        return try Keychain.withoutInteraction {
+            try readKey(in: storageKeychain(repair: repair), repair: repair)
+        }
         #else
         return try readKey(in: keys, repair: repair)
         #endif
@@ -448,17 +472,36 @@ actor DiskStore {
 
     private func readKey(in item: Keychain, repair: Bool) throws -> Data? {
         if let key = try readStorageKey(item, retryMissing: false) { return key }
-        guard try !recordFiles().isEmpty else { return nil }
+        let records = try recordFiles()
+        guard !records.isEmpty else { return nil }
         if let key = try readStorageKey(item, retryMissing: true) { return key }
+        #if os(macOS)
+        if let alternative = try alternativeKeychain(to: item, repair: repair, authenticates: { key in
+            try records.contains { name, url in
+                let data = try Data(contentsOf: url)
+                return (try? DiskRecord.decrypt(data, name: name, key: key)) != nil
+            }
+        }) { return alternative }
+        #endif
         try resetStore(.keyMissing, repair: repair)
         return nil
     }
 
-    private func load(_ name: String, _ url: URL, key: Data?, repair: Bool) throws -> DiskRecord {
-        guard let key, let data = try readIfPresent(url) else { return try absent() }
-        do { return try DiskRecord.open(data, name: name, key: key) }
+    private func load(_ name: String, _ url: URL, key: inout Data?, repair: Bool) throws -> DiskRecord {
+        guard let current = key, let data = try readIfPresent(url) else { return try absent() }
+        do { return try DiskRecord.open(data, name: name, key: current) }
         catch let error as HostFailure where error.code == "crypto" {
+            #if os(macOS)
+            let scope = try storageKeychain(repair: repair)
+            if let alternative = try alternativeKeychain(to: scope, repair: repair, authenticates: {
+                (try? DiskRecord.decrypt(data, name: name, key: $0)) != nil
+            }) {
+                key = alternative
+                return try DiskRecord.open(data, name: name, key: alternative)
+            }
+            #endif
             try resetStore(.corrupt, repair: repair)
+            key = nil
             return try absent()
         }
     }
@@ -506,14 +549,11 @@ actor DiskStore {
         let url = try file(name, true)
         return try withStorageLock { () -> Int? in
             if let expected, expected >> 32 != (try archiveState()).generation { return nil }
-            #if os(macOS)
-            let item = try storageKeychain(repair: true)
-            let key = try readKey(in: item, repair: true)
-            #else
+            #if os(iOS)
             try prepareStorage()
-            let key = try readKey(repair: true)
             #endif
-            let previous = try load(name, url, key: key, repair: true)
+            var key = try readKey(repair: true)
+            let previous = try load(name, url, key: &key, repair: true)
             if let expected, expected != previous.rev { return nil }
             var state = try archiveState()
             guard previous.rev < state.baseRevision + ArchiveState.sequenceLimit else {
@@ -521,6 +561,7 @@ actor DiskStore {
             }
             let next = DiskRecord(rev: previous.rev + 1, value: value)
             #if os(macOS)
+            let item = try storageKeychain(repair: true)
             let writeKey = try key ?? retryKeychain { try item.storageKey(create: true) }
             if keys.keychain == nil, try readIfPresent(keychainBinding) == nil {
                 try bindKeychain(item, id: UUID())

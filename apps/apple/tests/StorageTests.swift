@@ -244,6 +244,38 @@ final class StorageTests: XCTestCase {
         XCTAssertEqual(value, "still here")
     }
 
+    func testMatchingKeychainPathCannotHideAValidCopy() async throws {
+        for wrongKey in [false, true] {
+            let archive = try IsolatedStorage()
+            defer { archive.remove() }
+            let copy = try IsolatedStorage()
+            defer { copy.remove() }
+            let original = try XCTUnwrap(archive.keys.keychain)
+            let duplicate = try XCTUnwrap(copy.keys.keychain)
+            let service = archive.keys.service
+            let keys = Keychain(service: service, userKeychains: { [original, duplicate] })
+            let first = DiskStore(root: archive.root, keys: keys)
+            try await first.set("core_state", "keep", encrypted: true)
+            let binding = archive.root.appendingPathComponent("store-keychain")
+            let recorded = try XCTUnwrap(decodedJSON(Data(contentsOf: binding)) as? [String: String])
+            let id = try XCTUnwrap(recorded["id"].flatMap(UUID.init(uuidString:)))
+            let copyKeys = Keychain(service: service, keychain: duplicate)
+            try copyKeys.archiveMarker(id).add(Data())
+            try copyKeys.add(XCTUnwrap(archive.keys.read()))
+            try archive.removeStorageKey()
+            if wrongKey { try archive.keys.add(Data(repeating: 42, count: 32)) }
+
+            let reopened = DiskStore(root: archive.root, keys: keys)
+            let value = try await reopened.getVersioned("core_state")
+            XCTAssertEqual(value["value"] as? String, "keep")
+            XCTAssertEqual(value["rev"] as? Int, 1)
+            let updated = try XCTUnwrap(decodedJSON(Data(contentsOf: binding)) as? [String: String])
+            XCTAssertEqual(updated["path"], try copyKeys.path())
+            let reset = try await reopened.pendingReset()
+            XCTAssertNil(reset)
+        }
+    }
+
     func testArchiveRebindsAfterKeychainRelocation() async throws {
         let archive = try IsolatedStorage()
         defer { archive.remove() }
@@ -346,6 +378,13 @@ struct IsolatedStorage {
     let keys: Keychain
     #if os(macOS)
     private let password = UUID().uuidString
+
+    func removeStorageKey() throws {
+        var item: SecKeychainItem?
+        XCTAssertEqual(SecKeychainFindGenericPassword(keys.keychain, UInt32(keys.service.utf8.count), keys.service,
+            UInt32(keys.account.utf8.count), keys.account, nil, nil, &item), errSecSuccess)
+        XCTAssertEqual(SecKeychainItemDelete(try XCTUnwrap(item)), errSecSuccess)
+    }
 
     func unlock() throws {
         let keychain = try XCTUnwrap(keys.keychain)
