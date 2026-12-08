@@ -61,6 +61,7 @@ jobs:
           flatpak install --user --noninteractive -y linux-packages/SuperJLU-*.flatpak
           dbus-run-session -- flatpak run --user io.github.sweetcornna.SuperJLU --version
           wc -c linux-packages/*.flatpak
+          (cd linux-packages && sha256sum *.AppImage *.deb *.rpm *.flatpak > SHA256SUMS && sha256sum -c SHA256SUMS)
       - uses: actions/upload-artifact@v6
         if: always()
         with:
