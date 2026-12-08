@@ -25,27 +25,47 @@ export function decodeBase64(input: string): Uint8Array {
   return bytes;
 }
 
-const UTF8 = new TextDecoder();
+let utf8: TextDecoder | undefined;
+const defaultDecoder = () => utf8 ??= new TextDecoder();
+type Decode = (bytes: Uint8Array) => string;
+const gb = /^(?:gb18030|gbk|gb2312|x-gbk)$/i;
+const charsetOf = (contentType?: string) => /(?:^|;)\s*charset\s*=\s*["']?([^;"'\s]+)/i.exec(contentType ?? '')?.[1];
+
+export async function portableGbDecoder(charset: string): Promise<Decode> {
+  try { const native = new TextDecoder(charset); return bytes => native.decode(bytes); }
+  catch (error) { if (!(error instanceof RangeError)) throw error; }
+  const { decodeGb18030 } = await import('../import/csv.ts');
+  return bytes => {
+    try { return decodeGb18030(bytes); }
+    catch { return defaultDecoder().decode(bytes); }
+  };
+}
+
+export function responseFallback(type?: string): Promise<Decode> | undefined {
+  const charset = charsetOf(type);
+  return charset && gb.test(charset) ? portableGbDecoder(charset) : undefined;
+}
 
 function decoder(contentType: string | undefined): TextDecoder {
-  const charset = /(?:^|;)\s*charset\s*=\s*["']?([^;"'\s]+)/i.exec(contentType ?? '')?.[1];
-  if (!charset || /^utf-?8$/i.test(charset)) return UTF8;
+  const charset = charsetOf(contentType);
+  if (!charset || /^utf-?8$/i.test(charset)) return defaultDecoder();
   try {
     return new TextDecoder(charset);
   } catch (error) {
-    if (error instanceof RangeError) return UTF8;
+    if (error instanceof RangeError) return defaultDecoder();
     throw error;
   }
 }
 
-export function responseHead(body: string, contentType: string): string {
+export function responseHead(body: string, contentType: string, decode?: Decode): string {
   // Base64 groups encode three bytes each. Decode only the groups spanning the prefix.
   const limit = 8192;
   const prefix = body.slice(0, Math.ceil(limit / 3) * 4);
-  return decoder(contentType).decode(decodeBase64(prefix).subarray(0, limit));
+  const bytes = decodeBase64(prefix).subarray(0, limit);
+  return decode ? decode(bytes) : decoder(contentType).decode(bytes);
 }
 
-export function decodeResponse(raw: HttpResponse, url: string): Response {
+export function decodeResponse(raw: HttpResponse, url: string, decode?: Decode): Response {
   const headers = new Map<string, string[]>();
   for (const [name, value] of raw.headers) {
     const lower = name.toLowerCase();
@@ -56,7 +76,7 @@ export function decodeResponse(raw: HttpResponse, url: string): Response {
   let decoded: Uint8Array | undefined;
   let rendered: string | undefined;
   const bytes = () => decoded ??= decodeBase64(raw.body);
-  const text = () => rendered ??= decoder(headers.get('content-type')?.[0]).decode(bytes());
+  const text = () => rendered ??= decode?.(bytes()) ?? decoder(headers.get('content-type')?.[0]).decode(bytes());
   return {
     status: raw.status, url, headers, timing: raw.timing,
     bytes, text,

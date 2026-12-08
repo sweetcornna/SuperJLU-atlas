@@ -313,3 +313,33 @@ test('REV2-13 reject impossible calendar dates and times in all OA date shapes',
 test('REV2-14 images with empty sources do not become requests for the article', () => {
   assert.equal(cleanHtml('<img alt="未设置"><img src=" ">正文', OA_BASE), '正文');
 });
+
+test('R2-13：OA 后续页要求登录，刷新和通知同步均发布已取得的首页', async () => {
+  const client = fakeClient({
+    async request(_, url) {
+      return new URL(url).searchParams.get('startPage') === '1'
+        ? response(anchors(17, '首页通知') + '共 2 页', url)
+        : response('', OA_BASE + 'login.jsp', 401);
+    },
+  });
+  const { host } = makeHost();
+  const app = createSuperJLU(host, { client, now });
+  await assert.rejects(app.notices.refresh(), /登录已过期/);
+  assert.deepEqual(app.notices.search('').map(item => item.title), ['首页通知']);
+  const second = createSuperJLU(makeHost().host, { client, now });
+  const result = await second.sync.module('notices');
+  assert.equal(result.error?.code, 'session-expired');
+  assert.deepEqual(second.notices.search('').map(item => item.title), ['首页通知']);
+});
+
+test('R2-18：学院通知每一跳都把同一响应上限交给宿主', async () => {
+  const limits: (number | undefined)[] = [];
+  const host = fakeHost(async req => {
+    limits.push(req.maxBytes);
+    return limits.length === 1 ? { url: req.url, status: 302, headers: [['location', '/public.htm']], body: '' }
+      : { url: req.url, status: 200, headers: [], body: '' };
+  });
+  const mod = createNoticesModule({ client: fakeClient(), host, persist: memory(), clock: { now }, noticeChannels: () => ['college:csw-xytz'] });
+  await mod.refresh();
+  assert.deepEqual(limits, [2_000_000, 2_000_000]);
+});

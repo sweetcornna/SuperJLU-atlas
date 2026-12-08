@@ -1,3 +1,4 @@
+import { SessionExpiredError } from '../internal.ts';
 import type { ModuleId, ModuleStatus, NoticeItem, Room, SuperJLU } from '../api.ts';
 import { CliError, int, oneOf, parseArgs, value } from './args.ts';
 import type { Definitions, Options } from './args.ts';
@@ -167,7 +168,7 @@ const commandDefinitions: Record<string, Command> = {
     },
   },
   sessions: {
-    synopsis: '[list | check [jwxt] | keepalive | clear [jwxt]]', help: '查看、检查或续期会话。clear 退出账号并清除该账号的同步缓存。',
+    synopsis: '[list | check [jwxt] | keepalive | clear [jwxt]]', help: '查看、检查或续期会话。clear 退出账号并清除关联会话，已同步的资料会保留。',
     words: 2, options: { 'forget-password': flag },
     async run({ app, options, words }) {
       const [raw = 'list', site] = words;
@@ -176,7 +177,7 @@ const commandDefinitions: Record<string, Command> = {
       if (action === 'list') return localStatus(app);
       if (action === 'check' || action === 'keepalive') return checkedStatus(app);
       await app.auth.logout(options['forget-password'] ? { forgetPassword: true } : undefined);
-      return out({ cleared: true }, '已退出教务，并清除关联的校园会话和账号同步缓存。');
+      return out({ cleared: true }, '已退出教务，关联会话已清除，已同步的资料会保留。');
     },
   },
   campus: {
@@ -378,7 +379,7 @@ export async function runCli(app: SuperJLU, argv: string[], io: CliIo): Promise<
     if (result) emit(result);
     return result?.code ?? 0;
   } catch (error) {
-    const expired = error instanceof Error && error.constructor.name === 'SessionExpiredError'
+    const expired = error instanceof SessionExpiredError
       || typeof error === 'object' && error !== null && 'code' in error && error.code === 'session-expired';
     const code = error instanceof CliError ? error.code : expired ? 3 : 1;
     const message = error instanceof Error ? error.message : expired ? loginHint : '操作失败。';
