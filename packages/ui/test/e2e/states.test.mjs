@@ -20,6 +20,17 @@ test('空课表：只出现一个空状态，给出登录/手动添加/演示三
   await ctx.close();
 });
 
+test('ui-B9：没有课的周来回翻，空提示始终只有一段', async () => {
+  const { page, ctx } = await open(browser, srv.url, { platform: 'macos', hash: '#/schedule/week/17' });
+  await page.waitForFunction(() => document.querySelector('.wk-title')?.textContent?.includes('第 17 周'));
+  for (const k of ['ArrowRight', 'ArrowRight', 'ArrowLeft', 'ArrowRight', 'ArrowRight']) await page.keyboard.press(k);
+  await page.waitForFunction(() => document.querySelector('.wk-title')?.textContent?.includes('第 20 周'));
+  assert.equal(await page.locator('.course').count(), 0);
+  assert.equal(await page.locator('.wk-none').count(), 1);
+  assert.equal(await page.locator('.empty').count(), 0);
+  await ctx.close();
+});
+
 test('缺开学日期：提示设置，设置后出现周视图', async () => {
   const { page, ctx } = await open(browser, srv.url, { platform: 'macos', seed: 'noterm' });
   assert.equal(await page.locator('.empty-title').innerText(), '还不知道开学日期');

@@ -12,7 +12,8 @@
     "test:unit": "node scripts/test.mjs unit",
     "test:e2e": "node scripts/test.mjs e2e",
     "shots": "node scripts/build.mjs --quiet && node scripts/shots.mjs",
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json",
+    "test:v1": "node --test test/v1/*.test.mjs"
   },
   "devDependencies": {
     "@preact/signals": "2.11.4",
