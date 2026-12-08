@@ -306,6 +306,7 @@ constexpr wchar_t high_water_file[] = L"storage-generation.watermark";
 constexpr wchar_t migration_source_file[] = L"storage-msix-source";
 constexpr wchar_t forgotten_record[] = L"storage-forget.enc";
 constexpr wchar_t toast_history[] = L"storage-toast-history";
+constexpr wchar_t reminder_toasts[] = L"reminders";
 constexpr unsigned sequence_bits = 32;
 constexpr uint64_t sequence_mask = (uint64_t{1} << sequence_bits) - 1;
 constexpr uint64_t max_generation = max_store_revision >> sequence_bits;
@@ -893,17 +894,42 @@ bool Storage::while_current(uint64_t generation, const std::function<void()>& ac
     return true;
 }
 
-void Storage::remember_toast(uint64_t generation, std::wstring_view tag) {
-    atomic_write(root_ / toast_history / std::to_wstring(generation) / tag, "");
+void Storage::remember_toast(uint64_t generation, std::wstring_view tag, std::wstring_view reminder) {
+    const auto batch = root_ / toast_history / std::to_wstring(generation);
+    if (reminder.empty()) atomic_write(batch / tag, "");
+    else atomic_write(batch / reminder_toasts / tag, winrt::to_string(reminder));
+}
+
+static void revoke_reminder_batch(const fs::path& batch, const std::set<std::wstring>& active,
+                                  const std::function<void(std::wstring_view)>& remove) {
+    if (!fs::exists(batch)) return;
+    for (const auto& marker : fs::directory_iterator(batch)) {
+        if (marker.path().filename().wstring().size() == 38) {
+            const auto id = read_file(marker.path()).value();
+            const auto tag = std::wstring(winrt::to_hstring(std::string_view(
+                reinterpret_cast<const char*>(id.data()), id.size())));
+            if (active.contains(tag)) continue;
+            remove(tag);
+            recovery_checkpoint(L"revoke-toast");
+        }
+        fs::remove(marker.path());
+    }
+}
+
+void Storage::revoke_reminder_toasts(uint64_t generation, const std::set<std::wstring>& active,
+                                     const std::function<void(std::wstring_view)>& remove) {
+    revoke_reminder_batch(root_ / toast_history / std::to_wstring(generation) / reminder_toasts, active, remove);
 }
 
 void Storage::revoke_toasts(const std::function<void(std::wstring_view)>& remove) {
     const StorageLock lock(root_);
-    const auto generation = std::to_wstring(read_recovery(root_).notice.generation);
+    const auto current = std::to_wstring(read_recovery(root_).notice.generation);
     const auto history = root_ / toast_history;
     if (!fs::exists(history)) return;
     for (const auto& batch : fs::directory_iterator(history)) {
-        if (batch.path().filename() == generation) continue;
+        if (batch.path().filename() == current) continue;
+        revoke_reminder_batch(batch.path() / reminder_toasts, {}, remove);
+        fs::remove(batch.path() / reminder_toasts);
         for (const auto& tag : fs::directory_iterator(batch.path())) {
             const auto name = tag.path().filename().wstring();
             if (name.size() == 38) {

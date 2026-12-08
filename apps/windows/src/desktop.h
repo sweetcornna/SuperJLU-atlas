@@ -40,10 +40,11 @@ public:
     bool draw(const DRAWITEMSTRUCT& item) const;
     void toggle_startup();
     bool notification_allowed() const;
-    using RememberToast = std::function<void(std::wstring_view)>;
+    using RememberToast = std::function<void(std::wstring_view, std::wstring_view)>;
     void show(const JsonObject& item, const RememberToast& remember);
     bool try_show(const JsonObject& item, const RememberToast& remember);
     void advance_balloons();
+    void retain_balloon(const ReminderPlan::ActiveReminders& active);
     std::wstring balloon_event(UINT message);
     bool packaged() const { return packaged_; }
     static void revoke_toast(std::wstring_view tag);
@@ -53,6 +54,7 @@ public:
 #endif
 
 private:
+    void dismiss_balloon();
     void tip(std::wstring_view next) const;
     HWND window_;
     bool packaged_;

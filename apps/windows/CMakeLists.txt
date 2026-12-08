@@ -44,7 +44,7 @@ if(BUILD_TESTING)
     target_link_libraries(atlas-native-tests PRIVATE atlas-native)
     add_test(NAME native-bridge COMMAND atlas-native-tests
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/vectors/jlut1.json" "${generated}/interop")
-    foreach(bug IN ITEMS R7W-1 R7W-3 R7W-4 R7W-5 R7W-S10)
+    foreach(bug IN ITEMS R7W-1 R7W-3 R7W-4 R7W-5 R7W-S10 W9-1 W9-3)
         add_test(NAME ${bug} COMMAND atlas-native-tests ${bug} "${generated}/interop")
     endforeach()
 endif()

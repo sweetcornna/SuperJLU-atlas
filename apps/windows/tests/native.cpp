@@ -9,6 +9,7 @@ using namespace atlas;
 void test_durable_write(const fs::path& directory);
 void test_tray_state(const fs::path& directory);
 void test_r7_storage(std::wstring_view bug, const fs::path& directory);
+void test_r9_tray(std::wstring_view bug, const fs::path& directory);
 
 static void expect(bool pass, const wchar_t* message) {
     require(pass, L"test", message);
@@ -149,6 +150,8 @@ int wmain(int argc, wchar_t** argv) {
             std::cout << "Native Credential Manager read and write passed\n";
         } else if (argc == 3 && std::wstring_view(argv[1]).starts_with(L"R7W-")) {
             test_r7_storage(argv[1], argv[2]);
+        } else if (argc == 3 && std::wstring_view(argv[1]).starts_with(L"W9-")) {
+            test_r9_tray(argv[1], argv[2]);
         } else {
             expect(argc == 3, L"Expected vector file and output directory");
             vectors(argv[1], argv[2]);

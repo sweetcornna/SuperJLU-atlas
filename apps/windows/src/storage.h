@@ -83,7 +83,10 @@ public:
                    std::optional<uint64_t> basis = {});
     bool while_current(uint64_t generation, const std::function<void()>& action);
     // Called during a while_current/use_cache delivery, with the archive lock held.
-    void remember_toast(uint64_t generation, std::wstring_view tag);
+    void remember_toast(uint64_t generation, std::wstring_view tag, std::wstring_view reminder = {});
+    // Called from ReminderPlan::reconcile with the archive lock held.
+    void revoke_reminder_toasts(uint64_t generation, const std::set<std::wstring>& active,
+                                const std::function<void(std::wstring_view)>& remove);
     void revoke_toasts(const std::function<void(std::wstring_view)>& remove);
     void recover(std::wstring_view package_family = {});
     void clear_for_user(std::wstring_view package_family = {});

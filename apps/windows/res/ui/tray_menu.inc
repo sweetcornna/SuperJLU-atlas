@@ -32,14 +32,14 @@ UINT Tray::menu() {
         listed = true;
         remaining |= std::wstring_view(course.GetNamedString(L"end")) > now;
     }
-    if (has_snapshot_ && tray_coverage_expired(covered_through_, now)) row(0, L"打开 SuperJLU 更新课表");
+    if (has_snapshot_ && tray_needs_update(covered_through_, now, listed)) row(0, L"打开 SuperJLU 更新课表");
     else if (!listed) row(0, has_snapshot_ ? labels::noClassToday : labels::empty);
     else if (!remaining) row(0, labels::doneToday);
     row(1, L"打开课表");
     row(2, L"同步");
     row(tray_only_command, L"仅保留托盘");
     row(startup_command, packaged_ ? L"开机启动设置" : L"开机启动",
-        !packaged_ && portable_startup_enabled());
+        !packaged_ && portable_startup_enabled(portable_startup_command()));
     row(3, L"退出");
     POINT position{};
     GetCursorPos(&position);

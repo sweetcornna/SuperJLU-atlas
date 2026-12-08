@@ -29,6 +29,8 @@ int digits(std::wstring_view s, size_t start, size_t count) {
 constexpr uint64_t day = 24 * 60 * minute;
 constexpr uint64_t minute_ticks = minute;
 constexpr uint64_t retry_interval = minute_ticks / 2;
+constexpr auto startup_key = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+constexpr auto startup_value = L"SuperJLU Atlas";
 }  // namespace
 
 uint64_t utc_now() {
@@ -82,8 +84,10 @@ winrt::Windows::Foundation::DateTime toast_time(uint64_t ticks) {
 }
 
 winrt::Windows::UI::Notifications::ScheduledToastNotification make_scheduled_toast(
-    const winrt::Windows::Data::Xml::Dom::XmlDocument& xml, uint64_t due, std::optional<uint64_t> expiry) {
+    const winrt::Windows::Data::Xml::Dom::XmlDocument& xml, uint64_t due, std::optional<uint64_t> expiry,
+    const winrt::hstring& id) {
     winrt::Windows::UI::Notifications::ScheduledToastNotification toast(xml, toast_time(due));
+    toast.Tag(id);
     if (expiry) toast.ExpirationTime(toast_time(*expiry));
     return toast;
 }
@@ -115,8 +119,33 @@ uint64_t tray_refresh_time(const JsonObject& snapshot) {
     return coverage > generated_at ? coverage : 0;
 }
 
-bool tray_coverage_expired(std::wstring_view through, std::wstring_view shanghai_now) {
-    return through.empty() || shanghai_now.substr(0, 10) > through;
+bool tray_needs_update(std::wstring_view through, std::wstring_view shanghai_now, bool has_course) {
+    return !has_course && (through.empty() || shanghai_now.substr(0, 10) > through);
+}
+
+bool portable_startup_enabled(std::wstring_view command, HKEY root) {
+    DWORD size = 0;
+    if (RegGetValueW(root, startup_key, startup_value, RRF_RT_REG_SZ,
+                     nullptr, nullptr, &size) != ERROR_SUCCESS) return false;
+    std::wstring registered(size / sizeof(wchar_t), L'\0');
+    return RegGetValueW(root, startup_key, startup_value, RRF_RT_REG_SZ,
+                        nullptr, registered.data(), &size) == ERROR_SUCCESS &&
+           CompareStringOrdinal(registered.c_str(), -1, command.data(), static_cast<int>(command.size()),
+                                TRUE) == CSTR_EQUAL;
+}
+
+void toggle_portable_startup(std::wstring_view command, HKEY root) {
+    HKEY key{};
+    const auto status = RegOpenKeyExW(root, startup_key, 0, KEY_SET_VALUE, &key);
+    winrt::check_hresult(HRESULT_FROM_WIN32(status));
+    const std::unique_ptr<std::remove_pointer_t<HKEY>, decltype(&RegCloseKey)> close(key, RegCloseKey);
+    if (portable_startup_enabled(command, root)) {
+        winrt::check_hresult(HRESULT_FROM_WIN32(RegDeleteValueW(key, startup_value)));
+        return;
+    }
+    const std::wstring value(command);
+    winrt::check_hresult(HRESULT_FROM_WIN32(RegSetValueExW(key, startup_value, 0, REG_SZ,
+        reinterpret_cast<const BYTE*>(value.c_str()), static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t)))));
 }
 
 bool restore_tray_record(Storage& cache, std::wstring_view name,
@@ -153,6 +182,7 @@ std::vector<ReminderPlan::Entry> ReminderPlan::parse_plan(const JsonArray& value
 
 void ReminderPlan::restore(const IJsonValue& saved) {
     basis_ = nil();
+    active_.clear();
     if (saved.ValueType() == JsonValueType::Array) {
         delivered_.clear();
         pending_ = parse_plan(saved.GetArray(), delivered_);
@@ -163,6 +193,9 @@ void ReminderPlan::restore(const IJsonValue& saved) {
     for (const auto& id : data.GetNamedArray(L"delivered")) delivered.emplace(id.GetString());
     pending_ = parse_plan(data.GetNamedArray(L"pending"), delivered);
     delivered_ = std::move(delivered);
+    if (data.HasKey(L"active")) {
+        for (const auto& id : data.GetNamedArray(L"active")) active_.emplace(id.GetString());
+    }
     basis_ = data.GetNamedValue(L"basis", nil());
 }
 
@@ -184,24 +217,35 @@ bool ReminderPlan::load(const IJsonValue& saved) {
 void ReminderPlan::reset(uint64_t generation) {
     pending_.clear();
     delivered_.clear();
+    active_.clear();
     basis_ = nil();
     retry_at_ = 0;
     generation_ = generation;
 }
 
 IJsonValue ReminderPlan::payload(const std::vector<Entry>& pending) const {
-    JsonArray values, ids;
+    JsonArray values, ids, active;
     for (const auto& entry : pending) values.Append(entry.item);
     for (const auto& id : delivered_) ids.Append(str(id));
-    auto value = object({{L"pending", values}, {L"delivered", ids}});
+    for (const auto& id : active_) active.Append(str(id));
+    auto value = object({{L"pending", values}, {L"delivered", ids}, {L"active", active}});
     if (basis_.ValueType() != JsonValueType::Null) value.Insert(L"basis", basis_);
     return value;
 }
 
-void ReminderPlan::replace(const JsonArray& values, std::optional<uint64_t> basis) {
+void ReminderPlan::replace(const JsonArray& values, std::optional<uint64_t> basis, uint64_t now) {
     const auto saved = cache_.use_cache(L"reminders", generation_, [&](const auto& current, const auto& save) {
         load(current);
-        auto plan = parse_plan(values, delivered_);
+        auto plan = parse_plan(values, {});
+        std::set<std::wstring_view> waiting;
+        for (const auto& entry : pending_) waiting.insert(entry.id);
+        ActiveReminders active;
+        std::erase_if(plan, [&](const auto& entry) {
+            if (entry.expires_at && *entry.expires_at <= std::max(now, entry.due)) return true;
+            if (active_.contains(entry.id)) active.insert(entry.id);
+            return delivered_.contains(entry.id) || (entry.due <= now && !waiting.contains(entry.id));
+        });
+        active_ = std::move(active);
         basis_ = nil();
         save(payload(plan));
         pending_ = std::move(plan);
@@ -210,11 +254,11 @@ void ReminderPlan::replace(const JsonArray& values, std::optional<uint64_t> basi
     require(saved, basis ? L"conflict" : L"io", L"本地存储已重置，旧托盘提醒未保存");
 }
 
-bool ReminderPlan::reconcile(const std::function<void()>& apply) {
+bool ReminderPlan::reconcile(const std::function<void(const ActiveReminders&)>& apply) {
     bool present = false;
     cache_.use_cache(L"reminders", generation_, [&](const auto& saved, const auto&) {
         present = load(saved);
-        apply();
+        apply(active_);
     });
     return present;
 }
@@ -233,6 +277,7 @@ void ReminderPlan::deliver(uint64_t now, const std::function<bool(const JsonObje
                     break;
                 }
                 delivered_.insert(entry.id);
+                active_.insert(entry.id);
             }
             pending_.erase(pending_.begin());
             save(payload(pending_));
