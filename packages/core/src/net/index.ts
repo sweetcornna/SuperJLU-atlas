@@ -131,7 +131,8 @@ export function createNetwork(host: Pick<HostBridge, 'http' | 'info' | 'image'>,
       cancelVpn();
       return direct.start(username, password, remember);
     },
-    sendCode: () => direct.sendCode(),
+    captcha: terminal => direct.captcha(terminal),
+    sendCode: captcha => direct.sendCode(captcha),
     verify: code => direct.verify(code),
     cancel() { direct.cancel(); continuation = undefined; },
     async logout(opts) {
@@ -180,7 +181,8 @@ export function createNetwork(host: Pick<HostBridge, 'http' | 'info' | 'image'>,
       cancelVpn();
       return webvpn.start(username, password, remember);
     },
-    sendCode: () => webvpn.sendCode(),
+    captcha: terminal => webvpn.captcha(terminal),
+    sendCode: captcha => webvpn.sendCode(captcha),
     verify: code => webvpn.verify(code),
     cancel: cancelVpn,
   };

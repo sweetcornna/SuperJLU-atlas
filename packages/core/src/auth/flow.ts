@@ -1,10 +1,11 @@
-import type { LoginStep, UserError } from '../api.ts';
+import type { CaptchaChallenge, LoginStep, UserError } from '../api.ts';
 import type { HostBridge, HostError } from '../host.ts';
 import { NetworkError, ParseError, SessionExpiredError } from '../internal.ts';
 import type { Route, Response } from '../internal.ts';
-import { solveImage } from '../captcha/image.ts';
+import { captchaDimensions, solveImage, terminalCaptcha } from '../captcha/image.ts';
 import { strEnc } from '../crypto/des.ts';
 import type { CookieJar } from '../net/cookies.ts';
+import { encodeBase64 } from '../net/response.ts';
 import { within } from '../net/deadline.ts';
 import { CAS_BASE, CAS_ORIGIN, CAS_SERVICE, IEDU_ORIGIN, HTML_ACCEPT, PORTAL, casLoginUrl, emapIndex, looksLikeLogin } from '../net/sites.ts';
 import type { Transport } from '../net/transport.ts';
@@ -25,6 +26,8 @@ interface Attempt {
   epoch: number;
   pending?: Pending;
   imageCode?: string;
+  manualCaptcha?: boolean;
+  challenge?: Promise<CaptchaChallenge>;
   busy?: { step: LoginStep['step']; result: Promise<LoginStep> };
 }
 
@@ -206,30 +209,59 @@ export class LoginFlow {
     return rejected('internal', message || '登录未完成（failed）');
   }
 
-  sendCode(): Promise<LoginStep> {
+  async #loadCaptcha(attempt: Attempt, deadline: number) {
+    const reply = await this.#options.transport.request(attempt.jar, 'direct', 'GET', CAS_BASE + '/code?' + this.#options.now(), {
+      raw: true, idempotent: false, timeoutMs: deadline - performance.now(),
+      headers: { Accept: HEADER_IMAGE, Referer: casLoginUrl(this.#service), 'Accept-Language': 'zh-CN,zh;q=0.9' },
+    });
+    return reply.status === 200 ? reply.bytes() : null;
+  }
+
+  captcha(terminal = false): Promise<CaptchaChallenge> {
+    const attempt = this.#attempt;
+    if (!attempt?.pending || attempt.busy || attempt.challenge) {
+      return Promise.reject(new ParseError('captcha', '请先完成账号密码验证'));
+    }
+    attempt.manualCaptcha = false;
+    const deadline = performance.now() + 30_000;
+    return attempt.challenge = (async () => {
+      const bytes = await this.#loadCaptcha(attempt, deadline);
+      if (!bytes || !captchaDimensions(bytes)) throw new ParseError('captcha', '统一认证没有返回有效的图形验证码');
+      const data = encodeBase64(bytes);
+      const art = terminal ? await within(terminalCaptcha(this.#options.image, data), deadline - performance.now()) : undefined;
+      if (this.#attempt !== attempt) throw new SessionExpiredError('cas', '该登录流程已结束');
+      attempt.manualCaptcha = true;
+      return { mime: bytes[0] === 137 ? 'image/png' : 'image/jpeg', data, terminal: art } as const;
+    })().finally(() => { attempt.challenge = undefined; });
+  }
+
+  sendCode(captcha?: string): Promise<LoginStep> {
     const attempt = this.#attempt;
     if (attempt?.busy?.step === 'sending-code') return attempt.busy.result;
-    if (attempt?.busy) return Promise.resolve(rejected('internal', '上一步登录仍在进行'));
+    if (attempt?.busy || attempt?.challenge) return Promise.resolve(rejected('internal', '上一步登录仍在进行'));
     if (!attempt?.pending) {
       return Promise.resolve(this.#publish(rejected('session-expired', '登录流程已失效，请重新输入账号密码')));
     }
-    return this.#run(attempt, { step: 'sending-code' }, () => this.#sendCode(attempt));
+    if (captcha !== undefined && (!attempt.manualCaptcha || !/^\d{4}$/.test(captcha))) {
+      return Promise.resolve(this.#publish({ step: 'need-second-factor', retry: true, error: '请输入本次图片中的四位数字' }));
+    }
+    attempt.manualCaptcha = false;
+    return this.#run(attempt, { step: 'sending-code' }, () => this.#sendCode(attempt, captcha));
   }
 
-  async #sendCode(attempt: Attempt): Promise<LoginStep> {
+  async #sendCode(attempt: Attempt, captcha?: string): Promise<LoginStep> {
     const { transport, image, now } = this.#options;
     const { jar } = attempt;
     const referer = casLoginUrl(this.#service);
     const deadline = performance.now() + 30_000;
-    for (let tries = 0; tries < 6 && performance.now() < deadline && this.#attempt === attempt; tries++) {
-      let code: string | null = null;
+    for (let tries = 0; tries < (captcha ? 1 : 6) && performance.now() < deadline && this.#attempt === attempt; tries++) {
+      let code: string | null = captcha ?? null;
       try {
-        const reply = await transport.request(jar, 'direct', 'GET', CAS_BASE + '/code?' + now(), {
-          raw: true, idempotent: false, timeoutMs: deadline - performance.now(),
-          headers: { Accept: HEADER_IMAGE, Referer: referer, 'Accept-Language': 'zh-CN,zh;q=0.9' },
-        });
-        if (reply.status === 200 && performance.now() < deadline && this.#attempt === attempt) {
-          code = await within(solveImage(image, reply.bytes()), deadline - performance.now());
+        if (!code) {
+          const bytes = await this.#loadCaptcha(attempt, deadline);
+          if (bytes && performance.now() < deadline && this.#attempt === attempt) {
+            code = await within(solveImage(image, bytes), deadline - performance.now());
+          }
         }
       } catch (error) {
         // A failed image fetch/decode may be followed by a new image.
@@ -261,12 +293,12 @@ export class LoginFlow {
           return rejected('internal', '发送微信验证码失败（failed）');
       }
     }
-    return { step: 'need-second-factor', retry: true, error: '暂时没能自动通过校验，请点「重新发送」再试一次' };
+    return { step: 'need-second-factor', retry: true, error: captcha ? '图形验证码不正确，请查看新图片' : '暂时没能自动通过校验，请点「重新发送」再试一次或手动输入' };
   }
 
   verify(code: string): Promise<LoginStep> {
     const attempt = this.#attempt;
-    if (attempt?.busy) return Promise.resolve(rejected('internal', '上一步登录仍在进行'));
+    if (attempt?.busy || attempt?.challenge) return Promise.resolve(rejected('internal', '上一步登录仍在进行'));
     code = code.trim();
     if (!code) return Promise.resolve(this.#publish(rejected('need-second-factor', '请输入微信验证码')));
     if (!attempt?.pending) {

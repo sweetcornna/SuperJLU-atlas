@@ -86,6 +86,7 @@ export type ModuleId = 'schedule' | 'grades' | 'exams' | 'calendar' | 'periods' 
 export interface ModuleStatus { status: 'idle' | 'running' | 'ok' | 'error' | 'stale'; at: string | null; error?: UserError; }
 export interface UserError { code: 'offline' | 'session-expired' | 'need-vpn' | 'school-down' | 'parse' | 'denied' | 'rate-limited' | 'wrong-password' | 'need-second-factor' | 'internal'; message: string; detail?: string; }
 
+export interface CaptchaChallenge { mime: 'image/jpeg' | 'image/png'; data: string; terminal?: string; }
 export type LoginStep =
   | { step: 'idle' }
   | { step: 'submitting' }
@@ -137,11 +138,13 @@ export interface SuperJLU {
   init(): Promise<void>;                                  // 读加密存储 → state；首次运行做 v1 数据迁移；不联网
   auth: {
     start(username: string, password: string, remember: boolean): Promise<LoginStep>;
-    sendCode(): Promise<LoginStep>; verify(code: string): Promise<LoginStep>; cancel(): void | Promise<void> /* v1.1：可 await 等待取消落盘 */;
+    captcha?(terminal?: boolean): Promise<CaptchaChallenge>;
+    sendCode(captcha?: string): Promise<LoginStep>; verify(code: string): Promise<LoginStep>; cancel(): void | Promise<void> /* v1.1：可 await 等待取消落盘 */;
     logout(opts?: { forgetPassword?: boolean }): Promise<void>; forgetAccount(username: string): Promise<void>;
     check(): Promise<SessionState>;                       // 访问一次教务确认会话
   };
-  vpn: { start(username: string, password: string, remember: boolean): Promise<LoginStep>; sendCode(): Promise<LoginStep>; verify(code: string): Promise<LoginStep>; cancel(): void | Promise<void> /* v1.1：可 await 等待取消落盘 */; };
+  vpn: { start(username: string, password: string, remember: boolean): Promise<LoginStep>; captcha?(terminal?: boolean): Promise<CaptchaChallenge>;
+    sendCode(captcha?: string): Promise<LoginStep>; verify(code: string): Promise<LoginStep>; cancel(): void | Promise<void> /* v1.1：可 await 等待取消落盘 */; };
   sync: { all(opts?: { force?: boolean }): Promise<Record<ModuleId, ModuleStatus>>; module(m: ModuleId): Promise<ModuleStatus>; };
   schedule: {
     weekOf(date: string): number; currentWeek(): number | null;

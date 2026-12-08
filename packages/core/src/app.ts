@@ -682,7 +682,8 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
         loginTarget[route] = normalizeUsername(username);
         return applyLogin(route, () => flow ? flow.start(username, password, remember) : authUnavailable());
       },
-      sendCode: () => applyLogin(route, () => flow ? flow.sendCode() : authUnavailable()),
+      captcha: (terminal?: boolean) => live(flow?.captcha && (() => flow.captcha!(terminal))),
+      sendCode: (captcha?: string) => applyLogin(route, () => flow ? flow.sendCode(captcha) : authUnavailable()),
       verify: (code: string) => applyLogin(route, () => flow ? flow.verify(code) : authUnavailable()),
       cancel: () => cancelLogin(route),
     };

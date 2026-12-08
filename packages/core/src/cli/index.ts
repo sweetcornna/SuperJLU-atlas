@@ -156,7 +156,7 @@ async function oa({ app, options, words, emit }: Context) {
 
 const commandDefinitions: Record<string, Command> = {
   login: {
-    synopsis: '[--user 邮箱前缀] [--vpn] [--save-credentials]', help: '交互登录教务或 WebVPN。',
+    synopsis: '[--user 邮箱前缀] [--vpn] [--save-credentials] [--no-auto-captcha]', help: '交互登录教务或 WebVPN。',
     options: loginOptions,
     async run({ app, options, io }) {
       const result = await login(app, options, io);

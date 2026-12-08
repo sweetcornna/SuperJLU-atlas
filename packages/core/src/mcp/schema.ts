@@ -23,7 +23,7 @@ export function string(description: string, example: string, maxLength = 256) {
 }
 
 export function stringMap(description: string) {
-  return property({ type: 'object', additionalProperties: { type: 'string' }, description },
+  return property({ type: 'object', additionalProperties: { type: 'string' }, description, examples: [{ SFKT: '1' }] },
     value => object(value) && Object.entries(value).every(([key, field]) => /^[A-Z][A-Z0-9_]*$/.test(key) && typeof field === 'string'));
 }
 
