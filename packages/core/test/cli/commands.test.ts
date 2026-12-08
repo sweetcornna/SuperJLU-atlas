@@ -1,0 +1,174 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import fc from 'fast-check';
+import { runCli } from '../../src/cli/index.ts';
+import { parseArgs } from '../../src/cli/args.ts';
+import { range } from '../../src/cli/views.ts';
+import { fakeSuperJLU } from '../mcp/fake.ts';
+
+async function cli(app, argv, prompt?) {
+  const stdout: string[] = [];
+  const stderr: string[] = [];
+  const code = await runCli(app, argv, { out: s => stdout.push(s), err: s => stderr.push(s), prompt });
+  return { code, stdout: stdout.join(''), stderr: stderr.join('') };
+}
+
+async function json(app, argv, code = 0) {
+  const result = await cli(app, [...argv, '--json']);
+  assert.equal(result.code, code, result.stderr || result.stdout);
+  assert.equal(result.stdout.trimEnd().split('\n').length, 1);
+  return JSON.parse(result.stdout);
+}
+
+test('中文帮助、版本与未知命令，机器输出为一行 JSON', async () => {
+  const { app } = fakeSuperJLU();
+  assert.match((await cli(app, ['--help'])).stdout, /用法.*superjlu/u);
+  assert.match((await cli(app, ['sync', '--help'])).stdout, /--force-login/u);
+  assert.equal((await json(app, ['--version'])).version, '2.0.0');
+  assert.equal((await json(app, ['explore'], 2)).error.code, 2);
+  assert.equal((await json(app, ['today', '--date'], 2)).error.code, 2);
+  assert.equal((await cli(app, ['--json', 'status'])).code, 0);
+  assert.equal((await cli(app, ['route', '--json', '--json'])).code, 2);
+});
+
+test('登录密码和微信验证码均不回显，图形码由核心自动识别', async () => {
+  const { app, calls } = fakeSuperJLU();
+  const prompts: [string, boolean | undefined][] = [];
+  const answers = ['student', 'fake-password', '111111'];
+  const result = await cli(app, ['login', '--save-credentials', '--json'], async (question, secret) => {
+    prompts.push([question, secret]);
+    return answers.shift()!;
+  });
+  assert.equal(result.code, 0);
+  assert.deepEqual(JSON.parse(result.stdout), { username: 'student', route: 'direct' });
+  assert.deepEqual(prompts.map(p => p[1]), [false, true, true]);
+  assert.match(prompts[2]![0], /智慧吉大/u);
+  assert.match(result.stderr, /自动识别图形验证码/u);
+  assert.doesNotMatch(result.stderr + result.stdout, /fake-password|111111/u);
+  assert.deepEqual(calls.map(call => call.method), ['auth.start', 'auth.sendCode', 'auth.verify']);
+  assert.deepEqual(calls[0]?.args, ['student', 'fake-password', true]);
+
+  const vpn = await cli(app, ['login', '--vpn', '--user=student'], async () => answers.shift() ?? '000000');
+  assert.equal(vpn.code, 0);
+  assert.deepEqual(calls.slice(-3).map(call => call.method), ['vpn.start', 'vpn.sendCode', 'vpn.verify']);
+});
+
+test('交互输入取消后调用 auth.cancel，失效与网络失败有不同退出码', async () => {
+  const { app, calls, state } = fakeSuperJLU();
+  const stopped = await cli(app, ['login', '--user', 'student'], async question => {
+    if (question.includes('智慧吉大')) throw new Error('Input closed');
+    return 'fake-password';
+  });
+  assert.equal(stopped.code, 130);
+  assert.match(stopped.stderr, /交互输入已结束/u);
+  assert.equal(calls.at(-1)?.method, 'auth.cancel');
+
+  state.session.jwxt = 'expired';
+  assert.equal((await json(app, ['status'], 3)).needs_login, true);
+  assert.equal((await json(app, ['sync'], 3)).error.code, 3);
+  assert.equal((await json(app, ['sessions', 'check', 'jwxt'], 3)).jwxt, 'expired');
+  app.auth.check = async () => { throw new Error('网络异常'); };
+  assert.equal((await json(app, ['status', '--check'], 1)).error.code, 1);
+});
+
+test('会话、校园服务、路由以及 fetch → sync 调用冻结接口', async () => {
+  const { app, calls, state } = fakeSuperJLU();
+  assert.equal((await json(app, ['status'])).jwxt, 'ok');
+  assert.equal((await json(app, ['sessions'])).vpn, 'none');
+  assert.deepEqual(calls, []);
+  state.ready = false;
+  assert.equal((await json(app, ['sessions', 'keepalive'])).needs_login, false);
+  assert.equal((await json(app, ['sessions', 'clear', 'jwxt', '--forget-password'])).cleared, true);
+  assert.equal((await json(app, ['campus']))[0].id, 'lib');
+  assert.equal((await json(app, ['campus', 'lib'])).url, 'https://example.test/lib');
+  assert.equal((await json(app, ['campus', '--probe'])).items[0].ok, true);
+  assert.equal((await json(app, ['route'])).route, 'direct');
+  assert.equal((await json(app, ['route', 'webvpn'])).route, 'webvpn');
+  assert.equal(state.prefs.route, 'webvpn');
+  assert.equal((await json(app, ['fetch', '--what', 'schedule'])).schedule.status, 'ok');
+  state.sync.notices = { status: 'error', at: state.sync.notices.at, error: { code: 'offline', message: '离线' } };
+  assert.equal((await json(app, ['sync', '--force'], 2)).notices.error.code, 'offline');
+  assert.deepEqual(calls, [
+    { method: 'init', args: [] },
+    { method: 'auth.check', args: [] },
+    { method: 'auth.logout', args: [{ forgetPassword: true }] },
+    { method: 'campus.jump', args: ['lib'] },
+    { method: 'network.check', args: [] },
+    { method: 'network.setRoute', args: ['webvpn'] },
+    { method: 'sync.module', args: ['schedule'] },
+    { method: 'sync.all', args: [{ force: true }] },
+  ]);
+  state.sync.grades = { status: 'error', at: null, error: { code: 'session-expired', message: '请登录' } };
+  assert.equal((await json(app, ['sync', '--what', 'grades'], 3)).grades.error.code, 'session-expired');
+});
+
+test('课表、日历、绩点、考试、培养方案、调课走正常命令入口', async () => {
+  const { app, calls, state } = fakeSuperJLU();
+  const today = await json(app, ['today']);
+  assert.equal(today.date, new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10));
+  assert.equal((await json(app, ['today', '--week', '2', '--weekday', '3'])).date, '2026-09-09');
+  assert.equal((await json(app, ['today', '--date', '2026-02-30'], 2)).error.code, 2);
+  const calendar = await cli(app, ['ics', '--reminder-minutes', '15']);
+  assert.equal(calendar.code, 0);
+  assert.equal(calendar.stdout, 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n');
+  assert.equal((await json(app, ['ics'])).ics, calendar.stdout);
+  assert.deepEqual(calls.find(call => call.method === 'schedule.exportIcs')?.args, [{ reminderMinutes: 15 }]);
+  assert.equal((await json(app, ['gpa', '--scheme', '我的方案', '--rule=reported', '--term', '2026-1'])).gpa, 3.9);
+  app.grades.rules = () => [{ id: 'jlu-new', label: '新版', summary: '规则待核实', verified: false, cohorts: { from: 2026 } }];
+  assert.equal((await json(app, ['gpa', '--rule', 'auto'])).rule, 'jlu-new');
+  assert.equal((await json(app, ['gpa', '--official'])).items[0].value, '3.9');
+  assert.equal((await json(app, ['gpa', '--list-schemes']))[1].id, 'saved-1');
+  assert.equal((await json(app, ['gpa', '--list-rules']))[0].verified, false);
+  state.exams.push({ ...state.exams[0]!, id: 'later', start: null, end: null, status: 'unscheduled' });
+  assert.ok((await json(app, ['exams']))[0].minutesUntil > 0);
+  assert.equal((await json(app, ['exams', '--all']))[1].countdown, '时间待定');
+  const plan = await json(app, ['plan', '--refresh', '--status', '在修', '--group', '选修']);
+  assert.equal(plan.items[0].name, '艺术');
+  assert.ok(calls.some(call => call.method === 'sync.module' && call.args[0] === 'plan'));
+  assert.equal((await json(app, ['adjustments'])).items[0].id, 'move');
+});
+
+test('空教室代码、周次、座位、类型与排序', async () => {
+  const { app, calls } = fakeSuperJLU();
+  assert.equal((await json(app, ['rooms', '--list-campuses']))[0].id, '01');
+  assert.equal((await json(app, ['rooms', '--list-buildings', '--campus', '01']))[0].id, 'b1');
+  assert.equal((await json(app, ['rooms', '--list-types']))[0].id, 't1');
+  const result = await json(app, ['rooms', '--campus', '01', '--weeks', '2-3', '--weekday', '3', '--periods', '1-2',
+    '--seats', '80-100', '--building', 'b1', '--type', 't1', '--sort', '-seats']);
+  assert.deepEqual(result.results.map(r => r.date), ['2026-09-09', '2026-09-16']);
+  assert.equal(result.results[0].items[0].seats, 90);
+  assert.deepEqual(calls.find(call => call.method === 'rooms.query')?.args, [{
+    date: '2026-09-09', periods: [1, 2], campusId: '01', buildingIds: ['b1'], minSeats: 80, excludeSpecial: false,
+  }]);
+  assert.equal((await json(app, ['rooms', '--campus', '01', '--periods', '3-1'], 2)).error.code, 2);
+});
+
+test('OA 和学院通知可读缓存、刷新、查看详情、维护订阅并轮询新命中', async () => {
+  const { app, calls, state } = fakeSuperJLU();
+  assert.equal((await json(app, ['oa', 'notices', '-k', '图书馆']))[0].id, 'oa-1');
+  assert.equal(calls.some(call => call.method === 'notices.refresh'), false);
+  assert.equal((await json(app, ['oa', 'notices', '--refresh']))[0].id, 'oa-1');
+  const detail = await json(app, ['oa', 'detail', 'oa-1']);
+  assert.equal(detail.attachments[0].name, '安排');
+  assert.equal(detail.html, undefined);
+  assert.equal((await json(app, ['oa', 'subscribe', 'list']))[0].id, 'sub-1');
+  assert.equal((await json(app, ['oa', 'subscribe', 'remove', 'sub-1'])).removed, 'sub-1');
+  assert.equal((await json(app, ['college']))[0].id, 'college:cs');
+  assert.equal((await json(app, ['college', '计算机', '-n', '1', '--refresh']))[0].id, 'cs-1');
+  app.notices.refresh = async () => {
+    state.notices.push({ ...state.notices[0]!, id: 'new-match', title: '新通知' });
+  };
+  assert.deepEqual((await json(app, ['oa', 'watch', '--once'])).map(row => row.id), ['new-match']);
+});
+
+test('选项与节次解析可往返，错误输入有明确信息', () => {
+  fc.assert(fc.property(fc.string().filter(s => !s.startsWith('-') && s !== '-h'), fc.integer({ min: 1, max: 14 }),
+    (term, period) => {
+      const parsed = parseArgs([`--term=${term}`, '--json', '--', '--help'], { json: 'flag', term: 'value' });
+      assert.equal(parsed.options.term, term);
+      assert.equal(parsed.options.json, true);
+      assert.deepEqual(parsed.words, ['--help']);
+      assert.deepEqual(range(`${period}-14`, '节次', 1, 14), [period, 14]);
+    }));
+  assert.throws(() => parseArgs(['--unknown'], { json: 'flag' }), /未知选项/u);
+});
