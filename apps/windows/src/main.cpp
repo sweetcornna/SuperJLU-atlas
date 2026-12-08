@@ -247,6 +247,7 @@ public:
     int run(HINSTANCE instance) {
         const auto name = options_.test_dir.empty() ? class_name : test_class;
         if (!options_.headless && !claim_window(name)) return 0;
+        emit_link();
         WNDCLASSEXW wc{sizeof(wc)};
         wc.lpfnWndProc = window_proc;
         wc.hInstance = instance;
@@ -524,13 +525,23 @@ private:
     }
 
     void event(JsonObject fields) {
-        if (ready_) post(object({{L"event", fields}}).Stringify());
+        if (ready_) {
+            post(object({{L"event", fields}}).Stringify());
+            return;
+        }
+        const auto type = fields.GetNamedString(L"type");
+        if (type == L"network" || type == L"colorScheme" || type == L"pause" || type == L"resume") {
+            std::erase_if(pending_events_, [&type](const JsonObject& pending) {
+                const auto previous = pending.GetNamedString(L"type");
+                return previous == type || ((type == L"pause" || type == L"resume") &&
+                    (previous == L"pause" || previous == L"resume"));
+            });
+        }
+        pending_events_.push_back(fields);
     }
 
     void command(std::wstring_view name) {
-        auto payload = object({{L"type", str(L"command")}, {L"name", str(name)}});
-        if (ready_) event(payload);
-        else pending_commands_.push_back(payload);
+        event(object({{L"type", str(L"command")}, {L"name", str(name)}}));
     }
 
     void external_navigation(std::wstring_view url) {
@@ -541,13 +552,13 @@ private:
     }
 
     void emit_link() {
-        if (!ready_ || link_.empty()) return;
+        if (link_.empty()) return;
         event(object({{L"type", str(L"deepLink")}, {L"url", str(link_)}}));
         link_.clear();
     }
 
     void emit_network() {
-        if (!ready_ || options_.headless) return;
+        if (options_.headless) return;
         const auto profile = NetworkInformation::GetInternetConnectionProfile();
         const auto online = profile && profile.GetNetworkConnectivityLevel() == NetworkConnectivityLevel::InternetAccess;
         if (online_ == online) return;
@@ -652,12 +663,10 @@ private:
         }
         sync_visibility();
         if (!options_.headless) {
-            if (GetActiveWindow() == window_) event(object({{L"type", str(L"resume")}}));
             update_badge();
+            for (const auto& payload : pending_events_) event(payload);
+            pending_events_.clear();
             emit_network();
-            emit_link();
-            for (const auto& payload : pending_commands_) event(payload);
-            pending_commands_.clear();
         }
     }
 
@@ -1119,7 +1128,7 @@ private:
     std::shared_ptr<WorkerReplies> worker_replies_;
     std::deque<std::wstring> requests_;
     std::deque<std::wstring> external_urls_;
-    std::vector<JsonObject> pending_commands_;
+    std::vector<JsonObject> pending_events_;
     JsonObject test_result_{nullptr};
     winrt::com_ptr<ICoreWebView2Environment> environment_;
     winrt::com_ptr<ICoreWebView2Controller> controller_;

@@ -65,12 +65,12 @@ def tree(process, extra=()):
     return metrics
 
 
-def steady(process, extra=()):
+def steady(process, extra=lambda: ()):
     time.sleep(5)
-    samples = [tree(process, extra)]
+    samples = [tree(process, extra())]
     for _ in range(2):
         time.sleep(1)
-        samples.append(tree(process, extra))
+        samples.append(tree(process, extra()))
     return {key: median(row[key] for row in samples) for key in samples[0]}
 
 
@@ -99,6 +99,11 @@ def atlas_run(exe, profile, flags="", stages=False):
     try:
         ready = await_value(lambda: startup_marker(previous), process, "Atlas ui.ready missing")
         result = {"startup_ms": ready, "visible": steady(process)}
+        assert (profile / "EBWebView").is_dir(), "WebView2 did not use the benchmark profile"
+        if flags:
+            browser = next(item for item in process.children() if item.name() == "msedgewebview2.exe")
+            arguments = browser.cmdline()
+            result["observed_flags"] = [flag for flag in flags.split() if flag in arguments]
         if stages:
             result["startup_stages_ms"] = {
                 name.removesuffix("_ms"): int(value) for name, value in
@@ -160,9 +165,17 @@ def edge_ready(port):
 def edge_tree(profile):
     matches = []
     profile_option = "--user-data-dir=" + str(profile)
+    psutil.process_iter.cache_clear()
     for item in psutil.process_iter(["name", "cmdline"]):
-        if item.info["name"] == "msedge.exe" and profile_option in (item.info["cmdline"] or ()):
+        command = item.info["cmdline"] or ()
+        if item.info["name"] != "msedge.exe" or profile_option not in command or any(
+            arg.startswith("--type=") for arg in command
+        ):
+            continue
+        try:
             matches.extend([item, *item.children(recursive=True)])
+        except psutil.NoSuchProcess:
+            continue
     return matches
 
 
@@ -183,7 +196,7 @@ def v1_run(exe, directory):
         ready = round((time.perf_counter() - started) * 1000)
         browsers = edge_tree(profile)
         assert browsers, "isolated Edge process tree was missing"
-        return {"startup_ms": ready, "visible": steady(process, browsers)}
+        return {"startup_ms": ready, "visible": steady(process, lambda: edge_tree(profile))}
     finally:
         stop(process, edge_tree(profile))
 
