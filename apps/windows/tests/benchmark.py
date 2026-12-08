@@ -6,11 +6,13 @@ import os
 from pathlib import Path
 import platform
 import re
+import shutil
 import socket
 from statistics import median
 import sys
 from tempfile import TemporaryDirectory
 import time
+import winreg
 from urllib.error import URLError
 from urllib.request import urlopen
 
@@ -92,8 +94,6 @@ def stop(process, extra=(), hwnd=None):
 
 def atlas_run(exe, profile, flags="", stages=False):
     environment = os.environ | {"WEBVIEW2_USER_DATA_FOLDER": str(profile)}
-    if flags:
-        environment["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = flags
     previous = startup.stat().st_mtime_ns if startup.exists() else 0
     process = psutil.Popen([str(exe)], env=environment)
     try:
@@ -101,9 +101,20 @@ def atlas_run(exe, profile, flags="", stages=False):
         result = {"startup_ms": ready, "visible": steady(process)}
         assert (profile / "EBWebView").is_dir(), "WebView2 did not use the benchmark profile"
         if flags:
-            browser = next(item for item in process.children() if item.name() == "msedgewebview2.exe")
-            arguments = browser.cmdline()
-            result["observed_flags"] = [flag for flag in flags.split() if flag in arguments]
+            arguments = {}
+            for item in process.children(recursive=True):
+                if item.name().lower() != "msedgewebview2.exe":
+                    continue
+                try:
+                    command = item.cmdline()
+                except psutil.NoSuchProcess:
+                    continue
+                if not any(argument.startswith("--type=") for argument in command):
+                    arguments.update(argument.split("=", 1) for argument in command if "=" in argument)
+            result["observed_flags"] = [
+                flag for flag in flags.split()
+                if flag.partition("=")[2] in arguments.get(flag.partition("=")[0], "").split(",")
+            ]
         if stages:
             result["startup_stages_ms"] = {
                 name.removesuffix("_ms"): int(value) for name, value in
@@ -213,13 +224,23 @@ def main(v1, old, atlas, output):
     rows = {name: [] for name in [*programs, "atlas_flags", "atlas_fresh_profile"]}
     with TemporaryDirectory(prefix="atlas-bench-") as scratch_name:
         scratch = Path(scratch_name)
-        for index in range(5):
-            rows["v1_edge"].append(v1_run(programs["v1_edge"], scratch / f"v1-{index}"))
-            rows["old_shell"].append(atlas_run(programs["old_shell"], scratch / "old"))
-            rows["atlas"].append(atlas_run(programs["atlas"], scratch / "atlas", stages=True))
-            rows["atlas_flags"].append(atlas_run(programs["atlas"], scratch / "trial", trial_flags, stages=True))
-            rows["atlas_fresh_profile"].append(atlas_run(programs["atlas"], scratch / f"fresh-{index}", stages=True))
-            print(f"Round {index + 1}", {key: aggregate(value) for key, value in rows.items()}, flush=True)
+        trial = scratch / (scratch.name + ".exe")
+        shutil.copy2(programs["atlas"], trial)
+        # A distinct executable name lets the documented WebView2 policy target only this trial.
+        policy_path = r"Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments"
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, policy_path) as policy:
+            winreg.SetValueEx(policy, trial.name, 0, winreg.REG_SZ, trial_flags)
+            try:
+                for index in range(5):
+                    rows["v1_edge"].append(v1_run(programs["v1_edge"], scratch / f"v1-{index}"))
+                    rows["old_shell"].append(atlas_run(programs["old_shell"], scratch / "old"))
+                    rows["atlas"].append(atlas_run(programs["atlas"], scratch / "atlas", stages=True))
+                    rows["atlas_flags"].append(atlas_run(trial, scratch / "trial", trial_flags, stages=True))
+                    rows["atlas_fresh_profile"].append(atlas_run(programs["atlas"], scratch / f"fresh-{index}", stages=True))
+                    print(f"Round {index + 1}", {key: aggregate(value) for key, value in rows.items()},
+                          "observed flags:", rows["atlas_flags"][-1]["observed_flags"], flush=True)
+            finally:
+                winreg.DeleteValue(policy, trial.name)
         tray = atlas_tray(programs["atlas"], scratch / "atlas")
     report = {
         "runner": platform.platform(), "image": os.environ.get("ImageVersion"), "trial_flags": trial_flags,
