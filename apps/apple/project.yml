@@ -66,6 +66,8 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLSchemes: [superjlu]
         LSRequiresIPhoneOS: true
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
         UILaunchScreen:
           UIColorName: LaunchBackground
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
@@ -129,12 +131,19 @@ targets:
     templates: [Tests]
     platform: macOS
     settings:
-      PRODUCT_BUNDLE_IDENTIFIER: io.github.sweetcornna.superjlu.tests.mac
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.sweetcornna.superjlu.tests.mac
   HostTests-iOS:
     templates: [Tests]
     platform: iOS
+    dependencies:
+      - target: SuperJLU-iOS
+        link: false
     settings:
-      PRODUCT_BUNDLE_IDENTIFIER: io.github.sweetcornna.superjlu.tests.ios
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.sweetcornna.superjlu.tests.ios
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/SuperJLU.app/SuperJLU"
+        BUNDLE_LOADER: "$(TEST_HOST)"
 
 schemes:
   SuperJLU-iOS:

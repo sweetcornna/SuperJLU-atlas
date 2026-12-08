@@ -87,6 +87,9 @@ final class AppleHost {
             return try legacy.list()
         case "legacy.read":
             return try legacy.read(args.require(0))
+        #else
+        case "legacy.list", "legacy.read":
+            throw HostFailure.unsupported(op)
         #endif
         case "image.decodeGray":
             return try GrayImage.decode(args.require(0))

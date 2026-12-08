@@ -109,7 +109,7 @@ struct IsolatedStorage {
         guard status == errSecSuccess, let keychain else { throw HostFailure("crypto", "test Keychain \(status)") }
         keys = Keychain(service: appID + ".tests", keychain: keychain)
         #else
-        keys = Keychain(service: appID + ".tests." + UUID().uuidString)
+        keys = Keychain(service: appID + ".tests." + UUID().uuidString, accessGroup: appGroup)
         #endif
     }
 
@@ -119,7 +119,8 @@ struct IsolatedStorage {
         #else
         SecItemDelete([kSecClass as String: kSecClassGenericPassword,
                        kSecAttrService as String: keys.service,
-                       kSecAttrAccount as String: keys.account] as CFDictionary)
+                       kSecAttrAccount as String: keys.account,
+                       kSecAttrAccessGroup as String: appGroup] as CFDictionary)
         #endif
         try? FileManager.default.removeItem(at: root)
     }
