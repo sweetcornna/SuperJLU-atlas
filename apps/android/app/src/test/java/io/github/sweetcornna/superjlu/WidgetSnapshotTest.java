@@ -8,7 +8,8 @@ public class WidgetSnapshotTest {
     private static JSONObject snapshot() throws Exception {
         return new JSONObject("""
             {"v":2,"generatedAt":"2026-12-05T12:00:00+08:00","timezone":"Asia/Shanghai",
-             "termStart":"2026-08-31","theme":{"light":{},"dark":{}},"strings":{},"exams":[],
+             "termStart":"2026-08-31","coveredThrough":"2026-12-13",
+             "theme":{"light":{},"dark":{}},"strings":{},"exams":[],
              "sessions":[
                {"title":"周日晚课","place":"A","start":"2026-12-06T23:30","end":"2026-12-07T00:15",
                 "periods":[11,12],"color":"#a05030","week":14},
@@ -41,6 +42,28 @@ public class WidgetSnapshotTest {
         assertEquals(1, data.week(monday).size());
         assertTrue(data.week(SchoolTime.parse("2026-12-07T10:00")).isEmpty());
         assertEquals(1, data.today(SchoolTime.parse("2026-12-07T10:00")).size());
+    }
+
+    @Test public void unknownCoverageHidesEvenAnApparentlyUpcomingClass() throws Exception {
+        var missing = snapshot();
+        missing.remove("coveredThrough");
+        long now = SchoolTime.parse("2026-12-07T07:00");
+        for (var input : new JSONObject[]{missing, snapshot().put("coveredThrough", JSONObject.NULL)}) {
+            WidgetSnapshot data = WidgetSnapshot.parse(input);
+            assertTrue(data.needsUpdate(now));
+            assertNull(data.next(now));
+            assertTrue(data.today(now).isEmpty());
+            assertTrue(data.week(now).isEmpty());
+        }
+    }
+
+    @Test public void partialWeekRetainsTodayButHidesNextAndWeek() throws Exception {
+        long now = SchoolTime.parse("2026-12-07T07:00");
+        WidgetSnapshot data = WidgetSnapshot.parse(snapshot().put("coveredThrough", "2026-12-09"));
+        assertFalse(data.needsUpdate(now));
+        assertEquals("周一早课", data.today(now).get(0).title());
+        assertNull(data.next(now));
+        assertTrue(data.week(now).isEmpty());
     }
 
     @Test public void localAndOffsetTimesAgreeAcrossManyCalendarBoundaries() {

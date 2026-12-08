@@ -113,6 +113,14 @@ final class HostProtocol {
             case "prefs.get" -> run(app.state, reply, () -> app.store.pref(a.getString(0)));
             case "prefs.set" -> run(app.state, reply, () -> {
                 String name = a.getString(0);
+                if (name.equals("android-clear-quarantines") && a.getBoolean(1)) {
+                    app.store.clearQuarantines();
+                    return null;
+                }
+                if (name.equals("android-reset-local-storage") && a.getBoolean(1)) {
+                    app.store.resetLocal();
+                    return null;
+                }
                 app.store.pref(name, a.get(1));
                 if (name.equals("lockscreennextclass")) {
                     Widgets.refresh(app);

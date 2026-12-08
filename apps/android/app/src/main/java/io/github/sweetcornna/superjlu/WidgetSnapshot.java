@@ -28,7 +28,7 @@ public final class WidgetSnapshot {
     }
 
     static WidgetSnapshot empty() {
-        return new WidgetSnapshot(Collections.emptyList(), new JSONObject(), new JSONObject(), false, Long.MAX_VALUE);
+        return new WidgetSnapshot(Collections.emptyList(), new JSONObject(), new JSONObject(), false, Long.MIN_VALUE);
     }
 
     static WidgetSnapshot parse(JSONObject data) throws JSONException {
@@ -40,7 +40,7 @@ public final class WidgetSnapshot {
         JSONArray raw = data.getJSONArray("sessions");
         long termBoundary = data.isNull("termBoundary") ? Long.MAX_VALUE
                 : SchoolTime.parse(data.getString("termBoundary") + "T00:00:00");
-        long coverageEnd = data.isNull("coveredThrough") ? Long.MAX_VALUE
+        long coverageEnd = data.isNull("coveredThrough") ? Long.MIN_VALUE
                 : SchoolTime.nextMidnight(SchoolTime.parse(data.getString("coveredThrough") + "T00:00:00"));
         var sessions = new ArrayList<Session>(raw.length());
         for (int i = 0; i < raw.length(); i++) {
@@ -57,6 +57,10 @@ public final class WidgetSnapshot {
 
     public boolean needsUpdate(long now) { return now >= refreshAfter; }
 
+    public boolean needsWeekUpdate(long now) { return nextWeek(now) > refreshAfter; }
+
+    long coverageEnd() { return refreshAfter; }
+
     public boolean hasSchedule() { return hasSchedule; }
 
     public String text(String name, String defaultValue) {
@@ -68,8 +72,9 @@ public final class WidgetSnapshot {
     }
 
     public Session next(long now) {
-        if (needsUpdate(now)) return null;
+        if (needsWeekUpdate(now)) return null;
         for (Session session : sessions) {
+            if (session.start() >= refreshAfter) break;
             if (session.end() > now) return session;
         }
         return null;
@@ -90,7 +95,7 @@ public final class WidgetSnapshot {
     }
 
     public List<Session> week(long now) {
-        if (needsUpdate(now)) return Collections.emptyList();
+        if (needsWeekUpdate(now)) return Collections.emptyList();
         long start = SchoolTime.monday(now), end = SchoolTime.nextMonday(now);
         var result = new ArrayList<Session>();
         for (Session session : sessions) {

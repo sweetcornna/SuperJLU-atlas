@@ -11,6 +11,7 @@ public final class MidnightJob extends JobService {
         current = params;
         var app = (ShellApp) getApplication();
         app.state.execute(() -> {
+            app.pruneQuarantines();
             try {
                 Widgets.restore(app);
                 Log.i("SuperJLUWidget", "refresh midnight job");

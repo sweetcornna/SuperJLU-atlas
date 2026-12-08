@@ -17,18 +17,22 @@ Android WebView 的 UA 包含 `SuperJLU-Android`。入口页加载完时，宿�
 - HTTP 使用系统 TLS 和单跳 HttpURLConnection。宿主禁用 Cookie 存储、缓存和自动重定向。按索引保留重复响应头及其相对顺序。缺省支持 gzip、deflate，解压流达到 `maxBytes` 后再收到一个字节即报 `io`，缺省 24 MiB。解码后的响应移除原压缩编码和长度头。整体超时或消息端口关闭时，宿主取消活动连接。白名单与网络安全 XML 从核心生成。
 - `image.decodeGray` 缺省返回灰度。传 `{mask: 'rgb-lt-50'}` 时，三个通道均小于 50 的像素为 0，其余为 255。
 - `store.*` 声明 `store-cas`。进程内锁与 `no_backup/storage.lock` 文件锁覆盖读取、比较、写入和密钥切换。公开记录的 JLUT2 文件用同一个 GCM 标签验证修订号、删除标记和密文，写入同步后以原子重命名提交。已有 JLUT1 公开记录初始修订号为 1。未创建的记录是 0。删除保留加密的修订记录，重建时接着计数。私有小组件与提醒记录继续读取和写入 JLUT1。
-- AndroidKeyStore 的 AES-256 密钥以 JLUK1 包裹随机主密钥。JLUK1 无法解包时，宿主把 `files/store` 和 `files/host` 迁移到 `no_backup/quarantine-…`，以空档案继续启动。公开密文的校验失败走相同隔离流程。两种原因分别在 `ui.ready` 后通过 `storageReset` 送出 `key-missing` 或 `corrupt`。私有快照自身损坏仍沿用组件的独立处理路径。发布包设置 `allowBackup=false`，云备份和设备迁移均排除整个文件目录。
+- AndroidKeyStore 的 AES-256 密钥以 JLUK1 包裹随机主密钥。启动读取包装密钥最多尝试四次，三次退避分别为 20、40、80 毫秒。每次都查不到别名，或包装文件缺失且已有加密数据时，宿主隔离原数据并报告 `key-missing`。包装密钥认证标签失败或公开密文损坏时报告 `corrupt`。其他 Keystore 读取或解包错误返回 `crypto`，页面可重新启动。私有快照自身损坏仍沿用组件的独立处理路径。
+- 隔离把 `files/store` 和 `files/host` 移到 `no_backup/quarantine-…`。保留包装密钥别名。两类归档都保留 30 天，因为已确认密钥缺失的归档和损坏归档同样含有旧账号数据。启动和午夜任务清理到期归档。忘记账号、退出时删除密码、确认重置本地数据都会立即清理所有隔离归档。
+- `storageReset` 在 `ui.ready` 后送到当前页面。核心存档成功写入重置提示后，宿主才删除待送标记。页面中途退出时，下次启动会重新送达，或从核心已写好的存档恢复提示。发布包设置 `allowBackup=false`，云备份和设备迁移均排除应用数据。
 - 公开记录提交成功后，应用内跨进程广播把变更记录名交给其他 WebView。宿主按消息端口区分写入者和接收者，在 `ui.ready` 前合并变更。非敏感偏好走 `prefs.*`。
 - 文件操作使用系统文档选择器。导出内容暂存在应用的私有缓存，Activity 重建后仍能写到选中的文档。若选择文件时页面重建，宿主会提示用户再次发起同一种导入，并可确认继续使用刚选中的文件。文件保存无系统处理器时打开系统分享。剪贴板有效期只清除本应用此次写入的内容，失焦时到期的条目在下次获焦时清除。
 - Android 的能力表包含小组件、通知、定时提醒、文件读写、分享和触感。旧版目录读取、托盘及后台教务同步属于其他宿主的能力。
 
 ## 小组件与提醒
 
-三种 RemoteViews 读取同一加密快照。浅深色、字号、间距和圆角使用 `packages/design/generated/android`。核心的快照文案与主题来自 `widget-strings.json` 和 `widget-theme.json`。今日组件显示当天完整课表，本周组件显示本周未结束课程，下一节组件用系统 Chronometer 显示倒计时。日期按 Asia/Shanghai 计算。系统如果推迟刷新，下一节组件可能暂时保留刚结束的课程。快照有效期截止于 `coveredThrough` 次日零点或 `termBoundary` 当日零点，以先到者为准。旧快照可省略这两个字段。到期后，小组件、已授权的系统通知及前台提示显示「打开 SuperJLU 更新课表」。宿主从加密快照读取失败时清空旧显示，提醒队列独立恢复。
+三种 RemoteViews 读取同一加密快照。浅深色、字号、间距和圆角使用 `packages/design/generated/android`。核心的快照文案与主题来自 `widget-strings.json` 和 `widget-theme.json`。今日组件显示当天完整课表，本周组件显示本周未结束课程，下一节组件用系统 Chronometer 显示倒计时。日期按 Asia/Shanghai 计算。系统如果推迟刷新，下一节组件可能暂时保留刚结束的课程。
+
+快照有效期截止于 `coveredThrough` 次日零点或 `termBoundary` 当日零点，以先到者为准。`coveredThrough` 为 null 或缺省表示今天起的覆盖尚未确认。缺少覆盖、覆盖到期或无法读取快照时，小组件显示「打开 SuperJLU 更新课表」。覆盖在本周内结束时，「下一节」和「本周剩余」立即显示更新文案，今日组件仍显示已确认的当天课表。更新通知只发送给已固定相关小组件或启用锁屏下一节的用户，同一覆盖截止时间最多发送一次。应用前台不弹更新课表 Toast。提醒队列独立恢复。
 
 课程边界用 `RTC_WAKEUP` 和 `setAndAllowWhileIdle`。系统小组件更新周期为 30 分钟，另有午夜任务。回到应用、开机、改时间、切换时区和更新应用时重新登记。强行停止应用后，需重新打开应用恢复调度。
 
-通知分为「上课提醒」「通知更新」「下一节课」三个系统渠道。上课提醒整体替换。系统延迟投递时，宿主只提醒计划时间过去不足 15 分钟的课程。到期记录先在队列中消费，再投递通知，避免在重启后重复响铃。通知更新根据 ID 替换同一条通知。Android 13 及以上在启用提醒时申请通知权限。Android 12 及以上可在「更多 → 小组件与后台设置 → 准时提醒」授权精确闹钟。未授权时用允许在空闲时投递的非精确闹钟，时刻可能被系统推迟。授权广播会重排待发提醒。参见 [Android 闹钟文档](https://developer.android.com/develop/background-work/services/alarms)。
+通知分为「上课提醒」「通知更新」「下一节课」三个系统渠道。上课提醒整体替换。系统延迟投递时，宿主只提醒计划时间过去不足 15 分钟的课程。到期记录先在队列中消费，再投递通知，避免在重启后重复响铃。通知更新根据 ID 替换同一条通知。Android 13 及以上在启用提醒时申请通知权限。Android 12 及以上可在「更多 → 小组件与后台设置 → 准时提醒」授权精确闹钟。未授权时登记 10 分钟的非精确闹钟窗口，系统深度休眠时仍可能延迟到 15 分钟之外。授权广播会重排待发提醒。[Android 闹钟文档](https://developer.android.com/develop/background-work/services/alarms)
 
 部分厂商 ROM 若拦截后台唤醒，需用户在系统界面操作。「更多 → 小组件与后台设置」按厂商品牌显示说明，并尝试打开对应后台管理页。厂商页面随系统版本变化，入口失效时打开应用信息页。
 
@@ -50,7 +54,7 @@ Gradle 执行根目录 `npm ci`、`npm run build -w @superjlu/core`，再用 `pa
 export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
 export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 export ANDROID_SERIAL=emulator-5554
-apps/android/gradlew -p apps/android assembleDebug assembleRelease testDebugUnitTest lintDebug
+apps/android/gradlew -p apps/android assembleDebug assembleDebugAndroidTest assembleRelease testDebugUnitTest lintDebug
 python3 apps/android/tests/widget_manifest.py apps/android/app/src/main/AndroidManifest.xml
 python3 apps/android/tests/release_apk.py apps/android/app/build/outputs/apk/release/app-release-unsigned.apk
 ```
@@ -177,3 +181,18 @@ adb -s emulator-5554 shell am instrument -w -e case v13-store-cas-multiprocess \
 | 正式签名 APK | 361,822 字节 | 五次对齐、签名所得的大小和 SHA-256 相同。 |
 
 R8 设备测量沿用模拟器现有安装的调试签名。正式 APK 单独用正式证书签名并验证 v2、v3。正式 APK 的 SHA-256 为 `1fc4970d4bd5418a39deb8f8d180bbe5efdbd7f9f62b107885357f37edfac518`。证书 SHA-256 与上文一致。发布 APK 的二进制清单与数据提取规则均已检查。Android 15 三键模式下，系统浅色与应用手动深色并用时，系统导航条仍显示浅色。
+
+## 第 5 轮回归
+
+使用 Android 15 的 `emulator-5554` 和本地模拟器。设备用例 R5A-2 在拒绝精确闹钟权限时检查已登记的课堂提醒。旧版显示 1 小时窗口，修复后显示 10 分钟。测试后恢复原先的精确闹钟权限。R5A-5 的两阶段验证共用一个私有测试目录，中间强停进程。第一次页面收到事件但未写入核心存档，第二次启动恢复重置提示并确认标记删除。
+
+```sh
+pkg=io.github.sweetcornna.superjlu
+runner="$pkg.test/$pkg.HostRegression"
+fixture="$(uuidgen)"
+adb -s emulator-5554 shell am instrument -w -e case R5A-5 -e resetFixture "$fixture" "$runner"
+adb -s emulator-5554 shell am force-stop "$pkg"
+adb -s emulator-5554 shell am instrument -w -e case R5A-5-restart -e resetFixture "$fixture" "$runner"
+```
+
+发布 APK 检查使用 Android SDK 的 `aapt2` 读取包内二进制清单和实际引用的数据提取 XML。检查要求 `allowBackup=false`、`debuggable` 为 false 或省略，以及云备份与设备迁移两种规则都排除整个文件、数据库和偏好目录。

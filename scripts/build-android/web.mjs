@@ -19,6 +19,7 @@ for (const variant of ['debug', 'release']) {
     setup(bundle) {
       bundle.onResolve({ filter: /^#core$/ }, () => ({ path: join(here, variant === 'debug' ? 'core-debug.ts' : 'core.ts') }));
       bundle.onResolve({ filter: /^\.\/bridge\/index\.ts$/ }, () => ({ path: join(here, 'bridge.ts') }));
+      bundle.onResolve({ filter: /^\.\/app\/bootError\.ts$/ }, () => ({ path: join(here, 'boot-error.ts') }));
     },
   };
   rmSync(dir, { recursive: true, force: true });

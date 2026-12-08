@@ -2,9 +2,9 @@ package io.github.sweetcornna.superjlu;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.SystemClock;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
-import android.security.keystore.KeyPermanentlyInvalidatedException;
 import android.system.ErrnoException;
 import android.system.Os;
 import android.system.OsConstants;
@@ -23,11 +23,13 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
 import java.security.SecureRandom;
-import java.security.UnrecoverableKeyException;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.TreeSet;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import javax.crypto.AEADBadTagException;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
@@ -35,6 +37,11 @@ import javax.crypto.spec.SecretKeySpec;
 
 final class HostStore {
     private static final String ALIAS = "jlu-toolkit-storage";
+    private static final String CORE_STATE = "core_state";
+    private static final String RESET_RECEIPT = "_androidStorageReset";
+    private static final int KEY_READ_ATTEMPTS = 4;
+    private static final String QUARANTINE_PREFIX = "quarantine-";
+    private static final long QUARANTINE_RETENTION_MS = 30 * 24 * 60 * 60_000L;
     private static final Pattern NAME = Pattern.compile("[a-z0-9_-]{1,64}");
     private static final Pattern RECORD_FILE = Pattern.compile("([a-z0-9_-]{1,64})\\.enc(?:\\.bak)?");
     private static final Object PROCESS_LOCK = new Object();
@@ -47,12 +54,26 @@ final class HostStore {
     private final File moving;
     private final File pending;
     private final SharedPreferences prefs;
+    private final WrappingKeys wrappingKeys;
     private final SecureRandom random = new SecureRandom();
     private SecretKey master;
     private byte[] loadedWrap;
 
     HostStore(Context context) {
+        this(context, new WrappingKeys() {
+            @Override public SecretKey get() throws GeneralSecurityException, IOException {
+                return (SecretKey) androidKeys().getKey(ALIAS, null);
+            }
+
+            @Override public boolean contains() throws GeneralSecurityException, IOException {
+                return androidKeys().containsAlias(ALIAS);
+            }
+        });
+    }
+
+    HostStore(Context context, WrappingKeys wrappingKeys) {
         this.context = context;
+        this.wrappingKeys = wrappingKeys;
         publicDir = new File(context.getFilesDir(), "store");
         privateDir = new File(context.getFilesDir(), "host");
         controlDir = context.getNoBackupFilesDir();
@@ -99,6 +120,14 @@ final class HostStore {
             if (current == StoreCodec.MAX_REVISION) throw new IOException("存储修订号已用尽");
             long next = current + 1;
             write(file(publicDir, name), StoreCodec.sealRecord(key(), name, nonce(), encode(value), next, deleted));
+            if (name.equals(CORE_STATE) && value instanceof JSONObject archive && archive.has(RESET_RECEIPT)) {
+                try {
+                    acknowledgeReset(readReset(), archive);
+                } catch (IOException | JSONException error) {
+                    // The archive has committed. A later delivery check can finish this acknowledgement.
+                    android.util.Log.e("SuperJLUStore", "Could not clear delivered storage reset", error);
+                }
+            }
             StoreEvents.send(context, name, source);
             return next;
         });
@@ -119,14 +148,31 @@ final class HostStore {
         });
     }
 
-    String takeReset() throws Exception {
+    record ResetNotice(String id, String reason) {}
+
+    ResetNotice pendingReset() throws Exception {
         return locked(() -> {
-            byte[] notice = read(pending);
-            if (notice == null) return null;
-            String reason = new JSONObject(new String(notice, StandardCharsets.UTF_8)).getString("reason");
-            unlink(pending);
-            return reason;
+            if (!pending.exists()) return null;
+            Object archive = publicRecord(CORE_STATE).value();
+            ResetNotice reset = readReset();
+            return acknowledgeReset(reset, archive) ? null : reset;
         });
+    }
+
+    private ResetNotice readReset() throws IOException, JSONException {
+        byte[] bytes = read(pending);
+        if (bytes == null) return null;
+        var notice = new JSONObject(new String(bytes, StandardCharsets.UTF_8));
+        return new ResetNotice(notice.getString("directory"), notice.getString("reason"));
+    }
+
+    private boolean acknowledgeReset(ResetNotice reset, Object value) throws IOException {
+        if (reset == null || !(value instanceof JSONObject archive)
+                || !reset.id().equals(archive.optString(RESET_RECEIPT))) return false;
+        JSONObject notice = archive.optJSONObject("storageReset");
+        if (notice == null || !reset.reason().equals(notice.optString("reason"))) return false;
+        unlink(pending);
+        return true;
     }
 
     Object pref(String name) throws Exception {
@@ -138,6 +184,17 @@ final class HostStore {
         if (!prefs.edit().putString(name(name), WireJson.encode(value)).commit()) {
             throw new IOException("偏好写入失败");
         }
+    }
+
+    boolean recordScheduleNotice(long coverageEnd) throws IOException {
+        String name = "android.schedule-update-periods";
+        var previous = prefs.getStringSet(name, Collections.emptySet());
+        String period = Long.toString(coverageEnd);
+        if (previous.contains(period)) return false;
+        var periods = new HashSet<>(previous);
+        periods.add(period);
+        if (!prefs.edit().putStringSet(name, periods).commit()) throw new IOException("无法保存课表通知");
+        return true;
     }
 
     Object internal(String name) throws Exception {
@@ -183,13 +240,19 @@ final class HostStore {
     }
 
     private <T> T locked(Work<T> operation) throws Exception {
+        return withLock(() -> {
+            loadKey();
+            return operation.run();
+        });
+    }
+
+    private <T> T withLock(Work<T> operation) throws Exception {
         synchronized (PROCESS_LOCK) {
             mkdir(controlDir);
             // Every process locks the same stable inode, including while the archive is moved.
             try (var stream = new FileOutputStream(new File(controlDir, "storage.lock"), true);
                  var lock = stream.getChannel().lock()) {
                 finishQuarantine();
-                loadKey();
                 return operation.run();
             }
         }
@@ -205,23 +268,37 @@ final class HostStore {
             return;
         }
 
-        var keys = androidKeys();
         try {
-            var wrapping = (SecretKey) keys.getKey(ALIAS, null);
-            if (wrapping != null) {
-                setKey(StoreCodec.unwrap(wrapping, bytes), bytes);
-                return;
-            }
-        } catch (GeneralSecurityException unreadable) {
-            // JLUK1 cannot be read with the device key (including a valid key from a different device).
+            byte[] raw = readWrappingKey(wrapping -> wrappingKeys.unwrap(wrapping, bytes));
+            if (raw == null) quarantine("key-missing");
+            else setKey(raw, bytes);
+        } catch (AEADBadTagException corrupt) {
+            quarantine("corrupt");
         }
-        quarantine("key-missing");
+    }
+
+    private <T> T readWrappingKey(KeyRead<T> operation) throws HostFailure, AEADBadTagException {
+        boolean consistentlyMissing = true;
+        for (int attempt = 0; attempt < KEY_READ_ATTEMPTS; attempt++) {
+            if (attempt > 0) SystemClock.sleep(20L << (attempt - 1));
+            try {
+                SecretKey key = wrappingKeys.get();
+                if (key != null) return operation.read(key);
+                // On API 24–30 both calls can report absence during a binder failure.
+                if (wrappingKeys.contains()) consistentlyMissing = false;
+            } catch (AEADBadTagException corrupt) {
+                throw corrupt;
+            } catch (GeneralSecurityException | IOException | RuntimeException unavailable) {
+                consistentlyMissing = false;
+            }
+        }
+        if (consistentlyMissing) return null;
+        throw new HostFailure("crypto", "暂时无法读取设备加密密钥，请重新启动");
     }
 
     private SecretKey key() throws Exception {
         if (master != null) return master;
-        var keys = androidKeys();
-        var wrapping = (SecretKey) keys.getKey(ALIAS, null);
+        var wrapping = readWrappingKey(key -> key);
         if (wrapping == null) {
             var generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
             generator.init(new KeyGenParameterSpec.Builder(ALIAS,
@@ -251,7 +328,7 @@ final class HostStore {
         loadedWrap = blob;
     }
 
-    private static KeyStore androidKeys() throws Exception {
+    private static KeyStore androidKeys() throws GeneralSecurityException, IOException {
         KeyStore keys = KeyStore.getInstance("AndroidKeyStore");
         keys.load(null);
         return keys;
@@ -260,7 +337,7 @@ final class HostStore {
     private void quarantine(String reason) throws Exception {
         master = null;
         loadedWrap = null;
-        String directory = "quarantine-" + UUID.randomUUID();
+        String directory = QUARANTINE_PREFIX + UUID.randomUUID();
         write(moving, encode(WireJson.object("reason", reason, "directory", directory)));
         finishQuarantine();
     }
@@ -273,18 +350,50 @@ final class HostStore {
         mkdir(archive);
         if (publicDir.exists()) rename(publicDir, new File(archive, "store"));
         if (privateDir.exists()) rename(privateDir, new File(archive, "host"));
-        // A permanently invalidated alias must be replaced. Other app keys are independent.
-        if (notice.getString("reason").equals("key-missing")) {
-            var keys = androidKeys();
-            try {
-                var wrapping = (SecretKey) keys.getKey(ALIAS, null);
-                if (wrapping != null) StoreCodec.cipher().init(Cipher.ENCRYPT_MODE, wrapping);
-            } catch (KeyPermanentlyInvalidatedException | UnrecoverableKeyException invalidated) {
-                keys.deleteEntry(ALIAS);
-            }
-        }
         rename(moving, pending);
         StoreEvents.send(context, null, null);
+    }
+
+    void pruneQuarantines() throws Exception {
+        cleanQuarantines(System.currentTimeMillis() - QUARANTINE_RETENTION_MS);
+    }
+
+    void clearQuarantines() throws Exception {
+        cleanQuarantines(Long.MAX_VALUE);
+    }
+
+    private void cleanQuarantines(long cutoff) throws Exception {
+        withLock(() -> {
+            removeQuarantines(cutoff);
+            return null;
+        });
+    }
+
+    private void removeQuarantines(long cutoff) throws IOException {
+        File[] archives = controlDir.listFiles((dir, name) -> name.startsWith(QUARANTINE_PREFIX));
+        if (archives == null) throw new IOException("无法读取隔离目录");
+        for (File archive : archives) {
+            if (archive.lastModified() <= cutoff) removeTree(archive);
+        }
+    }
+
+    void resetLocal() throws Exception {
+        withLock(() -> {
+            removeQuarantines(Long.MAX_VALUE);
+            removeTree(publicDir);
+            removeTree(privateDir);
+            master = null;
+            loadedWrap = null;
+            return null;
+        });
+    }
+
+    private static void removeTree(File file) throws IOException {
+        File[] children = file.listFiles();
+        if (children != null) {
+            for (File child : children) removeTree(child);
+        }
+        unlink(file);
     }
 
     private byte[] nonce() {
@@ -366,5 +475,14 @@ final class HostStore {
         }
     }
 
+    interface WrappingKeys {
+        SecretKey get() throws GeneralSecurityException, IOException;
+        boolean contains() throws GeneralSecurityException, IOException;
+        default byte[] unwrap(SecretKey key, byte[] bytes) throws GeneralSecurityException {
+            return StoreCodec.unwrap(key, bytes);
+        }
+    }
+
+    private interface KeyRead<T> { T read(SecretKey key) throws GeneralSecurityException; }
     private interface Work<T> { T run() throws Exception; }
 }
