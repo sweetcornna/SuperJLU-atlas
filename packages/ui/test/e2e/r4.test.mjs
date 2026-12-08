@@ -453,7 +453,10 @@ function reflowAudit(opts) {
 }
 
 // 覆盖层与子页面：课程详情、登录、通知详情、考试列表。夹具里的名字都短，所以先把会被截断的标题改成超长文本再量（UI4-P2-5）
-test('UI4-P2-5 200% 文字 × 320×568：覆盖层与子页面（课程详情 / 登录 / 通知详情 / 考试），标题超长也不截断不重叠', async () => {
+for (const kind of ['chromium', 'webkit']) test(`UI4-P2-5 200% 文字 × 320×568：覆盖层与子页面（课程详情 / 登录 / 通知详情 / 考试），标题超长也不截断不重叠（${kind}）`, async t => {
+  const b = kind === 'webkit' ? wk : browser;
+  if (!b) return t.skip('没有 WebKit');
+  const platform = kind === 'webkit' ? 'ios' : 'android';
   const view = { viewport: { width: 320, height: 568 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true };
   const LONG = '数据结构与算法分析（含课程设计、上机实验与期末大作业，跨学院联合开设）';
   const lengthen = page => page.evaluate(L => {
@@ -464,12 +467,12 @@ test('UI4-P2-5 200% 文字 × 320×568：覆盖层与子页面（课程详情 / 
     await settled(page);
     await lengthen(page);
     const r = await page.evaluate(reflowAudit, { allow: REFLOW_ALLOW, scope });
-    if (process.env.SJ_SHOTS_200) await page.screenshot({ path: `${process.env.SJ_SHOTS_200}/text200-android-${tag}.png` });
+    if (process.env.SJ_SHOTS_200 && kind === 'chromium') await page.screenshot({ path: `${process.env.SJ_SHOTS_200}/text200-android-${tag}.png` });
     assert.ok(r.checked > 3, tag + ' 检查的文字太少');
     for (const x of [...r.overflow, ...r.truncated, ...r.overlap]) problems.push(tag + ': ' + x);
   };
   {
-    const { page, ctx, diag } = await open(browser, srv.url, { platform: 'android', extra: 'textScale=2' }, view);
+    const { page, ctx, diag } = await open(b, srv.url, { platform, extra: 'textScale=2' }, view);
     await page.locator('.course').first().click();
     await page.waitForSelector('.layer[data-top] .course-detail');
     await audit(page, 'course-detail', '.layer[data-top] *');
@@ -486,7 +489,7 @@ test('UI4-P2-5 200% 文字 × 320×568：覆盖层与子页面（课程详情 / 
     await ctx.close();
   }
   {
-    const { page, ctx, diag } = await open(browser, srv.url, { platform: 'android', seed: 'empty', extra: 'textScale=2' }, view);
+    const { page, ctx, diag } = await open(b, srv.url, { platform, seed: 'empty', extra: 'textScale=2' }, view);
     await page.evaluate(() => { location.hash = '#/more'; });
     await page.locator('.account-card button', { hasText: '登录' }).click();
     await page.waitForSelector('.layer[data-top] .login');
@@ -497,14 +500,16 @@ test('UI4-P2-5 200% 文字 × 320×568：覆盖层与子页面（课程详情 / 
   assert.deepEqual(problems, []);
 });
 
-test('UI4-P2-5 课表表头：大字号只在网格窄时缩写成「一」「26」，宽桌面仍是「周一」「10/26」', async () => {
+for (const kind of ['chromium', 'webkit']) test(`UI4-P2-5 课表表头：大字号只在网格窄时缩写成「一」「26」，宽桌面仍是「周一」「10/26」（${kind}）`, async t => {
+  const b = kind === 'webkit' ? wk : browser;
+  if (!b) return t.skip('没有 WebKit');
   const head = page => page.evaluate(() => [...document.querySelectorAll('.wk-grid .hcell:not(.corner)')].slice(0, 2).map(h => h.innerText.replace(/\s+/g, ' ').trim()));
-  const wide = await open(browser, srv.url, { platform: 'windows', extra: 'textScale=1.4' }, { viewport: { width: 1280, height: 800 } });
+  const wide = await open(b, srv.url, { platform: kind === 'webkit' ? 'macos' : 'windows', extra: 'textScale=1.4' }, { viewport: { width: 1280, height: 800 } });
   await wide.page.waitForSelector('.wk-grid .hcell');
   assert.equal(await wide.page.evaluate(() => document.documentElement.hasAttribute('data-big-text')), true);
   assert.deepEqual(await head(wide.page), ['周一 10/26', '周二 今天']);
   await wide.ctx.close();
-  const narrow = await open(browser, srv.url, { platform: 'android', extra: 'textScale=2' }, { viewport: { width: 320, height: 568 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  const narrow = await open(b, srv.url, { platform: kind === 'webkit' ? 'ios' : 'android', extra: 'textScale=2' }, { viewport: { width: 320, height: 568 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
   await narrow.page.waitForSelector('.wk-grid .hcell');
   assert.deepEqual(await head(narrow.page), ['一 26', '二 27']);
   await clean(narrow.diag);
@@ -534,12 +539,49 @@ test('SafeHtml 框内图片不挂父页监听器：WebKit 派发 img load 不报
   await ctx.close();
 });
 
+// 框内 html 设了 overflow-y:hidden（不让滚动条改宽度引发 ResizeObserver 循环），所以高度必须跟得上所有内容变化：
+// 浮动元素（白名单里 img 的 align 会产生浮动）变高时 body 盒子默认不长，body 要是 flow-root 才能让 ResizeObserver 收到
+for (const kind of ['chromium', 'webkit']) test(`SafeHtml 框高度跟随内容：浮动元素变高、块元素追加都会撑高 iframe，内容不被裁掉（${kind}）`, async t => {
+  const b = kind === 'webkit' ? wk : browser;
+  if (!b) return t.skip('没有 WebKit');
+  const { page, ctx, diag } = await open(b, srv.url, { platform: 'macos' });
+  await page.evaluate(() => { location.hash = '#/notices'; });
+  await page.locator('.nrow-btn').first().click();
+  await page.waitForSelector('.stack-page.pushed iframe.safehtml');
+  await page.waitForFunction(() => { const im = document.querySelector('.stack-page.pushed iframe.safehtml')?.contentDocument?.querySelector('img[src^="blob:"]'); return im && im.complete; });
+  await page.waitForTimeout(200);
+  const frameH = () => page.evaluate(() => document.querySelector('.stack-page.pushed iframe.safehtml').getBoundingClientRect().height);
+  const fits = () => page.evaluate(() => { const f = document.querySelector('.stack-page.pushed iframe.safehtml'); return f.contentDocument.documentElement.scrollHeight <= Math.ceil(f.getBoundingClientRect().height) + 1; });
+  const h0 = await frameH();
+  await page.evaluate(() => {
+    const d = document.querySelector('.stack-page.pushed iframe.safehtml').contentDocument;
+    const f = d.createElement('div'); f.id = 'flt'; f.style.cssFloat = 'left'; f.style.width = '40px'; f.style.height = '10px'; d.body.prepend(f);
+  });
+  // 先让浮动比正文还高（这一步会让文字绕排、body 可能跟着变），稳定后再只让浮动继续变高：这时 body 的流内内容不变
+  const grow = by => page.evaluate(by => { const d = document.querySelector('.stack-page.pushed iframe.safehtml').contentDocument; const f = d.getElementById('flt'); f.style.height = (f.offsetHeight + by) + 'px'; }, by);
+  await page.evaluate(() => { const d = document.querySelector('.stack-page.pushed iframe.safehtml').contentDocument; d.getElementById('flt').style.height = (d.documentElement.scrollHeight + 100) + 'px'; });
+  await page.waitForTimeout(400);
+  const h1 = await frameH();
+  assert.ok(h1 > h0, '浮动比正文高时 iframe 应变高');
+  await grow(500);
+  await page.waitForFunction(h => document.querySelector('.stack-page.pushed iframe.safehtml').getBoundingClientRect().height >= h + 490, h1, { timeout: 3000 }).catch(() => {});
+  assert.ok(await fits(), '浮动元素继续变高后内容被裁掉（iframe ' + (await frameH()) + 'px）');
+  await page.evaluate(() => { const d = document.querySelector('.stack-page.pushed iframe.safehtml').contentDocument; const x = d.createElement('div'); x.style.height = '300px'; d.body.append(x); });
+  await page.waitForTimeout(300);
+  assert.ok(await fits(), '追加块元素后内容被裁掉');
+  await clean(diag);
+  await ctx.close();
+});
+
 // 豁免（理由见回复「200% 审计白名单」）：课表网格属于二维时间表（WCAG 1.4.10 例外），课块内名称/地点按格子大小截断，完整信息在课块的可访问名称与点开的课程详情里
 const REFLOW_ALLOW = ['.wk-grid .course'];
 
-for (const [label, platform, view] of [['640×400 桌面窗口', 'windows', { viewport: { width: 640, height: 400 } }], ['320×568 手机', 'android', { viewport: { width: 320, height: 568 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true }]]) {
-  test(`UI4-P2-5 200% 文字（宿主倍率 2）× ${label}：7 页无横向溢出、文字无截断无重叠`, async () => {
-    const { page, ctx, diag } = await open(browser, srv.url, { platform, extra: 'textScale=2' }, view);
+// iOS / macOS 宿主是 WebKit：两种内核都量（UI4-P2-5 用到 cqi、@container、-webkit-line-clamp:unset）
+for (const kind of ['chromium', 'webkit']) for (const [label, platform, view] of [['640×400 桌面窗口', kind === 'webkit' ? 'macos' : 'windows', { viewport: { width: 640, height: 400 } }], ['320×568 手机', kind === 'webkit' ? 'ios' : 'android', { viewport: { width: 320, height: 568 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true }]]) {
+  test(`UI4-P2-5 200% 文字（宿主倍率 2）× ${label}：7 页无横向溢出、文字无截断无重叠（${kind}）`, async t => {
+    const b = kind === 'webkit' ? wk : browser;
+    if (!b) return t.skip('没有 WebKit');
+    const { page, ctx, diag } = await open(b, srv.url, { platform, extra: 'textScale=2' }, view);
     assert.equal(await rootPx(page), 32, '根字号应为 200%');
     const problems = [];
     for (const id of ['schedule', 'grades', 'exams', 'academic', 'rooms', 'notices', 'more']) {
@@ -548,7 +590,8 @@ for (const [label, platform, view] of [['640×400 桌面窗口', 'windows', { vi
       await page.waitForTimeout(350);
       await settled(page);
       const r = await page.evaluate(reflowAudit, REFLOW_ALLOW);
-      if (process.env.SJ_SHOTS_200) await page.screenshot({ path: `${process.env.SJ_SHOTS_200}/text200-${platform}-${id}.png`, fullPage: false });
+      // 截图只在 Chromium 里拍：WebKit 下 Playwright 截图会往页面注入 <style>，被 CSP 记成违规
+      if (process.env.SJ_SHOTS_200 && kind === 'chromium') await page.screenshot({ path: `${process.env.SJ_SHOTS_200}/text200-${platform}-${id}.png`, fullPage: false });
       assert.ok(r.checked > 5, id + ' 检查的文字太少');
       for (const x of [...r.overflow, ...r.truncated, ...r.overlap]) problems.push(id + ': ' + x);
     }
