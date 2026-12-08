@@ -166,10 +166,18 @@ export function hashIndex(text: string, n: number): number {
  * 把核心给的课程色映射到设计色板键 c0…c11（保证两种模式都达 AA）。
  * 约定首选键名本身；收到 #RRGGBB 时取 OKLab 色相最近的一档（灰色按字符串哈希）；其它字符串按哈希。
  */
+/**
+ * 核心 timetable/index.ts 的默认自动配色（沿用 v1 的 7 个 hex，按课程名哈希挑选），不是用户选的颜色。
+ * 按色相映射会让其中 4 个暖色挤进 2–3 个键、满屏橙棕；视为“未指定”，按课程名哈希到 12 色（与 FakeApp 一致）。
+ * 核心改为直接给 c0–c11 键之后此表可删。
+ */
+const CORE_AUTO = new Set(['#9b503f', '#566f5d', '#615995', '#906822', '#466d8b', '#9b516f', '#845e41']);
+
 export function courseKey(color: string | undefined | null, fallback = ''): CourseKey {
   const c = (color ?? '').trim();
   const m = /^c(\d{1,2})$/.exec(c);
   if (m && +m[1]! < COURSE_KEYS.length) return c as CourseKey;
+  if (fallback && CORE_AUTO.has(c.toLowerCase())) return COURSE_KEYS[hashIndex(fallback, COURSE_KEYS.length)]!;
   const hue = oklabHue(c);
   if (hue && hue.c > 0.03) {
     let best = 0, bd = 999;

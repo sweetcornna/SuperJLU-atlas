@@ -134,6 +134,14 @@ test('课程色映射：键原样保留、hex 映射到最近色相、任意字�
   assert.equal(courseKey('c12', 'x').startsWith('c'), true);
   assert.equal(courseKey('#4E82C3'), 'c0'); // 蓝 255°
   assert.equal(courseKey('#9b503f'), courseKey('#9b503f'));
+  // 核心默认的 7 个自动配色视为“未指定”：按课程名分散到 12 色，不再按色相挤在暖色几个键上
+  const names = ['数据结构', '计算机网络', '数据库系统', '大学英语', '马克思主义基本原理', '概率论与数理统计', '操作系统', '创新实践', '软件工程', '算法设计与分析', '体育（羽毛球）', '形势与政策'];
+  const auto = ['#9b503f', '#566f5d', '#615995', '#906822', '#466d8b', '#9b516f', '#845e41'];
+  const byName = new Set(names.map((n, i) => courseKey(auto[i % auto.length], n)));
+  const byHue = new Set(auto.map(h => courseKey(h)));
+  assert.ok(byName.size >= 8, '12 门课分到 ' + byName.size + ' 种颜色');
+  assert.ok(byName.size > byHue.size);
+  assert.equal(courseKey('#9B503F', '高数'), courseKey('#9b503f', '高数'));
   assert.match(courseKey('#888888', '高数'), /^c\d+$/);
   assert.equal(courseKey('', '高数'), courseKey('', '高数'));
   const r = rng(3);

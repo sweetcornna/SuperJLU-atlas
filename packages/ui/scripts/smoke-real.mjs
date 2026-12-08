@@ -1,0 +1,54 @@
+#!/usr/bin/env node
+// npm run smoke:real：真实核心（packages/core/src/index.ts）+ mock 宿主的集成冒烟（Chromium + WebKit，iOS / Windows 两种外壳）。
+// 检查：首帧与 ui.ready、启动期零 http.request、零 CSP 违规、零控制台错误、零外部请求、空课表状态、懒加载页可渲染；
+// 再点「先看看演示」确认核心演示数据能画出课块（不联网：mock 宿主的 http.request 一律拒绝）。
+// 先 node scripts/build.mjs --core=real --no-budget（npm script 已包含）。截图写到 --out=<目录>（可选）。
+import { chromium, webkit } from 'playwright';
+import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { serve } from './serve.mjs';
+import { UI } from './build.mjs';
+
+const size = JSON.parse(readFileSync(join(UI, 'dist/size.json'), 'utf8'));
+if (size.coreKind !== 'real') { console.error('dist 不是用 --core=real 构建的'); process.exit(1); }
+const outDir = process.argv.find(a => a.startsWith('--out='))?.slice(6);
+const srv = await serve(join(UI, 'dist'));
+const problems = [], rows = [];
+for (const [type, bname] of [[chromium, 'chromium'], [webkit, 'webkit']]) {
+  const browser = await type.launch().catch(() => null);
+  if (!browser) { rows.push(bname + ': 未安装，跳过'); continue; }
+  for (const platform of ['ios', 'windows']) {
+    const ctx = await browser.newContext({ viewport: platform === 'ios' ? { width: 393, height: 852 } : { width: 1280, height: 800 }, timezoneId: 'Asia/Shanghai', locale: 'zh-CN' });
+    const page = await ctx.newPage();
+    const errs = [], ext = [];
+    page.on('console', m => { if (m.type() === 'error') errs.push(m.text()); });
+    page.on('pageerror', e => errs.push('pageerror: ' + e.message));
+    page.on('request', r => { const u = r.url(); if (!u.startsWith(srv.url) && !/^(data|blob):/.test(u)) ext.push(u); });
+    await page.addInitScript(() => document.addEventListener('securitypolicyviolation', e => (window.__csp ??= []).push(e.violatedDirective + ' ' + e.blockedURI)));
+    const tag = `${bname}/${platform}`;
+    await page.goto(srv.url + '?platform=' + platform);
+    if (!(await page.waitForSelector('html[data-ready]', { timeout: 10000 }).then(() => true, () => false))) { problems.push(tag + ': 没有到达 ui.ready'); await ctx.close(); continue; }
+    const boot = await page.evaluate(() => ({ http: window.__mockHost.calls.filter(c => c.op === 'http.request').length, empty: !!document.querySelector('.empty') }));
+    for (const id of ['grades', 'notices', 'more', 'schedule']) { await page.locator(`button[data-tab="${id}"]`).first().click(); await page.waitForTimeout(120); }
+    const broken = await page.evaluate(() => [...document.querySelectorAll('.tabview')].filter(t => t.querySelector('.banner:not(.banner-warn):not(.banner-info):not(.banner-offline)')).map(t => t.dataset.tab));
+    await page.getByRole('button', { name: '先看看演示' }).click();
+    await page.waitForFunction(() => document.querySelectorAll('.course').length > 0, null, { timeout: 5000 }).catch(() => {});
+    const demo = await page.evaluate(() => ({ courses: document.querySelectorAll('.course').length, colors: new Set([...document.querySelectorAll('.course')].map(e => e.dataset.c)).size, http: window.__mockHost.calls.filter(c => c.op === 'http.request').length, csp: window.__csp ?? [] }));
+    if (outDir) await page.screenshot({ path: join(outDir, `real-core-${bname}-${platform}.png`) });
+    const row = { tag, bootHttp: boot.http, empty: boot.empty, brokenTabs: broken, demoCourses: demo.courses, demoColors: demo.colors, httpAfterDemo: demo.http, csp: demo.csp.length, errors: errs.length, external: ext.length };
+    rows.push(row);
+    if (boot.http) problems.push(tag + ': 启动期发了 ' + boot.http + ' 个 http.request（首帧应只读本机）');
+    if (!boot.empty) problems.push(tag + ': 空数据时没有显示空状态');
+    if (broken.length) problems.push(tag + ': 页面加载失败 ' + broken.join(','));
+    if (!demo.courses) problems.push(tag + ': 演示数据没有画出课块');
+    if (demo.csp.length) problems.push(tag + ': CSP 违规 ' + demo.csp.join('; '));
+    if (errs.length) problems.push(tag + ': 控制台错误 ' + errs.join(' | '));
+    if (ext.length) problems.push(tag + ': 外部请求 ' + ext.join(' '));
+    await ctx.close();
+  }
+  await browser.close();
+}
+await srv.close();
+for (const r of rows) console.log(typeof r === 'string' ? r : JSON.stringify(r));
+console.log(`核心块 ${(size.core / 1024).toFixed(1)} KB，首屏 ${(size.initial / 1024).toFixed(1)} KB，总计 ${(size.total / 1024).toFixed(1)} KB（brotli）`);
+if (problems.length) { console.error('问题：\n  ' + problems.join('\n  ')); process.exitCode = 1; } else console.log('真实核心冒烟通过');

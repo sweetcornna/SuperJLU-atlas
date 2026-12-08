@@ -165,7 +165,7 @@ export default function SchedulePage({ active }: PageProps) {
     <Card class="grid-empty">
       <EmptyState icon="schedule" title="还没有课表"
         actions={<>
-          {!st.account && <Button variant="primary" icon="user" onClick={() => openSheet({ title: '登录', content: () => <p class="t-callout ink2">登录页由后续版本实现（FakeApp 可用 auth.start 模拟）。</p> })}>登录并同步</Button>}
+          {!st.account && <Button variant="primary" icon="user" onClick={() => openSheet({ title: '登录', content: () => <p class="t-callout ink2">登录页由后续版本实现。</p> })}>登录并同步</Button>}
           {st.account && <Button variant="primary" icon="sync" onClick={() => runCommand('sync')}>同步课表</Button>}
           <Button variant="secondary" icon="plus" onClick={() => openCourseForm({ week })}>手动添加</Button>
           {!st.account && !st.demo && <Button variant="plain" onClick={() => app.demo.enter()}>先看看演示</Button>}

@@ -148,7 +148,7 @@ function Block({ x, periods, highlight, user, onOpen }: { x: Placed; periods: Pe
   const span = x.to - x.from + 1;
   const t0 = hm(s.start) || periods.find(p => p.n === x.from)?.start || '', t1 = hm(s.end) || periods.find(p => p.n === x.to)?.end || '';
   return (
-    <button type="button" class={'course' + (cancelled ? ' cancelled' : '') + (mark === '调' ? ' moved' : '') + (highlight ? ' pulse' : '') + (span <= 1 ? ' short' : '')}
+    <button type="button" class={'course' + (cancelled ? ' cancelled' : '') + (mark === '调' ? ' moved' : '') + (highlight ? ' pulse' : '') + (span <= 1 ? ' short' : '')} data-c={key}
       style={{ gridRow: `${x.from + 1} / ${x.to + 2}`, gridColumn: x.weekday + 1, '--c': `var(--${key})`, '--c-ink': `var(--${key}-ink)`, '--c-bar': `var(--${key}-bar)`, '--i': x.col, '--n': x.cols }}
       aria-label={`${s.name}，${t0}–${t1}${s.place ? '，' + s.place : ''}${cancelled ? '，本周停课' : mark === '调' ? '，调课' : mark === '自' ? '，你添加的课' : ''}`}
       onClick={e => { e.stopPropagation(); onOpen(s); }}>
