@@ -59,7 +59,7 @@ export interface SavedState {
   sync: AppState['sync'];
 }
 export function blankSaved(prefs = defaultPrefs()): SavedState {
-  return { version: 1, account: null, prefs, explicitCohort: false, term: '', termSyncedAt: {}, termStarts: {}, schoolCalendar: null,
+  return { version: 1, account: null, prefs, explicitCohort: false, term: '', termStarts: {}, schoolCalendar: null,
     periods: [], schoolSlots: [], adjustments: { term: '', items: [] }, overlay: { version: 2, terms: {} }, schoolGrades: [],
     gradeSource: 'school', schemes: [], exams: [], officialGpa: null, completion: null, plan: null,
     notices: [], subscriptions: [], sync: initialStatuses() };

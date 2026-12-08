@@ -713,6 +713,25 @@ test('R5-6：个人课可出现在小组件中，但不确认此前课表覆盖'
   assert.equal(record.widgets.at(-1)?.coveredThrough, '2027-01-24');
 });
 
+test('R5-6：旧档案中来源不明的空课表在重新同步前不标为已覆盖', async () => {
+  const { host, values, record } = makeHost(), school = makeSchool();
+  const saved = blankSaved();
+  saved.term = '2026-2027-1';
+  saved.schoolCalendar = { termId: saved.term, termName: saved.term, termStart: '2026-09-07', weeks: 20, source: 'school' };
+  saved.sync.schedule = { status: 'ok', at: '2026-09-06T12:00:00' };
+  values.set('core_state', saved);
+  const app = createSuperJLU(host, { client: school.client, now: () => new Date('2026-09-06T23:00:00Z') });
+  await app.init();
+  await app.widgets.publish();
+  assert.deepEqual(app.state.get().sync.schedule, { status: 'stale', at: null });
+  assert.equal(record.widgets.at(-1)?.coveredThrough, null);
+
+  school.responses.cxxszhxqkb = [];
+  assert.equal((await app.sync.module('schedule')).status, 'ok');
+  await app.widgets.publish();
+  assert.equal(record.widgets.at(-1)?.coveredThrough, '2027-01-24');
+});
+
 test('R5-11：App、CLI 和 MCP 的 auto 统一按换算表启用状态选择绩点', async () => {
   for (const [scores, expected] of [
     [[], { rule: 'jlu-2016', gpa: 4 }],
