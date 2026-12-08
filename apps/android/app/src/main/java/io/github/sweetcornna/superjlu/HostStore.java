@@ -38,6 +38,8 @@ import javax.crypto.spec.SecretKeySpec;
 
 final class HostStore {
     private static final String ALIAS = "jlu-toolkit-storage";
+    private static final String CORE_STATE = "core_state";
+    private static final String RESET_RECEIPT = "_androidStorageReset";
     private static final int KEY_READ_ATTEMPTS = 4;
     private static final String QUARANTINE_PREFIX = "quarantine-";
     private static final long QUARANTINE_RETENTION_MS = 30 * 24 * 60 * 60_000L;
@@ -119,6 +121,14 @@ final class HostStore {
             if (current == StoreCodec.MAX_REVISION) throw new IOException("存储修订号已用尽");
             long next = current + 1;
             write(file(publicDir, name), StoreCodec.sealRecord(key(), name, nonce(), encode(value), next, deleted));
+            if (name.equals(CORE_STATE) && value instanceof JSONObject archive && archive.has(RESET_RECEIPT)) {
+                try {
+                    acknowledgeReset(readReset(), archive);
+                } catch (IOException | JSONException error) {
+                    // The archive has committed. A later delivery check can finish this acknowledgement.
+                    android.util.Log.e("SuperJLUStore", "Could not clear delivered storage reset", error);
+                }
+            }
             StoreEvents.send(context, name, source);
             return next;
         });
@@ -139,14 +149,31 @@ final class HostStore {
         });
     }
 
-    String takeReset() throws Exception {
+    record ResetNotice(String id, String reason) {}
+
+    ResetNotice pendingReset() throws Exception {
         return locked(() -> {
-            byte[] notice = read(pending);
-            if (notice == null) return null;
-            String reason = new JSONObject(new String(notice, StandardCharsets.UTF_8)).getString("reason");
-            unlink(pending);
-            return reason;
+            if (!pending.exists()) return null;
+            Object archive = publicRecord(CORE_STATE).value();
+            ResetNotice reset = readReset();
+            return acknowledgeReset(reset, archive) ? null : reset;
         });
+    }
+
+    private ResetNotice readReset() throws IOException, JSONException {
+        byte[] bytes = read(pending);
+        if (bytes == null) return null;
+        var notice = new JSONObject(new String(bytes, StandardCharsets.UTF_8));
+        return new ResetNotice(notice.getString("directory"), notice.getString("reason"));
+    }
+
+    private boolean acknowledgeReset(ResetNotice reset, Object value) throws IOException {
+        if (reset == null || !(value instanceof JSONObject archive)
+                || !reset.id().equals(archive.optString(RESET_RECEIPT))) return false;
+        JSONObject notice = archive.optJSONObject("storageReset");
+        if (notice == null || !reset.reason().equals(notice.optString("reason"))) return false;
+        unlink(pending);
+        return true;
     }
 
     Object pref(String name) throws Exception {

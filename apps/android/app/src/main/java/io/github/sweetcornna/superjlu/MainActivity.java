@@ -47,6 +47,7 @@ public final class MainActivity extends Activity {
     private boolean backPending;
     private boolean uiReady;
     private WebMessagePort port;
+    private String sentResetId;
     private final LinkedHashMap<String, JSONObject> pendingEvents = new LinkedHashMap<>();
     private final LinkedHashSet<String> pendingStoreNames = new LinkedHashSet<>();
     private JSONObject network;
@@ -179,6 +180,7 @@ public final class MainActivity extends Activity {
         bridge.close();
         if (port != null) port.close();
         port = null;
+        sentResetId = null;
         uiReady = false;
         backPending = false;
     }
@@ -404,11 +406,14 @@ public final class MainActivity extends Activity {
     }
 
     private void dispatchStorageReset() {
+        WebMessagePort target = port;
         app.state.execute(() -> {
             try {
-                String reason = app.store.takeReset();
-                if (reason != null) main.post(() -> {
-                    if (!isDestroyed()) event(WireJson.object("type", "storageReset", "reason", reason));
+                var reset = app.store.pendingReset();
+                if (reset != null) main.post(() -> {
+                    if (isDestroyed() || !uiReady || port != target || reset.id().equals(sentResetId)) return;
+                    sentResetId = reset.id();
+                    sendEvent(WireJson.object("type", "storageReset", "reason", reset.reason(), "resetId", reset.id()));
                 });
             } catch (Exception error) {
                 Log.e("SuperJLUBridge", "Could not deliver storage reset", error);

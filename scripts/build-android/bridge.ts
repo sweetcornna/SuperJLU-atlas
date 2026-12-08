@@ -6,6 +6,21 @@ export function detectHostKind() { return 'android'; }
 
 export async function createHost(_kind: string, applySafeArea: (insets: AppInfo['safeArea']) => void) {
   const host = createAndroidHost(window, applySafeArea);
+  // The native marker is acknowledged when the core's reset notice reaches disk.
+  let receipt: { id: string; reason: string } | undefined;
+  host.on(event => {
+    if (event.type === 'storageReset' && 'resetId' in event && typeof event.resetId === 'string') {
+      receipt = { id: event.resetId, reason: event.reason };
+    }
+  });
+  const compareAndSet = host.store.compareAndSet!; // Android advertises store-cas.
+  host.store.compareAndSet = (name, rev, value) => {
+    const archive = value as { storageReset?: { reason?: string } } | null;
+    if (name === 'core_state' && receipt && archive?.storageReset?.reason === receipt.reason) {
+      return compareAndSet(name, rev, { ...archive, _androidStorageReset: receipt.id });
+    }
+    return compareAndSet(name, rev, value);
+  };
   watchFrameLoads(document, host);
   return host;
 }
