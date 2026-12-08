@@ -23,6 +23,5 @@ trap 'rm -rf "$work"' EXIT
   dpkg-deb -x "$deb" deb && cmp squashfs-root/usr/bin/superjlu deb/usr/bin/superjlu)
 rm "$out/SHA256SUMS"
 
-sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
 sh scripts/build-linux/flatpak.sh build-linux-release "$out"
