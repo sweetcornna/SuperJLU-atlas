@@ -50,7 +50,11 @@ with tempfile.TemporaryDirectory(prefix="cli-test-", dir=scratch) as tmp, socket
           SuperJLUCore = {createSuperJLU(host, options) {
             for (const [group, method] of [['store', 'set'], ['store', 'delete'], ['store', 'compareAndSet'],
               ['prefs', 'set'], ['widget', 'publish'], ['notify', 'schedule'], ['notify', 'show']]) {
-              host[group][method] = () => { throw new Error('Unexpected MCP write: ' + group + '.' + method); };
+              host[group][method] = () => {
+                const operation = group + '.' + method;
+                console.error(operation);
+                throw new Error('Unexpected MCP write: ' + operation);
+              };
             }
             return create(host, options);
           }};
