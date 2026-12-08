@@ -3,6 +3,7 @@ name: Atlas Release
 on:
   push:
     tags: ['v*']
+    branches: [ops-ci]
   workflow_dispatch:
     inputs:
       dry_run:
@@ -26,6 +27,7 @@ env:
 
 jobs:
   web:
+    if: github.ref_type == 'tag' || inputs.dry_run
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
