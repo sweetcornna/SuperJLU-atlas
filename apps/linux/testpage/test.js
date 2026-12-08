@@ -72,21 +72,26 @@ if (portalCase === 'clear') {
     equal(decodeURIComponent(escape(atob((await request('/tray')).body))).includes('示例课表'), false);
     await pause(1100);
   });
+} else if (portalCase) {
+  await test('R6L-4 · portal delivery with unknown permission', async () => {
+    equal(await host.notify.permission(true), 'default');
+    if (portalCase === 'rejected') {
+      const show = host.notify.show({ id: 'portal-test', title: '测试门户通知', body: '' });
+      await rejects(show, 'denied');
+      equal(await host.notify.permission(false), 'default');
+    } else {
+      const at = new Date(Date.now() + 400).toISOString();
+      equal(await host.notify.schedule([{ id: 'portal-scheduled', at, title: '测试定时通知', body: '' }]),
+        { coveredThrough: at, scheduled: 1, remaining: 0 });
+      await host.notify.show({ id: 'portal-test', title: '测试门户通知', body: '' });
+      await pause(600);
+    }
+  });
+}
+if (portalCase) {
   await webkit.messageHandlers.superjlu.postMessage({ id: 0, op: 'test.report',
     args: [results.textContent] });
   await new Promise(() => {});
-}
-if (portalCase) {
-  await test('R5L-9 · portal permission and delivery', async () => {
-    equal(await host.notify.permission(true), { no: 'denied', unknown: 'default', yes: 'granted', rejected: 'default' }[portalCase]);
-    const show = host.notify.show({ id: 'portal-test', title: '测试门户通知', body: '' });
-    if (portalCase === 'no' || portalCase === 'rejected') {
-      await rejects(show, 'denied');
-      equal(await host.notify.permission(false), 'denied');
-    } else await show;
-  });
-  await webkit.messageHandlers.superjlu.postMessage({ id: 0, op: 'test.report',
-    args: ['R5L-9 ' + results.textContent] });
 }
 await test('L8 · first info waits for desktop capability probes', async () => {
   equal(config.platform, 'linux');

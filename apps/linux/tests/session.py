@@ -224,7 +224,7 @@ with (output / 'app.log').open('w') as log, (output / 'mock.log').open('w') as f
         with dbus_init() as secret_bus:
             assert any(item.item_path == key_path for item in get_default_collection(secret_bus).get_all_items())
         print('R6L-5 · clear unreadable archive, invalidate CAS and drop pending reminders')
-        for permission in ('no', 'unknown', 'yes', 'rejected'):
+        for permission in ('yes', 'rejected'):
             (output / 'portal-case').write_text(permission)
             portal_log = output / f'portal-{permission}.log'
             with portal_log.open('w') as stream:
@@ -233,13 +233,13 @@ with (output / 'app.log').open('w') as log, (output / 'mock.log').open('w') as f
                     'FLATPAK_ID': 'io.github.sweetcornna.SuperJLU'}, stdout=stream, stderr=stream)
                 try:
                     line = until(lambda: next((line for line in portal_log.read_text().splitlines()
-                        if line.startswith('R5L-9 ')), None), f'portal {permission}')
+                        if line.startswith('R6L-4 ')), None), f'portal {permission}')
                     assert line.endswith('✓'), line
                 finally:
                     app.terminate()
                     app.wait(timeout=10)
         (output / 'portal-case').unlink()
-        print('R5L-9 · portal denied, unknown, granted and delivery rejection')
+        print('R6L-4 · portal delivery at unknown permission and explicit delivery rejection')
         for reason in ('corrupt', 'key-missing'):
             test_config = config.parent / reason
             env = {**os.environ, 'XDG_CONFIG_HOME': str(test_config)}
