@@ -250,9 +250,9 @@ export function genIcons(dir) {
     if (/<(script|foreignObject|image|style)|on[a-z]+=|href=/i.test(m[1])) throw new Error('图标含不允许的元素/属性：' + f);
     return { name: f.slice(0, -4), body: m[1].replace(/\s+/g, ' ').replace(/> </g, '><').trim() };
   });
-  const sprite = '<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="display:none">'
+  const sprite = '<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" width="0" height="0" class="sj-sprite">'
     + symbols.map(s => `<symbol id="i-${s.name}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${s.body}</symbol>`).join('') + '</svg>';
-  const compact = '<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="display:none">'
+  const compact = '<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" width="0" height="0" class="sj-sprite">'
     + symbols.map(s => `<symbol id="i-${s.name}" viewBox="0 0 24 24">${s.body}</symbol>`).join('') + '</svg>';
   return { names: symbols.map(s => s.name), sprite, compact };
 }
