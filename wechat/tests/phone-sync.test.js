@@ -99,6 +99,34 @@ test('R15-1：回放同一份方案和课组，微信导入后与 App 各级已�
  await plan.onShow();
  assert.deepEqual(plan.data.groups.map(g=>[g.name,g.earned]),appGroups);
 });
+
+test('R16-1：书签有单科绩点、没有分数时可预览并导入整份数据',async()=>{
+ const h=browserHarness({grades:[{KCM:'单科绩点课程',XF:2,XFJD:3.3},{KCM:'零绩点课程',XF:1,XFJD:0}]});
+ await h.run();
+ const raw=h.all.find(e=>e.tag==='textarea').value;
+ const {app,calls}=await boot('real');
+ const sync=page('browser-sync');
+ wx.getClipboardData=o=>o.success({data:raw});
+ sync.paste();
+ assert.ok(sync.data.preview,sync.data.error);
+ assert.deepEqual([sync.data.preview.courses,sync.data.preview.grades,sync.data.preview.exams],[1,3,1]);
+ sync.agree(event({},['local']));
+ sync.apply();
+ await calls.findLast(c=>c[0]==='modal')[1].success({confirm:true});
+ assert.equal(sync.data.imported,true);
+ const {courses,grades,exams}=app.globalData.snapshot;
+ assert.deepEqual([courses.length,exams.length],[1,1]);
+ assert.deepEqual(grades.slice(1).map(g=>[g.name,g.scoreText,g.reportedPoint]),[['单科绩点课程','',3.3],['零绩点课程','',0]]);
+ const packet=JSON.parse(raw.slice('SUPERJLU-PHONE-1\n'.length));
+ const invalidPoint=structuredClone(packet);
+ invalidPoint.data.grades[1].jw_point=-1;
+ assert.throws(()=>parse(encode(invalidPoint)),/数值字段/);
+ const missingPoint=structuredClone(packet);
+ delete missingPoint.data.grades[1].jw_point;
+ assert.throws(()=>parse(encode(missingPoint)),/成绩缺少分数或单科绩点/);
+ packet.data.grades[1].name='';
+ assert.throws(()=>parse(encode(packet)),/成绩缺少课程/);
+});
 for(const calendar of ['可读','空','缺失'])test(`R12-3：校历${calendar} × 微信书签`,async t=>{
  const autumn='2026-2027-1',spring='2026-2027-2';
  const ended={KCM:'秋季考试',KSSJMS:'2027-01-19 08:00-10:00'};

@@ -15,11 +15,13 @@ function course(v){record(v);const start=int(v.start,1,20),end=int(v.end,start,2
 function grade(v){
   record(v);
   const name=text(v.name),scoreText=text(v.score,40);
-  if(!name.trim()||!scoreText.trim())fail('成绩缺少课程或分数');
+  const reportedPoint=num(v.jw_point,0,Infinity,true);
+  if(!name.trim())fail('成绩缺少课程名称');
+  if(!scoreText.trim()&&reportedPoint===null)fail('成绩缺少分数或单科绩点');
   const retake=v.retake??null;
   if(retake!==null && !['failed-retake','voluntary-retake'].includes(retake))fail('重修类型无效');
   return {name,scoreText,credit:num(v.credit,0,100),term:text(v.term,40),nature:text(v.nature,80),
-    code:text(v.code,80)||undefined,category:text(v.category,80),reportedPoint:num(v.jw_point,0,100,true),retake};
+    code:text(v.code,80)||undefined,category:text(v.category,80),reportedPoint,retake};
 }
 function exam(v){
   record(v);
