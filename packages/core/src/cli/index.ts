@@ -5,8 +5,9 @@ import type { Definitions, Options } from './args.ts';
 import { login, loginOptions, needsLogin } from './account.ts';
 import type { CliIo } from './account.ts';
 import { attendance } from '../timetable/attendance.ts';
+import { selectPlanCourses } from '../jwxt/plan.ts';
 import { examRows } from '../jwxt/exams-view.ts';
-import { currentDate, dateMs, dayOf, gpa, noticeRows, planCourses, range, showList, sourceId, terminalText } from './views.ts';
+import { currentDate, dateMs, dayOf, gpa, noticeRows, range, showList, sourceId, terminalText } from './views.ts';
 
 type Output = { data: unknown; display: string; code?: number; raw?: boolean };
 type Context = { app: SuperJLU; options: Options; words: string[]; io: CliIo; emit(output: Output): void };
@@ -277,8 +278,8 @@ const commandDefinitions: Record<string, Command> = {
       building: arg, type: arg, seats: arg, weeks: arg, weekday: arg, sort: arg, 'exclude-special': flag }, run: rooms,
   },
   plan: {
-    synopsis: '[--refresh] [--status 状态] [--term 学期] [--group 课组]', help: '查看培养方案与课程修读情况。',
-    options: { refresh: flag, status: arg, term: arg, group: arg },
+    synopsis: '[--refresh] [--status 状态] [--term 学期] [--group 课组] [--nature 性质或类别]', help: '查看培养方案与课程修读情况。',
+    options: { refresh: flag, status: arg, term: arg, group: arg, nature: arg },
     async run({ app, options }) {
       if (options.refresh) {
         const status = await app.sync.module('plan');
@@ -288,8 +289,8 @@ const commandDefinitions: Record<string, Command> = {
       }
       const data = app.state.get().completion;
       if (!data) throw new CliError('本地暂无培养方案，请先同步。');
-      const items = planCourses(data.groups).filter(c => (!options.status || c.status === options.status)
-        && (!options.term || c.term?.includes(value(options, 'term'))) && (!options.group || c.group.includes(value(options, 'group'))));
+      const query = { status: value(options, 'status'), term: value(options, 'term'), group: value(options, 'group'), nature: value(options, 'nature') };
+      const items = app.plan?.courses(query) ?? selectPlanCourses(data.groups, query);
       return out({ plan: data.plan, required: data.totalRequired, earned: data.totalEarned, items },
         `${data.plan}  已获 ${data.totalEarned}/${data.totalRequired} 学分\n${showList(items,
           c => `${c.group}  ${c.name}  ${c.credit} 学分  ${c.status}`, '没有符合条件的课程。')}`);

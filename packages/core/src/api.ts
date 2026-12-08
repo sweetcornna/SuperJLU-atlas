@@ -23,6 +23,7 @@ export type OverlayOp =
   | { op: 'add'; slot: Omit<CourseSlot, 'id' | 'source' | 'color'> & { color?: string } }
   | { op: 'edit'; id: string; patch: Partial<Omit<CourseSlot, 'id' | 'source'>> }
   | { op: 'hide'; id: string; weeks?: number[] }
+  | { op: 'ack'; id: string } | { op: 'detach'; id: string } | { op: 'remove'; id: string }
   | { op: 'undo' } | { op: 'reset' };
 
 export interface Grade {
@@ -55,7 +56,14 @@ export interface GradeTotals {
 
 export interface Exam { id: string; name: string; date: string | null; start: string | null; end: string | null; place: string; seat?: string; kind?: string; status: 'upcoming' | 'ongoing' | 'finished' | 'unscheduled'; }
 export interface OfficialGpa { source: string; items: { key: string; label: string; value: string }[]; fetchedAt: string; }
-export interface CompletionGroup { code: string; name: string; required: number; earned: number; inProgress: number; courses: { code: string; name: string; credit: number; status: string; term?: string; score?: string }[]; children: CompletionGroup[]; }
+export interface PlanCourseDetails {
+  nature?: string; category?: string; hours?: string; examType?: string; dept?: string; substituteFrom?: string; substituteTo?: string;
+}
+export interface PlanCourseView extends PlanCourseDetails {
+  code: string; name: string; credit: number; status: string; term?: string; score?: string; group: string; groupCode: string;
+}
+export interface PlanCourseQuery { status?: string; term?: string; nature?: string; group?: string; }
+export interface CompletionGroup { code: string; name: string; required: number; earned: number; inProgress: number; courses: Omit<PlanCourseView, 'group' | 'groupCode'>[]; children: CompletionGroup[]; }
 export interface Completion { plan: string; totalRequired: number; totalEarned: number; groups: CompletionGroup[]; fetchedAt: string; }
 
 export interface RoomMeta { campuses: { id: string; name: string }[]; buildings: { id: string; name: string; campusId: string }[]; types: { id: string; name: string }[]; }
@@ -136,6 +144,7 @@ export interface SuperJLU {
     weekOf(date: string): number; currentWeek(): number | null;
     week(n: number): Session[]; day(date: string): Session[]; next(now?: string): Session | null;
     attendance?(query: { date: string } | { week: number; weekday?: number }): { date: string | null; items: AttendanceSession[] };
+    overlayEdits?(): { id: string; op: string; name: string; issues: string[] }[];
     overlay(op: OverlayOp): Promise<void>; exportOverlay(): string; importOverlay(json: string): Promise<{ applied: number; issues: string[] }>;
     setTermStart(date: string | null): Promise<void>;
     exportIcs(opts?: { reminderMinutes?: number; onSkipped?: (session: Session) => void }): string;
@@ -155,6 +164,7 @@ export interface SuperJLU {
     subscribe(keyword: string, sources?: NoticeSource[] | 'all'): Promise<Subscription>; unsubscribe(id: string): Promise<void>;
     channels(): { id: NoticeSource; name: string; group: string }[];
   };
+  plan?: { courses(query?: PlanCourseQuery): PlanCourseView[] };
   academic: { recalculate(confirm: true): Promise<{ jobId: string }>; job(jobId: string): Promise<{ state: 'running' | 'done' | 'error'; progress?: number; message?: string }>; };
   campus: { links(): CampusLink[]; jump(id: string): Promise<{ url: string; viaVpn: boolean }>; };
   network: { check(): Promise<{ items: { name: string; ok: boolean; ms: number | null; detail: string }[] }>; setRoute(r: 'direct' | 'webvpn'): Promise<void>; };

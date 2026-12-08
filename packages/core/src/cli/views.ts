@@ -1,4 +1,4 @@
-import type { CompletionGroup, GpaRuleId, NoticeItem, NoticeSource, SuperJLU } from '../api.ts';
+import type { GpaRuleId, NoticeItem, NoticeSource, SuperJLU } from '../api.ts';
 import { CliError, int, oneOf, value } from './args.ts';
 import type { Options } from './args.ts';
 
@@ -58,17 +58,6 @@ export function gpa(app: SuperJLU, options: Options) {
   }
   const terms = value(options, 'term').split(',').map(t => t.trim()).filter(Boolean);
   return app.grades.compute({ scheme: scheme.id, rule: applied, terms: terms.length ? terms : undefined });
-}
-
-export function planCourses(groups: CompletionGroup[]) {
-  type Row = CompletionGroup['courses'][number] & { group: string; groupCode: string };
-  const rows: Row[] = [];
-  function append(group: CompletionGroup) {
-    for (const course of group.courses) rows.push({ ...course, group: group.name, groupCode: group.code });
-    for (const child of group.children) append(child);
-  }
-  for (const group of groups) append(group);
-  return rows;
 }
 
 export function sourceId(app: SuperJLU, selection: string, collegeOnly = false): NoticeSource {

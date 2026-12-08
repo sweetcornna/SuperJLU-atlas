@@ -1,4 +1,4 @@
-import type { Completion, CompletionGroup, Grade } from '../api.ts';
+import type { Completion, CompletionGroup, Grade, PlanCourseQuery, PlanCourseView } from '../api.ts';
 import { finite, parseScore } from '../grades/index.ts';
 import type { TimetableSlot } from '../timetable/index.ts';
 import { fields, first, s } from './rows.ts';
@@ -106,7 +106,9 @@ export function renderCompletion(meta: CompletionData | null, plan: PlanData | n
           /^(?:1|是|true)$/i.test(course.selected) || selected.has(course.name) ? '在修' : '未修';
     const group = groups.get(course.groupCode) ?? groupsByName.get(course.group) ?? extras;
     group.courses.push({ code: course.code, name: course.name, credit: course.credit, status,
-      score: score || undefined, term: course.term || grade?.term || undefined });
+      score: score || undefined, term: course.term || grade?.term || undefined,
+      nature: course.nature, category: course.category, hours: course.hours, examType: course.examType,
+      dept: course.dept, substituteFrom: course.substituteFrom, substituteTo: course.substituteTo });
   }
   if (plan) for (const slot of slots) {
     if (names.has(slot.name) || slot.code && codes.has(slot.code)) continue;
@@ -133,4 +135,15 @@ export function renderCompletion(meta: CompletionData | null, plan: PlanData | n
   return { plan: meta?.plan ?? '', totalRequired: meta?.totalRequired ?? roots.reduce((total, group) => total + group.required, 0),
     totalEarned: meta?.totalEarned ?? roots.reduce((total, group) => total + group.earned, 0),
     groups: roots, fetchedAt: meta?.fetchedAt ?? plan!.fetchedAt };
+}
+
+export function selectPlanCourses(groups: CompletionGroup[], query: PlanCourseQuery = {}): PlanCourseView[] {
+  const { status, term, nature, group: name } = query;
+  return groups.flatMap(group => [
+    ...group.courses.filter(course => (!status || course.status === status) && (!term || course.term?.includes(term)) &&
+      (!nature || course.nature?.includes(nature) || course.category?.includes(nature)) &&
+      (!name || group.name.includes(name)))
+      .map(course => ({ ...course, group: group.name, groupCode: group.code })),
+    ...selectPlanCourses(group.children, query),
+  ]);
 }

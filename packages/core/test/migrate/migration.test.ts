@@ -77,3 +77,30 @@ test('REV3-2：补迁合并旧课表修改，并保留 Atlas 已写入的成绩�
   assert.deepEqual(restarted.state.get().slots.map(slot => slot.name), ['旧版课']);
   assert.ok(values.has(STATE_KEY));
 });
+
+test('R3-5：v1 生成的自定义课备份可以手动导入与首启迁移', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const { mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const home = mkdtempSync(join(tmpdir(), 'superjlu-v1-overlay-'));
+  const command = spawnSync(process.platform === 'win32' ? 'python' : 'python3', ['-B', '-c', `
+import json
+from jlu_toolkit import overlay
+item = overlay.make_op("add", {"course":{"name":"旧版自定义课","weekday":1,"start":1,"end":2,"weeks":[1]}}, [])
+assert item["course"]["istk"] is False
+print(json.dumps(overlay.with_ops({"terms":{}}, "", [item])))
+`], { cwd: new URL('../../../../', import.meta.url), encoding: 'utf8',
+    env: { ...process.env, HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: home, JLU_TOOLKIT_NO_KEYRING: '1' } });
+  assert.equal(command.status, 0, command.stderr);
+  const app = createSuperJLU(makeHost().host);
+  assert.equal((await app.schedule.importOverlay(command.stdout)).applied, 1);
+  const { host } = makeHost();
+  host.legacy = {
+    list: async () => ['data/schedule_overlay.json'],
+    read: async () => Buffer.from(command.stdout).toString('base64'),
+  };
+  const migrated = createSuperJLU(host);
+  await migrated.init();
+  assert.equal(migrated.state.get().slots[0]?.name, '旧版自定义课');
+});

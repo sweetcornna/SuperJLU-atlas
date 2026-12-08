@@ -18,7 +18,7 @@ export interface AcademicSession { epoch: number | undefined; studentId: string 
 interface Context {
   client: SchoolClient; clock: Clock;
   /** Integrator refreshes completion and plan for the active account. */
-  onCalculated?: (session: AcademicSession) => Promise<void>;
+  onCalculated?: (session: AcademicSession) => Promise<string | void>;
   sessionEpoch?: () => number;
 }
 
@@ -112,9 +112,9 @@ export function createAcademicModule({ client, clock, onCalculated, sessionEpoch
         if (fieldString(latest, 'PYFADM') !== PYFADM || !stamp || stamp === fieldString(before, 'CZSJ')) continue;
         clearTimeout(deadlineTimer);
         update(id, { state: 'running', progress: 100, message: '教务已完成计算，正在更新学业数据。' });
-        await onCalculated?.({ epoch, studentId: XH });
+        const failed = await onCalculated?.({ epoch, studentId: XH });
         requireSameSession();
-        finish(id, { state: 'done', progress: 100, message: '教务已重新计算。' });
+        finish(id, { state: failed ? 'error' : 'done', progress: 100, message: '教务已重新计算。' + (failed ?? '') });
         return;
       }
     } catch (error) {

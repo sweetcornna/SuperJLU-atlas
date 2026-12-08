@@ -2,6 +2,7 @@ import type { GpaRuleId, NoticeItem, SuperJLU } from '../api.ts';
 import { checkArguments, choice, flag, integer, required, shape, string, strings, ToolError } from './schema.ts';
 import type { Fields, Tool } from './schema.ts';
 import { attendance } from '../timetable/attendance.ts';
+import { selectPlanCourses } from '../jwxt/plan.ts';
 import { examRows } from '../jwxt/exams-view.ts';
 import { array, bool, completion, dateForWeek, dateValue, either, groupsOf, int, nil, num, page, pageOf, paging, past, periodRange, shanghaiDate, sliceText, str } from './views.ts';
 
@@ -135,12 +136,13 @@ export function toolsFor(app: SuperJLU): Map<string, Tool> {
       return { plan: sliceText(plan, 0, 1024), totalRequired, totalEarned, fetchedAt, ...page(rows, a) };
     });
   add('plan_courses', '查看本地培养方案课程，支持学期、修读状态及课组筛选。 Degree plan courses.',
-    { status: string('修读状态，如已修或在修', '已修'), term, group: string('课组名称', '基础'), ...paging },
-    pageOf(shape({ code: str, name: str, credit: num, status: str, term: str, score: str, group: str, groupCode: str }, ['term', 'score'])), a => {
-      const rows = groupsOf(completion(app)).flatMap(({ group }) =>
-        group.courses.map(c => ({ ...c, group: group.name, groupCode: group.code })));
-      return page(rows.filter(c => (!a.status || c.status === a.status)
-        && (!a.term || c.term?.includes(text(a, 'term'))) && (!a.group || c.group.includes(text(a, 'group')))), a);
+    { status: string('修读状态，如已修或在修', '已修'), term, group: string('课组名称', '基础'), nature: string('课程性质或类别', '必修'), ...paging },
+    pageOf(shape({ code: str, name: str, credit: num, status: str, term: str, score: str, group: str, groupCode: str,
+      nature: str, category: str, hours: str, examType: str, dept: str, substituteFrom: str, substituteTo: str },
+    ['term', 'score', 'nature', 'category', 'hours', 'examType', 'dept', 'substituteFrom', 'substituteTo'])), a => {
+      const data = completion(app);
+      const query = { status: text(a, 'status'), term: text(a, 'term'), group: text(a, 'group'), nature: text(a, 'nature') };
+      return page(app.plan?.courses(query) ?? selectPlanCourses(data.groups, query), a);
     });
   add('timetable_adjustments', '查看已同步的调课、停课或补课记录。 Timetable adjustments.', paging,
     pageOf(shape({ id: str, kind: str, course: str, detail: str, from: placement, to: placement }, ['from', 'to']),

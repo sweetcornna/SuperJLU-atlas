@@ -26,8 +26,8 @@ const datesEqual = (a: number[], b: number[]) => a.length === b.length && a.ever
 const uniqueWeeks = (weeks: number[]) => [...new Set(weeks.filter(week => Number.isInteger(week) && week > 0 && week <= 30))].sort((a, b) => a - b);
 const str = (value: unknown, max: number) => typeof value === 'string' ? value.trim().slice(0, max) : '';
 
-function checked(course: LegacyCourse): LegacyCourse {
-  const name = str(course.name, 60);
+function checked(course: LegacyCourse, inherited?: LegacyCourse): LegacyCourse {
+  const name = inherited?.name === course.name ? course.name : str(course.name, 60);
   if (!name) throw new Error('课程名不能为空');
   const { weekday, start, end } = course;
   if (![weekday, start, end].every(Number.isInteger) || weekday < 1 || weekday > 7 || start < 1 || end < start || end > 20) {
@@ -35,7 +35,8 @@ function checked(course: LegacyCourse): LegacyCourse {
   }
   const weeks = uniqueWeeks(course.weeks);
   if (!weeks.length) throw new Error('请至少选择一周');
-  return { ...course, name, weeks, teacher: str(course.teacher, 40), location: str(course.location, 60) || '待定' };
+  return { ...course, name, weeks, teacher: inherited?.teacher === course.teacher ? course.teacher : str(course.teacher, 40),
+    location: inherited?.location === course.location ? course.location : str(course.location, 60) || '待定' };
 }
 
 function toLegacy(slot: Omit<CourseSlot, 'id' | 'source' | 'color'> & { color?: string }): LegacyCourse {
@@ -74,15 +75,15 @@ function weekField(value: unknown): number[] {
   return uniqueWeeks(value);
 }
 
-function editFields(input: Fields) {
+function editFields(input: Fields, inherited = false) {
   const { name, teacher, location, weekday, start, end, color, note } = input;
   if (weekday !== undefined && !inRange(weekday, 7)) throw new Error('星期须为 1–7 的整数');
   if ([start, end].some(period => period !== undefined && !inRange(period, 20))) throw new Error('节次须为 1–20 的整数');
   if (color !== undefined && !isCourseColor(color)) throw new Error('颜色须为 c0–c11 或核心课程颜色');
   return {
-    name: name === undefined ? undefined : stringField(name, '课程名', 60, true),
-    teacher: teacher === undefined ? undefined : stringField(teacher, '教师', 40),
-    location: location === undefined ? undefined : stringField(location, '教室', 60),
+    name: name === undefined ? undefined : stringField(name, '课程名', inherited ? Infinity : 60, true),
+    teacher: teacher === undefined ? undefined : stringField(teacher, '教师', inherited ? Infinity : 40),
+    location: location === undefined ? undefined : stringField(location, '教室', inherited ? Infinity : 60),
     weekday: weekday as CourseSlot['weekday'] | undefined, start: start as number | undefined, end: end as number | undefined,
     color, note: note === undefined ? undefined : stringField(note, '备注', 512),
   };
@@ -94,13 +95,14 @@ function decodeOp(input: unknown): LegacyOp {
   const { op } = input;
   if (op === 'add') {
     fields(input, '新增课程', ['id', 'op', 'course', 'origins']);
-    const raw = fields(input.course, '课程', [...courseFields, 'weeks', 'jxbid', 'kch', 'adj']);
-    const { name, teacher = '', location = '待定', weekday, start, end, color, note } = editFields(raw);
+    const raw = fields(input.course, '课程', [...courseFields, 'weeks', 'jxbid', 'kch', 'adj', 'istk']);
+    const { name, teacher = '', location = '待定', weekday, start, end, color, note } = editFields(raw, input.origins !== undefined);
     if (name === undefined) throw new Error('缺少课程名');
     if (weekday === undefined) throw new Error('缺少星期');
     if (start === undefined || end === undefined || start > end) throw new Error('起止节次有误');
     const jxbid = raw.jxbid === undefined ? undefined : stringField(raw.jxbid, '教学班 ID', 128);
     const kch = raw.kch === undefined ? undefined : stringField(raw.kch, '课程号', 128);
+    if (raw.istk !== undefined && typeof raw.istk !== 'boolean') throw new Error('旧版调课标记须为布尔值');
     if (raw.adj !== undefined) stringField(raw.adj, '旧版调课说明', 512);
     let origins: TimetableSlot['origins'];
     if (input.origins !== undefined) {
@@ -184,23 +186,25 @@ export function applyOverlay(base: TimetableSlot[], ops: LegacyOp[]) {
   let slots = base;
   let applied = 0;
   const issues: string[] = [];
+  const byId = new Map<string, string[]>();
+  function issue(id: string, message: string) {
+    issues.push(message);
+    byId.set(id, [...byId.get(id) ?? [], message]);
+  }
   for (const operation of ops) {
     try {
       if (typeof operation.id !== 'string' || !operation.id) throw new Error();
       if (operation.op === 'add') {
-        slots = [...slots, { ...fromLegacy(checked(operation.course), operation.id), origins: operation.origins }];
+        slots = [...slots, { ...fromLegacy(operation.course, operation.id), origins: operation.origins }];
         applied++;
         continue;
       }
       if (operation.op !== 'edit' && operation.op !== 'hide') throw new Error();
       const subset = operation.weeks?.length ? uniqueWeeks(operation.weeks.map(Number)) : null;
-      const match = /\|(\d+)\|(\d+)-(\d+)$/.exec(operation.target);
       let hits = 0;
       let changed = false;
       const next = slots.flatMap(slot => {
-        const identity = operation.jxbid && slot.classId ? operation.jxbid === slot.classId && match &&
-          Number(match[1]) === slot.weekday && Number(match[2]) === slot.periods[0] && Number(match[3]) === slot.periods[1] :
-          keyFor(slot) === operation.target;
+        const identity = matchesTarget(slot, operation);
         const selected = identity ? slot.weeks.filter(week => !subset || subset.includes(week)) : [];
         if (!selected.length) return [slot];
         hits++;
@@ -222,22 +226,28 @@ export function applyOverlay(base: TimetableSlot[], ops: LegacyOp[]) {
       });
       slots = next;
       if (hits) applied++;
-      if (!hits && !operation.quiet) issues.push(`${operation.target}：教务课表里已找不到这门课，修改暂未生效`);
-      if (changed) issues.push(`${operation.target}：教务更新了这门课，请核对个人修改`);
+      if (!hits && !operation.quiet) issue(operation.id, `${operation.target}：教务课表里已找不到这门课，修改暂未生效`);
+      if (changed) issue(operation.id, `${operation.target}：教务更新了这门课，请核对个人修改`);
     } catch {
-      issues.push(`${operation?.id ?? '未知修改'}：课表修改的数据有误，已跳过`);
+      issue(operation?.id, `${operation?.id ?? '未知修改'}：课表修改的数据有误，已跳过`);
     }
   }
-  return { slots, applied, issues };
+  return { slots, applied, issues, byId };
 }
 
 export function changeOverlay(ops: LegacyOp[], slots: TimetableSlot[], action: Exclude<OverlayOp, { op: 'undo' | 'reset' }>, id: string): LegacyOp[] {
-  if (action.op === 'add') return [...ops, { id, op: 'add', course: checked(toLegacy(action.slot)) }];
+  if (action.op === 'add') return [...ops, decodeOp({ id, op: 'add', course: checked(toLegacy(action.slot)) })];
+  if (action.op === 'ack' || action.op === 'detach' || action.op === 'remove') {
+    const item = ops.find(operation => operation.id === action.id);
+    if (!item) throw new Error('找不到这条课表修改');
+    const updated = action.op === 'remove' ? null : resolveEdit(item, action.op, slots);
+    return ops.flatMap(operation => operation !== item ? [operation] : updated ? [updated] : []);
+  }
   const slot = slots.find(item => item.id === action.id);
   if (!slot) throw new Error('找不到要修改的课程，请刷新后重试');
   const addition = ops.find(operation => operation.op === 'add' && slot.id === 'user:' + operation.id);
   if (addition?.op === 'add') {
-    const course = action.op === 'edit' ? checked({ ...addition.course, ...toLegacy({ ...slot, ...action.patch }) }) :
+    const course = action.op === 'edit' ? checked({ ...addition.course, ...toLegacy({ ...slot, ...action.patch }) }, addition.course) :
       { ...addition.course, weeks: action.weeks ? slot.weeks.filter(week => !action.weeks!.includes(week)) : [] };
     return ops.flatMap(operation => operation !== addition ? [operation] : course.weeks.length ? [{ ...addition, course }] : []);
   }
@@ -246,19 +256,48 @@ export function changeOverlay(ops: LegacyOp[], slots: TimetableSlot[], action: E
   if (action.op === 'hide') {
     const weeks = action.weeks ? uniqueWeeks(action.weeks) : null;
     if (weeks && !weeks.some(week => slot.weeks.includes(week))) throw new Error('所选周次没有这门课');
-    return [...ops, { ...target, op: 'hide', weeks }];
-  }
-  const raw = toLegacy({ ...slot, ...action.patch });
-  const course = { ...checked(raw), name: action.patch.name === undefined ? raw.name : str(raw.name, 60),
-    teacher: action.patch.teacher === undefined ? raw.teacher : str(raw.teacher, 40),
-    location: action.patch.place === undefined ? raw.location : str(raw.location, 60) || '待定' };
-  if (!datesEqual(slot.weeks, course.weeks)) {
-    return [...ops, { ...target, op: 'hide' }, { id: `${id}a`, op: 'add', course, origins: carryOccurrences(slot, course.weeks) }];
+    return [...ops, decodeOp({ ...target, op: 'hide', weeks })];
   }
   const prior = toLegacy(slot);
+  const course = checked(toLegacy({ ...slot, ...action.patch }), prior);
+  if (!datesEqual(slot.weeks, course.weeks)) {
+    return [...ops, decodeOp({ ...target, op: 'hide' }),
+      decodeOp({ id: `${id}a`, op: 'add', course, origins: carryOccurrences(slot, course.weeks) })];
+  }
   const set = Object.fromEntries(Object.entries(course).filter(([key, value]) => key !== 'weeks' && prior[key as keyof LegacyCourse] !== value));
   if (!Object.keys(set).length) throw new Error('没有要修改的内容');
   return [...ops, decodeOp({ ...target, op: 'edit', set })];
+}
+
+function matchesTarget(slot: TimetableSlot, item: Target) {
+  if (!item.jxbid || !slot.classId) return keyFor(slot) === item.target;
+  const match = targetPattern.exec(item.target);
+  return item.jxbid === slot.classId && !!match && Number(match[1]) === slot.weekday &&
+    Number(match[2]) === slot.periods[0] && Number(match[3]) === slot.periods[1];
+}
+
+function resolveEdit(item: LegacyOp, action: 'ack' | 'detach', slots: TimetableSlot[]): LegacyOp | null {
+  if (item.op === 'add') throw new Error('此操作适用于教务课表修改');
+  if (action === 'ack') {
+    const current = slots.find(slot => matchesTarget(slot, item));
+    return current ? { ...item, quiet: undefined, base: { weeks: current.weeks, location: current.place, teacher: current.teacher } }
+      : { ...item, quiet: true };
+  }
+  if (item.op === 'hide' || !item.base) return null;
+  const match = targetPattern.exec(item.target)!;
+  const original = { name: item.target.slice(0, match.index), weekday: Number(match[1]) as CourseSlot['weekday'],
+    start: Number(match[2]), end: Number(match[3]), ...item.base };
+  const course = checked({ ...original, ...Object.fromEntries(Object.entries(item.set).filter(([, v]) => v !== undefined)),
+    weeks: item.weeks ?? original.weeks }, original);
+  return decodeOp({ op: 'add', id: item.id, course,
+    origins: carryOccurrences(fromLegacy(original, item.id), course.weeks) });
+}
+
+export function overlayEdits(slots: TimetableSlot[], ops: LegacyOp[]) {
+  const { byId } = applyOverlay(slots, ops);
+  return ops.map(item => ({ id: item.id, op: item.op,
+    name: item.op === 'add' ? item.course.name : item.target.slice(0, targetPattern.exec(item.target)!.index),
+    issues: byId.get(item.id) ?? [] }));
 }
 
 export function termOverlay(doc: OverlayDoc, term: string): LegacyOp[] {

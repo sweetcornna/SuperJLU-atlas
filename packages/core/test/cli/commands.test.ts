@@ -236,3 +236,20 @@ test('R3-15：CLI 与 MCP 默认显示待定考试', async () => {
   const result = await toolsFor(app).get('exams').run({});
   assert.equal(result.items[0]?.name, '待定考试');
 });
+
+test('R3-24：培养方案按性质和类别筛选并保留课程明细', async () => {
+  const { makeHost, makeSchool } = await import('../app/fake.ts');
+  const { createSuperJLU } = await import('../../src/index.ts');
+  const { toolsFor } = await import('../../src/mcp/tools.ts');
+  const school = makeSchool();
+  school.responses.cxscfa = [{ XH: '123', PYFADM: 'P', BYNJDM: '2026' }];
+  school.responses.cxscfakzkc = [{ KCH: 'MA', KCM: '微积分', KCXZDM_DISPLAY: '必修', KCLBDM_DISPLAY: '通识基础',
+    KCZXS: 48, KSLXDM_DISPLAY: '笔试', RDKCH: 'M0', XF: 3 }];
+  school.responses.kzcx = [];
+  const app = createSuperJLU(makeHost().host, { client: school.client });
+  await app.sync.module('plan');
+  const cliResult = await json(app, ['plan', '--nature', '必修']);
+  assert.deepEqual(cliResult.items.map(c => [c.name, c.hours, c.examType, c.substituteFrom]), [['微积分', '48', '笔试', 'M0']]);
+  const mcp = await toolsFor(app).get('plan_courses').run({ nature: '通识' });
+  assert.deepEqual(mcp.items.map(c => c.name), ['微积分']);
+});

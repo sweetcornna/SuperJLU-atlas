@@ -381,3 +381,17 @@ test('R3-13 / 宿主 v1.2：第 21 周课程、学期边界和实际提醒覆盖
   assert.equal(app.state.get().classReminderCoveredThrough, '2027-01-25');
   assert.equal(record.widgets.at(-1)?.termBoundary, '2027-02-01');
 });
+
+test('R3-25：失效的个人修改可以确认、转为自定义课和按 ID 移除', async () => {
+  const app = createSuperJLU(makeHost().host);
+  const edit = { id: 'stale', op: 'edit', target: '旧课程|1|1-2', weeks: [1], base: { weeks: [1, 2], location: '一教', teacher: '' }, set: { location: '二教' } };
+  const imported = await app.schedule.importOverlay(JSON.stringify({ version: 2, terms: { '': [edit] } }));
+  assert.equal(imported.issues.length, 1);
+  assert.equal(app.schedule.overlayEdits()[0]?.id, 'stale');
+  await app.schedule.overlay({ op: 'ack', id: 'stale' });
+  assert.deepEqual(app.schedule.overlayEdits()[0]?.issues, []);
+  await app.schedule.overlay({ op: 'detach', id: 'stale' });
+  assert.deepEqual(app.state.get().slots.map(s => [s.name, s.place, s.weeks]), [['旧课程', '二教', [1]]]);
+  await app.schedule.overlay({ op: 'remove', id: 'stale' });
+  assert.deepEqual(app.schedule.overlayEdits(), []);
+});

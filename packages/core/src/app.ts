@@ -8,7 +8,7 @@ import type { NewGpaRule } from './grades/index.ts';
 import { exportIcs } from './ics/index.ts';
 import { createJwxtBatch } from './jwxt/index.ts';
 import type { JwxtModule, JwxtResult } from './jwxt/index.ts';
-import { renderCompletion } from './jwxt/plan.ts';
+import { renderCompletion, selectPlanCourses } from './jwxt/plan.ts';
 import { examStatus } from './jwxt/rows.ts';
 import { migrateLegacy } from './migrate/index.ts';
 import type { LegacyOaFile } from './migrate/index.ts';
@@ -31,7 +31,7 @@ import type { CoreState, SavedState, StateArchive } from './state.ts';
 import { applyAdjustments, datedAdjustments, hashText, mergePeriods, sessionsForDay, sessionsForWeek, termSessions, weekOf, currentWeek } from './timetable/index.ts';
 import { attending } from './timetable/attendance.ts';
 import type { TimetableSlot } from './timetable/index.ts';
-import { applyOverlay, changeOverlay, readOverlay, termOverlay } from './timetable/overlay.ts';
+import { applyOverlay, changeOverlay, overlayEdits, readOverlay, termOverlay } from './timetable/overlay.ts';
 import { addDays, localISO, mondayOf, normalizedLocal, validDay } from './timetable/time.ts';
 import { widgetSnapshot } from './widget/index.ts';
 import type { WidgetStyle } from './widget/index.ts';
@@ -58,7 +58,7 @@ export interface ModuleContext {
   browserVpnUrl(url: string): string;
   setRoute(route: Route): Promise<void>;
   sessionEpoch(): number;
-  onCalculated(session: AcademicSession): Promise<void>;
+  onCalculated(session: AcademicSession): Promise<string | void>;
 }
 export type NoticesAssembly = SuperJLU['notices'] & {
   init?(): Promise<void>;
@@ -301,7 +301,9 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
         throw new SessionExpiredError('jwxt', '账号或连接方式已切换');
       }
       const batch = newBatch();
-      await Promise.all([startModule('completion', batch), startModule('plan', batch)]);
+      const [completion, plan] = await Promise.all([startModule('completion', batch), startModule('plan', batch)]);
+      const failed = [completion.status !== 'ok' ? '学业进度' : '', plan.status !== 'ok' ? '培养方案' : ''].filter(Boolean);
+      return failed.length ? failed.join('、') + '刷新失败，请从教务重新同步。' : undefined;
     },
   };
   const modules = {
@@ -802,6 +804,7 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
       }
       return current;
     },
+    overlayEdits: () => overlayEdits(baseSlots, termOverlay(source().overlay, source().term)),
     async overlay(op) {
       await init();
       const record = copySource(), term = record.term, before = record.overlay;
@@ -813,7 +816,7 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
         const current = termOverlay(before, term);
         const seed = JSON.stringify([clock.now().getTime(), ++draftNumber, current.map(item => item.id)]);
         const id = Number.parseInt(hashText(seed), 36).toString(16).padStart(8, '0');
-        const list = op.op === 'reset' ? [] : changeOverlay(current, store.get().slots, op, id);
+        const list = op.op === 'reset' ? [] : changeOverlay(current, op.op === 'ack' ? baseSlots : store.get().slots, op, id);
         record.overlay = { version: 2, terms: { ...before.terms, [term]: list } };
         record.overlayUndo = { term, before };
       }
@@ -1012,6 +1015,7 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
       }),
       channels: () => noticesModule().channels(),
     },
+    plan: { courses: query => selectPlanCourses(store.get().completion?.groups ?? [], query) },
     academic: {
       recalculate: confirm => live(modules.academic && (() => modules.academic!.recalculate(confirm))),
       job: id => live(modules.academic && (() => modules.academic!.job(id))),
