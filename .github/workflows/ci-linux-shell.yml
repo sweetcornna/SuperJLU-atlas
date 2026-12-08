@@ -25,6 +25,8 @@ jobs:
             desktop-file-utils appstream rpm squashfs-tools librsvg2-common flatpak flatpak-builder
       - name: Build and verify native bridge
         run: |
+          mkdir -p packages/ui/dist
+          touch packages/ui/dist/linux-ci-sentinel
           meson setup build-linux-test apps/linux -Ddebug_bridge=true
           meson compile -C build-linux-test
           meson test -C build-linux-test --print-errorlogs
@@ -33,6 +35,7 @@ jobs:
           WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 apps/linux/tests/run.sh build-linux-test/superjlu linux-test-results
           WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 apps/linux/tests/run.sh \
             build-linux-test/superjlu linux-test-results/online online
+          test -f packages/ui/dist/linux-ci-sentinel
       - name: Build Linux packages and measure the release shell
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
