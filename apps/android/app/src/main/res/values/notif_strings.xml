@@ -1,0 +1,4 @@
+<resources>
+    <string name="notif_reminders">课表与考试提醒</string>
+    <string name="notif_next_class">下一节课</string>
+</resources>

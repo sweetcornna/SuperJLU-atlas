@@ -1,0 +1,163 @@
+package io.github.sweetcornna.superjlu;
+
+import android.content.ActivityNotFoundException;
+import android.os.SystemClock;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+import java.io.IOException;
+import java.security.GeneralSecurityException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+
+final class HostProtocol {
+    private final MainActivity activity;
+    private final ShellApp app;
+    private final SystemOperations system;
+
+    HostProtocol(MainActivity activity, SystemOperations system) {
+        this.activity = activity;
+        this.app = activity.app;
+        this.system = system;
+    }
+
+    final class Reply {
+        private final Object id;
+        private final Consumer<JSONObject> send;
+
+        Reply(Object id, Consumer<JSONObject> send) {
+            this.id = id;
+            this.send = send;
+        }
+
+        void success(Object value) {
+            finish(WireJson.object("id", id, "ok", true, "result", value == null ? JSONObject.NULL : value));
+        }
+
+        void error(Exception error) {
+            String code, message;
+            if (error instanceof HostFailure host) {
+                code = host.code;
+                message = host.getMessage();
+            } else if (error instanceof GeneralSecurityException) {
+                code = "crypto";
+                message = "加密存储操作失败";
+            } else if (error instanceof ActivityNotFoundException) {
+                code = "unsupported";
+                message = "系统没有可处理的应用";
+            } else if (error instanceof IllegalArgumentException || error instanceof JSONException || error instanceof SecurityException) {
+                code = "denied";
+                message = "参数或权限无效";
+            } else if (error instanceof IOException) {
+                code = "io";
+                message = "文件操作失败";
+            } else {
+                code = "internal";
+                message = "系统操作失败";
+                android.util.Log.e("SuperJLUBridge", "Host operation failed", error);
+            }
+            finish(WireJson.object("id", id, "ok", false, "error", WireJson.object("code", code, "message", message)));
+        }
+
+        private void finish(JSONObject result) {
+            activity.main.post(() -> send.accept(result));
+        }
+    }
+
+    void receive(String message, Consumer<JSONObject> response) {
+        Reply reply = new Reply(JSONObject.NULL, response);
+        try {
+            var request = new JSONObject(message);
+            Object id = request.get("id");
+            if (!(id instanceof String || id instanceof Number)) throw new JSONException("id");
+            reply = new Reply(id, response);
+            String op = request.getString("op");
+            JSONArray args = request.getJSONArray("args");
+            dispatch(op, args, reply);
+        } catch (Exception error) {
+            reply.error(error);
+        }
+    }
+
+    private void dispatch(String op, JSONArray a, Reply reply) throws Exception {
+        switch (op) {
+            case "info" -> reply.success(activity.info());
+            case "http.request" -> http(a.getJSONObject(0), reply);
+            case "store.get" -> run(app.state, reply, () -> app.store.get(a.getString(0)));
+            case "store.set" -> run(app.state, reply, () -> { app.store.set(a.getString(0), a.get(1)); return null; });
+            case "store.delete" -> run(app.state, reply, () -> { app.store.delete(a.getString(0)); return null; });
+            case "store.list" -> run(app.state, reply, () -> app.store.list());
+            case "prefs.get" -> run(app.state, reply, () -> app.store.pref(a.getString(0)));
+            case "prefs.set" -> run(app.state, reply, () -> {
+                String name = a.getString(0);
+                app.store.pref(name, a.get(1));
+                if (name.equals("lockscreennextclass")) {
+                    Widgets.refresh(app);
+                    Widgets.ensureMidnight(app);
+                }
+                return null;
+            });
+            case "image.decodeGray" -> run(app.files, reply, () -> SystemOperations.decodeGray(a.getString(0)));
+            case "open.url" -> { system.open(a.getString(0)); reply.success(null); }
+            case "file.save" -> {
+                JSONObject data = a.getJSONObject(0);
+                app.files.execute(() -> {
+                    try {
+                        byte[] buffer = WireJson.bytes(data.getString("data"));
+                        activity.main.post(() -> {
+                            try { system.save(data, buffer, reply); }
+                            catch (Exception error) { reply.error(error); }
+                        });
+                    } catch (Exception error) {
+                        reply.error(error);
+                    }
+                });
+            }
+            case "file.pick" -> system.pick(a.getJSONObject(0), reply);
+            case "clipboard.read" -> reply.success(system.readClipboard());
+            case "clipboard.write" -> { system.writeClipboard(a.getString(0), a.optJSONObject(1)); reply.success(null); }
+            case "clipboard.clear" -> { system.clearClipboard(); reply.success(null); }
+            case "notify.permission" -> activity.notifyPermission(a.optBoolean(0, false), reply);
+            case "notify.show" -> run(app.state, reply, () -> { Reminders.show(app, a.getJSONObject(0)); return null; });
+            case "notify.schedule" -> run(app.state, reply, () -> { Reminders.replace(app, a.getJSONArray(0)); return null; });
+            case "widget.publish" -> run(app.state, reply, () -> { Widgets.publish(app, a.getJSONObject(0)); return null; });
+            case "ui.setChrome" -> { activity.chrome(a.getJSONObject(0)); reply.success(null); }
+            case "ui.haptic" -> { system.haptic(a.getString(0)); reply.success(null); }
+            case "ui.ready" -> { activity.ready(); reply.success(null); }
+            case "back.handled", "host.back.handled" -> { activity.handledBack(a.getBoolean(0)); reply.success(null); }
+            case "legacy.list", "legacy.read", "ui.setBadge" ->
+                    throw new HostFailure("unsupported", "Android 不支持此操作");
+            default -> throw new HostFailure("unsupported", "未知宿主操作");
+        }
+    }
+
+    private static void run(Executor executor, Reply reply, Work work) {
+        executor.execute(() -> {
+            try { reply.success(work.run()); }
+            catch (Exception error) { reply.error(error); }
+        });
+    }
+
+    private void http(JSONObject request, Reply reply) throws Exception {
+        int timeout = request.getInt("timeoutMs");
+        if (timeout <= 0) throw new IllegalArgumentException("超时必须大于零");
+        long began = SystemClock.elapsedRealtime();
+        var result = new CompletableFuture<JSONObject>();
+        var work = app.network.submit(() -> {
+            try { result.complete(RawHttp.request(request, timeout, began)); }
+            catch (Exception error) { result.completeExceptionally(error); }
+        });
+        var deadline = app.deadlines.schedule(() -> {
+            if (result.completeExceptionally(new HostFailure("timeout", "HTTP 请求超时"))) work.cancel(true);
+        }, timeout, TimeUnit.MILLISECONDS);
+        result.whenComplete((value, error) -> {
+            deadline.cancel(false);
+            if (error == null) reply.success(value);
+            else reply.error((Exception) error);
+        });
+    }
+
+    private interface Work { Object run() throws Exception; }
+}

@@ -1,0 +1,349 @@
+package io.github.sweetcornna.superjlu;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.NotificationManager;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.SystemClock;
+import android.provider.Settings;
+import android.util.Log;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.webkit.WebMessage;
+import android.webkit.WebMessagePort;
+import android.webkit.WebView;
+import android.widget.FrameLayout;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.Locale;
+
+public final class MainActivity extends Activity {
+    private static final int WARM_WHITE = 0xfffaf9f5;
+    private static final int WARM_DARK = 0xff262624;
+    private static final int NOTIFICATION_REQUEST = 40;
+    private static final String PORT_MESSAGE = "superjlu:android";
+
+    final Handler main = new Handler(android.os.Looper.getMainLooper());
+    ShellApp app;
+    WebView web;
+    private FrameLayout root;
+    private View splash;
+    private boolean dark;
+    private boolean resumed;
+    private boolean backPending;
+    private boolean uiReady;
+    private WebMessagePort port;
+    private String pendingLink;
+    private JSONObject network;
+    private ConnectivityManager connectivity;
+    private HostProtocol bridge;
+    private SystemOperations system;
+    private HostProtocol.Reply notificationPermission;
+    private int top, left, right, bottom;
+
+    private final ConnectivityManager.NetworkCallback networkCallback = new ConnectivityManager.NetworkCallback() {
+        @Override public void onAvailable(Network active) { networkChanged(); }
+        @Override public void onLost(Network active) { networkChanged(); }
+        @Override public void onCapabilitiesChanged(Network active, NetworkCapabilities caps) { networkChanged(); }
+    };
+
+    @SuppressWarnings("deprecation")
+    @Override protected void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        app = (ShellApp) getApplication();
+        dark = systemDark();
+        web = new WebView(this);
+        system = new SystemOperations(this);
+        bridge = new HostProtocol(this, system);
+        var settings = web.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setMixedContentMode(android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        android.webkit.CookieManager.getInstance().setAcceptCookie(false);
+
+        root = new FrameLayout(this);
+        splash = new View(this);
+        splash.setClickable(true);
+        splash.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        root.addView(web, new FrameLayout.LayoutParams(-1, -1));
+        root.addView(splash, new FrameLayout.LayoutParams(-1, -1));
+        if (Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(false);
+            getWindow().setStatusBarContrastEnforced(false);
+            getWindow().setNavigationBarContrastEnforced(false);
+        }
+        root.setOnApplyWindowInsetsListener((view, insets) -> {
+            if (Build.VERSION.SDK_INT >= 30) {
+                var bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                top = bars.top;
+                left = bars.left;
+                right = bars.right;
+                bottom = bars.bottom;
+                root.setPadding(left, top, right, Math.max(bottom, insets.getInsets(WindowInsets.Type.ime()).bottom));
+            } else {
+                top = insets.getStableInsetTop();
+                left = insets.getStableInsetLeft();
+                right = insets.getStableInsetRight();
+                bottom = insets.getStableInsetBottom();
+            }
+            return insets;
+        });
+        paint(dark, dark ? WARM_DARK : WARM_WHITE, dark);
+        setContentView(root);
+
+        if (Build.VERSION.SDK_INT >= 33) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::sendBack);
+        }
+        rememberLink(getIntent());
+        String entry = WebAssets.ORIGIN + (BuildConfig.DEBUG && getIntent().getBooleanExtra("superjlu.testpage", false)
+                ? "/testpage/index.html" : "/");
+        web.setWebViewClient(new WebAssets(this, entry, this::connectPort));
+        web.loadUrl(entry);
+        connectivity = getSystemService(ConnectivityManager.class);
+        connectivity.registerDefaultNetworkCallback(networkCallback);
+        networkChanged();
+    }
+
+    private void connectPort() {
+        if (port != null) return;
+        WebMessagePort[] endpoints = web.createWebMessageChannel();
+        WebMessagePort mine = endpoints[0];
+        port = mine;
+        mine.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
+            @Override public void onMessage(WebMessagePort endpoint, WebMessage message) {
+                bridge.receive(message.getData(), response -> {
+                    if (port == mine) mine.postMessage(new WebMessage(response.toString()));
+                });
+            }
+        });
+        web.postWebMessage(new WebMessage(PORT_MESSAGE, new WebMessagePort[]{endpoints[1]}), Uri.parse(WebAssets.ORIGIN));
+        if (resumed) event(WireJson.object("type", "resume"));
+        if (network != null) event(network);
+        sendLink();
+    }
+
+    private int dp(int pixels) {
+        return Math.round(pixels / getResources().getDisplayMetrics().density);
+    }
+
+    JSONObject info() {
+        return WireJson.object("platform", "android", "osVersion", Build.VERSION.RELEASE,
+                "appVersion", BuildConfig.VERSION_NAME, "build", String.valueOf(BuildConfig.VERSION_CODE),
+                "locale", Locale.getDefault().toLanguageTag(), "colorScheme", dark ? "dark" : "light",
+                "reduceMotion", Settings.Global.getFloat(getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, 1) == 0,
+                "safeArea", WireJson.object("top", dp(top), "left", dp(left), "right", dp(right), "bottom", dp(bottom)),
+                "capabilities", new JSONArray(java.util.Arrays.asList("widgets", "notifications", "schedule-notifications",
+                        "file-save", "file-pick", "share", "haptics")),
+                "debug", BuildConfig.DEBUG);
+    }
+
+    private boolean systemDark() {
+        return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    void chrome(JSONObject config) throws Exception {
+        String scheme = config.getString("colorScheme");
+        if (!scheme.equals("dark") && !scheme.equals("light")) throw new IllegalArgumentException("颜色模式无效");
+        boolean useDark = scheme.equals("dark");
+        paint(useDark, android.graphics.Color.parseColor(config.getString("background")),
+                "light".equals(config.optString("statusBar", useDark ? "light" : "dark")));
+    }
+
+    @SuppressWarnings("deprecation")
+    private void paint(boolean useDark, int background, boolean lightIcons) {
+        dark = useDark;
+        root.setBackgroundColor(background);
+        splash.setBackgroundColor(background);
+        web.setBackgroundColor(background);
+        var window = getWindow();
+        if (Build.VERSION.SDK_INT >= 30) {
+            var bars = window.getInsetsController();
+            if (bars != null) {
+                int status = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS;
+                int nav = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                bars.setSystemBarsAppearance((lightIcons ? 0 : status) | (dark ? 0 : nav), status | nav);
+            }
+            if (Build.VERSION.SDK_INT < 35) {
+                window.setStatusBarColor(android.graphics.Color.TRANSPARENT);
+                window.setNavigationBarColor(android.graphics.Color.TRANSPARENT);
+            }
+        } else {
+            window.setStatusBarColor(background);
+            window.setNavigationBarColor(Build.VERSION.SDK_INT >= 26 ? background : WARM_DARK);
+            window.getDecorView().setSystemUiVisibility((lightIcons ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR)
+                    | (Build.VERSION.SDK_INT >= 26 && !dark ? View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0));
+        }
+    }
+
+    void ready() {
+        if (uiReady) return;
+        uiReady = true;
+        app.state.execute(() -> {
+            try {
+                Widgets.refresh(app);
+                Widgets.ensureMidnight(app);
+                Reminders.deliver(app);
+            } catch (Exception error) {
+                Log.e("SuperJLUWidget", "Launch reschedule failed", error);
+            }
+        });
+        Log.i("SuperJLUStartup", "ui.ready process_ms=" + (SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime()));
+        web.postVisualStateCallback(0, new WebView.VisualStateCallback() {
+            @Override public void onComplete(long id) {
+                splash.setVisibility(View.GONE);
+                web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+                reportFullyDrawn();
+            }
+        });
+    }
+
+    @Override public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        boolean useDark = systemDark();
+        paint(useDark, useDark ? WARM_DARK : WARM_WHITE, useDark);
+        event(WireJson.object("type", "colorScheme", "value", useDark ? "dark" : "light"));
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        resumed = true;
+        event(WireJson.object("type", "resume"));
+    }
+
+    @Override protected void onPause() {
+        resumed = false;
+        event(WireJson.object("type", "pause"));
+        super.onPause();
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        rememberLink(intent);
+        sendLink();
+    }
+
+    private void rememberLink(Intent intent) {
+        Uri url = intent.getData();
+        if (url != null && "superjlu".equals(url.getScheme())) pendingLink = url.toString();
+    }
+
+    private void sendLink() {
+        if (pendingLink == null || port == null) return;
+        event(WireJson.object("type", "deepLink", "url", pendingLink));
+        pendingLink = null;
+    }
+
+    private void networkChanged() {
+        main.post(() -> {
+            if (isDestroyed()) return;
+            NetworkCapabilities caps = connectivity.getNetworkCapabilities(connectivity.getActiveNetwork());
+            boolean online = caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+            String kind = caps == null ? "other" : caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ? "wifi"
+                    : caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ? "cellular"
+                    : caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ? "ethernet" : "other";
+            if (network != null && network.optBoolean("online") == online && network.optString("kind").equals(kind)) return;
+            network = WireJson.object("type", "network", "online", online, "kind", kind);
+            event(network);
+        });
+    }
+
+    private void event(JSONObject value) {
+        if (port != null) port.postMessage(new WebMessage(WireJson.object("event", value).toString()));
+    }
+
+    @SuppressWarnings("deprecation")
+    @Override public void onBackPressed() {
+        sendBack();
+    }
+
+    private void sendBack() {
+        if (port == null || !uiReady) {
+            performDefaultBack();
+        } else if (!backPending) {
+            backPending = true;
+            event(WireJson.object("type", "back"));
+        }
+    }
+
+    void handledBack(boolean handled) {
+        if (!backPending) return;
+        backPending = false;
+        if (!handled) performDefaultBack();
+    }
+
+    @SuppressWarnings("deprecation")
+    private void performDefaultBack() {
+        super.onBackPressed();
+    }
+
+    void notifyPermission(boolean request, HostProtocol.Reply reply) throws HostFailure {
+        String status = notificationStatus();
+        if (!request || status.equals("granted") || Build.VERSION.SDK_INT < 33) {
+            reply.success(status);
+            return;
+        }
+        if (notificationPermission != null) throw new HostFailure("denied", "通知授权正在进行");
+        notificationPermission = reply;
+        requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIFICATION_REQUEST);
+    }
+
+    private String notificationStatus() {
+        if (getSystemService(NotificationManager.class).areNotificationsEnabled()) return "granted";
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                && !getPreferences(MODE_PRIVATE).getBoolean("notified-permission", false)) return "default";
+        return "denied";
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        if (code != NOTIFICATION_REQUEST || notificationPermission == null) return;
+        if (results.length != 0) getPreferences(MODE_PRIVATE).edit().putBoolean("notified-permission", true).apply();
+        notificationPermission.success(notificationStatus());
+        notificationPermission = null;
+        refreshWidgets();
+    }
+
+    void refreshWidgets() {
+        app.state.execute(() -> {
+            try {
+                Widgets.refresh(app);
+            } catch (Exception error) {
+                Log.e("SuperJLUWidget", "Widget refresh failed", error);
+            }
+        });
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused && system != null) system.expireClipboard();
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        system.fileResult(requestCode, resultCode, data);
+    }
+
+    @Override protected void onDestroy() {
+        connectivity.unregisterNetworkCallback(networkCallback);
+        if (port != null) port.close();
+        port = null;
+        root.removeView(web);
+        web.destroy();
+        super.onDestroy();
+    }
+}

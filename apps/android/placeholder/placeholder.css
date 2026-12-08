@@ -1,0 +1,3 @@
+:root { color-scheme: light dark; background: #FAF9F5; color: #262624; font: 16px system-ui; }
+body { margin: 32px; }
+@media (prefers-color-scheme: dark) { :root { background: #262624; color: #FAF9F5; } }
