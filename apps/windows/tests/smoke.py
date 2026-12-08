@@ -13,6 +13,7 @@ import uuid
 
 from keyring.backends.Windows import WinVaultKeyring
 
+sys.stdout.reconfigure(encoding="utf-8")
 exe, artifacts = (Path(p).resolve() for p in sys.argv[1:])
 artifacts.mkdir(parents=True, exist_ok=True)
 root = artifacts / ("SuperJLU.Atlas.SelfTest." + uuid.uuid4().hex)

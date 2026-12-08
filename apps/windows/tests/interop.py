@@ -19,7 +19,7 @@ for v in vectors:
     assert AESGCM(bytes.fromhex(v["key"])).decrypt(
         encrypted[5:17], encrypted[17:], f'jlu-toolkit:{v["name"]}'.encode()
     ) == bytes.fromhex(v["plain"])
-print("C++ → Python JLUT1 decryption passed", flush=True)
+print("C++ to Python JLUT1 decryption passed", flush=True)
 
 key = bytes(range(32))
 encoded = base64.b64encode(key).decode()
@@ -35,7 +35,7 @@ try:
     subprocess.run([native, "credential", service, encoded], check=True)
     assert backend.get_password(service, "storage-key") == base64.b64encode(key[::-1]).decode()
     assert backend.get_password(service, "different-user") == "preserve me"
-    print("Python keyring ↔ Windows Credential Manager primary and compound names passed", flush=True)
+    print("Python keyring and Windows Credential Manager primary and compound names passed", flush=True)
 finally:
     for user in ("storage-key", "different-user"):
         if backend.get_password(service, user) is not None:
