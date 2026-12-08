@@ -143,7 +143,10 @@ function FailBanner({ f, more = false, partial = false }: { f: Friendly; more?: 
 function OutcomeBanner() {
   const st = state.value, s = st.sync.notices, m = moreErr.value;
   if (!st.account || st.demo) return null;
-  return <>{s.status === 'error' && s.error && <FailBanner f={classify(s.error)} />}{m && <FailBanner f={m.f} more partial={m.partial} />}</>;
+  const f = s.status === 'error' && s.error ? classify(s.error) : null;
+  // 刷新与加载更多同为「登录已过期」或「需要 WebVPN」时两条横幅一模一样：只留刷新那条（它成功时也会收起加载更多的失败）
+  const same = f && m && f.kind === m.f.kind && (f.kind === 'session-expired' || f.kind === 'need-vpn');
+  return <>{f && <FailBanner f={f} />}{m && !same && <FailBanner f={m.f} more partial={m.partial} />}</>;
 }
 
 // ---------- 根页 ----------

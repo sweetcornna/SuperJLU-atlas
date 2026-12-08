@@ -216,3 +216,29 @@ test('R13-UI3 手动刷新失败后「加载更多」失败再重试成功：刷
   assert.doesNotMatch(await page.locator('.notices .page-head').innerText(), /更新于/, '刷新失败时页头不把失败时刻说成「更新于」');
   assert.deepEqual(errors, []);
 });
+
+test('R13-UI3 刷新「登录已过期」后再点「加载更多」也过期：只显示一条「登录已过期」横幅，重新登录后收起', async t => {
+  const { page, errors } = await openDev(t, { platform: 'macos' });
+  await toNotices(page);
+  await faults(page, { noticesRefresh: 'session' });
+  await page.getByRole('button', { name: '刷新通知' }).click();
+  const expired = banner(page).filter({ hasText: '登录已过期' });
+  await expired.first().waitFor();
+  await loadMore(page);
+  await page.waitForFunction(() => !document.querySelector('.notices .nmore [aria-busy="true"], .notices .nmore .btn-loading'));
+  await page.waitForTimeout(300);
+  assert.equal(await expired.count(), 1, '刷新与加载更多的过期横幅一模一样，只显示一条');
+  assert.equal(await banner(page).count(), 1);
+  await faults(page, {});
+  await expired.getByRole('button', { name: '重新登录' }).click();
+  await page.locator('form.login').waitFor();
+  await page.locator('#login-user').fill('zhangsan2124');
+  await page.locator('form.login .login-actions .btn-primary').click();
+  await page.locator('#login-code').fill('123456');
+  await page.locator('form.login .login-actions .btn-primary').click();
+  await page.locator('form.login').waitFor({ state: 'detached' });
+  await page.waitForFunction(() => window.__sj.app.state.get().sync.notices.status !== 'running');
+  await page.waitForTimeout(300);
+  assert.equal(await banner(page).count(), 0, '重新登录（之后的同步成功）后横幅收起');
+  assert.deepEqual(errors, []);
+});
