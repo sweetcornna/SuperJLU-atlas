@@ -8,6 +8,7 @@ import { makeGrades, restoreSchemes } from '../../src/grades/index.ts';
 import { normalizePlan, renderCompletion } from '../../src/jwxt/plan.ts';
 import { slotFrom } from '../../src/timetable/index.ts';
 import { blankSaved } from '../../src/state.ts';
+import { request } from '../mcp/protocol-fixture.ts';
 import { makeHost, makeSchool } from './fake.ts';
 
 test('ui-B5 / ui-B7 / ui-B8 / ui-B20：离线启动、同步合并、独立偏好更新与加密存储恢复', async () => {
@@ -631,6 +632,113 @@ test('R4-9：当前学期只有校历归档时仍可显式导出课表与考试'
     const csv = await app.data!.exportCsv(kind, '2026-2027-1');
     assert.match(csv, /数学/);
     assert.equal(csv, await app.data!.exportCsv(kind));
+  }
+});
+
+for (const [kind, endpoint] of [['schedule', 'cxxszhxqkb'], ['exams', 'cxxsksap']] as const) {
+  test(`R5-7：当前学期显式与默认导出使用最新${kind === 'schedule' ? '课表' : '考试'}`, async () => {
+    const { host } = makeHost(), school = makeSchool();
+    const app = createSuperJLU(host, { client: school.client });
+    const term = '2026-2027-1';
+    const row = school.responses[endpoint]![0]!;
+    row.KCM = '旧归档';
+    assert.equal((await app.sync.module(kind, { term })).status, 'ok');
+    assert.match(await app.data!.exportCsv(kind, term), /旧归档/);
+
+    row.KCM = '本次同步';
+    assert.equal((await app.sync.module(kind)).status, 'ok');
+    const current = await app.data!.exportCsv(kind);
+    assert.match(current, /本次同步/);
+    assert.equal(await app.data!.exportCsv(kind, term), current);
+
+    row.KCM = '指定当前学期同步';
+    assert.equal((await app.sync.module(kind, { term })).status, 'ok');
+    const explicit = await app.data!.exportCsv(kind, term);
+    assert.match(explicit, /指定当前学期同步/);
+    assert.equal(await app.data!.exportCsv(kind), explicit);
+  });
+}
+
+test('R5-6：来回切换学期时只恢复该学期的真实同步记录', async () => {
+  const { host, record } = makeHost(), school = makeSchool();
+  let instant = Date.parse('2026-09-06T23:00:00Z');
+  const options = { client: school.client, now: () => new Date(instant) };
+  const app = createSuperJLU(host, options);
+  const first = '2026-2027-1', second = '2026-2027-2', third = '2027-2028-1';
+  const select = async (term: string, monday: string) => {
+    instant += 60_000;
+    school.responses.dqxnxq![0]!.DM = term;
+    school.responses.cxxljc![0]!.XQKSRQ = monday;
+    assert.equal((await app.sync.module('calendar')).status, 'ok');
+    assert.equal(app.state.get().calendar?.termId, term);
+  };
+  await app.sync.module('calendar');
+  school.responses.cxxszhxqkb = [];
+  const confirmed = await app.sync.module('schedule');
+  const exams = await app.sync.module('exams');
+  assert.equal(confirmed.status, 'ok');
+  assert.equal(exams.status, 'ok');
+  await select(second, '2027-03-01');
+  await select(third, '2027-09-06');
+  await select(second, '2027-03-01');
+  const reopened = createSuperJLU(host, options);
+  await reopened.init();
+  await reopened.widgets.publish();
+  assert.deepEqual(reopened.state.get().sync.schedule, { status: 'stale', at: null });
+  assert.deepEqual(reopened.state.get().sync.exams, { status: 'stale', at: null });
+  assert.deepEqual(record.widgets.at(-1)?.sessions, []);
+  assert.equal(record.widgets.at(-1)?.coveredThrough, null);
+
+  await select(first, '2026-09-07');
+  await app.widgets.publish();
+  assert.deepEqual(app.state.get().sync.schedule, confirmed);
+  assert.deepEqual(app.state.get().sync.exams, exams);
+  assert.equal(record.widgets.at(-1)?.coveredThrough, '2027-01-24');
+});
+
+test('R5-6：个人课可出现在小组件中，但不确认此前课表覆盖', async () => {
+  const { host, record } = makeHost(), school = makeSchool();
+  const app = createSuperJLU(host, { client: school.client, now: () => new Date('2026-09-06T23:00:00Z') });
+  await app.sync.module('calendar');
+  await app.schedule.overlay({ op: 'add', slot: { ...personalSlot, weekday: 7, periods: [1, 1], weeks: [20] } });
+  await app.widgets.publish();
+  assert.deepEqual(record.widgets.at(-1)?.sessions.map(item => item.title), ['我的课']);
+  assert.equal(record.widgets.at(-1)?.coveredThrough, null);
+
+  school.responses.cxxszhxqkb = [];
+  assert.equal((await app.sync.module('schedule')).status, 'ok');
+  await app.schedule.overlay({ op: 'add', slot: { ...personalSlot, name: '学期后的个人课', weeks: [21] } });
+  await app.widgets.publish();
+  assert.deepEqual(record.widgets.at(-1)?.sessions.map(item => item.title), ['我的课', '学期后的个人课']);
+  assert.equal(record.widgets.at(-1)?.coveredThrough, '2027-01-24');
+});
+
+test('R5-11：App、CLI 和 MCP 的 auto 统一按换算表启用状态选择绩点', async () => {
+  for (const [scores, expected] of [
+    [[], { rule: 'jlu-2016', gpa: 4 }],
+    [[[90, 4.3]], { rule: 'jlu-new', gpa: 4.3 }],
+  ] as const) {
+    const { host } = makeHost(), school = makeSchool();
+    const app = createSuperJLU(host, { client: school.client, newGpaRule: { cohorts: { from: 2025 }, scores } });
+    await app.settings.set('cohort', 2025);
+    assert.equal((await app.sync.module('grades')).status, 'ok');
+    await app.settings.set('gpaRule', 'auto');
+    const appResult = app.grades.compute({ scheme: 'comprehensive' });
+    assert.deepEqual({ rule: appResult.rule, gpa: appResult.gpa }, expected);
+    await app.settings.set('gpaRule', 'reported');
+    assert.equal(app.grades.effectiveRule(), 'reported');
+
+    let output = '', error = '';
+    assert.equal(await app.cli.run(['gpa', '--rule', 'auto', '--json'], {
+      out: text => { output += text; }, err: text => { error += text; },
+    }), 0, error);
+    const cli = JSON.parse(output);
+    const reply = await app.mcp.handle(request('tools/call', { name: 'compute_gpa', arguments: { rule: 'auto' } })) as {
+      result?: { structuredContent?: { rule: string; gpa: number | null } };
+    };
+    const mcp = reply.result?.structuredContent;
+    assert.ok(mcp, JSON.stringify(reply));
+    assert.deepEqual([{ rule: cli.rule, gpa: cli.gpa }, { rule: mcp.rule, gpa: mcp.gpa }], [expected, expected]);
   }
 });
 
