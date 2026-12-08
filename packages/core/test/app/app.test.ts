@@ -256,22 +256,34 @@ function examTerms(school: ReturnType<typeof makeSchool>) {
 }
 
 for (const fullSync of [false, true]) {
-  test(`C10-1：交界期首次${fullSync ? '全量同步' : '同步考试'}发现旧学期待考`, async () => {
+  test(`C10-1 / R11-1：1 月 17 日${fullSync ? '全量同步' : '单独同步考试'}发现秋季补考`, async () => {
     const { host } = makeHost();
     const school = makeSchool();
     const { byTerm, requests } = examTerms(school);
+    const app = createSuperJLU(host, { client: school.client, now: () => new Date('2027-01-17T04:00:00Z') });
+    await app.sync.all();
+    assert.equal(app.state.get().calendar?.termId, '2026-2027-1');
+    assert.deepEqual(app.state.get().exams, []);
+    const autumnSync = app.state.get().sync.calendar;
+    requests.length = 0;
+    school.calls.length = 0;
     school.responses.dqxnxq = [{ DM: '2026-2027-2' }];
     school.responses.cxxljc = [{ XQKSRQ: '2027-02-22', ZZC: 20 }];
     byTerm['2026-2027-1'] = [{ KCM: '旧学期补考', KSSJMS: '2027-01-26 08:00-10:00' },
       { KCM: '旧学期已结束', KSSJMS: '2027-01-17 08:00-10:00' }];
-    const app = createSuperJLU(host, { client: school.client, now: () => new Date(fullSync ? '2027-01-18T00:00:00Z' : '2027-01-25T00:00:00Z') });
     const exams = fullSync ? (await app.sync.all()).exams : await app.sync.module('exams');
     assert.equal(exams.status, 'ok');
     assert.deepEqual(app.state.get().exams.map(exam => exam.name), ['旧学期补考']);
     assert.deepEqual(requests.sort(), ['2026-2027-1', '2026-2027-2']);
-    assert.equal(school.calls.filter(path => path.endsWith('/cxxljc.do')).length, Number(fullSync));
+    assert.equal(school.calls.filter(path => path.endsWith('/cxxljc.do')).length, 1);
+    assert.equal(app.state.get().calendar?.termId, fullSync ? '2026-2027-2' : '2026-2027-1');
     assert.match(await app.data!.exportCsv('exams', '2026-2027-1'), /旧学期已结束/);
     assert.doesNotMatch(await app.data!.exportCsv('exams'), /旧学期/);
+    if (!fullSync) {
+      assert.deepEqual(app.state.get().sync.calendar, autumnSync);
+      assert.equal((await app.sync.module('exams')).status, 'ok');
+      assert.equal(school.calls.filter(path => path.endsWith('/cxxljc.do')).length, 1);
+    }
   });
 }
 
