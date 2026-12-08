@@ -199,7 +199,7 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
       state.subscriptions = [...subscriptions.values()];
     })),
     ...['oa_notices', 'college_news'].map(key => dataJson(key, async row => {
-      if (key === 'oa_notices' && importLegacyOa) await importLegacyOa(row as LegacyOaFile);
+      if (key === 'oa_notices' && importLegacyOa) return importLegacyOa(row as LegacyOaFile);
       const channels = isRow(row.channels_items) ? row.channels_items : {};
       const verified = isRow(row.pins_verified) ? row.pins_verified : {};
       const notices = flatMap(Object.entries(channels), ([channel, entries]) => arrayRows(entries).map(item => ({

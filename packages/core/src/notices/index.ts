@@ -524,11 +524,14 @@ export function createNoticesModule(ctx: Context) {
         const byId = new Map(cache.items.map(i => [i.id, i]));
         const details: NoticeCache['details'] = Object.assign(Object.create(null), cache.details);
         const channelIds = { ...cache.oaChannelById };
+        const membership = { ...cache.oaMembership };
         for (const [channel, rows] of Object.entries(legacy.channels_items ?? {})) for (const row of rows) {
-          if (!/^\d+$/.test(row.id) || byId.has(row.id)) continue;
+          if (!/^\d+$/.test(row.id)) continue;
           const url = safeOaUrl(row.url) ? oaDetailUrl(row.id, httpUrl(row.url, OA_BASE)?.searchParams.get('channelId') || channel) : '';
-          channelIds[row.id] = channel;
-          byId.set(row.id, { id: row.id, source: 'oa', title: row.title ?? '', dept: row.dept ?? '',
+          const prior = channelIds[row.id];
+          channelIds[row.id] ??= channel;
+          membership[row.id] = [...new Set([...(membership[row.id] ?? (prior ? [prior] : [])), channel])];
+          if (!byId.has(row.id)) byId.set(row.id, { id: row.id, source: 'oa', title: row.title ?? '', dept: row.dept ?? '',
             publishedAt: cachedOaTime(row.time ?? '', legacy.channels_updated?.[channel] ?? legacy.updated),
             pinned: Boolean(row.top && legacy.pins_verified?.[channel]), read: false, matched: [], url });
           const html = cleanHtml(row.html ?? '', url || OA_BASE);
@@ -536,10 +539,16 @@ export function createNoticesModule(ctx: Context) {
             const valid = legacyAttachment(a, OA_BASE);
             return valid ? [valid] : [];
           });
-          if (html || row.text || attachments.length) details[row.id] = { html, text: row.text ?? '',
-            attachments: checkedOaAttachments(attachments), images: imageLinks(html), oaVersion: row.dv };
+          const old = details[row.id];
+          if (html || row.text || attachments.length) {
+            const keep = old && (old.oaVersion ?? 0) >= (row.dv ?? 0);
+            const body = (keep ? old.html || html : html || old?.html) ?? '';
+            const text = (keep ? old.text || row.text : row.text || old?.text) ?? '';
+            details[row.id] = { html: body, text, images: imageLinks(body), oaVersion: keep ? old.oaVersion : row.dv,
+              attachments: checkedOaAttachments(mergeAttachments(old?.attachments ?? [], attachments)) };
+          }
         }
-        return { ...cache, items: [...byId.values()].sort(noticeOrder), details, oaChannelById: channelIds,
+        return { ...cache, items: [...byId.values()].sort(noticeOrder), details, oaChannelById: channelIds, oaMembership: membership,
           pins_verified: { ...legacy.pins_verified, ...cache.pins_verified } };
       });
     },
