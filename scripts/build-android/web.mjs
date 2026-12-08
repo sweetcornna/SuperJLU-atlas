@@ -1,9 +1,11 @@
 import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { build } from 'esbuild';
+import { createRequire } from 'node:module';
 import { options, writeHtml } from '../../packages/ui/scripts/build.mjs';
 
+const uiRequire = createRequire(new URL('../../packages/ui/package.json', import.meta.url));
+const { build } = uiRequire('esbuild');
 const here = fileURLToPath(new URL('.', import.meta.url));
 const output = process.argv[2];
 const html = writeHtml();
