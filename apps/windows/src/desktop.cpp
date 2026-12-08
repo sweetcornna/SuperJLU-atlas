@@ -493,8 +493,7 @@ void Tray::show(const JsonObject& item) {
     }
     auto data = tray_data(window_);
     data.uFlags = NIF_INFO;
-    data.dwInfoFlags = NIIF_USER | NIIF_RESPECT_QUIET_TIME;
-    data.hBalloonIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1));
+    data.dwInfoFlags = NIIF_INFO;
     copy_label(data.szInfoTitle, item.GetNamedString(L"title"));
     copy_label(data.szInfo, item.GetNamedString(L"body"));
     check_win(added_ && Shell_NotifyIconW(NIM_MODIFY, &data), L"io", L"显示 Windows 通知失败");

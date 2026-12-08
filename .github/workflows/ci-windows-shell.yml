@@ -90,11 +90,12 @@ jobs:
             throw 'Official v1.3.4 executable checksum mismatch'
           }
           python -m pip install psutil websocket-client
-          New-NetFirewallRule -DisplayName 'SuperJLU v1 benchmark loopback only' -Program (Resolve-Path build/SuperJLU-v1.exe).Path -Direction Outbound -Action Block -RemoteAddress '0.0.0.0-126.255.255.255','128.0.0.0-255.255.255.255','::/0' | Out-Null
+          New-NetFirewallRule -DisplayName 'SuperJLU v1 benchmark loopback only' -Program (Resolve-Path build/SuperJLU-v1.exe).Path -Direction Outbound -Action Block -RemoteAddress '1.0.0.0-126.255.255.255','128.0.0.0-223.255.255.255','2000::/3','fc00::/7','fe80::/10' | Out-Null
       - name: Compare cold starts, memory and tray modes on the same runner
         run: |
           python apps/windows/tests/benchmark.py build/SuperJLU-v1.exe build/windows-before/Release/superjlu.exe build/windows-package/superjlu.exe build/windows-package/benchmark.json
       - name: Upload Windows portable executable and MSIX
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: superjlu-atlas-windows-x64

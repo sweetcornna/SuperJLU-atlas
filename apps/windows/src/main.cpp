@@ -187,6 +187,7 @@ struct Options {
     fs::path test_dir;
     std::optional<uint16_t> simulator_port;
     bool test_page = false;
+    bool simulator_test = false;
     bool start_in_tray = false;
     JsonArray argv;
     std::wstring link;
@@ -484,7 +485,10 @@ private:
         if (options_.headless) url += L"__atlas/headless/index.html";
         else if constexpr (debug_build) {
             if (options_.test_page) url += L"__atlas/test/index.html?port=" + std::to_wstring(*options_.simulator_port);
-            else if (options_.simulator_port) url += L"?atlas-simulator=" + std::to_wstring(*options_.simulator_port);
+            else if (options_.simulator_port) {
+                url += L"?atlas-simulator=" + std::to_wstring(*options_.simulator_port);
+                if (options_.simulator_test) url += L"&atlas-e2e=1";
+            }
         }
         webview_stage_ = L"Navigation";
         winrt::check_hresult(web_->Navigate(url.c_str()));
@@ -784,7 +788,7 @@ private:
             require(count >= 0 && count <= INT_MAX && std::trunc(count) == count, L"denied", L"无效的角标数量");
             badge_ = static_cast<int>(count);
             update_badge();
-        } else if (debug_build && options_.test_page && op == L"test.complete") {
+        } else if (debug_build && (options_.test_page || options_.simulator_test) && op == L"test.complete") {
             complete_test(args.GetObjectAt(0));
         } else fail(L"unsupported", L"此 Windows 宿主不支持该操作");
         return nil();
@@ -1147,7 +1151,7 @@ Options options() {
     if (count == 1) return result;
     const std::wstring_view first(values[1]);
     if constexpr (debug_build) {
-        if (first == L"--self-test" || first == L"--simulator") {
+        if (first == L"--self-test" || first == L"--simulator" || first == L"--simulator-test") {
             require(count == 4, L"denied", L"测试模式需要输出目录和模拟器端口");
             result.test_dir = fs::absolute(values[2]);
             const auto port = std::wstring_view(values[3]);
@@ -1157,6 +1161,7 @@ Options options() {
             require(value > 0 && value <= 65535, L"denied", L"无效的模拟器端口");
             result.simulator_port = static_cast<uint16_t>(value);
             result.test_page = first == L"--self-test";
+            result.simulator_test = first == L"--simulator-test";
             return result;
         }
     }

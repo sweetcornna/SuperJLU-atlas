@@ -11,14 +11,14 @@ import time
 
 exe = Path(sys.argv[1]).resolve()
 binary = exe.read_bytes()
-for marker in (b"__atlasSimulatorApp", b"__mockHost", b"__atlas/test/", b"test.complete"):
+for marker in (b"atlas-e2e", b"__mockHost", b"__atlas/test/", b"test.complete"):
     assert marker not in binary and marker.decode().encode("utf-16le") not in binary, marker
-for flag in ("--simulator", "--self-test"):
+for flag in ("--simulator", "--self-test", "--simulator-test"):
     probe = subprocess.run([exe, flag, exe.parent / "unexpected-debug-data", "1"],
                            text=True, encoding="utf-8", capture_output=True, timeout=30)
     assert probe.returncode != 0 and flag in probe.stderr, probe
     assert not (exe.parent / "unexpected-debug-data").exists()
-print("Release bundle contains the real UI and rejects both debug switches", flush=True)
+print("Release bundle contains the real UI and rejects the debug switches", flush=True)
 log = Path(os.environ["LOCALAPPDATA"]) / "SuperJLU/Atlas/startup.log"
 old = log.stat().st_mtime_ns if log.exists() else 0
 user = ctypes.WinDLL("user32", use_last_error=True)
