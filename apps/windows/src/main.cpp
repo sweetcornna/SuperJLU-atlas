@@ -1175,6 +1175,7 @@ private:
             arm_tray_refresh();
         }
         if (tray_ && storage_complete_) {
+            if (reset.reason.empty()) storage_error_.reset();
             tray_refresh_due_ = utc_now();
             arm_tray_refresh();
         }
@@ -1184,9 +1185,9 @@ private:
         const auto changed = store_changes_->take(notified);
         if (changed.reset) {
             apply_storage_reset(*changed.reset);
-            if (ready_ && web_ && !tray_refreshing_) {
+            if (changed.reset->complete && ready_ && web_ && !tray_refreshing_) {
+                if (!webview_visible_) winrt::check_hresult(web_.as<ICoreWebView2_3>()->Resume());
                 if (const auto payload = prepare_reset_event(*changed.reset)) {
-                    if (!webview_visible_) winrt::check_hresult(web_.as<ICoreWebView2_3>()->Resume());
                     view_generation_ = changed.reset->generation;
                     event(*payload);
                 }

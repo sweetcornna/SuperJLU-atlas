@@ -352,6 +352,7 @@ def run(exe, base, backend):
             assert cli.returncode == 0, cli
         else:
             assert gui("tray-measure").wait(timeout=30) == 0
+            wait_webview()
         recovered_key = base64.b64decode(backend.get_password(root.name, "storage-key"))
         assert archive_path.exists(), f"R6W-3 {mode}: core did not persist a reset"
         assert read_record(archive_path, recovered_key, "core_state")["storageReset"]["reason"] == "corrupt", mode

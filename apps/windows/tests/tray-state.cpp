@@ -52,8 +52,8 @@ static void test_recovery(const fs::path& root, const std::wstring& service) {
 
     // Simulate a crash after moving the last active record and before replacing a missing key.
     const auto quarantined = root / L"storage-quarantine/2/store/v-core_state.enc";
-    fs::create_directories(quarantined.parent_path());
-    fs::rename(path, quarantined);
+    fs::create_directories(quarantined.parent_path().parent_path());
+    fs::rename(path.parent_path(), quarantined.parent_path());
     check_win(CredDeleteW(service.c_str(), CRED_TYPE_GENERIC, 0), L"test", L"remove synthetic key");
     atomic_write(root / L"storage-generation.json",
                  R"({"generation":2,"phase":"isolate","reason":"key-missing","pending":true})");
@@ -130,6 +130,15 @@ static void test_recovery(const fs::path& root, const std::wstring& service) {
            !gui.compare_and_set(L"core_state", before_clear, str(L"旧存档")) &&
            !fs::exists(root / L"storage-quarantine") && read_credential(service) == key,
            L"S2/S3/S5: explicit reset kept data or lost the key");
+    const auto empty_clear = gui.get_versioned(L"never-written").revision;
+    fs::create_directories(root / L"storage-quarantine/leftover");
+    cli.set_cache(L"reminders", str(L"旧提醒"), cli.reset_state().generation);
+    cli.clear_for_user();
+    expect(gui.get_versioned(L"never-written").revision > empty_clear &&
+           !gui.compare_and_set(L"never-written", empty_clear, str(L"旧存档")) &&
+           !fs::exists(root / L"storage-quarantine") && !fs::exists(root / L"tray/store") &&
+           !gui.pending_reset() && read_credential(service) == key,
+           L"R6W-4: clearing an empty archive left a stale revision or native cache");
     std::cout << "R5W-1/2/3/4/5/6 stale CAS, storage lock, crypto retry, interrupted isolation and directory rescan passed\n";
 }
 
