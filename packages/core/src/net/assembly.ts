@@ -4,7 +4,7 @@ import type { Credential, CredentialRecord } from '../auth/credentials.ts';
 import type { LoginFlow } from '../auth/flow.ts';
 import { checkSiteReply, matchesSite, sessionSites, sessionSiteIds } from '../auth/sites.ts';
 import { emptySession, Sessions } from '../auth/sessions.ts';
-import type { SessionRecord } from '../auth/sessions.ts';
+import type { SessionRecord, SessionReduction } from '../auth/sessions.ts';
 import type { HostBridge } from '../host.ts';
 import { NetworkError, SessionExpiredError } from '../internal.ts';
 import type { Persist, Route, SchoolClient } from '../internal.ts';
@@ -34,6 +34,8 @@ export interface NetworkChange {
   session?: SessionRecord;
   credentials?: CredentialRecord | null;
   forgotten?: string;
+  remember?: Credential;
+  reduceSession?: SessionReduction;
   credentialRevision?: string;
   fence?: string;
   site?: SessionSite;
@@ -74,8 +76,8 @@ export function createNetwork(host: Pick<HostBridge, 'http' | 'info' | 'image'>,
     const done = queue.then(async () => {
       if (!valid()) return false;
       const previous = { ...sessions.record, remembered: credentials.next() };
-      const next = { ...change.session ?? sessions.record,
-        remembered: change.credentials === undefined ? previous.remembered : change.credentials };
+      const session = change.reduceSession?.(sessions.record) ?? change.session ?? sessions.record;
+      const next = { ...session, remembered: change.credentials === undefined ? previous.remembered : change.credentials };
       const write = (record: SessionRecord & { remembered: CredentialRecord | null }) => persist.set('session', record);
       await write(next);
       if (!valid()) {
@@ -83,13 +85,14 @@ export function createNetwork(host: Pick<HostBridge, 'http' | 'info' | 'image'>,
         return false;
       }
       activate();
+      if (change.reduceSession) sessions.install(session, false);
       return true;
     });
     queue = done.then(() => {}, () => {});
     return done;
   });
-  const sessions = new Sessions(persist, nowMs, (session, valid, activate, fence, site) =>
-    commit({ action: 'refresh', session, fence, site }, valid, activate), options.sessionFence);
+  const sessions = new Sessions(persist, nowMs, (reduceSession, fence, site) =>
+    commit({ action: 'refresh', reduceSession, fence, site }, () => true, () => {}), options.sessionFence);
   const credentials = new Credentials(persist);
   async function currentClient() {
     const epoch = sessions.epoch;
@@ -113,7 +116,8 @@ export function createNetwork(host: Pick<HostBridge, 'http' | 'info' | 'image'>,
       if (!valid()) return false;
       const session = sessions.login(route, jar, username, ready);
       const updated = remember && credentials.next(remember);
-      return commit({ action: 'login', session, credentials: updated, credentialRevision: revision }, valid, () => {
+      return commit({ action: 'login', session, remember, credentials: updated, credentialRevision: revision,
+        reduceSession: latest => sessions.login(route, jar, username, ready, latest) }, valid, () => {
         sessions.install(session);
         if (updated !== undefined) credentials.install(updated);
         continuation = undefined;
@@ -196,13 +200,14 @@ export function createNetwork(host: Pick<HostBridge, 'http' | 'info' | 'image'>,
       return mutate(async () => {
         const stale = () => new SessionExpiredError(site, '会话已切换，请重新检查');
         if (sessions.epoch !== epoch) throw stale();
-        const record = sessions.record;
-        const updated: SessionRecord = { ...record, siteChecks: { ...record.siteChecks, [site]: checked } };
-        if (site === 'vpn' && record.vpn && (state === 'ok' || state === 'expired')) {
-          updated.vpn = { ...record.vpn, state, cookies: jar.serialize().cookies.filter(cookie => matchesSite(cookie.domain, site)) };
-        }
-        if (!await commit({ action: 'refresh', session: updated, fence, site }, () => sessions.epoch === epoch && sessions.record === record,
-          () => sessions.install(updated, false))) throw stale();
+        const cookies = jar.serialize().cookies.filter(cookie => matchesSite(cookie.domain, site));
+        const reduceSession: SessionReduction = latest => ({
+          ...latest, siteChecks: { ...latest.siteChecks, [site]: checked },
+          ...(site === 'vpn' && latest.vpn && (state === 'ok' || state === 'expired')
+            ? { vpn: { ...latest.vpn, state, cookies } } : {}),
+        });
+        if (!await commit({ action: 'refresh', reduceSession, fence, site }, () => sessions.epoch === epoch,
+          () => {})) throw stale();
         return siteStatus(site);
       });
     },
@@ -268,11 +273,11 @@ export function createNetwork(host: Pick<HostBridge, 'http' | 'info' | 'image'>,
         const username = sessions.username ?? credentials.usernames()[0];
         const session = emptySession(sessions.route);
         const updated = opts?.forgetPassword && username ? credentials.next(undefined, username) : undefined;
-        await commit({ action: 'logout', session, credentials: updated, forgotten: updated !== undefined ? username : undefined }, () => true, () => {
+        if (!await commit({ action: 'logout', session, credentials: updated, forgotten: updated !== undefined ? username : undefined }, () => true, () => {
           sessions.install(session);
           if (updated !== undefined) credentials.install(updated);
           checkedAt = null;
-        });
+        })) throw new SessionExpiredError('jwxt', '会话已切换，请重新退出登录');
       });
     },
     async forgetAccount(username) {
@@ -285,7 +290,9 @@ export function createNetwork(host: Pick<HostBridge, 'http' | 'info' | 'image'>,
       }
       await mutate(async () => {
         const updated = credentials.next(undefined, username);
-        await commit({ action: 'forget', credentials: updated, forgotten: username }, () => true, () => credentials.install(updated));
+        if (!await commit({ action: 'forget', credentials: updated, forgotten: username }, () => true, () => credentials.install(updated))) {
+          throw new SessionExpiredError('jwxt', '档案已重置，请重新清除密码');
+        }
       });
     },
     check,
@@ -333,7 +340,9 @@ export function createNetwork(host: Pick<HostBridge, 'http' | 'info' | 'image'>,
       cancelVpn();
       await mutate(async () => {
         const session = { ...sessions.record, route };
-        await commit({ action: 'route', session }, () => true, () => { sessions.install(session); checkedAt = null; });
+        if (!await commit({ action: 'route', session }, () => true, () => { sessions.install(session); checkedAt = null; })) {
+          throw new SessionExpiredError('jwxt', '账号已切换，请重新设置连接方式');
+        }
       });
     },
     connectVpn,

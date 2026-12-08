@@ -802,7 +802,7 @@ test('R4-12：超预算的小组件快照保留从今天起的完整日期', asy
   t.diagnostic(`${snapshot.sessions.length}/1008 节，${bytes} B，等待发布 ${(performance.now() - start).toFixed(2)} ms`);
 });
 
-test('R5A 范围外 #2：有前后两份校历的假期直到开学前一天都有覆盖', async () => {
+test('R6 Codex #6：前后两份校历不确认中间时段的覆盖', async () => {
   const { host, record } = makeHost(), school = makeSchool();
   let instant = new Date('2027-01-24T16:00:00Z'); // 上海时间 1 月 25 日零点
   const app = createSuperJLU(host, { now: () => instant, client: school.client });
@@ -814,7 +814,7 @@ test('R5A 范围外 #2：有前后两份校历的假期直到开学前一天都�
   school.responses.cxxljc = [{ XQKSRQ: '2027-03-01', ZZC: 20 }];
   await app.sync.module('calendar');
   await app.widgets.publish();
-  assert.equal(record.widgets.at(-1)?.coveredThrough, '2027-02-28');
+  assert.equal(record.widgets.at(-1)?.coveredThrough, null);
   assert.deepEqual(record.widgets.at(-1)?.sessions, []);
 
   school.responses.dqxnxq = [{ DM: '2026-2027-1' }];
@@ -822,8 +822,8 @@ test('R5A 范围外 #2：有前后两份校历的假期直到开学前一天都�
   await app.sync.module('calendar');
   await app.widgets.publish();
   assert.equal(app.state.get().calendar?.termId, '2026-2027-1');
-  assert.equal(record.widgets.at(-1)?.termBoundary, null);
-  assert.equal(record.widgets.at(-1)?.coveredThrough, '2027-02-28');
+  assert.equal(record.widgets.at(-1)?.termBoundary, '2027-01-25');
+  assert.equal(record.widgets.at(-1)?.coveredThrough, null);
 
   instant = new Date('2027-02-28T16:00:00Z'); // 上海时间 3 月 1 日零点
   await app.widgets.publish();

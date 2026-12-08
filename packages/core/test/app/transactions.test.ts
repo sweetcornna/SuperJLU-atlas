@@ -204,6 +204,7 @@ class Command implements fc.AsyncCommand<Model, Real> {
       case 'term-start': await r.drain(app.schedule.setTermStart({ A: '2026-09-07', B: '2026-09-14', C: '2026-09-21' }[owner] ?? '2026-09-28')); break;
       case 'widget': {
         await app.widgets.publish();
+        if (m.demo && r.disk.has('core_state')) break;
         const calendar = app.state.get().calendar;
         const firstDay = Date.UTC(2026, 8, 7);
         const termStart = calendar?.termStart ? Date.parse(calendar.termStart) : firstDay;
@@ -225,11 +226,11 @@ class Command implements fc.AsyncCommand<Model, Real> {
       case 'mcp': {
         if (m.demo) break;
         const before = record.network;
-        await app.mcp.handle({ jsonrpc: '2.0', id: 1, method: 'initialize',
-          params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'model', version: '1' } } });
+        await r.drain(app.mcp.handle({ jsonrpc: '2.0', id: 1, method: 'initialize',
+          params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'model', version: '1' } } }));
         await app.mcp.handle({ jsonrpc: '2.0', method: 'notifications/initialized' });
-        const reply = await app.mcp.handle({ jsonrpc: '2.0', id: 2, method: 'tools/call',
-          params: { name: 'courses_today', arguments: {} } }) as { result?: unknown };
+        const reply = await r.drain(app.mcp.handle({ jsonrpc: '2.0', id: 2, method: 'tools/call',
+          params: { name: 'courses_today', arguments: {} } })) as { result?: unknown };
         assert.ok(reply.result);
         assert.equal(record.network, before);
         break;
@@ -245,6 +246,7 @@ class Command implements fc.AsyncCommand<Model, Real> {
       case 'pause': emit({ type: 'pause' }); await r.settle(); break;
       case 'resume': emit({ type: 'resume' }); break;
       case 'restart': {
+        await r.settle();
         const expected = m.demo ? undefined : ownerData(app.state.get());
         emit({ type: 'pause' });
         await r.settle();
@@ -1022,12 +1024,19 @@ test('FX-R5：运行中存储重置会丢弃尚未落盘的旧档案改动', asy
   values.set('core_state', { ...blankSaved(), account: { username: 'old' } });
   const app = createSuperJLU(host, { now });
   await app.init();
-  const pending = Promise.withResolvers<void>();
-  app.state.subscribe(state => { if (state.prefs.theme === 'dark') pending.resolve(); });
+  const pending = Promise.withResolvers<void>(), released = Promise.withResolvers<void>();
+  const compare = host.store.compareAndSet!;
+  host.store.compareAndSet = async (...args) => {
+    host.store.compareAndSet = compare;
+    pending.resolve();
+    await released.promise;
+    return compare(...args);
+  };
   const editing = app.settings.set('theme', 'dark');
   await pending.promise;
   await host.store.delete('core_state');
   emit({ type: 'storageReset', reason: 'corrupt' });
+  released.resolve();
   await editing.catch(() => {});
   await app.init();
   const reopened = createSuperJLU(host, { now });
@@ -1272,9 +1281,9 @@ test('R4-8：重置中断教室元数据的条件写入重试', async () => {
   await host.store.delete('rooms_meta');
   await host.store.delete('core_state');
   emit({ type: 'storageReset', reason: 'corrupt' });
-  await app.init();
   release.resolve();
   await old;
+  await app.init();
   assert.equal(values.has('rooms_meta'), false);
   assert.equal((values.get('core_state') as StateArchive).auxiliary?.rooms_meta, undefined);
   assert.equal((await app.rooms.meta()).campuses[0]?.id, '01');
@@ -1288,8 +1297,9 @@ test('R4-7：写前发现已被另一个实例更新时拒绝旧记录', async (
   await app.widgets.publish();
   const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
   const get = host.store.get;
-  app.state.subscribe(state => {
-    if (state.prefs.classReminderMinutes !== 10 || state.persistence.state !== 'pending') return;
+  const stop = app.state.subscribe(state => {
+    if (state.persistence.state !== 'pending') return;
+    stop();
     host.store.get = async name => {
       host.store.get = get;
       const value = await get(name);

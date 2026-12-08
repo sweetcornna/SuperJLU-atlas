@@ -1,4 +1,4 @@
-import { fromEntries } from './compat.ts';
+import { fromEntries, settleAll } from './compat.ts';
 import type { AppState, Calendar, CsvInputs, LoginStep, ModuleId, ModuleStatus, Prefs, Session, SessionSite, Store, SuperJLU, UserError } from './api.ts';
 import type { HostBridge } from './host.ts';
 import type { Clock, Persist, Route, SchoolClient } from './internal.ts';
@@ -14,11 +14,12 @@ import { examStatus } from './jwxt/exam-status.ts';
 import type { LegacyOaFile } from './migrate/index.ts';
 import { clearSessionSite, createNetwork } from './net/assembly.ts';
 import type { NetworkChange, NetworkCommit } from './net/assembly.ts';
-import { normalizeUsername } from './auth/credentials.ts';
+import { editCredentials, normalizeUsername } from './auth/credentials.ts';
 import { emptySession } from './auth/sessions.ts';
 import { sessionSiteIds } from './auth/sites.ts';
 import { noticeCatalog, noticeChannels, noticeMatchesText, noticeSource } from './notices/channels.ts';
-import type { createNoticesModule, NoticeCache } from './notices/index.ts';
+import { canonicalSavedNotices, noticeCache } from './notices/subscriptions.ts';
+import type { createNoticesModule, NoticeReduction } from './notices/index.ts';
 import type { createRoomsModule } from './rooms/index.ts';
 import { ROOM_META_KEY } from './rooms/meta-key.ts';
 import type { createAcademicModule } from './academic/index.ts';
@@ -28,8 +29,8 @@ import type { createNetworkModule } from './network/index.ts';
 import type { createUpdateModule } from './update/index.ts';
 import type { createMcpHandler } from './mcp/index.ts'; // MCP/CLI 按需加载：浏览器包不含（ESM 拆块，IIFE/CJS 内联）
 import { encodeVpnUrl } from './vpn/route.ts';
-import { blankSaved, createPersist, createState, createStateWriter, initialSession, moduleIds, normalizeSaved, replayCredentials, restoreStatuses, STATE_KEY, stateWriterId, staleWrite, waitForStateWrites } from './state.ts';
-import type { ArchivedTerm, CoreState, SavedState, StateArchive, StateGuard, TermSyncTimes } from './state.ts';
+import { abort, blankSaved, createPersist, createState, createStateWriter, initialSession, moduleIds, normalizeSaved, restoreStatuses, STATE_KEY, stateWriterId, staleWrite, waitForStateWrites } from './state.ts';
+import type { ArchivedTerm, CoreState, SavedState, StateArchive, StateGuard, StateReduction, TermSyncTimes } from './state.ts';
 import { applyAdjustments, datedAdjustments, hashText, mergePeriods, sessionsForDay, sessionsForWeek, termSessions, weekOf, currentWeek } from './timetable/index.ts';
 import { attending, slotAttendance } from './timetable/attendance.ts';
 import type { TimetableSlot } from './timetable/index.ts';
@@ -185,7 +186,6 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
   const loginTarget: Partial<Record<Route, string>> = {};
   let checking: { generation: number; result: Promise<AppState['session']['jwxt']> } | undefined;
   const source = () => demo?.state ?? saved;
-  const copySource = () => ({ ...source() });
   let profiles = new Map<string | null, SavedState>();
   let migrationOwner: string | null | undefined;
   let authRecords: StateArchive['auth'];
@@ -194,13 +194,15 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
   let sessionClearRevisions: StateArchive['sessionClearRevisions'];
   const sessionFence = (site?: SessionSite, snapshot = archive()) => {
     const { storageGeneration, sessionClearRevisions: cleared } = snapshot;
-    return JSON.stringify([storageGeneration ?? 0, site && site !== 'jwxt'
+    const username = snapshot.active.account?.username ?? '';
+    return JSON.stringify([storageGeneration ?? 0, username, snapshot.active.prefs.route, forgetRevision(username, snapshot), site && site !== 'jwxt'
       ? cleared?.[site] : [cleared?.jwxt, cleared?.cas,
         site === undefined || snapshot.active.prefs.route === 'webvpn' ? cleared?.vpn : undefined]]);
   };
   const forgetRevision = (username: string, snapshot: StateArchive) =>
     Object.hasOwnProperty.call(snapshot.credentialRevisions ?? {}, username) ? snapshot.credentialRevisions![username] : '';
-  const credentialRevision = (username: string) => sessionFence() + ':' + forgetRevision(username, archive());
+  const loginFence = (username: string, latest: StateArchive) => sessionFence(undefined, latest) + ':' + forgetRevision(username, latest);
+  const credentialRevision = (username: string) => loginFence(username, archive());
   function jwxtGuard(): StateGuard {
     const original = archive(), username = original.active.account?.username ?? '';
     const token = sessionFence('jwxt', original), forgotten = forgetRevision(username, original);
@@ -216,7 +218,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
   const legacySessionKeys = new Set(['session', 'session-cas', 'session-vpn', 'session-pay', 'session-ilearn', 'session-xsxk', 'session-lib']);
   const archive = (): StateArchive => ({ version: 2, active: saved, inactive: [...profiles], migrationOwner,
     auth: authRecords, auxiliary, storageGeneration, credentialRevisions, sessionClearRevisions, legacyMigrationBlocked, legacySessionHandled, forgotten, storageReset, storageResetAcknowledged });
-  const writer = createStateWriter(host.store, hasCas, archive, persistence => {
+  const writer = createStateWriter(host.store, hasCas, normalizeArchive, persistence => {
     const previous = store.get().persistence;
     if (previous.state !== persistence.state || previous.message !== persistence.message) patch({ persistence: { ...previous, ...persistence, message: persistence.message } });
   }, acceptExternal);
@@ -239,13 +241,12 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
         return value === null ? plain.delete(name) : plain.set(name, value);
       }
       const legacy = missing ? await get(name) : null;
-      requireCurrent();
-      const committed = await writer.transaction(() => ({ ...archive(), auxiliary: {
-        ...auxiliary, [name]: missing ? auxiliary?.[name] ?? legacy ?? value : value,
-      } }), () => {
+      const committed = await writer.commit(latest => {
         requireCurrent();
-        return generation === storageGeneration && (!guard || guard());
-      }, result => { auxiliary = result.auxiliary; });
+        if (generation !== (latest.storageGeneration ?? 0) || guard && !guard(latest)) return abort;
+        if (missing && latest.auxiliary?.[name] != null) return latest;
+        return { ...latest, auxiliary: { ...latest.auxiliary, [name]: legacy ?? value } };
+      });
       if (!committed) throw staleWrite;
     }
     return { get, set: (name: string, value: unknown) => change(name, value), delete: (name: string) => change(name, null),
@@ -308,18 +309,26 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     const record = source();
     patch({ ...scheduleState(record), ...gradesState(record), demo: !!demo, account: record.account, prefs: record.prefs,
       exams: refreshedExams(record), officialGpa: record.officialGpa, completion: renderCompletion(record.completion, record.plan, record.schoolGrades, record.schoolSlots),
-      notices: record.notices, subscriptions: record.subscriptions, sync: record.sync,
+      notices: record.notices, subscriptions: record.subscriptions, sync: demo ? record.sync : visibleSync(record),
       legacyLoginNeedsConfirmation: !record.account && record.migration?.requiresLogin || undefined, storageReset, ...changes });
   }
 
-  async function acceptExternal(next: StateArchive) {
+  function normalizeArchive(head: StateArchive): StateArchive {
+    const at = now();
+    return { ...head, active: canonicalSavedNotices(normalizeSaved(head.active, at)),
+      inactive: head.inactive.filter(([username, record]) => (record.account?.username ?? null) === username)
+        .map(([username, record]) => [username, canonicalSavedNotices(normalizeSaved(record, at))]) };
+  }
+
+  async function acceptExternal(next: StateArchive, external: boolean) {
     if (!jwxtGuard()(next)) roomScope = undefined;
     const generationChanged = (next.storageGeneration ?? 0) !== storageGeneration;
-    const identityChanged = generationChanged || next.active.account?.username !== saved.account?.username ||
-      next.active.prefs.route !== saved.prefs.route;
+    const profileChanged = generationChanged || next.active.account?.username !== saved.account?.username;
+    const identityChanged = profileChanged || next.active.prefs.route !== saved.prefs.route;
     const sessionChanged = JSON.stringify(next.auth?.session) !== JSON.stringify(authRecords?.session);
     const credentialsChanged = JSON.stringify(next.auth?.credentials) !== JSON.stringify(authRecords?.credentials);
     const resetChanged = !sameReset(storageReset, next.storageReset);
+    const updateDisabled = next.active.prefs.updateChannel === 'off' || saved.updateCheckRevision !== next.active.updateCheckRevision;
     if (generationChanged) {
       cancelLogin('direct');
       cancelLogin('webvpn');
@@ -330,7 +339,6 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     if (identityChanged) invalidate();
     storageGeneration = next.storageGeneration ?? 0;
     sessionClearRevisions = next.sessionClearRevisions;
-    if (next.active.term !== saved.term) externalTermRevision++;
     saved = next.active;
     profiles = new Map(next.inactive);
     authRecords = next.auth;
@@ -343,26 +351,34 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     forgotten = next.forgotten ?? [];
     storageReset = next.storageReset;
     storageResetAcknowledged = next.storageResetAcknowledged ?? false;
-    noticeScope = undefined;
+    if (profileChanged) { noticeScope = undefined; noticeRevision++; }
     if (identityChanged || sessionChanged || credentialsChanged) {
       await network?.restore(saved.prefs.route, saved.account?.username ?? null, identityChanged);
     }
-    if (!demo) restoreView(networkState());
+    if (!demo) restoreView({ ...(identityChanged || sessionChanged || credentialsChanged ? networkState() : {}), ...(updateDisabled && { update: null }) });
     else if (resetChanged) patch({ storageReset });
-    if (!readOnly && store.get().ready) void writer.afterWrites().then(() => automaticPublish(true));
+    if (external && !readOnly && store.get().ready) void writer.afterWrites().then(() => automaticPublish(true));
   }
 
-  function commit(record: SavedState, changed: Partial<AppState>, deferWrite = false, guard?: StateGuard): Promise<void> {
-    if (demo) demo.state = record;
-    else saved = record;
-    patch(changed);
-    if (demo || readOnly) return Promise.resolve();
-    if (deferWrite) {
-      writer.stage(guard);
+  function editProfile(reduce: (record: SavedState, latest: StateArchive) => SavedState, guard?: StateGuard) {
+    const original = archive(), mode = demo;
+    if (mode || readOnly) {
+      const record = reduce({ ...source() }, original);
+      if (mode) mode.state = record;
+      else saved = record;
+      restoreView({ ...(record.prefs.updateChannel === 'off' && { update: null }) });
       return Promise.resolve();
     }
-    return writer.save(guard);
+    return writer.commit(latest => {
+      if (demo !== mode || !sameProfile(original, latest) || guard && !guard(latest)) return abort;
+      return { ...latest, active: reduce({ ...latest.active }, latest) };
+    }, true).then(result => { if (!result) throw staleWrite; });
   }
+  function sameProfile(a: StateArchive, b: StateArchive) {
+    return (a.storageGeneration ?? 0) === (b.storageGeneration ?? 0) &&
+      a.active.account?.username === b.active.account?.username;
+  }
+
   const allSessions = () => upcoming ??= termSessions(store.get().slots, store.get().calendar, store.get().periods);
   let publisher: Promise<ReturnType<typeof import('./widget/publish.ts').createPublisher>> | undefined;
   function publish(refreshRealReminders = false, resumed = false) {
@@ -385,31 +401,34 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     epoch++;
     if (store.get().classReminderCoveredThrough !== undefined) patch({ classReminderCoveredThrough: undefined });
     running.clear();
+    syncInProgress.clear();
     checking = undefined;
     roomScope = undefined;
     termRequests.clear();
     lookingUpTerm = undefined;
     selectedTerm = undefined;
     syncing = undefined;
-    saved = { ...saved, sync: restoreStatuses(saved.sync, now()) };
   }
   async function setSetting<K extends keyof Prefs>(key: K, value: Prefs[K]): Promise<void> {
     await init();
     if (key === 'classReminderMinutes' && value !== null && (!Number.isInteger(value) || Number(value) < 0)) throw new Error('请填写有效的提醒分钟数');
     if (key === 'cohort' && value !== null && (!Number.isInteger(value) || Number(value) < 1900 || Number(value) > 2099)) throw new Error('请填写四位入学年份');
-    if (key === 'route' && !demo && network?.records && value !== saved.prefs.route) {
+    if (key === 'route' && !demo && network?.records) {
       await network.setRoute(value as Route);
       return;
     }
-    const record = copySource();
-    record.prefs = { ...record.prefs, [key]: value };
-    record.edited = [...new Set([...record.edited ?? [], key])];
-    if (key === 'cohort') {
-      record.explicitCohort = value !== null;
-      if (!record.explicitCohort) record.prefs.cohort = inferredCohort(record.account?.studentId ?? record.account?.username);
-    }
     const scheduleChanged = key === 'applyAdjustments';
-    const writing = commit(record, { prefs: record.prefs, ...(scheduleChanged ? scheduleState(record) : {}) });
+    const updateRevision = key === 'updateChannel' && value === 'off' ? stateWriterId() : undefined;
+    const writing = editProfile(record => {
+      record.prefs = { ...record.prefs, [key]: value };
+      if (updateRevision) record.updateCheckRevision = updateRevision;
+      record.edited = [...new Set([...record.edited ?? [], key])];
+      if (key === 'cohort') {
+        record.explicitCohort = value !== null;
+        if (!record.explicitCohort) record.prefs.cohort = inferredCohort(record.account?.studentId ?? record.account?.username);
+      }
+      return record;
+    });
     if (scheduleChanged || key === 'classReminderMinutes' || key === 'lockscreenNextClass' || key === 'theme') await publishAfter(writing);
     else await writing;
   }
@@ -505,90 +524,60 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     if (updates.exams) record.exams = updates.exams;
   }
 
-  function termState(record: SavedState) {
-    return { ...scheduleState(record), sync: record.sync, exams: refreshedExams(record),
-      completion: renderCompletion(record.completion, record.plan, record.schoolGrades, record.schoolSlots) };
-  }
-
-  function applyResult<K extends Exclude<JwxtModule, TermModule>>(record: SavedState, module: K, value: JwxtResult[K]): Partial<AppState> {
+  function applyResult(record: SavedState, module: Exclude<JwxtModule, TermModule>, value: JwxtResult[Exclude<JwxtModule, TermModule>]) {
     switch (module) {
-      case 'grades': record.schoolGrades = value as JwxtResult['grades']; return gradesState(record);
-      case 'periods': record.periods = value as JwxtResult['periods']; return scheduleState(record);
-      case 'officialGpa': record.officialGpa = value as JwxtResult['officialGpa']; return { officialGpa: record.officialGpa };
-      case 'plan': record.plan = value as JwxtResult['plan']; return gradesState(record);
-      case 'completion': record.completion = value as JwxtResult['completion']; return {};
-      default: return {};
+      case 'grades': record.schoolGrades = value as JwxtResult['grades']; break;
+      case 'periods': record.periods = value as JwxtResult['periods']; break;
+      case 'officialGpa': record.officialGpa = value as JwxtResult['officialGpa']; break;
+      case 'plan': record.plan = value as JwxtResult['plan']; break;
+      case 'completion': record.completion = value as JwxtResult['completion']; break;
     }
   }
   const customNotices = dependencies.createNoticesModule?.(ctx);
-  let noticeScope: { epoch: number; module: Promise<NoticesAssembly> } | undefined;
-  const savedNotices = (): NoticeCache => ({ details: {}, pins_verified: {}, oaChannelById: {}, nextSubscription: 1,
-    ...saved.noticeMeta, items: saved.notices, subscriptions: saved.subscriptions });
+  let noticeRevision = 0;
+  let noticeScope: Promise<NoticesAssembly> | undefined;
   function noticesModule(): Promise<NoticesAssembly> {
     if (customNotices) return Promise.resolve(customNotices);
-    if (noticeScope?.epoch === epoch) return noticeScope.module;
-    const generation = epoch;
+    if (noticeScope) return noticeScope;
+    const generation = noticeRevision;
     const assertCurrent = () => {
-      if (generation !== epoch) throw new SessionExpiredError('oa', '账号或模式已切换，通知结果已过期');
+      if (generation !== noticeRevision || demo) throw new SessionExpiredError('oa', '账号或模式已切换，通知结果已过期');
     };
-    const module = Promise.all([import('./notices/index.ts'), import('./state-replay.ts'), import('./notices/subscriptions.ts')])
-      .then(([{ claimNoticeMatches, createNoticesModule, noticeOrder }, { canonicalNoticeRules, replayNoticeCache }, { subscriptionKey }]) => {
-      function noticeRecord({ items, subscriptions, ...noticeMeta }: NoticeCache) {
-        const alreadyRead = new Set(saved.notices.filter(item => item.read).map(item => item.id));
-        const notices = items.map(item => alreadyRead.has(item.id) && !item.read ? { ...item, read: true } : item).sort(noticeOrder);
-        return { ...saved, noticeMeta, notices, subscriptions };
-      }
-      return createNoticesModule({ ...ctx, requireCurrent: assertCurrent, subscriptionId: stateWriterId,
-        async readCache() {
-          assertCurrent();
-          return canonicalNoticeRules(savedNotices());
-        },
-        async writeCache(snapshot, refresh, previous) {
-          assertCurrent();
-          const record = noticeRecord(replayNoticeCache(previous, snapshot, savedNotices()));
-          await commit(record, noticeSnapshot(record), refresh && noticeSyncGeneration === epoch);
-        },
-        async saveSubscription(rule) {
-          const key = subscriptionKey(rule);
-          let selected = rule;
-          const committed = await writer.transaction(() => {
-            const latest = canonicalNoticeRules(savedNotices());
-            selected = latest.subscriptions.find(item => subscriptionKey(item) === key) ?? rule;
-            if (selected === rule) latest.subscriptions = [...latest.subscriptions, rule];
-            return { ...archive(), active: noticeRecord(latest) };
-          }, () => generation === epoch, result => {
-            saved = result.active;
-            patch(noticeSnapshot(saved));
-          });
-          if (!committed) throw staleWrite;
-          return selected;
-        },
-        async claimMatches(snapshot, previous, candidates) {
-          let hits: typeof candidates = [];
-          const committed = await writer.transaction(() => {
-            const latest = savedNotices();
-            const merged = replayNoticeCache(previous, snapshot, latest);
-            const claim = claimNoticeMatches({ ...merged, matches: latest.matches, claimed: latest.claimed }, candidates);
-            hits = claim.hits;
-            return { ...archive(), active: noticeRecord(claim.cache) };
-          }, () => generation === epoch, result => {
-            saved = result.active;
-            patch(noticeSnapshot(saved));
-          });
-          assertCurrent();
-          return committed ? hits : [];
-        },
-      });
-    });
-    noticeScope = { epoch, module };
+    const module = import('./notices/index.ts').then(({ createNoticesModule }) => createNoticesModule({
+      ...ctx, requireCurrent: assertCurrent, subscriptionId: stateWriterId,
+      readCache: () => noticeCache(saved),
+      commitCache(reduce, removedId) {
+        assertCurrent();
+        return editProfile(record => {
+          const { items, subscriptions, ...noticeMeta } = reduce(noticeCache(record));
+          return { ...record, notices: items, subscriptions, noticeMeta,
+            ...(removedId && { edited: [...new Set([...record.edited ?? [], 'subscription:' + removedId])] }) };
+        });
+      },
+    }));
+    noticeScope = module;
     return module;
   }
   function noticeSnapshot(record: SavedState): Pick<AppState, 'notices' | 'subscriptions'> {
     return customNotices?.snapshot?.() ?? { notices: record.notices, subscriptions: record.subscriptions };
   }
+  const syncInProgress = new Map<ModuleId, object>();
+  function visibleSync(record: SavedState) {
+    const next = { ...record.sync };
+    for (const key of syncInProgress.keys()) next[key] = { status: 'running', at: next[key].at };
+    return next;
+  }
+  function trackSync(keys: readonly ModuleId[]) {
+    const token = {};
+    for (const key of keys) syncInProgress.set(key, token);
+    patch({ sync: visibleSync(saved) });
+    return () => {
+      for (const key of keys) if (syncInProgress.get(key) === token) syncInProgress.delete(key);
+      if (!demo) patch({ sync: visibleSync(saved) });
+    };
+  }
   const running = new Map<ModuleId, Promise<ModuleStatus>>();
   let syncing: Promise<AppState['sync']> | undefined;
-  let noticeSyncGeneration: number | undefined;
   function expiredSession(session: AppState['session'], error: unknown, at: string) {
     if (error instanceof NetworkError && error.kind === 'need-vpn') return { ...session, vpn: 'expired' as const, checkedAt: at };
     return error instanceof SessionExpiredError && (error.site === 'jwxt' || error.site === 'vpn')
@@ -598,7 +587,6 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
   type TermResult<K extends TermModule> = { value: JwxtResult[K] } | { error: unknown };
   const termRequests = new Map<string, Promise<TermResult<TermModule>>>();
   let termSequence = 0;
-  let externalTermRevision = 0;
   let lookingUpTerm: Promise<TermSelection> | undefined;
   let selectedTerm: { term: string; order: number } | undefined;
   const staleStatus = (): ModuleStatus => ({ status: 'stale', at: now() });
@@ -608,14 +596,12 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
 
   type SyncBatch = Awaited<ReturnType<typeof newBatch>>;
   function startTermModules(requested: readonly TermModule[], batch: SyncBatch) {
-    const revision = epoch, termRevision = externalTermRevision, order = ++termSequence;
-    const sync = { ...saved.sync };
-    for (const key of requested) sync[key] = { status: 'running', at: sync[key].at };
-    saved = { ...saved, sync };
+    const revision = epoch, initialTerm = saved.term, order = ++termSequence;
+    const finish = trackSync(requested);
     const result = Promise.resolve().then(async () => {
       const term = await batch.term(requested[0]!).then(value => value, (error: unknown) => ({ error }));
       if (revision !== epoch) return staleSync(requested);
-      if ('value' in term && (termRevision === externalTermRevision || term.value === saved.term) &&
+      if ('value' in term && (initialTerm === saved.term || term.value === saved.term) &&
           (!selectedTerm || selectedTerm.order < order)) selectedTerm = { term: term.value, order };
       function load<K extends TermModule>(key: K): Promise<TermResult<K> | undefined> {
         if (!requested.includes(key)) return Promise.resolve(undefined);
@@ -644,76 +630,76 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
         }
         return { updates, syncedAt };
       };
-      if (revision === epoch && termRevision !== externalTermRevision && (!('value' in term) || term.value !== saved.term)) {
-        if ('value' in term) {
+      if (revision !== epoch) return staleSync(requested);
+      let result = staleSync(requested);
+      const writing = editProfile(record => {
+        if ('value' in term && record.term !== term.value &&
+            (record.term !== initialTerm || selectedTerm?.term !== term.value && (selectedTerm?.order ?? 0) > order)) {
           const { updates, syncedAt } = archiveUpdates(term.value);
-          if (Object.keys(updates).length) {
-            const record = { ...saved };
-            saveTermHistory(record, term.value, updates, syncedAt);
-            await commit(record, {}, !!syncing, batch.guard).catch(staleSyncWrite);
+          if (Object.keys(updates).length) saveTermHistory(record, term.value, updates, syncedAt);
+          result = staleSync(requested);
+          return record;
+        }
+        record.sync = { ...record.sync };
+        const receivedTerm = 'value' in term && [slots, dates, adjustments, exams].some(response => response && 'value' in response)
+          ? term.value : '';
+        const currentTerm = slots && 'error' in slots && record.term ? record.term : receivedTerm || record.term;
+        if (receivedTerm && currentTerm !== receivedTerm) {
+          const { updates, syncedAt } = archiveUpdates(receivedTerm);
+          saveTermHistory(record, receivedTerm, updates, syncedAt);
+        }
+        if (record.term !== currentTerm) {
+          const archived = record.history?.[currentTerm];
+          if (record.term) saveTermHistory(record, record.term, {
+            ...((record.termSyncedAt?.schedule || record.schoolSlots.length) && { schedule: { term: record.term, slots: record.schoolSlots } }),
+            ...(record.schoolCalendar && { calendar: record.schoolCalendar }),
+            ...(record.adjustments.term === record.term && { adjustments: record.adjustments }),
+            ...((record.termSyncedAt?.exams || record.exams.length) && { exams: record.exams }),
+          }, record.termSyncedAt ?? {});
+          setTerm(record, currentTerm);
+          record.schoolSlots = archived?.schedule?.slots ?? [];
+          record.schoolCalendar = archived?.calendar ?? null;
+          record.adjustments = archived?.adjustments ?? { term: '', items: [] };
+          record.exams = archived?.exams ?? [];
+          record.termSyncedAt = archived?.syncedAt ?? {};
+          for (const key of termModules) {
+            const syncedAt = record.termSyncedAt[key];
+            record.sync[key] = { status: syncedAt ? 'ok' : 'stale', at: syncedAt ?? null };
           }
         }
-        return staleSync(requested);
-      }
-      if (revision !== epoch || !batch.guard() || 'value' in term && selectedTerm?.term !== term.value && (selectedTerm?.order ?? 0) > order) {
-        return staleSync(requested);
-      }
-      const record = { ...saved, sync: { ...saved.sync } };
-      const receivedTerm = 'value' in term && [slots, dates, adjustments, exams].some(response => response && 'value' in response)
-        ? term.value : '';
-      const currentTerm = slots && 'error' in slots && record.term ? record.term : receivedTerm || record.term;
-      if (receivedTerm && currentTerm !== receivedTerm) {
-        const { updates, syncedAt } = archiveUpdates(receivedTerm);
-        saveTermHistory(record, receivedTerm, updates, syncedAt);
-      }
-      if (record.term !== currentTerm) {
-        const archived = record.history?.[currentTerm];
-        if (record.term) saveTermHistory(record, record.term, {
-          ...((record.termSyncedAt?.schedule || record.schoolSlots.length) && { schedule: { term: record.term, slots: record.schoolSlots } }),
-          ...(record.schoolCalendar && { calendar: record.schoolCalendar }),
-          ...(record.adjustments.term === record.term && { adjustments: record.adjustments }),
-          ...((record.termSyncedAt?.exams || record.exams.length) && { exams: record.exams }),
-        }, record.termSyncedAt ?? {});
-        setTerm(record, currentTerm);
-        record.schoolSlots = archived?.schedule?.slots ?? [];
-        record.schoolCalendar = archived?.calendar ?? null;
-        record.adjustments = archived?.adjustments ?? { term: '', items: [] };
-        record.exams = archived?.exams ?? [];
-        record.termSyncedAt = archived?.syncedAt ?? {};
-        for (const key of termModules) {
-          const syncedAt = record.termSyncedAt[key];
-          record.sync[key] = { status: syncedAt ? 'ok' : 'stale', at: syncedAt ?? null };
+        record.termSyncedAt = { ...record.termSyncedAt };
+        for (const [key, response] of responses) {
+          if (!response) continue;
+          if ('error' in response) {
+            record.sync[key] = { status: 'error', at, error: errorFor(response.error) };
+          } else {
+            const actual = responseTerm(response.value);
+            const unconfirmed = 'unconfirmed' in term && term.unconfirmed;
+            const confirmed = actual === currentTerm && !unconfirmed;
+            if (confirmed) record.termSyncedAt[key] = at;
+            record.sync[key] = { status: confirmed ? 'ok' : 'stale', at,
+              ...(unconfirmed && { error: { code: 'school-down', message: '当前学期未确认，已按上次学期刷新' } }) };
+          }
         }
+        applyTermData(record, {
+          ...(slots && 'value' in slots && { schedule: slots.value }),
+          ...(dates && 'value' in dates && { calendar: dates.value }),
+          ...(adjustments && 'value' in adjustments && { adjustments: adjustments.value }),
+          ...(exams && 'value' in exams && receivedTerm === currentTerm && { exams: exams.value }),
+        });
+        result = record.sync;
+        return record;
+      }, batch.guard);
+      try { await (syncing ? writing : publishAfter(writing)); }
+      catch (error) { staleSyncWrite(error); return staleSync(requested); }
+      if (revision === epoch) {
+        let session = store.get().session;
+        for (const [, response] of responses) if (response && 'error' in response) session = expiredSession(session, response.error, at);
+        patch({ session });
       }
-      record.termSyncedAt = { ...record.termSyncedAt };
-      let session = store.get().session;
-      for (const [key, response] of responses) {
-        if (!response) continue;
-        if ('error' in response) {
-          record.sync[key] = { status: 'error', at, error: errorFor(response.error) };
-          session = expiredSession(session, response.error, at);
-        } else {
-          const actual = responseTerm(response.value);
-          const unconfirmed = 'unconfirmed' in term && term.unconfirmed;
-          const confirmed = actual === currentTerm && !unconfirmed;
-          if (confirmed) record.termSyncedAt[key] = at;
-          record.sync[key] = { status: confirmed ? 'ok' : 'stale', at,
-            ...(unconfirmed && { error: { code: 'school-down', message: '当前学期未确认，已按上次学期刷新' } }) };
-        }
-      }
-      applyTermData(record, {
-        ...(slots && 'value' in slots && { schedule: slots.value }),
-        ...(dates && 'value' in dates && { calendar: dates.value }),
-        ...(adjustments && 'value' in adjustments && { adjustments: adjustments.value }),
-        ...(exams && 'value' in exams && receivedTerm === currentTerm && { exams: exams.value }),
-      });
-      const changes = { ...termState(record), session };
-      const writing = commit(record, changes, !!syncing, batch.guard);
-      await (syncing ? writing : publishAfter(writing)).catch(staleSyncWrite);
-      return revision === epoch && batch.guard() && currentTerm === saved.term ? record.sync : staleSync(requested);
+      return result;
     });
-    patch({ sync });
-    return result;
+    return result.finally(finish);
   }
 
   function startModule(module: Exclude<ModuleId, TermModule>, batch: SyncBatch): Promise<ModuleStatus> {
@@ -721,47 +707,40 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     if (pending) return pending;
     if (demo) return Promise.resolve(demo.state.sync[module]);
     const revision = epoch;
-    saved = { ...saved, sync: { ...saved.sync, [module]: { status: 'running', at: saved.sync[module].at } } };
-    patch({ sync: saved.sync });
+    const guard = module === 'notices' ? undefined : batch.guard;
+    const finish = trackSync([module]);
     const operation = (async (): Promise<ModuleStatus> => {
-      let changes: Partial<AppState> = {}, status: ModuleStatus;
-      let record: SavedState | undefined;
+      let status: ModuleStatus;
+      let result: JwxtResult[Exclude<JwxtModule, TermModule>] | undefined;
+      let failure: unknown;
       try {
-        if (module === 'notices') {
-          noticeSyncGeneration = syncing ? revision : undefined;
-          try { await (await noticesModule()).refresh(); }
-          finally { if (noticeSyncGeneration === revision) noticeSyncGeneration = undefined; }
-          if (revision !== epoch) return { status: 'stale', at: now() };
-          changes = noticeSnapshot(saved);
-        } else {
-          const result = await batch.fetch[module]();
-          if (revision !== epoch || !batch.guard()) return staleStatus();
-          record = { ...saved };
-          changes = applyResult(record, module, result);
-          if (module === 'grades' || module === 'plan' || module === 'completion') {
-            changes.completion = renderCompletion(record.completion, record.plan, record.schoolGrades, record.schoolSlots);
-          }
-          const { studentId, name } = batch.student();
-          const account = record.account;
-          if (account && (studentId && account.studentId !== studentId || name && account.name !== name)) {
-            record.account = { ...account, studentId: studentId ?? account.studentId, name: name ?? account.name };
-            if (!record.explicitCohort) record.prefs = { ...record.prefs, cohort: inferredCohort(record.account.studentId ?? account.username) };
-            changes = { ...changes, account: record.account, prefs: record.prefs };
-          }
-        }
+        if (module === 'notices') await (await noticesModule()).refresh();
+        else result = await batch.fetch[module]();
         status = { status: 'ok', at: now() };
       } catch (error) {
         if (revision !== epoch || error === staleWrite) return staleStatus();
         const at = now();
+        failure = error;
         status = { status: 'error', at, error: errorFor(error) };
-        changes.session = expiredSession(store.get().session, error, at);
-        if (module === 'notices') Object.assign(changes, noticeSnapshot(saved));
       }
-      const next = { ...record ?? saved, sync: { ...saved.sync, [module]: status } };
-      const writing = commit(next, { ...changes, sync: next.sync }, !!syncing, module === 'notices' ? undefined : batch.guard);
-      await (!syncing && changes.slots ? publishAfter(writing) : writing).catch(staleSyncWrite);
-      return revision === epoch && (module === 'notices' || batch.guard()) ? status : staleStatus();
-    })().finally(() => { if (running.get(module) === operation) running.delete(module); });
+      if (revision !== epoch) return staleStatus();
+      const student = batch.student();
+      const writing = editProfile(record => {
+        if (module !== 'notices' && result !== undefined) applyResult(record, module, result);
+        const { studentId, name } = student, account = record.account;
+        if (module !== 'notices' && status.status === 'ok' && account &&
+            (studentId && account.studentId !== studentId || name && account.name !== name)) {
+          record.account = { ...account, studentId: studentId ?? account.studentId, name: name ?? account.name };
+          if (!record.explicitCohort) record.prefs = { ...record.prefs, cohort: inferredCohort(record.account.studentId ?? account.username) };
+        }
+        record.sync = { ...record.sync, [module]: status };
+        return record;
+      }, guard);
+      try { await (!syncing && module === 'periods' ? publishAfter(writing) : writing); }
+      catch (error) { staleSyncWrite(error); return staleStatus(); }
+      if (failure) patch({ session: expiredSession(store.get().session, failure, status.at!) });
+      return status;
+    })().finally(() => { if (running.get(module) === operation) running.delete(module); finish(); });
     running.set(module, operation);
     return operation;
   }
@@ -779,18 +758,18 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
         statuses[key] = { status: 'error', at: now(), error: errorFor(error) };
       }
     }));
-    if (generation !== epoch || !batch.guard()) return staleSync(requested);
+    if (generation !== epoch) return staleSync(requested);
     if (Object.keys(updates).length) {
-      const record = { ...saved };
-      if (term === record.term) {
-        applyTermData(record, updates);
-        record.termSyncedAt = { ...record.termSyncedAt, ...syncedAt };
-        record.sync = { ...record.sync, ...statuses };
-        await publishAfter(commit(record, termState(record), false, batch.guard)).catch(staleSyncWrite);
-      } else {
-        saveTermHistory(record, term, updates, syncedAt);
-        await commit(record, {}, false, batch.guard).catch(staleSyncWrite);
-      }
+      const writing = editProfile(record => {
+        if (term === record.term) {
+          applyTermData(record, updates);
+          record.termSyncedAt = { ...record.termSyncedAt, ...syncedAt };
+          record.sync = { ...record.sync, ...statuses };
+        } else saveTermHistory(record, term, updates, syncedAt);
+        return record;
+      }, batch.guard);
+      try { await publishAfter(writing); }
+      catch (error) { staleSyncWrite(error); return staleSync(requested); }
     }
     return generation === epoch && batch.guard() ? { ...saved.sync, ...statuses } : staleSync(requested);
   }
@@ -814,11 +793,13 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
       const work = Promise.resolve().then(async () => {
         const batch = await created;
         if (revision !== epoch) return staleSync(moduleIds);
-        await Promise.all([startTermModules(termModules, batch),
+        const result = await settleAll([startTermModules(termModules, batch),
           ...moduleIds.filter(module => !isTermModule(module)).map(module => startModule(module, batch))]);
+        const failure = result.find(item => item.status === 'rejected');
+        if (failure) throw failure.reason;
         if (revision === epoch) {
           capture(before, batch);
-          await publishAfter(writer.flush()).catch(staleSyncWrite);
+          automaticPublish();
         }
         return revision === epoch && batch.guard() ? store.get().sync : staleSync(moduleIds);
       }).finally(() => { if (syncing === work) syncing = undefined; });
@@ -864,9 +845,10 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
       if (revision === epoch && !demo && customNotices) patch(noticeSnapshot(saved));
     }
   }
-  function selectAccount(username: string | null, route = saved.prefs.route) {
+  function selectAccount(latest: StateArchive, username: string | null, route = latest.active.prefs.route) {
+    const saved = latest.active;
     const previous = saved.account?.username ?? null;
-    const nextProfiles = new Map(profiles);
+    const nextProfiles = new Map(latest.inactive);
     let record = saved;
     if (previous !== username) {
       const next = nextProfiles.get(username);
@@ -874,7 +856,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
       nextProfiles.set(previous, saved);
       const prefs = { ...saved.prefs, cohort: next?.prefs.cohort ?? null,
         defaultScheme: next?.prefs.defaultScheme ?? 'comprehensive', gpaRule: next?.prefs.gpaRule ?? saved.prefs.gpaRule };
-      record = next ? { ...next, prefs } : blankSaved(prefs);
+      record = next ? { ...next, prefs } : { ...blankSaved(prefs), termSyncedAt: {} };
     }
     const account = username === null ? null : record.account ?? { username, studentId: accountId(username) };
     const prefs = { ...record.prefs, route,
@@ -888,67 +870,60 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
   async function commitNetwork(change: NetworkChange, valid: () => boolean, activate: () => void): Promise<boolean> {
     if (readOnly) {
       if (!valid()) return false;
+      const session = network?.records?.().session;
       activate();
+      if (session && change.reduceSession) network?.installSession?.(change.reduceSession(session));
       patch(networkState());
       return true;
     }
-    const generation = epoch, diskGeneration = storageGeneration;
-    const priorCredentials = authRecords?.credentials;
-    const priorSession = authRecords?.session;
+    const original = archive();
     if (host.legacy && change.forgotten) await host.prefs.set(legacyForgottenKey(change.forgotten), true);
     const forgottenRevision = change.forgotten && stateWriterId();
-    const owner = change.session?.owner;
-    const credentialsCurrent = () => change.action !== 'login' || !owner || credentialRevision(owner) === change.credentialRevision;
     const clear = change.action === 'session' ? change.site : undefined;
     const clearRevision = clear || change.action === 'logout' ? stateWriterId() : undefined;
-    const canRebase = () => (!!replay || !!clear) && priorSession !== authRecords?.session &&
-      priorSession?.owner === authRecords?.session.owner && priorSession?.route === authRecords?.session.route;
-    const replay = change.action === 'refresh' && change.session
-      ? (await import('./state-replay.ts')).replaySession : undefined;
-    const records = () => ({
-      session: clear ? clearSessionSite(authRecords?.session ?? change.session!, clear) :
-        replay ? replay(priorSession, change.session!, authRecords?.session)
-        : change.session ?? authRecords?.session ?? emptySession(saved.prefs.route),
-      credentials: change.credentials === undefined ? authRecords?.credentials ?? null :
-        replayCredentials(priorCredentials, change.credentials, authRecords?.credentials, change.forgotten),
-    });
-    const next = () => {
-      const selected = change.action === 'login' || change.action === 'logout'
-        ? selectAccount(change.session!.owner, change.session!.route) : { record: saved, profiles };
-      const active = change.action === 'route' ? { ...selected.record, prefs: { ...selected.record.prefs, route: change.session!.route },
-        sync: restoreStatuses(selected.record.sync, now()), edited: [...new Set([...selected.record.edited ?? [], 'route'])] } : selected.record;
-      return { ...archive(), active, inactive: [...selected.profiles], auth: records(),
-        sessionClearRevisions: clear ? { ...sessionClearRevisions, [clear]: clearRevision } :
-          clearRevision ? fromEntries(sessionSiteIds.map(site => [site, clearRevision])) : sessionClearRevisions,
-        credentialRevisions: forgottenRevision ? { ...credentialRevisions, [change.forgotten!]: forgottenRevision } : credentialRevisions,
-        legacySessionHandled: legacySessionHandled || change.action === 'logout' || change.action === 'login',
-        forgotten: change.forgotten ? [...new Set([...forgotten, change.forgotten])] : forgotten };
-    };
-    // A retry can install a newer session for the same account. Its changed fields
-    // are merged above. An account or route change still ends the operation.
-    return writer.transaction(next, (rebased = false) => diskGeneration === storageGeneration && credentialsCurrent() &&
-      (change.fence === undefined || change.fence === sessionFence(change.site)) &&
-      (valid() || rebased && canRebase()) &&
-      (change.action === 'login' || change.action === 'logout' || change.action === 'forget' || generation === epoch), result => {
-      activate();
-      authRecords = result.auth;
-      credentialRevisions = result.credentialRevisions;
-      sessionClearRevisions = result.sessionClearRevisions;
-      if (clear) roomScope = undefined;
-      if (authRecords) {
-        network?.installCredentials?.(authRecords.credentials);
-        if ((replay || clear) && JSON.stringify(change.session) !== JSON.stringify(authRecords.session)) network?.installSession?.(authRecords.session);
+    const owner = change.session?.owner;
+    const result = await writer.commit((latest, context) => {
+      if ((original.storageGeneration ?? 0) !== (latest.storageGeneration ?? 0) ||
+          change.action !== 'forget' && !sameProfile(original, latest) ||
+          change.action === 'login' && (!owner || !valid() || loginFence(owner, latest) !== change.credentialRevision) ||
+          change.fence !== undefined && change.fence !== sessionFence(change.site, latest)) return abort;
+      if (change.action === 'login') context.cancelIf(() => !valid());
+      const previous = latest.auth?.session ?? emptySession(latest.active.prefs.route);
+      const credentials = change.remember || change.forgotten
+        ? editCredentials(latest.auth?.credentials, change.remember, change.forgotten) : latest.auth?.credentials ?? null;
+      let session = previous, active = latest.active, inactive = latest.inactive;
+      switch (change.action) {
+        case 'route':
+          session = { ...previous, route: change.session!.route };
+          active = { ...active, prefs: { ...active.prefs, route: session.route },
+            edited: [...new Set([...active.edited ?? [], 'route'])] };
+          break;
+        case 'session': session = clearSessionSite(previous, clear!); break;
+        case 'refresh': session = change.reduceSession!(previous); break;
+        case 'login':
+        case 'logout': {
+          session = change.reduceSession?.(previous) ?? emptySession(active.prefs.route);
+          const selected = selectAccount(latest, session.owner, session.route);
+          active = selected.record;
+          inactive = [...selected.profiles];
+          break;
+        }
       }
-      legacySessionHandled = result.legacySessionHandled ?? false;
-      forgotten = result.forgotten ?? [];
-      if (change.action === 'login' || change.action === 'logout' || change.action === 'route' || change.action === 'session') {
-        invalidate();
-        saved = result.active;
-        profiles = new Map(result.inactive);
-        restoreView({ ...networkState(), ...(change.action === 'logout' ? { login: idleStep, vpnLogin: idleStep } : {}) });
-        if (!demo || change.action === 'logout') automaticPublish(change.action === 'logout');
-      } else if (change.action === 'forget') patch({ savedAccounts: network?.savedAccounts() ?? [] });
+      return { ...latest, active, inactive, auth: { session, credentials },
+        ...(clearRevision && { sessionClearRevisions: clear ? { ...latest.sessionClearRevisions, [clear]: clearRevision } :
+          fromEntries(sessionSiteIds.map(site => [site, clearRevision])) }),
+        ...(forgottenRevision && { credentialRevisions: { ...latest.credentialRevisions, [change.forgotten!]: forgottenRevision },
+          forgotten: [...new Set([...latest.forgotten ?? [], change.forgotten!])] }),
+        ...(change.action === 'login' || change.action === 'logout' ? { legacySessionHandled: true } : {}) };
     });
+    if (!result) return false;
+    activate();
+    network?.installSession?.(result.auth!.session);
+    network?.installCredentials?.(result.auth!.credentials);
+    if (clear) roomScope = undefined;
+    if (!demo) patch({ ...networkState(), ...(change.action === 'logout' ? { login: idleStep, vpnLogin: idleStep } : {}) });
+    if (change.action === 'login' || change.action === 'logout' || change.action === 'route') automaticPublish(change.action === 'logout');
+    return true;
   }
 
   function cancelLogin(route: Route) {
@@ -973,16 +948,12 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     const revision = epoch;
     const step = await action();
     if (!network?.records && step.step === 'success') {
-      const committed = await writer.transaction(() => {
-        const selected = selectAccount(step.username, route);
-        return { ...archive(), active: selected.record, inactive: [...selected.profiles] };
-      }, () => epoch === revision && current(), result => {
-          invalidate();
-          saved = result.active;
-          profiles = new Map(result.inactive);
-          restoreView(networkState());
-          automaticPublish();
-        });
+      const committed = await writer.commit(latest => {
+        if (epoch !== revision || !current()) return abort;
+        const selected = selectAccount(latest, step.username, route);
+        return { ...latest, active: selected.record, inactive: [...selected.profiles] };
+      });
+      if (committed) automaticPublish();
       if (!committed) return idleStep;
     }
     if (step.step !== 'idle' && current() && (!network?.records || revision === epoch)) {
@@ -1031,7 +1002,8 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     forgotten = head.forgotten ?? [];
     storageReset = head.storageReset;
     storageResetAcknowledged = head.storageResetAcknowledged ?? false;
-    writer.restore(loaded, archive());
+    const startingArchive = archive();
+    writer.restore(loaded, startingArchive);
     const unverifiedLegacySession = !legacySessionHandled && authRecords?.session.owner &&
       saved.migration?.imported.some(path => /^session\.(?:enc|json)$/.test(path));
     if (unverifiedLegacySession && authRecords && saved.migration) {
@@ -1056,6 +1028,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     }
     let migrated = false;
     const generation = storageGeneration;
+    let applyMigration: ((latest: StateArchive) => StateArchive) | undefined;
     const startupPersist = scopedPersist(generation, requireStartup);
     if (host.legacy && !legacyMigrationBlocked && !migrationDone) {
       const { migrateLegacy } = await import('./migrate/index.ts');
@@ -1079,28 +1052,34 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
         edited: [...new Set([...target.edited ?? [], ...saved.edited ?? []])],
       } : target;
       let oa: LegacyOaFile | undefined;
-      await migrateLegacy(host.legacy, migrationPersist, now(), current, async data => { oa = data; }, async state => {
+      await migrateLegacy(host.legacy, migrationPersist, now(), current, async data => { oa = data; }, async (state, reduce) => {
         requireStartup();
+        let importNotices: NoticeReduction | undefined;
         if (oa) {
           const { createNoticesModule } = await import('./notices/index.ts');
-          const imported = createNoticesModule({ ...ctx, readCache: async () => null,
-            async writeCache({ items, subscriptions: _, ...noticeMeta }) {
-              const notices = new Map(state.notices.map(item => [item.id, item]));
-              for (const item of items) notices.set(item.id, { ...item, read: notices.get(item.id)?.read ?? item.read });
-              state.notices = [...notices.values()];
-              state.noticeMeta = { ...state.noticeMeta, ...noticeMeta };
-            },
+          const imported = createNoticesModule({ ...ctx, readCache: () => noticeCache(state),
+            async commitCache(op) { importNotices = op; },
           });
           await imported.importLegacyOa(oa);
         }
         requireStartup();
         migrated = true;
-        migrationOwner = state.account?.username ?? owner;
-        if (owner === active) saved = normalizeSaved(state, now());
-        else {
-          profiles.delete(owner);
-          profiles.set(migrationOwner, normalizeSaved(state, now()));
-        }
+        applyMigration = latest => {
+          const ownerNow = latest.active.account?.username ?? null;
+          const inactive = new Map(latest.inactive);
+          const target = owner === ownerNow ? latest.active : inactive.get(owner);
+          if (!target || target.migration?.complete) return latest;
+          const record = reduce(target);
+          if (importNotices) {
+            const { items, subscriptions, ...noticeMeta } = importNotices(noticeCache(record));
+            Object.assign(record, { notices: items, subscriptions, noticeMeta });
+          }
+          const next = canonicalSavedNotices(normalizeSaved(record, now()));
+          if (owner === ownerNow) return { ...latest, active: next, migrationOwner: next.account?.username ?? owner };
+          inactive.set(owner, next);
+          return { ...latest, inactive: [...inactive], migrationOwner: owner };
+        };
+        saved = applyMigration(archive()).active;
       }, { sessionHandled: legacySessionHandled, async wasForgotten(username) {
         return forgotten.includes(username) || await host.prefs.get(legacyForgottenKey(username)) === true;
       } });
@@ -1115,7 +1094,36 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     legacyRecords.clear();
     const replaced = migrated || upgrading || unverifiedLegacySession;
     if (replaced) {
-      if (!await writer.transaction(archive, () => !pendingReset && generation === storageGeneration, acceptExternal)) return;
+      const recovered = authRecords;
+      const committed = await writer.commit(latest => {
+        if (pendingReset || generation !== (latest.storageGeneration ?? 0)) return abort;
+        let next = applyMigration?.(latest) ?? latest;
+        const username = latest.active.account?.username ?? '';
+        const sessionCurrent = sameProfile(startingArchive, latest) &&
+          sessionFence(undefined, startingArchive) === sessionFence(undefined, latest);
+        if (unverifiedLegacySession && sessionCurrent && !latest.legacySessionHandled && next.active.migration) {
+          next = { ...next, migrationOwner: null, legacySessionHandled: true,
+            active: { ...next.active, account: null, migration: { ...next.active.migration, requiresLogin: true } },
+            auth: { session: emptySession(next.active.prefs.route), credentials: next.auth?.credentials ?? null } };
+        }
+        let credentials = next.auth?.credentials ?? null;
+        const accounts = recovered?.credentials?.accounts ?? [];
+        for (const account of [...accounts].reverse()) {
+          if (forgetRevision(account.username, startingArchive) !== forgetRevision(account.username, latest) ||
+              latest.forgotten?.includes(account.username) || credentials?.accounts?.some(item => item.username === account.username)) continue;
+          credentials = editCredentials(credentials, account);
+        }
+        if (!next.auth && recovered) {
+          const session = sessionCurrent && forgetRevision(username, startingArchive) === forgetRevision(username, latest)
+            ? { ...recovered.session, route: next.active.prefs.route } : emptySession(next.active.prefs.route);
+          if (!next.active.account && session.owner) next = { ...next,
+            active: { ...next.active, account: { username: session.owner, studentId: accountId(session.owner) } } };
+          return { ...next, auth: { session, credentials } };
+        }
+        return next.auth && credentials !== next.auth.credentials ? { ...next, auth: { ...next.auth, credentials } } : next;
+      });
+      if (!committed) return;
+      await acceptExternal(committed, false);
     } else {
       writer.restore(loaded, archive());
       await writer.refresh();
@@ -1170,11 +1178,14 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
   }
 
   async function resetStorage(notice: NonNullable<AppState['storageReset']>) {
+    await writer.refresh(true);
     await writer.reset(notice);
     if (host.legacy) await host.prefs.set(legacyMigrationDone, true);
     const generation = storageGeneration;
     const needsNotice = () => generation === storageGeneration && legacyMigrationBlocked && !storageReset && !storageResetAcknowledged;
-    if (needsNotice()) await writer.transaction(() => ({ ...archive(), storageReset: notice }), needsNotice, acceptExternal);
+    if (needsNotice()) await writer.commit(latest => generation === latest.storageGeneration &&
+      latest.legacyMigrationBlocked && !latest.storageReset && !latest.storageResetAcknowledged
+      ? { ...latest, storageReset: notice } : abort);
   }
 
   async function resume() {
@@ -1182,6 +1193,13 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     await writer.refresh();
     patch({ exams: refreshedExams(source()) });
     await publish(false, true);
+  }
+
+  function slotsForTerm(record: SavedState, term: string) {
+    const archived = record.history?.[term], current = term === record.term;
+    const slots = current ? record.schoolSlots : archived?.schedule?.slots ?? [];
+    const adjustments = current ? record.adjustments : archived?.adjustments;
+    return applyAdjustments(slots, record.prefs.applyAdjustments && adjustments?.term === term ? adjustments.items : []).slots;
   }
 
   const schedule: SuperJLU['schedule'] = {
@@ -1207,41 +1225,46 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     overlayEdits: () => overlayEdits(baseSlots, termOverlay(source().overlay, source().term)),
     async overlay(op) {
       await init();
-      const record = copySource(), term = record.term, before = record.overlay;
-      if (op.op === 'undo') {
-        if (record.overlayUndo?.term !== term) throw new Error('没有可以撤销的课表修改');
-        record.overlay = record.overlayUndo.before;
-        record.overlayUndo = undefined;
-      } else {
-        const current = termOverlay(before, term);
-        const seed = JSON.stringify([draftOwner, ++draftNumber]);
-        const id = Number.parseInt(hashText(seed), 36).toString(16).padStart(8, '0');
-        const list = op.op === 'reset' ? [] : changeOverlay(current, op.op === 'ack' ? baseSlots : store.get().slots, op, id);
-        record.overlay = { version: 2, terms: { ...before.terms, [term]: list } };
-        record.overlayUndo = { term, before };
-      }
-      if (op.op === 'reset') record.edited = [...new Set([...record.edited ?? [], 'overlay:' + term])];
-      await publishAfter(commit(record, scheduleState(record)));
+      const term = source().term;
+      const seed = JSON.stringify([draftOwner, ++draftNumber]);
+      const id = Number.parseInt(hashText(seed), 36).toString(16).padStart(8, '0');
+      await publishAfter(editProfile(record => {
+        const before = record.overlay;
+        if (op.op === 'undo') {
+          if (record.overlayUndo?.term !== term) throw new Error('没有可以撤销的课表修改');
+          record.overlay = record.overlayUndo.before;
+          record.overlayUndo = undefined;
+        } else {
+          const base = slotsForTerm(record, term);
+          const current = termOverlay(before, term);
+          const list = op.op === 'reset' ? [] : changeOverlay(current, op.op === 'ack' ? base : applyOverlay(base, current).slots, op, id);
+          record.overlay = { version: 2, terms: { ...before.terms, [term]: list } };
+          record.overlayUndo = { term, before };
+        }
+        if (op.op === 'reset') record.edited = [...new Set([...record.edited ?? [], 'overlay:' + term])];
+        return record;
+      }));
     },
     exportOverlay: () => JSON.stringify(source().overlay, null, 2),
     async importOverlay(raw) {
       await init();
-      const record = copySource(), term = record.term;
-      const imported = readOverlay(raw, term);
-      const before = record.overlay;
-      record.overlay = { version: 2, terms: { ...before.terms, ...imported.terms } };
-      record.overlayUndo = { term, before };
-      record.edited = [...new Set([...record.edited ?? [], ...Object.keys(imported.terms).map(key => 'overlay:' + key)])];
-      const { applied, issues } = applyOverlay(baseSlots, termOverlay(imported, term));
-      await publishAfter(commit(record, scheduleState(record)));
-      return { applied, issues };
+      const term = source().term, imported = readOverlay(raw, term);
+      let result!: ReturnType<typeof applyOverlay>;
+      await publishAfter(editProfile(record => {
+        const before = record.overlay;
+        record.overlay = { version: 2, terms: { ...before.terms, ...imported.terms } };
+        record.overlayUndo = { term, before };
+        record.edited = [...new Set([...record.edited ?? [], ...Object.keys(imported.terms).map(key => 'overlay:' + key)])];
+        result = applyOverlay(slotsForTerm(record, term), termOverlay(imported, term));
+        return record;
+      }));
+      return { applied: result.applied, issues: result.issues };
     },
     async setTermStart(value) {
       await init();
       if (value !== null && !validDay(value)) throw new Error('请输入有效的开学日期');
-      const record = copySource();
-      record.termStarts = { ...record.termStarts, [record.term]: value === null ? null : mondayOf(value) };
-      await publishAfter(commit(record, scheduleState(record)));
+      const term = source().term, date = value === null ? null : mondayOf(value);
+      await publishAfter(editProfile(record => ({ ...record, termStarts: { ...record.termStarts, [term || record.term]: date } })));
     },
     exportIcs(opts) {
       const active = store.get();
@@ -1255,13 +1278,13 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     if (demo) throw new Error('请退出演示模式后使用这项服务');
     const generation = epoch;
     const result = await (operation ? operation() : pendingFeature());
+    await writer.refresh();
     if (generation !== epoch) throw new SessionExpiredError('jwxt', '账号或模式已切换，结果已过期');
     return result;
   }
 
   let mcpHandler: Promise<ReturnType<typeof createMcpHandler>> | undefined;
-  async function mcpApp() {
-    const view = assembleApp(host, options, () => demo);
+  async function mcpApp(view: CoreApp) {
     const input: CsvInputs = { ...options.mcpCsv };
     if (options.mcpFiles) {
       const files = options.mcpFiles, { csvEnv, csvKinds } = await import('./import/csv-workflow.ts');
@@ -1310,17 +1333,11 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
         await init();
         await network?.auth.logout(opts);
         if (network?.records) return;
-        await writer.transaction(() => {
-          const selected = selectAccount(null);
-          return { ...archive(), active: selected.record, inactive: [...selected.profiles], legacySessionHandled: true };
-        }, () => true, result => {
-            invalidate();
-            saved = result.active;
-            profiles = new Map(result.inactive);
-            legacySessionHandled = true;
-            restoreView({ ...networkState(), login: idleStep, vpnLogin: idleStep });
-            automaticPublish();
-          });
+        await writer.commit(latest => {
+          const selected = selectAccount(latest, null);
+          return { ...latest, active: selected.record, inactive: [...selected.profiles], legacySessionHandled: true };
+        });
+        automaticPublish();
       },
       async forgetAccount(username) {
         for (const route of ['direct', 'webvpn'] as const) {
@@ -1347,7 +1364,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
             patch({ session: { ...network.session(), jwxt, checkedAt: now() } });
             return jwxt;
           } catch (error) {
-            if (revision === epoch) patch({ session: before });
+            if (revision === epoch) patch(networkState());
             throw error;
           }
         })().finally(() => { if (checking?.generation === revision) checking = undefined; });
@@ -1393,39 +1410,52 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
       compute: opts => calculate(store.get().grades, opts),
       async saveScheme(input) {
         await init();
-        const record = copySource();
-        const existing = record.schemes.find(item => item.name === input.name.trim().slice(0, 40));
-        const scheme = saveScheme(existing, store.get().grades, input.name, input.base, input.selected);
-        record.schemes = [...record.schemes.filter(item => item.id !== scheme.id), scheme];
-        await commit(record, gradesState(record));
+        let scheme!: ReturnType<typeof saveScheme>;
+        await editProfile(record => {
+          const existing = record.schemes.find(item => item.name === input.name.trim().slice(0, 40));
+          scheme = saveScheme(existing, gradesState(record).grades!, input.name, input.base, input.selected);
+          return { ...record, schemes: [...record.schemes.filter(item => item.id !== scheme.id), scheme] };
+        });
         return scheme;
       },
       async deleteScheme(id) {
         await init();
-        const record = copySource();
-        record.schemes = record.schemes.filter(item => item.id !== id);
-        record.edited = [...new Set([...record.edited ?? [], 'scheme:' + id])];
-        if (record.prefs.defaultScheme === id) record.prefs = { ...record.prefs, defaultScheme: 'comprehensive' };
-        await commit(record, { ...gradesState(record), prefs: record.prefs });
+        await editProfile(record => {
+          record.schemes = record.schemes.filter(item => item.id !== id);
+          record.edited = [...new Set([...record.edited ?? [], 'scheme:' + id])];
+          if (record.prefs.defaultScheme === id) record.prefs = { ...record.prefs, defaultScheme: 'comprehensive' };
+          return record;
+        });
       },
       async importFile(name, base64) {
         await init();
-        const revision = epoch;
+        const original = archive(), revision = epoch;
         const { importBase64Grades } = await import('./import/index.ts');
         if (revision !== epoch) throw new Error('账号或模式已变更，请重新导入成绩单');
         const { grades, notes } = importBase64Grades(name, base64);
-        const record: SavedState = { ...source(), gradeSource: 'import', imported: { name, notes, grades } };
-        await commit(record, gradesState(record));
+        await editProfile(record => ({ ...record, gradeSource: 'import', imported: { name, notes, grades } }),
+          (latest = archive()) => sameProfile(original, latest));
         return { count: grades.length, notes };
       },
       async useSource(gradeSource) {
         await init();
-        const record = { ...source(), gradeSource };
-        if (gradeSource === 'import' && !record.imported) throw new Error('请先导入成绩单');
-        await commit(record, gradesState(record));
+        await editProfile(record => {
+          if (gradeSource === 'import' && !record.imported) throw new Error('请先导入成绩单');
+          return { ...record, gradeSource };
+        });
       },
     },
     rooms: {
+      async setFavorite(id, favorite) {
+        await init();
+        await editProfile(record => {
+          const favorites = new Set(record.prefs.roomFavorites);
+          if (favorite) favorites.add(id);
+          else favorites.delete(id);
+          return { ...record, prefs: { ...record.prefs, roomFavorites: [...favorites] },
+            edited: [...new Set([...record.edited ?? [], 'roomFavorites'])] };
+        });
+      },
       search: query => live(async () => {
         const { searchRooms } = await import('./rooms/search.ts');
         return searchRooms(app.rooms, store.get().calendar?.termStart ?? null, query);
@@ -1440,12 +1470,8 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
         await init();
         if (!notice) return;
         const generation = storageGeneration;
-        await writer.transaction(() => ({ ...archive(), storageReset: undefined, storageResetAcknowledged: true }),
-          () => generation === storageGeneration && sameReset(notice, storageReset), () => {
-          storageReset = undefined;
-          storageResetAcknowledged = true;
-          patch({ storageReset });
-        });
+        await writer.commit(latest => generation === latest.storageGeneration && sameReset(notice, latest.storageReset)
+          ? { ...latest, storageReset: undefined, storageResetAcknowledged: true } : abort);
       },
       refresh: opts => noticeAction(async () => { if (!demo) await (await noticesModule()).refresh(opts); }),
       search(q) {
@@ -1466,17 +1492,12 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
       },
       image: id => noticeAction(async () => demo ? pendingFeature() : (await noticesModule()).image(id)),
       markRead(id) {
-        const notices = store.get().notices.map(item => item.id === id ? { ...item, read: true } : item);
-        if (demo) {
-          demo.state = { ...demo.state, notices };
-          const detail = demo.details.get(id);
-          if (detail) demo.details.set(id, { ...detail, read: true });
-        } else {
-          customNotices?.markRead(id);
-          saved = { ...saved, notices };
-          void writer.save().catch(() => {});
-        }
-        patch({ notices });
+        customNotices?.markRead(id);
+        const writing = editProfile(record => ({ ...record,
+          notices: record.notices.map(item => item.id === id ? { ...item, read: true } : item) }));
+        void writing.catch(() => {});
+        const detail = demo?.details.get(id);
+        if (detail) demo!.details.set(id, { ...detail, read: true });
       },
       list: query => noticeAction(async () => {
         const module = await noticesModule();
@@ -1494,7 +1515,6 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
       }),
       unsubscribe: id => noticeAction(async () => {
         if (demo) return;
-        saved = { ...saved, edited: [...new Set([...saved.edited ?? [], 'subscription:' + id])] };
         await (await noticesModule()).unsubscribe(id);
       }),
       channels: () => customNotices?.channels() ?? noticeChannels(),
@@ -1554,9 +1574,10 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     update: {
       async check() {
         await init();
-        const revision = epoch;
+        const revision = epoch, updateRevision = saved.updateCheckRevision;
         const update = !demo && source().prefs.updateChannel !== 'off' && modules.update ? await modules.update.check() : null;
-        if (revision !== epoch) return null;
+        await writer.refresh();
+        if (revision !== epoch || updateRevision !== saved.updateCheckRevision || source().prefs.updateChannel === 'off') return null;
         patch({ update });
         return update;
       },
@@ -1564,9 +1585,14 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     widgets: { async publish() { await init(); await publish(); } },
     mcp: {
       handle(message) {
-        mcpHandler ??= import('./mcp/index.ts').then(async m => {
-          const view = await mcpApp();
-          return m.createMcpHandler(view, view.init);
+        mcpHandler ??= import('./mcp/index.ts').then(m => {
+          const view = assembleApp(host, options, () => demo);
+          let prepared: ReturnType<typeof mcpApp> | undefined;
+          return m.createMcpHandler(view, async () => {
+            await view.init();
+            prepared ??= mcpApp(view).catch(error => { prepared = undefined; throw error; });
+            return prepared;
+          });
         });
         return mcpHandler.then(handle => handle(message));
       },

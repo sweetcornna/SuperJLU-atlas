@@ -4,6 +4,7 @@ import { collegeCatalog } from './catalog.ts';
 
 export const schoolChannel = '179577';
 export const noticeSource = (id: NoticeChannel) => id.startsWith('oa:') ? 'oa' : id;
+export const canonicalChannel = (id: NoticeChannel) => id === 'oa:' + schoolChannel ? 'oa' : id;
 export const oaChannel = (id: NoticeChannel) => id === 'oa' ? schoolChannel : id.slice(3);
 export const noticeChannels = (): ReturnType<SuperJLU['notices']['channels']> => [
   { id: 'oa', name: '校内通知', group: '学校' },
