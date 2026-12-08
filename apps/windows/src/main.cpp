@@ -310,6 +310,9 @@ public:
             })) tray_refresh_due_ = utc_now();
             restore_tray_record(tray_storage_, L"reminders", [this](const auto& saved) { reminders_.restore(saved); });
             arm_notification();
+            if constexpr (debug_build) {
+                if (options_.local_test == L"tray-measure") tray_refresh_due_ = utc_now();
+            }
             arm_tray_refresh();
             SetTimer(window_, tray_timer, 15000, nullptr);
             network_token_ = NetworkInformation::NetworkStatusChanged(
@@ -598,7 +601,7 @@ private:
     void external_navigation(std::wstring_view url, std::wstring_view kind) {
         if (!options_.headless && (url.starts_with(L"https://") || url.starts_with(L"http://"))) {
             if constexpr (debug_build) {
-                if (options_.test_page) {
+                if (options_.test_page || options_.simulator_test) {
                     test_external_.Append(object({{L"kind", str(kind)}, {L"url", str(url)}}));
                     return;
                 }
@@ -793,6 +796,7 @@ private:
         KillTimer(window_, tray_refresh_timer);
         tray_refresh_due_ = 0;
         tray_refreshing_ = true;
+        tray_refresh_started_ = utc_now();
         start_webview();
     }
 
@@ -910,9 +914,12 @@ private:
             if (!ok)
                 OutputDebugStringW(args.GetStringAt(0).c_str());
             if constexpr (debug_build) {
-                if (options_.local_test == L"tray")
+                if (options_.local_test == L"tray" || options_.local_test == L"tray-measure")
                     atomic_write(root_ / L"tray-test-complete.json",
-                        utf8(object({{L"ok", boolean(ok)}, {L"error", arg(args, 0)}})));
+                        utf8(object({{L"ok", boolean(ok)}, {L"error", arg(args, 0)},
+                            {L"elapsedMs", num(static_cast<double>(utc_now() - tray_refresh_started_) / millis100ns)}})));
+                if (options_.local_test == L"tray-measure")
+                    PostMessageW(window_, WM_CLOSE, ok ? 0 : 1, 1);
             }
             tray_refresh_done_ = true;
         }
@@ -1273,6 +1280,7 @@ private:
     bool tray_refresh_done_ = false;
     bool activate_after_refresh_ = false;
     uint64_t tray_refresh_due_ = 0;
+    uint64_t tray_refresh_started_ = 0;
     HWND window_ = nullptr;
     HWND mask_ = nullptr;
     bool system_dark_;
@@ -1351,7 +1359,7 @@ Options options() {
                 for (int index = 3; index < count; ++index) result.argv.Append(str(values[index]));
             } else {
                 result.local_test = values[3];
-                result.start_in_tray = result.local_test == L"tray";
+                result.start_in_tray = result.local_test == L"tray" || result.local_test == L"tray-measure";
             }
             return result;
         }
