@@ -4,7 +4,7 @@ import { CliError, int, oneOf, parseArgs, value } from './args.ts';
 import type { Definitions, Options } from './args.ts';
 import { login, loginOptions, needsLogin } from './account.ts';
 import type { CliIo } from './account.ts';
-import { countdowns, currentDate, dateMs, dayOf, gpa, noticeRows, planCourses, range, showList, sourceId } from './views.ts';
+import { countdowns, currentDate, dateMs, dayOf, gpa, noticeRows, planCourses, range, showList, sourceId, terminalText } from './views.ts';
 
 type Output = { data: unknown; display: string; code?: number; raw?: boolean };
 type Context = { app: SuperJLU; options: Options; words: string[]; io: CliIo; emit(output: Output): void };
@@ -356,8 +356,9 @@ function splitCommand(argv: string[]) {
 export async function runCli(app: SuperJLU, argv: string[], io: CliIo): Promise<number> {
   const { name, rest } = splitCommand(argv);
   const json = rest.slice(0, rest.includes('--') ? rest.indexOf('--') : undefined).includes('--json');
+  // F-5：人读输出统一去除控制字符（防终端转义注入）；raw（ICS）与 JSON 保持原值
   const emit = (output: Output) => io.out(json ? JSON.stringify(output.data) + '\n'
-    : output.display + (output.raw ? '' : '\n'));
+    : output.raw ? output.display : terminalText(output.display) + '\n');
   try {
     const key = name === 'fetch' ? 'sync' : name;
     const command = key ? commands.get(key) : undefined;
@@ -384,7 +385,7 @@ export async function runCli(app: SuperJLU, argv: string[], io: CliIo): Promise<
     const code = error instanceof CliError ? error.code : expired ? 3 : 1;
     const message = error instanceof Error ? error.message : expired ? loginHint : '操作失败。';
     if (json) emit(out({ error: { code, message } }, message));
-    else io.err(message + '\n');
+    else io.err(terminalText(message) + '\n');
     return code;
   }
 }

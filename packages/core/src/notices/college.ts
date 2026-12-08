@@ -22,9 +22,18 @@ export const collegeChannels = new Map<NoticeSource, CollegeChannel>(
 const skipTitles = new Set(['查看详情', '查看详情+', '更多', '更多+', '查看更多', '查看更多+', 'more']);
 const bodaArticle = /info\/(\d+)\/(\d+)\.htm$/i;
 const contentArticle = /content_(\d+)\.html$/i;
-const eyouArticle = /[?&]c=View(?:&[^&]*)*&aid=(\d+)/i;
 const divliArticle = /\/(\d+)\.html$/i;
 const plain = (s: string) => s.replace(/\s+/g, ' ').trim();
+const listItem = (el: Element) => el.tag === 'li';
+const hospitalItem = (el: Element) => el.tag === 'div' && hasClass(el, 'li');
+
+function eyouId(href: string): string | undefined {
+  let view = false;
+  for (const param of href.matchAll(/[?&]c=View(?=&)|&aid=(\d+)/gi)) {
+    if (param[1] === undefined) view = true;
+    else if (view) return param[1];
+  }
+}
 
 function dateOf(s: string): string | null {
   const d = /(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})/.exec(s);
@@ -33,7 +42,7 @@ function dateOf(s: string): string | null {
 
 const widgetDates = [
   /<strong>\s*(\d{1,2})\s*<\/strong>\s*(\d{4})[-/.](\d{1,2})/i,
-  /<b>\s*(\d{1,2})\s*<\/b>\s*(?:<[^>]+>\s*)?\/?\s*(\d{4})[-/.](\d{1,2})/i,
+  /<b>\s*(\d{1,2})\s*<\/b>\s*(?:<[^<>]+>\s*)?(?:\/\s*)?(\d{4})[-/.](\d{1,2})/i,
   /<p>\s*(\d{1,2})\s*<\/p>\s*<p>\s*(\d{4})[-/.](\d{1,2})/i,
 ];
 function widgetDate(html: string): string | null {
@@ -48,8 +57,8 @@ function widgetDate(html: string): string | null {
   return null;
 }
 
-function find(el: Element, predicate: (child: Element) => boolean): Element | undefined {
-  for (const child of elements(el)) if (predicate(child)) return child;
+function find(el: Element, predicate: (child: Element) => boolean, skip?: (child: Element) => boolean): Element | undefined {
+  for (const child of elements(el, skip)) if (predicate(child)) return child;
   return undefined;
 }
 
@@ -103,17 +112,19 @@ export function parseCollegeList(html: string, source: NoticeSource): NoticeItem
     const el = list[i]!;
     if (channel.parser === 'boda') {
       if (el.tag !== 'li') continue;
-      const a = find(el, c => c.tag === 'a' && bodaArticle.test(c.attrs.href ?? ''));
+      // Each nested list item owns its links and date. Visit its subtree only for that item.
+      const a = find(el, c => c.tag === 'a' && bodaArticle.test(c.attrs.href ?? ''), listItem);
       if (!a) continue;
       const match = bodaArticle.exec(a.attrs.href ?? '')!;
       const title = a.attrs.title?.trim() ?? innerTitle(a);
-      if (skipTitles.has(title)) continue;
-      const date = dateOf(textContent(el, c => c.tag === 'a'))
-        ?? widgetDate(html.slice(a.innerStart, a.innerEnd)) ?? dateOf(plain(textContent(el)));
-      add(a.attrs.href, match[1] + '-' + match[2], title, date);
+      const id = match[1] + '-' + match[2];
+      if (!title || skipTitles.has(title) || seen.has(id)) continue;
+      const date = dateOf(textContent(el, c => c.tag === 'a' || listItem(c)))
+        ?? widgetDate(html.slice(a.innerStart, a.innerEnd)) ?? dateOf(plain(textContent(el, listItem)));
+      add(a.attrs.href, id, title, date);
     } else if (channel.parser === 'divli') {
-      if (el.tag !== 'div' || !hasClass(el, 'li')) continue;
-      const a = find(el, c => c.tag === 'a');
+      if (!hospitalItem(el)) continue;
+      const a = find(el, c => c.tag === 'a', hospitalItem);
       if (!a) continue;
       const p = find(a, c => hasClass(c, 'p'));
       const date = find(a, c => hasClass(c, 'y'));
@@ -122,7 +133,7 @@ export function parseCollegeList(html: string, source: NoticeSource): NoticeItem
       if (el.tag !== 'a') continue;
       const { href } = el.attrs;
       const eyou = channel.parser === 'eyou';
-      const id = (eyou ? eyouArticle : contentArticle).exec(href ?? '')?.[1];
+      const id = eyou ? eyouId(href ?? '') : contentArticle.exec(href ?? '')?.[1];
       if (!id) continue;
       const title = eyou ? plain(textContent(el)) : innerTitle(el);
       if (title.length < 4 || skipTitles.has(title)) continue;

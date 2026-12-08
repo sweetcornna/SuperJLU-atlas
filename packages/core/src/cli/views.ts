@@ -31,8 +31,12 @@ export function range(raw: string, label: string, min: number, max?: number, ope
   return [first, last];
 }
 
+export function terminalText(text: string): string {
+  return text.replace(/\r\n/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '');
+}
+
 export function showList<T>(rows: readonly T[], display: (row: T) => string, empty = '暂无数据。') {
-  return rows.length ? rows.map(display).join('\n') : empty;
+  return terminalText(rows.length ? rows.map(display).join('\n') : empty);
 }
 
 export function gpa(app: SuperJLU, options: Options) {

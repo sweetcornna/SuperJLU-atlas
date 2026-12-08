@@ -164,40 +164,38 @@ const closeOn: Record<string, [string[], string[]]> = {
 export function parseHtml(html: string): Document {
   const root: Element = { tag: '', attrs: {}, children: [], depth: 0, start: 0, innerStart: 0, innerEnd: html.length, end: html.length };
   const result: Element[] = [];
-  const stack = [root];
-  let overflow = 0;
+  const visible = [root];
+  // Keep closing information for all open tags, but only build the bounded tree.
+  const stack = [''];
+  const previous = [0];
+  const last = new Map<string, number>();
   function close(index: number, start: number, end: number) {
     while (stack.length > index) {
-      const el = stack.pop()!;
-      el.innerEnd = start;
-      el.end = stack.length === index ? end : start;
+      const tag = stack.pop()!, prior = previous.pop()!;
+      if (prior) last.set(tag, prior);
+      else last.delete(tag);
+      if (stack.length <= MAX_DEPTH) {
+        const el = visible.pop()!;
+        el.innerEnd = start;
+        el.end = stack.length === index ? end : start;
+      }
     }
   }
   function find(tags: string[], boundaries: string[] = []) {
-    for (let i = stack.length - 1; i > 0; i--) {
-      const tag = stack[i]!.tag;
-      if (boundaries.includes(tag)) break;
-      if (tags.includes(tag)) return i;
-    }
-    return 0;
+    let index = 0, boundary = 0;
+    for (const tag of tags) index = Math.max(index, last.get(tag) ?? 0);
+    for (const tag of boundaries) boundary = Math.max(boundary, last.get(tag) ?? 0);
+    return index > boundary ? index : 0;
   }
   for (const token of tokenize(html)) {
     if (token.type === 'text') {
-      stack[stack.length - 1]!.children.push(token.value);
+      visible[visible.length - 1]!.children.push(token.value);
     } else if (token.type === 'end') {
-      if (overflow) {
-        if (!voidTags.has(token.tag)) overflow--;
-        continue;
-      }
-      const index = find([token.tag]);
+      const index = last.get(token.tag);
       if (index) close(index, token.start, token.end);
     } else if (token.type === 'start') {
       const { tag, attrs, start, end, selfClosing } = token;
       const nesting = !selfClosing && !voidTags.has(tag);
-      if (overflow || stack.length > MAX_DEPTH) {
-        if (nesting) overflow++;
-        continue;
-      }
       const implied = Object.prototype.hasOwnProperty.call(closeOn, tag) ? closeOn[tag] : undefined;
       const index = implied ? find(...implied) : 0;
       if (index) close(index, start, start);
@@ -205,21 +203,42 @@ export function parseHtml(html: string): Document {
         const p = find(['p'], ['table', 'td', 'th']);
         if (p) close(p, start, start);
       }
-      const el = { tag, attrs, children: [], depth: stack.length, start, innerStart: end, innerEnd: end, end };
-      stack[stack.length - 1]!.children.push(el);
-      result.push(el);
-      if (nesting) stack.push(el);
+      if (stack.length <= MAX_DEPTH) {
+        const el: Element = { tag, attrs, children: [], depth: stack.length, start, innerStart: end, innerEnd: end, end };
+        visible[visible.length - 1]!.children.push(el);
+        result.push(el);
+        if (nesting) visible.push(el);
+      }
+      if (nesting) {
+        previous.push(last.get(tag) ?? 0);
+        last.set(tag, stack.length);
+        stack.push(tag);
+      }
     }
   }
   close(1, html.length, html.length);
   return { root, elements: result };
 }
 
-export function* elements(el: Element): Generator<Element> {
-  for (const child of el.children) {
-    if (typeof child === 'string') continue;
+export function* elements(el: Element, skip?: (el: Element) => boolean): Generator<Element> {
+  const parents = [el], indexes = [0];
+  while (parents.length) {
+    const depth = parents.length - 1;
+    const children = parents[depth]!.children;
+    const index = indexes[depth]!;
+    if (index === children.length) {
+      parents.pop();
+      indexes.pop();
+      continue;
+    }
+    indexes[depth] = index + 1;
+    const child = children[index]!;
+    if (typeof child === 'string' || skip?.(child)) continue;
     yield child;
-    yield* elements(child);
+    if (child.children.length) {
+      parents.push(child);
+      indexes.push(0);
+    }
   }
 }
 

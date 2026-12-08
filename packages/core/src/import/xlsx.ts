@@ -12,12 +12,18 @@ function unescapeXml(value: string): string {
   return decoded.replace(/_x([\da-fA-F]{4})_/g, (_, code: string) => String.fromCharCode(Number.parseInt(code, 16)));
 }
 function attr(source: string, name: string): string {
-  const match = new RegExp('(?:^|\\s)' + name + '\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\')').exec(source);
-  return match ? unescapeXml(match[1] ?? match[2]!) : '';
+  const attributes = /(?:^|\s)([\w.:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+  for (const match of source.matchAll(attributes)) {
+    if (name === 'sheetId' ? /^[\w.-]+:id$/.test(match[1]!) : match[1] === name) return unescapeXml(match[2] ?? match[3]!);
+  }
+  return '';
+}
+function tags(tag: string): RegExp {
+  // A literal '<' is illegal even inside an XML attribute value. It starts a new candidate.
+  return new RegExp(String.raw`<(/?)(?:[\w.-]+:)?${tag}(?=[\s/>])((?:"[^"<]*"|'[^'<]*'|[^<>"'])*)>`, 'g');
 }
 function* parts(xml: string, tag: string): Generator<[attributes: string, content: string]> {
-  const prefix = '(?:[\\w.-]+:)?';
-  const token = new RegExp('<(/?)' + prefix + tag + '(?=[\\s/>])((?:"[^"]*"|\'[^\']*\'|[^>"\'])*)>', 'g');
+  const token = tags(tag);
   let open: { at: number; attributes: string } | undefined;
   for (let match = token.exec(xml); match; match = token.exec(xml)) {
     const attributes = match[2]!;
@@ -34,8 +40,22 @@ function* parts(xml: string, tag: string): Generator<[attributes: string, conten
   }
 }
 function textNodes(source: string): string {
+  const token = tags('rPh');
+  const partsWithoutReadings: string[] = [];
+  let open = -1;
+  let at = 0;
+  for (let match = token.exec(source); match; match = token.exec(source)) {
+    if (match[1]) {
+      if (open < 0) continue;
+      partsWithoutReadings.push(source.slice(at, open));
+      at = token.lastIndex;
+      open = -1;
+    } else if (open < 0 && !match[2]!.endsWith('/')) {
+      open = match.index;
+    }
+  }
+  const plain = at ? partsWithoutReadings.join('') + source.slice(at) : source;
   const values: string[] = [];
-  const plain = source.replace(/<(?:[\w.-]+:)?rPh\b[^>]*>[\s\S]*?<\/(?:[\w.-]+:)?rPh\s*>/g, '');
   for (const [, text] of parts(plain, 't')) values.push(unescapeXml(text));
   return values.join('');
 }
@@ -96,7 +116,7 @@ export function* readXlsx(data: Uint8Array): Generator<{ name: string; rows: Ite
   if (!sheets.length) throw badFile('XLSX 未找到工作表');
   const read = new Set<string>();
   for (const [attributes] of sheets) {
-    const target = relations.get(attr(attributes, '[\\w.-]+:id'));
+    const target = relations.get(attr(attributes, 'sheetId'));
     if (!target || read.has(target)) continue;
     read.add(target);
     const source = xml(target);
