@@ -128,8 +128,10 @@ await check('notify.show', async () => {
   else await rejects('denied', 'notify.show', notice);
 });
 await check('widget.publish', async () => {
-  if (info.platform === 'ios' && !info.capabilities.includes('widgets')) {
-    return rejects('unsupported', 'widget.publish', snapshot);
+  if (info.platform === 'ios') {
+    assert(info.capabilities.includes('widgets'), '缺少 Widget 能力');
+    const large = {...snapshot, strings: {...snapshot.strings, fixture: '模拟课程'.repeat(3000)}};
+    await call('widget.publish', large);
   }
   await call('widget.publish', snapshot);
   await rejects('denied', 'widget.publish', {...snapshot, v: 99});

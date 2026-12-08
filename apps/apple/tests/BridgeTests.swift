@@ -8,9 +8,13 @@ final class BridgeTests: XCTestCase {
         defer { fixture.remove() }
         let server = try await LocalHTTP.start()
         defer { server.stop() }
-        let path = fixture.root.appendingPathComponent("widget.json")
+        #if os(iOS)
+        let snapshots = SnapshotStore(service: fixture.keys.service)
+        #else
+        let snapshots = SnapshotStore(root: fixture.root)
+        #endif
         let host = AppleHost(platform: "test", store: DiskStore(root: fixture.root, keys: fixture.keys),
-                             snapshotURL: { path }, legacyRoot: fixture.root.appendingPathComponent("legacy"))
+                             snapshots: snapshots, legacyRoot: fixture.root.appendingPathComponent("legacy"))
         let ui = TestUI()
         host.ui = ui
 
@@ -46,14 +50,35 @@ final class BridgeTests: XCTestCase {
 
         let snapshot: [String: Any] = ["v": 2, "timezone": "Asia/Shanghai", "sessions": [],
                                        "strings": [:], "theme": ["light": [:], "dark": [:]]]
+        XCTAssertNil(snapshots.read())
         _ = await invoke("widget.publish", [snapshot])
-        let stored = try Data(contentsOf: path)
-        XCTAssertEqual(try ScheduleSnapshot.decode(stored).v, 2)
+        XCTAssertEqual(snapshots.read()?.v, 2)
+        #if os(iOS)
+        let large = String(repeating: "模拟课程", count: 3_000)
+        var largeSnapshot = snapshot
+        largeSnapshot["strings"] = ["fixture": large]
+        _ = await invoke("widget.publish", [largeSnapshot])
+        let stored = try XCTUnwrap(snapshots.item.read())
+        XCTAssertLessThan(stored.count, SnapshotRecord.compressionThreshold)
+        XCTAssertEqual(snapshots.read()?.strings, ["fixture": large])
+        try fixture.assertSharedItem(account: snapshots.item.account)
+        #else
+        let stored = try Data(contentsOf: snapshots.url)
+        #endif
         // plat-7.3(2): the v1 Android parser accepted any version.
         for version in [1, 99] {
             _ = await invoke("widget.publish", [snapshot.merging(["v": version]) { _, new in new }], code: "denied")
         }
-        XCTAssertEqual(try Data(contentsOf: path), stored)
+        #if os(iOS)
+        XCTAssertEqual(try snapshots.item.read(), stored)
+        XCTAssertEqual(ui.snapshotChanges, 2)
+        try snapshots.item.replace(Data("LZFSE".utf8))
+        XCTAssertNil(snapshots.read())
+        try snapshots.item.replace(try encodedJSON(snapshot.merging(["v": 99]) { _, new in new }))
+        XCTAssertNil(snapshots.read())
+        #else
+        XCTAssertEqual(try Data(contentsOf: snapshots.url), stored)
+        #endif
         #if os(macOS)
         _ = await invoke("legacy.list")
         #else
@@ -85,6 +110,22 @@ final class BridgeTests: XCTestCase {
         XCTAssertEqual(malformed["id"] as? Int, 42)
         XCTAssertEqual((malformed["error"] as? [String: String])?["code"], "denied")
     }
+
+    #if os(iOS)
+    func testSnapshotRecordRoundTripsAcrossCompressionThreshold() throws {
+        let threshold = SnapshotRecord.compressionThreshold
+        for size in [0, 1, 255, threshold - 1, threshold, threshold + 1, 65_536, 262_144] {
+            let input = Data((0..<size).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+            let record = try SnapshotRecord.encode(input)
+            if size <= threshold {
+                XCTAssertEqual(record, input)
+            } else {
+                XCTAssertLessThan(record.count, size)
+            }
+            XCTAssertEqual(try SnapshotRecord.decode(record), input)
+        }
+    }
+    #endif
 
     func testSnapshotDatesAndClassBoundaries() throws {
         let data = Data("""
@@ -123,6 +164,7 @@ final class BridgeTests: XCTestCase {
 @MainActor
 private final class TestUI: HostUI {
     var calls: [String] = []
+    var snapshotChanges = 0
     var capabilities: [String] { [] }
     var appAppearance: [String: Any] { [:] }
 
@@ -132,5 +174,5 @@ private final class TestUI: HostUI {
         return null
     }
 
-    func snapshotChanged() {}
+    func snapshotChanged() { snapshotChanges += 1 }
 }

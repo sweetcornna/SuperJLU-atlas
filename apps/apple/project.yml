@@ -81,7 +81,9 @@ targets:
     platform: iOS
     sources:
       - Widget
+      - Shared/Keychain.swift
       - Shared/Snapshot.swift
+      - Shared/SnapshotStore.swift
       - Shared/Support.swift
     info:
       path: Config/Generated/Widget-Info.plist

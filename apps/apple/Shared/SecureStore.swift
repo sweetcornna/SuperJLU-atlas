@@ -1,6 +1,5 @@
 import CryptoKit
 import Foundation
-import Security
 
 enum JLUT1 {
     static let magic = Data("JLUT1".utf8)
@@ -30,67 +29,7 @@ enum JLUT1 {
     }
 }
 
-struct Keychain {
-    var service: String
-    var account = "storage-key"
-    var accessGroup: String? = nil
-    #if os(macOS)
-    var keychain: SecKeychain? = nil
-    var trustedExecutables: [URL] = []
-    #endif
-
-    private var query: [String: Any] {
-        var result: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account
-        ]
-        result[kSecAttrAccessGroup as String] = accessGroup
-        #if os(macOS)
-        if let keychain { result[kSecMatchSearchList as String] = [keychain] }
-        #endif
-        return result
-    }
-
-    func read() throws -> Data? {
-        var attributes = query
-        attributes[kSecReturnData as String] = true
-        attributes[kSecMatchLimit as String] = kSecMatchLimitOne
-        var value: CFTypeRef?
-        let status = SecItemCopyMatching(attributes as CFDictionary, &value)
-        if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess, let data = value as? Data else { throw failure(status) }
-        return data
-    }
-
-    @discardableResult
-    func add(_ data: Data) throws -> Bool {
-        var attributes = query
-        attributes[kSecValueData as String] = data
-        #if os(iOS)
-        attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        #else
-        attributes.removeValue(forKey: kSecMatchSearchList as String)
-        attributes[kSecUseKeychain as String] = keychain
-        if !trustedExecutables.isEmpty {
-            let trusted = try trustedExecutables.map { url in
-                var app: SecTrustedApplication?
-                let status = SecTrustedApplicationCreateFromPath(url.path, &app)
-                guard status == errSecSuccess, let app else { throw failure(status) }
-                return app
-            }
-            var access: SecAccess?
-            let status = SecAccessCreate("SuperJLU storage" as CFString, trusted as CFArray, &access)
-            guard status == errSecSuccess, let access else { throw failure(status) }
-            attributes[kSecAttrAccess as String] = access
-        }
-        #endif
-        let status = SecItemAdd(attributes as CFDictionary, nil)
-        if status == errSecDuplicateItem { return false }
-        guard status == errSecSuccess else { throw failure(status) }
-        return true
-    }
-
+extension Keychain {
     func storageKey(create: Bool) throws -> Data {
         if let key = try read() { return key }
         guard create else { throw HostFailure("crypto", "Storage key is missing") }
@@ -98,10 +37,6 @@ struct Keychain {
         // An App and a CLI may race to create their shared key.
         if try add(candidate) { return candidate }
         return try storageKey(create: false)
-    }
-
-    private func failure(_ status: OSStatus) -> HostFailure {
-        HostFailure("crypto", "Keychain: \(SecCopyErrorMessageString(status, nil) as String? ?? String(status))")
     }
 }
 

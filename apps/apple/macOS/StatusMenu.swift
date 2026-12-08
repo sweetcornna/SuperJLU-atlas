@@ -10,8 +10,7 @@ final class StatusMenu {
 
     func refresh() {
         let now = Date()
-        let path = appDataDirectory(test: BridgeTestMode.active).appendingPathComponent("widget-snapshot.json")
-        let snapshot = ScheduleSnapshot.read(at: path)
+        let snapshot = SnapshotStore(root: appDataDirectory(test: BridgeTestMode.active)).read()
         let next = snapshot?.currentOrNext(at: now)
         let today = snapshot?.today(at: now) ?? []
         item.button?.title = next.map { "SuperJLU · " + $0.title } ?? "SuperJLU"

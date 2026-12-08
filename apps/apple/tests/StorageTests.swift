@@ -56,6 +56,9 @@ final class StorageTests: XCTestCase {
         XCTAssertEqual(key.count, 32)
         XCTAssertFalse(try keys.add(Data(repeating: 0, count: 32)))
         XCTAssertEqual(try keys.read(), key)
+        #if os(iOS)
+        try fixture.assertSharedItem(account: keys.account)
+        #endif
         let disk = DiskStore(root: fixture.root, keys: keys)
         let first = try await disk.get("sample", encrypted: true)
         XCTAssertTrue(first is NSNull)
@@ -109,18 +112,35 @@ struct IsolatedStorage {
         guard status == errSecSuccess, let keychain else { throw HostFailure("crypto", "test Keychain \(status)") }
         keys = Keychain(service: appID + ".tests", keychain: keychain)
         #else
-        keys = Keychain(service: appID + ".tests." + UUID().uuidString, accessGroup: appGroup)
+        keys = Keychain(service: appID + ".tests." + UUID().uuidString)
         #endif
     }
+
+    #if os(iOS)
+    func assertSharedItem(account: String) throws {
+        let query = [kSecClass as String: kSecClassGenericPassword,
+                     kSecAttrService as String: keys.service,
+                     kSecAttrAccount as String: account,
+                     kSecReturnAttributes as String: true,
+                     kSecMatchLimit as String: kSecMatchLimitAll] as CFDictionary
+        var result: CFTypeRef?
+        XCTAssertEqual(SecItemCopyMatching(query, &result), errSecSuccess)
+        let items = try XCTUnwrap(result as? [[String: Any]])
+        XCTAssertEqual(items.count, 1)
+        let attributes = try XCTUnwrap(items.first)
+        let group = try XCTUnwrap(attributes[kSecAttrAccessGroup as String] as? String)
+        XCTAssertTrue(group.hasSuffix(appID + ".shared"), "Unexpected access group: \(group)")
+        XCTAssertEqual(attributes[kSecAttrAccessible as String] as? String,
+                       kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String)
+    }
+    #endif
 
     func remove() {
         #if os(macOS)
         if let keychain = keys.keychain { SecKeychainDelete(keychain) }
         #else
         SecItemDelete([kSecClass as String: kSecClassGenericPassword,
-                       kSecAttrService as String: keys.service,
-                       kSecAttrAccount as String: keys.account,
-                       kSecAttrAccessGroup as String: appGroup] as CFDictionary)
+                       kSecAttrService as String: keys.service] as CFDictionary)
         #endif
         try? FileManager.default.removeItem(at: root)
     }

@@ -38,10 +38,6 @@ struct ScheduleSnapshot: Decodable {
         return try decoder.decode(Self.self, from: data)
     }
 
-    static func read(at url: URL) -> Self? {
-        (try? Data(contentsOf: url)).flatMap { try? decode($0) }
-    }
-
     func currentOrNext(at date: Date) -> Session? {
         sessions.first { $0.end > date }
     }
@@ -68,15 +64,6 @@ struct ScheduleSnapshot: Decodable {
             if followingDay > date { boundaries.insert(followingDay) }
         }
         return [date] + boundaries.sorted()
-    }
-
-    static func location() -> URL? {
-        #if os(iOS)
-        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup)?
-            .appendingPathComponent("widget-snapshot.json")
-        #else
-        appDataDirectory().appendingPathComponent("widget-snapshot.json")
-        #endif
     }
 }
 
