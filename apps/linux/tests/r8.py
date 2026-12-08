@@ -56,12 +56,20 @@ def check_autostart(exe, output):
                            '后台设置的登录时启动按钮')
         assert control.get_name() == alternative[0], control.get_name()
         assert Atspi.Action.do_action(control, 0)
-        wait_for(lambda: entry.exists() and f'Exec="{image}" --background' in entry.read_text(), '写入当前 AppImage')
+        def installed():
+            text = entry.read_text() if entry.exists() else ''
+            return f'Exec="{image}" --background' in text and 'Hidden=true' not in text
+        wait_for(installed, '写入当前 AppImage')
         return (time.monotonic() - began) * 1000
 
     with (output / 'autostart.log').open('w') as log:
         with running(old, '--settings', stdout=log, stderr=log, env=env):
             enable(old)
+            with entry.open('a') as file:
+                file.write('Hidden=true\n')
+            subprocess.run([exe, '--settings'], env=env, check=True, timeout=10)
+            enable(old)
+            print('L9-2 · 后台设置识别 Xfce 关闭的条目，重新开启后去掉 Hidden=true')
         old.rename(old.with_suffix('.old'))
         with running(new, '--settings', stdout=log, stderr=log, env=env):
             elapsed = enable(new)
