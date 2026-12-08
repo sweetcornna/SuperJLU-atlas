@@ -44,6 +44,7 @@ export interface NoticeCache {
 }
 
 export type NoticeReduction = (latest: NoticeCache) => NoticeCache;
+export type NoticeRefreshResult = { hasMore: boolean } & ({ partial: true; error: unknown } | { partial?: never });
 type ChannelRefresh = { reduce: NoticeReduction; found: Set<string>; failure?: { error: unknown } };
 type OaPage = { page: number; total: number | null; more: boolean };
 type CachedArticle = Article & { oaVersion?: number };
@@ -146,7 +147,7 @@ export function createNoticesModule(ctx: Context) {
   let lastSave = Promise.resolve();
   let watching: Promise<NoticeMatch[]> | undefined;
   let watchingChannel: NoticeChannel | undefined;
-  let refreshTask: { more: boolean; result: Promise<{ hasMore: boolean }> } | undefined;
+  let refreshTask: { more: boolean; result: Promise<NoticeRefreshResult> } | undefined;
   const pendingDetails = new Map<string, Promise<CachedArticle>>();
   const imageWorkers = [Promise.resolve(), Promise.resolve(), Promise.resolve()];
   let imageRequest = 0;
@@ -276,7 +277,7 @@ export function createNoticesModule(ctx: Context) {
       }
     } catch (error) {
       if (cursor < start) throw error;
-      if (!(error instanceof NetworkError)) failure = { error };
+      failure = { error };
     }
     const found = new Set(items.keys());
     const reduce: NoticeReduction = latest => {
@@ -334,7 +335,7 @@ export function createNoticesModule(ctx: Context) {
     return { reduce: (latest: NoticeCache) => merge(latest, channel, items), found: new Set(items.map(articleKey)) };
   }
 
-  async function refreshAll(more: boolean) {
+  async function refreshAll(more: boolean): Promise<NoticeRefreshResult> {
     await init();
     const sources = [...new Set(ctx.noticeChannels?.() ?? ['oa' as const])];
     const results = await settleAll(sources.map(source => refreshChannel(source, more)));
@@ -342,11 +343,13 @@ export function createNoticesModule(ctx: Context) {
     if (completed.length) await commit(latest => completed.reduce((cache, result) => result.reduce(cache), latest));
     const error = results.find(r => r.status === 'rejected');
     if (error?.status === 'rejected') throw error.reason;
-    const partial = completed.find(result => result.failure);
-    if (partial) throw partial.failure!.error;
     // 学院频道没有分页；OA 栏目看保存的翻页位置
     const pages = current().oaPages;
-    return { hasMore: sources.some(source => isOa(source) && !!pages?.[oaChannel(source)]?.more) };
+    const hasMore = sources.some(source => isOa(source) && !!pages?.[oaChannel(source)]?.more);
+    const failure = completed.find(result => result.failure)?.failure;
+    if (!failure) return { hasMore };
+    if (failure.error instanceof NetworkError) return { hasMore, partial: true, error: failure.error };
+    throw failure.error;
   }
 
   function refresh({ more = false } = {}) {
@@ -487,7 +490,7 @@ export function createNoticesModule(ctx: Context) {
     return pending;
   }
 
-  const module: SuperJLU['notices'] = {
+  const module = {
     refresh, list, watch,
     async matches(since = '') { await init(); return (current().matches ?? []).filter(item => item.matchedAt > since); },
     catalog: () => noticeCatalog(current().oaNames),
@@ -528,7 +531,7 @@ export function createNoticesModule(ctx: Context) {
         items: cache.items.map(i => i.matched.includes(id) ? { ...i, matched: i.matched.filter(x => x !== id) } : i) }), id);
     },
     channels: noticeChannels,
-  };
+  } satisfies SuperJLU['notices'];
 
   return Object.assign(module, {
     init, flush: () => lastSave,

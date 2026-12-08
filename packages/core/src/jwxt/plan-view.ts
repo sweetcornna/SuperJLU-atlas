@@ -16,15 +16,34 @@ export function renderCompletion(meta: CompletionData | null, plan: PlanData | n
     } : node);
   }
 
+  const courses = plan ? resolvePlanCourses(plan.courses, grades, slots) : [];
+  const { roots, extras } = renderPlanGroups([...known.values()], courses);
+  if (plan && includeScheduleOnly) {
+    const names = new Set(plan.courses.map(course => course.name));
+    const codes = new Set(plan.courses.map(course => course.code));
+    for (const slot of slots) {
+      if (names.has(slot.name) || slot.code && codes.has(slot.code)) continue;
+      extras.courses.push({ code: slot.code ?? '', name: slot.name, credit: 0, status: '在修' });
+      names.add(slot.name);
+      if (slot.code) codes.add(slot.code);
+    }
+  }
+  if (extras.courses.length) roots.push(extras);
+  return { plan: meta?.plan ?? '', totalRequired: meta?.totalRequired ?? roots.reduce((total, group) => total + group.required, 0),
+    totalEarned: meta?.totalEarned ?? roots.reduce((total, group) => total + group.earned, 0),
+    groups: roots, fetchedAt: meta?.fetchedAt ?? plan!.fetchedAt };
+}
+
+export function renderPlanGroups(nodes: PlanNode[], courses: ReturnType<typeof resolvePlanCourses>) {
   const groups = new Map<string, CompletionGroup>();
-  for (const node of known.values()) groups.set(node.code, {
+  for (const node of nodes) groups.set(node.code, {
     code: node.code, name: node.name, required: node.required ?? 0, earned: node.earned ?? 0, inProgress: 0, children: [], courses: [],
   });
   const groupsByName = new Map<string, CompletionGroup | null>();
   for (const group of groups.values()) groupsByName.set(group.name, groupsByName.has(group.name) ? null : group);
   const roots: CompletionGroup[] = [];
   const linked = new Map<string, string>();
-  for (const node of known.values()) {
+  for (const node of nodes) {
     const group = groups.get(node.code)!;
     const parent = groups.get(node.parent);
     let ancestor = parent?.code;
@@ -35,24 +54,13 @@ export function renderCompletion(meta: CompletionData | null, plan: PlanData | n
     } else roots.push(group);
   }
   const extras: CompletionGroup = { code: 'unmatched', name: '其他课程', required: 0, earned: 0, inProgress: 0, courses: [], children: [] };
-  const names = new Set<string>(), codes = new Set<string>();
-  for (const { course, score, term, status } of plan ? resolvePlanCourses(plan.courses, grades, slots) : []) {
-    names.add(course.name);
-    if (course.code) codes.add(course.code);
+  for (const { course, score, term, status } of courses) {
     const group = groups.get(course.groupCode) ?? groupsByName.get(course.group) ?? extras;
     group.courses.push({ code: course.code, name: course.name, credit: course.credit, status,
       score: score || undefined, term: term || undefined,
       nature: course.nature, category: course.category, hours: course.hours, examType: course.examType,
       dept: course.dept, substituteFrom: course.substituteFrom, substituteTo: course.substituteTo });
   }
-  if (plan && includeScheduleOnly) for (const slot of slots) {
-    if (names.has(slot.name) || slot.code && codes.has(slot.code)) continue;
-    extras.courses.push({ code: slot.code ?? '', name: slot.name, credit: 0, status: '在修' });
-    names.add(slot.name);
-    if (slot.code) codes.add(slot.code);
-  }
-  if (extras.courses.length) roots.push(extras);
-
   function roll(group: CompletionGroup): number {
     let done = 0;
     for (const child of group.children) {
@@ -67,9 +75,8 @@ export function renderCompletion(meta: CompletionData | null, plan: PlanData | n
     return done;
   }
   for (const group of roots) roll(group);
-  return { plan: meta?.plan ?? '', totalRequired: meta?.totalRequired ?? roots.reduce((total, group) => total + group.required, 0),
-    totalEarned: meta?.totalEarned ?? roots.reduce((total, group) => total + group.earned, 0),
-    groups: roots, fetchedAt: meta?.fetchedAt ?? plan!.fetchedAt };
+  roll(extras);
+  return { roots, extras, groups };
 }
 
 export function selectPlanCourses(groups: CompletionGroup[], query: PlanCourseQuery = {}): PlanCourseView[] {

@@ -26,6 +26,25 @@ for (const [label, grades, match, substituteMatch] of [
     }
   }
 }
+const slot = (code, fields = {}) => ({ KCH: code, JXBID: code && `CLASS-${code}`, KCM: name, SKXQ: 1, KSJC: 1, JSJC: 2, SKZC: '11', ...fields });
+for (const [title, plan, slots, expected] of [
+  ['课表同课程号已选', [course('ENG201')], [slot('ENG201', { KCM: '专业英语（上）' })], [['ENG201', '在修', '']]],
+  ['课表只选两门同名课中的一门', [course('ENG101', { SFXK: '1' }), course('ENG201', { SFXK: '0' })],
+    [slot('ENG101')], [['ENG101', '在修', ''], ['ENG201', '未修', '']]],
+  ['同名唯一但两侧课程号不同', [course('ENG201')], [slot('ENG101')], [['ENG201', '未修', '']]],
+  ['课表无课程号且同名唯一', [course('ENG201')], [slot('')], [['ENG201', '在修', '']]],
+  ['方案无课程号且同名唯一', [course('')], [slot('ENG101')], [['', '在修', '']]],
+  ['课表无课程号且方案课同名', [course('ENG101'), course('ENG201')], [slot('')], [['ENG101', '未修', ''], ['ENG201', '未修', '']]],
+  ['方案无课程号且课表两门同名', [course('')], [slot('ENG101'), slot('ENG201')], [['', '未修', '']]],
+  ['方案无课程号且同一门课有两个时段', [course('')], [slot('ENG101'), slot('ENG101', { SKXQ: 2 })], [['', '在修', '']]],
+  ['方案标记已选且课表无对应时段', [course('ENG201', { SFXK: '1' })], [], [['ENG201', '在修', '']]],
+]) matrix.push({ title: 'R15-2 · ' + title, plan, slots, grades: [], expected });
+for (const [field, flag, status, v1Compatible] of [
+  ['SFTG', '1', '已修', true], ['SFTG', '否', '未通过'], ['SFTG', '0', '未通过'],
+  ['SFWC', '是', '已修'], ['SFWC', '0', '未修'], ['SFXD', '1', '已修'], ['SFXD', '否', '未修'],
+  ['XDZTDM', '1', '在修'], ['XDZTDM', '0', '在修'],
+]) matrix.push({ title: `R15-4 · ${field}=${flag} · 无成绩、方案已选`,
+  plan: [course('ENG201', { [field]: flag, SFXK: '1' })], grades: [], expected: [['ENG201', status, '']], v1Compatible });
 const examples = [
   {
     title: '审查复现：同名专业英语分属两组，未修筛选仍显示 ENG201',
