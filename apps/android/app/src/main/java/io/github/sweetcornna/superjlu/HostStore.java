@@ -187,7 +187,7 @@ final class HostStore {
     }
 
     boolean recordScheduleNotice(long coverageEnd) throws IOException {
-        String name = "schedule-update-periods";
+        String name = "android.schedule-update-periods";
         var previous = prefs.getStringSet(name, Collections.emptySet());
         String period = Long.toString(coverageEnd);
         if (previous.contains(period)) return false;
