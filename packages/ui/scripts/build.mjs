@@ -112,6 +112,11 @@ export async function buildAll({ dev = false, core = 'fake', quiet = false, budg
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  await buildAll({ dev: flag('dev'), core: opt('core', process.env.SJ_CORE ?? 'fake'), quiet: flag('quiet'), budget: !flag('no-budget') });
+  try {
+    await buildAll({ dev: flag('dev'), core: opt('core', process.env.SJ_CORE ?? 'fake'), quiet: flag('quiet'), budget: !flag('no-budget') });
+  } catch (e) {
+    console.error('构建失败：' + (e?.errors?.length ? e.errors.map(x => x.text).join('\n') : e?.message ?? e));
+    process.exitCode = 1;
+  }
 }
 export { context };
