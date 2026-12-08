@@ -7,5 +7,5 @@ export { createGradeRules, computeGrades, makeGrades, builtinSchemes } from './g
 export async function importGrades(name: string, data: Uint8Array) {
   return (await import('./import/index.ts')).importGrades(name, data);
 }
-export { examStatus } from './jwxt/rows.ts';
+export { examStatus } from './jwxt/exam-status.ts';
 export { weekOf, currentWeek, sessionsForWeek, sessionsForDay } from './timetable/index.ts';

@@ -1,6 +1,6 @@
 import type { NoticeDetail, Prefs } from '../api.ts';
 import { makeGrades } from '../grades/index.ts';
-import { examStatus } from '../jwxt/rows.ts';
+import { examStatus } from '../jwxt/exam-status.ts';
 import { blankSaved, moduleIds } from '../state.ts';
 import type { SavedState } from '../state.ts';
 import { parseWeeks, slotFrom } from '../timetable/index.ts';

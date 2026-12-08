@@ -1051,3 +1051,249 @@ test('FX-R5：存储在条件写入途中重置时，旧保存操作收到错误
   assert.equal(app.state.get().prefs.theme, 'system');
   assert.equal(app.state.get().storageReset?.reason, 'corrupt');
 });
+
+test('R4-1：重置与首启补迁交错后旧账号和密码不会回写', async () => {
+  await fc.assert(fc.asyncProperty(fc.boolean(), async pauseRead => {
+    const { host, emit, values } = makeCasHost();
+    const active = { ...blankSaved(), account: { username: 'student' },
+      migration: { complete: false, at: now().toISOString(), imported: [], skipped: [], issues: [] } };
+    const credential = { username: 'student', password: 'fixture-password' };
+    await host.store.set('core_state', { version: 2, active, inactive: [],
+      auth: { session: { version: 3, owner: null, route: 'direct' }, credentials: { ...credential, accounts: [credential] } } });
+    const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+    host.legacy = {
+      async list() {
+        if (!pauseRead) { entered.resolve(); await release.promise; }
+        return ['credentials.json', 'data/calendar.json'];
+      },
+      async read(path) {
+        if (pauseRead && path === 'data/calendar.json') { entered.resolve(); await release.promise; }
+        return Buffer.from(path.endsWith('calendar.json') ? '{"term":"2026-2027-1","first_monday":"2026-09-07"}'
+          : '{"username":"student","password":"fixture-password"}').toString('base64');
+      },
+    };
+    const app = createSuperJLU(host, { now });
+    const starting = app.init();
+    await entered.promise;
+    await host.store.delete('core_state');
+    emit({ type: 'storageReset', reason: 'corrupt' });
+    release.resolve();
+    await starting;
+    assert.equal(app.state.get().account, null);
+    assert.deepEqual(app.state.get().savedAccounts, []);
+    assert.equal(app.state.get().storageReset?.reason, 'corrupt');
+    assert.doesNotMatch(JSON.stringify(values.get('core_state')), /student|fixture-password/);
+    const reopened = createSuperJLU(host, { now });
+    await reopened.init();
+    assert.deepEqual(reopened.state.get().savedAccounts, []);
+  }), { numRuns: 6, examples: [[false], [true]] });
+});
+
+test('R4-2：忘记与迟到验证交错，通知有无都不恢复密码', async () => {
+  await fc.assert(fc.asyncProperty(fc.boolean(), async observed => {
+    const { host, values, emit } = makeCasHost();
+    const remote = createFixtureServer();
+    remote.requireSecondFactor = false;
+    remote.sendResult = 'success';
+    Object.assign(host, { http: remote.host.http, image: remote.host.image });
+    const a = createSuperJLU(host, { now }), b = createSuperJLU(host, { now });
+    assert.equal((await a.auth.start('student', 'good', true)).step, 'success');
+    remote.requireSecondFactor = true;
+    assert.equal((await b.auth.start('student', '', true)).step, 'need-second-factor');
+    assert.equal((await b.auth.sendCode()).step, 'code-sent');
+    const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+    const request = host.http.request;
+    host.http.request = async req => {
+      if (req.body && new URLSearchParams(Buffer.from(req.body, 'base64').toString()).has('WxCode')) {
+        entered.resolve();
+        await release.promise;
+      }
+      return request(req);
+    };
+    const verifying = b.auth.verify('123456');
+    await entered.promise;
+    await a.auth.forgetAccount('student');
+    if (observed) {
+      emit({ type: 'storeChanged', names: ['core_state'] });
+      await b.init();
+      assert.deepEqual(b.state.get().savedAccounts, []);
+    }
+    release.resolve();
+    assert.equal((await verifying).step, 'idle');
+    assert.equal((values.get('core_state') as StateArchive).auth?.credentials, null);
+    assert.deepEqual(b.state.get().savedAccounts, []);
+    remote.requireSecondFactor = false;
+    assert.equal((await b.auth.start('student', 'good', true)).step, 'success');
+    assert.deepEqual(b.state.get().savedAccounts, ['student']);
+  }), { numRuns: 6, examples: [[false], [true]] });
+});
+
+test('R4-3：学期切换与迟到课表交错，旧课表进入归档', async () => {
+  await fc.assert(fc.asyncProperty(fc.boolean(), async observed => {
+    const { host, values, emit } = makeCasHost();
+    const oldTerm = '2026-2027-1', newTerm = '2026-2027-2';
+    const old = makeSchool(), next = makeSchool();
+    next.responses.dqxnxq = [{ DM: newTerm }];
+    next.responses.cxxszhxqkb![0]!.KCM = '新学期课程';
+    const a = createSuperJLU(host, { now, client: old.client });
+    const b = createSuperJLU(host, { now, client: next.client });
+    await a.sync.module('schedule');
+    old.responses.cxxszhxqkb![0]!.KCM = '旧学期迟到课程';
+    const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+    const emap = old.client.emap;
+    old.client.emap = async <T>(app, path, form) => {
+      if (path.endsWith('/cxxszhxqkb.do')) { entered.resolve(); await release.promise; }
+      return emap<T>(app, path, form);
+    };
+    const delayed = a.sync.module('schedule');
+    await entered.promise;
+    assert.equal((await b.sync.module('schedule')).status, 'ok');
+    if (observed) {
+      emit({ type: 'storeChanged', names: ['core_state'] });
+      await a.init();
+      assert.equal(a.state.get().calendar?.termId, newTerm);
+    }
+    release.resolve();
+    assert.equal((await delayed).status, 'stale');
+    const active = (values.get('core_state') as StateArchive).active;
+    assert.equal(active.term, newTerm);
+    assert.equal(active.schoolSlots[0]?.name, '新学期课程');
+    assert.equal(active.history?.[oldTerm]?.schedule?.slots[0]?.name, '旧学期迟到课程');
+    assert.equal(a.state.get().calendar?.termId, newTerm);
+  }), { numRuns: 6, examples: [[false], [true]] });
+});
+
+test('R4-5：合并或重读开学日期与提醒后发布最终计划', async () => {
+  const { host, record } = makeCasHost();
+  const first = createSuperJLU(host, { now, client: makeSchool().client });
+  const second = createSuperJLU(host, { now, client: makeSchool().client });
+  await first.sync.module('schedule');
+  await first.schedule.setTermStart('2026-09-07');
+  await second.init();
+  const compare = host.store.compareAndSet!;
+  const held = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  let blocked = false;
+  host.store.compareAndSet = async (name, rev, value) => {
+    if ((value as StateArchive).active?.prefs.classReminderMinutes === 10 && !blocked) {
+      blocked = true;
+      held.resolve();
+      await release.promise;
+    }
+    return compare(name, rev, value);
+  };
+  const reminder = first.settings.set('classReminderMinutes', 10);
+  await held.promise;
+  await second.schedule.setTermStart('2026-09-14');
+  release.resolve();
+  await reminder;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(record.notifications.at(-1)?.[0]?.at, '2026-09-14T07:50:00');
+  await second.init();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(record.notifications.at(-1)?.[0]?.at, '2026-09-14T07:50:00');
+});
+
+test('R4-6：双实例监视只认领一次同项命中并保留独立命中', async () => {
+  await fc.assert(fc.asyncProperty(fc.boolean(), async sameArticle => {
+    const { host, values } = makeCasHost(), shown: string[] = [];
+    host.notify.show = async item => { shown.push(item.id); };
+    const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+    let count = 0, watch = false;
+    const client = (id: string) => {
+      const { client } = makeSchool();
+      client.request = async (_method, url) => {
+        if (watch) {
+          if (++count === 2) entered.resolve();
+          await release.promise;
+        }
+        const item = watch ? id : '2000';
+        const body = `<tr><td><a class="font14" href="PortalInformation!getInformation.action?id=${item}&amp;channelId=179577">奖学金</a><span>昨天 08:20</span></td></tr>`;
+        return { status: 200, url, headers: new Map(), text: () => body, bytes: () => Buffer.from(body),
+          json: <T>() => JSON.parse(body) as T, timing: undefined };
+      };
+      return client;
+    };
+    const a = createSuperJLU(host, { now, client: client('2001') });
+    const b = createSuperJLU(host, { now, client: client(sameArticle ? '2001' : '2002') });
+    await a.notices.subscribe('奖学金');
+    assert.deepEqual(await a.notices.watch!(), []);
+    await b.init();
+    watch = true;
+    const runs = [a.notices.watch!(), b.notices.watch!()];
+    await entered.promise;
+    release.resolve();
+    const hits = (await Promise.all(runs)).flat();
+    const history = (values.get('core_state') as StateArchive).active.noticeMeta?.matches ?? [];
+    const expected = sameArticle ? ['2001'] : ['2001', '2002'];
+    assert.deepEqual(hits.map(item => item.id).sort(), expected);
+    assert.deepEqual(history.map(item => item.id).sort(), expected);
+    assert.deepEqual(shown.map(id => id.split(':').at(-1)).sort(), expected);
+  }), { numRuns: 8, examples: [[false], [true]] });
+});
+
+test('R4-7：非条件写入检测到外部覆盖并公开宿主限制', async () => {
+  const { host, emit, values } = makeHost();
+  const app = createSuperJLU(host, { now });
+  await app.settings.set('theme', 'dark');
+  const archive = values.get('core_state') as StateArchive;
+  const external = { ...archive, writeId: 'another-instance:1', active: { ...archive.active, prefs: blankSaved().prefs } };
+  await host.store.set('core_state', external);
+  emit({ type: 'storeChanged', names: ['core_state'] });
+  await app.init();
+  assert.equal(app.state.get().persistence.state, 'error');
+  assert.match(app.state.get().persistence.message!, /冲突/);
+  assert.equal(app.state.get().persistence.multiInstanceSafe, false);
+  assert.equal(app.state.get().persistence.warning, '该宿主不支持多实例安全写入');
+});
+
+test('R4-8：重置中断教室元数据的条件写入重试', async () => {
+  const { host, emit, values } = makeCasHost();
+  const { client } = makeSchool();
+  let metaRequests = 0;
+  client.emap = async <T>() => { metaRequests++; return { fields: ['SFKT'] } as T; };
+  const app = createSuperJLU(host, { now, client });
+  const compare = host.store.compareAndSet!;
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  host.store.compareAndSet = async (key, rev, value) => {
+    if (key === 'rooms_meta' && rev === 0) { entered.resolve(); await release.promise; }
+    return compare(key, rev, value);
+  };
+  const old = assert.rejects(app.rooms.meta(), /过期/);
+  await entered.promise;
+  await host.store.delete('rooms_meta');
+  await host.store.delete('core_state');
+  emit({ type: 'storageReset', reason: 'corrupt' });
+  await app.init();
+  release.resolve();
+  await old;
+  assert.equal(values.has('rooms_meta'), false);
+  assert.equal((await app.rooms.meta()).campuses[0]?.id, '01');
+  assert.equal(metaRequests, 2);
+});
+
+test('R4-7：写前发现已被另一个实例更新时拒绝旧记录', async () => {
+  const { host, values } = makeHost();
+  const app = createSuperJLU(host, { now });
+  await app.settings.set('theme', 'dark');
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const get = host.store.get;
+  app.state.subscribe(state => {
+    if (state.prefs.classReminderMinutes !== 10 || state.persistence.state !== 'pending') return;
+    host.store.get = async name => {
+      host.store.get = get;
+      const value = await get(name);
+      entered.resolve();
+      await release.promise;
+      return value;
+    };
+  });
+  const result = assert.rejects(app.settings.set('classReminderMinutes', 10), /冲突/);
+  await entered.promise;
+  const old = values.get('core_state') as StateArchive;
+  await host.store.set('core_state', { ...old, rev: old.rev! + 1, parentWriteId: old.writeId,
+    writeId: 'external:2', active: { ...old.active, prefs: { ...old.active.prefs, theme: 'light' } } });
+  release.resolve();
+  await result;
+  assert.equal((values.get('core_state') as StateArchive).active.prefs.theme, 'light');
+  assert.equal(app.state.get().persistence.state, 'error');
+});

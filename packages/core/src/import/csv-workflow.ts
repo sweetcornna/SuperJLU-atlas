@@ -28,7 +28,7 @@ const columns = {
   exams: ['课程', '开始', '结束', '地点', '座位号', '考试名称', '学期'],
 };
 function field(input: unknown) {
-  const text = String(input ?? '');
+  const text = String(input ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, '');
   return /[",\r\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
 }
 export function encodeCsv(kind: CsvKind, data: { schedule: TimetableSlot[]; grades: Grade[]; exams: Exam[] }, term?: string) {

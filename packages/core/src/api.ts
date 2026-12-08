@@ -136,7 +136,10 @@ export interface AppState {
   legacyLoginNeedsConfirmation?: boolean; // 旧版离线资料已导入，会话需要重新登录
   storageReset?: { reason: 'key-missing' | 'corrupt'; at: string }; // 本地存储已重置，等待用户确认
   classReminderCoveredThrough?: string | null; // 宿主实际登记的最晚提醒日期 YYYY-MM-DD
-  persistence?: { state: 'saved' | 'pending' | 'error'; message?: string }; // v1.1：本地写盘状态，error 时 UI 提示"未保存"，pause 会重试
+  persistence?: {
+    state: 'saved' | 'pending' | 'error'; message?: string;
+    multiInstanceSafe?: boolean; warning?: string;
+  }; // error 时 UI 提示"未保存"，pause 会重试
 }
 
 // ---------- API ----------
@@ -144,6 +147,7 @@ export type DiagnosticKind = 'explore' | 'gpa' | 'plan' | 'rooms' | 'oa';
 export interface DiagnosticReport {
   probe: DiagnosticKind; at: string; requests: number; ms: number;
   checks: { name: string; state: 'ok' | 'session-expired' | 'parse' | 'network' | 'error'; rows?: number; httpStatus?: number }[];
+  persistence?: AppState['persistence'];
 }
 export type CsvKind = 'schedule' | 'grades' | 'exams';
 export type CsvInputs = Partial<Record<CsvKind, string>>; // 文件内容以 base64 传给核心

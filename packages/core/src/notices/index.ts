@@ -1,4 +1,4 @@
-import { flatMap, settleAll } from '../compat.ts';
+import { flatMap, fromEntries, settleAll } from '../compat.ts';
 import type { NoticeChannel, NoticeDetail, NoticeItem, NoticeMatch, NoticeQuery, NoticeSource, Subscription, SuperJLU } from '../api.ts';
 import type { HostBridge } from '../host.ts';
 import { NetworkError, ParseError, SessionExpiredError } from '../internal.ts';
@@ -7,7 +7,7 @@ import { anonymousGet, decodeBase64, encodeBase64 } from '../network/public-http
 import { cleanHtml, httpUrl, imageLinks, legacyAttachment, mergeAttachments } from './article.ts';
 import type { Article, Attachment } from './article.ts';
 import { collegeChannels, parseCollegeDetail, parseCollegeList, restoreCollegeIdentity } from './college.ts';
-import { noticeMatchesText, noticeSource, oaChannel } from './channels.ts';
+import { noticeCatalog, noticeChannels, noticeMatchesText, noticeSource, oaChannel } from './channels.ts';
 import { cachedOaTime, isOaImage, OA_BASE, OA_CHANNEL, OA_LIST, oaDetailUrl, oaNeedsLogin, parseOaDetail, parseOaList,
   safeOaAttachment, safeOaUrl, shanghaiTime } from './oa.ts';
 import { upgradeSchoolUrl } from '../allowlist.ts';
@@ -23,6 +23,7 @@ interface Context {
   readCache?: () => Promise<NoticeCache | null>;
   subscriptionId?: () => string;
   writeCache?: (cache: NoticeCache, refresh: boolean, previous: NoticeCache) => Promise<void>;
+  claimMatches?: (cache: NoticeCache, previous: NoticeCache, candidates: NoticeMatch[]) => Promise<NoticeMatch[]>;
 }
 
 export interface NoticeCache {
@@ -36,6 +37,7 @@ export interface NoticeCache {
   oaNames?: Record<string, string>;
   seen?: Partial<Record<NoticeChannel, string[]>>;
   matches?: NoticeMatch[];
+  claimed?: Record<string, string[]>;
 }
 
 type CachedArticle = Article & { oaVersion?: number };
@@ -60,6 +62,19 @@ const referer = { Referer: OA_BASE };
 const accept: [string, string][] = [['Accept', 'text/html,image/*,*/*'], ['Accept-Language', 'zh-CN,zh;q=0.9']];
 const descending = (a: string, b: string) => a === b ? 0 : a > b ? -1 : 1;
 const articleKey = (item: NoticeItem) => restoreCollegeIdentity(item).id;
+
+export function claimNoticeMatches(cache: NoticeCache, candidates: NoticeMatch[]) {
+  const claims = new Map(cache.subscriptions.map(rule => [rule.id, new Set(cache.claimed?.[rule.id])]));
+  for (const item of cache.matches ?? []) claims.get(item.ruleId)?.add(articleKey(item));
+  const hits = candidates.filter(item => {
+    const seen = claims.get(item.ruleId), id = articleKey(item);
+    if (!seen || seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+  return { hits, cache: { ...cache, matches: [...hits, ...cache.matches ?? []].slice(0, 300),
+    claimed: fromEntries([...claims].map(([id, seen]) => [id, [...seen]])) } };
+}
 
 export function noticeOrder(a: NoticeItem, b: NoticeItem) {
   const byDate = Number(b.pinned) - Number(a.pinned) || descending(a.publishedAt ?? '', b.publishedAt ?? '');
@@ -135,13 +150,18 @@ export function createNoticesModule(ctx: Context) {
     });
   }
 
-  function save(refresh = false) {
+  function queueSave<T>(write: (snapshot: NoticeCache, previous: NoticeCache) => Promise<T>) {
     ctx.requireCurrent?.();
     const snapshot = cache, previous = staged;
     staged = snapshot;
-    const write = () => ctx.writeCache?.(snapshot, refresh, previous) ?? ctx.persist.set(cacheKey, snapshot);
-    lastSave = lastSave.then(write, write);
-    return lastSave;
+    const run = () => write(snapshot, previous);
+    const task = lastSave.then(run, run);
+    lastSave = task.then(() => {}, () => {});
+    return task;
+  }
+
+  function save(refresh = false) {
+    return queueSave((snapshot, previous) => ctx.writeCache?.(snapshot, refresh, previous) ?? ctx.persist.set(cacheKey, snapshot));
   }
 
   async function oaGet(url: string, image = false): Promise<Response> {
@@ -328,7 +348,8 @@ export function createNoticesModule(ctx: Context) {
     const subscribed = flatMap(cache.subscriptions, rule => rule.channel ? [rule.channel] : rule.sources === 'all' ?
       ctx.noticeChannels?.() ?? ['oa'] as const : rule.sources);
     const targets = [...new Set(channel ? [channel] : subscribed.length ? subscribed : ['oa' as const])];
-    const hits: NoticeMatch[] = [];
+    const candidates: NoticeMatch[] = [];
+    let hits: NoticeMatch[] = [];
     let observed = false;
     try {
       for (const target of targets) {
@@ -343,14 +364,19 @@ export function createNoticesModule(ctx: Context) {
           const body = cache.details[articleKey(item)]?.text ?? '';
           for (const rule of cache.subscriptions) {
             const words = ruleHits(rule, item, target, body);
-            if (words.length) hits.push({ ...item, ruleId: rule.id, keywordsHit: words, matchedAt: shanghaiTime(ctx.clock.now()) });
+            if (words.length) candidates.push({ ...item, ruleId: rule.id, keywordsHit: words, matchedAt: shanghaiTime(ctx.clock.now()) });
           }
         }
       }
     } finally {
       if (observed) {
-        cache = { ...cache, matches: [...hits, ...cache.matches ?? []].slice(0, 300) };
-        await save();
+        if (ctx.claimMatches) {
+          hits = await queueSave((snapshot, previous) => ctx.claimMatches!(snapshot, previous, candidates));
+          cache = claimNoticeMatches(cache, hits).cache;
+        } else {
+          ({ cache, hits } = claimNoticeMatches(cache, candidates));
+          await save();
+        }
         ctx.requireCurrent?.();
         await settleAll(hits.map(item => ctx.host.notify.show({ id: 'notice:' + item.ruleId + ':' + item.id,
           title: '新通知：' + item.keywordsHit.join(' / '), body: item.title, threadId: 'notices', deepLink: 'superjlu://tab/notices' })));
@@ -427,10 +453,7 @@ export function createNoticesModule(ctx: Context) {
   const module: SuperJLU['notices'] = {
     refresh, list, watch,
     async matches(since = '') { await init(); return (cache.matches ?? []).filter(item => item.matchedAt > since); },
-    catalog() {
-      return [...module.channels(), ...Object.entries(cache.oaNames ?? {}).filter(([id]) => id !== OA_CHANNEL)
-        .map(([id, name]) => ({ id: `oa:${id}` as const, name, group: '学校' }))];
-    },
+    catalog: () => noticeCatalog(cache.oaNames),
     search(q) {
       const query = q.trim();
       return cache.items.filter(i => !query || i.title.includes(query) || i.dept.includes(query));
@@ -466,9 +489,7 @@ export function createNoticesModule(ctx: Context) {
         items: cache.items.map(i => i.matched.includes(id) ? { ...i, matched: i.matched.filter(x => x !== id) } : i) };
       await save();
     },
-    channels() {
-      return [{ id: 'oa', name: '校内通知', group: '学校' }, ...[...collegeChannels.values()].map(({ id, name, group }) => ({ id, name, group }))];
-    },
+    channels: noticeChannels,
   };
 
   return Object.assign(module, {

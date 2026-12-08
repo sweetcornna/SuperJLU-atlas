@@ -24,3 +24,15 @@ test('教务字段类型混合时，各行解析器接受任意 JSON 输入行',
     parsePeriods([row]);
   }));
 });
+
+test('R4-UI P3-8：缺少考试任务号时，有教学班的考试改期保持 ID', () => {
+  const row = { KCM: '数学', KCH: 'math', JXBID: 'class-a', XNXQDM: '2026-2027-1',
+    KSMC: '期末', KSSJMS: '2026-09-08 10:10-12:10', JASMC: '一教', ZWH: '1' };
+  const original = parseExam(row)!;
+  const moved = parseExam({ ...row, KSSJMS: '2026-09-09 13:00-15:00', JASMC: '二教', ZWH: '2' })!;
+  assert.notEqual(original.start, moved.start);
+  assert.equal(original.id, moved.id);
+  assert.notEqual(original.id, parseExam({ ...row, JXBID: 'class-b' })?.id);
+  assert.notEqual(original.id, parseExam({ ...row, KSMC: '补考' })?.id);
+  assert.equal(parseExam({ ...row, KSRWID: 'school-id' })?.id, 'school-id');
+});

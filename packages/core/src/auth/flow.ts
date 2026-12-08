@@ -6,12 +6,11 @@ import type { Route, Response } from '../internal.ts';
 import type { CookieJar } from '../net/cookies.ts';
 import { encodeBase64 } from '../net/response.ts';
 import { within } from '../net/deadline.ts';
-import { CAS_BASE, CAS_ORIGIN, CAS_SERVICE, IEDU_ORIGIN, HTML_ACCEPT, PORTAL, casLoginUrl, emapIndex, looksLikeLogin } from '../net/sites.ts';
+import { CAS_BASE, CAS_ORIGIN, CAS_SERVICE, IEDU_ORIGIN, HTML_ACCEPT, PORTAL, casLoginUrl, emapIndex } from '../net/sites.ts';
 import type { Transport } from '../net/transport.ts';
 import { isVpnHost, VPN_SERVICE } from '../vpn/route.ts';
 import { confirmVpn } from '../vpn/session.ts';
 import { normalizeUsername } from './credentials.ts';
-import { classifyLoginHtml, friendlyCasError, loginFormAction, readLoginPage, schoolFault } from './html.ts';
 import type { LoginPage } from './html.ts';
 import type { Credential, Credentials } from './credentials.ts';
 import type { Sessions } from './sessions.ts';
@@ -23,6 +22,7 @@ interface Attempt {
   password: string;
   remember: boolean;
   epoch: number;
+  credentialRevision?: string;
   pending?: Pending;
   imageCode?: string;
   manualCaptcha?: boolean;
@@ -31,15 +31,16 @@ interface Attempt {
 }
 
 interface FlowOptions {
-  transport: Transport;
+  transport: Pick<Transport, 'request'>;
   sessions: Sessions;
   credentials: Credentials;
   image: HostBridge['image'];
   route: Route;
   now: () => number;
   onStep?: (step: LoginStep) => void;
-  accept(jar: CookieJar, username: string, ready: boolean, valid: () => boolean, remember?: Credential): Promise<boolean>;
-  retainCas(jar: CookieJar, username: string, remember?: Credential): void;
+  credentialRevision(username: string): string | undefined;
+  accept(jar: CookieJar, username: string, ready: boolean, valid: () => boolean, revision?: string, remember?: Credential): Promise<boolean>;
+  retainCas(jar: CookieJar, username: string, revision?: string, remember?: Credential): void;
 }
 
 const IDLE: LoginStep = { step: 'idle' };
@@ -83,7 +84,7 @@ function nextPending(page: LoginPage, previous: Pending): Pending {
   };
 }
 
-export async function prepareJwxt(transport: Transport, jar: CookieJar, route: Route): Promise<boolean> {
+export async function prepareJwxt(transport: Pick<Transport, 'request'>, jar: CookieJar, route: Route): Promise<boolean> {
   const apps = route === 'direct' ? ['wdkb', 'cjcx'] : ['wdkb'];
   const results = await Promise.all(apps.map(async app => {
     try {
@@ -128,7 +129,7 @@ export class LoginFlow {
         this.#publish(step);
         const result = await operation();
         if (this.#attempt !== attempt) return result.step === 'success' ? result : IDLE;
-        if (result.step === 'success' || (result.step === 'error' && (clearOnError || !attempt.pending))) this.#attempt = undefined;
+        if (result.step === 'success' || result.step === 'idle' || (result.step === 'error' && (clearOnError || !attempt.pending))) this.#attempt = undefined;
         return this.#publish(result);
       } catch (error) {
         if (this.#attempt !== attempt) return IDLE;
@@ -156,7 +157,8 @@ export class LoginFlow {
       this.#attempt = undefined;
       return Promise.resolve(this.#publish(rejected('wrong-password', '请填写统一身份认证账号（邮箱前缀）和密码')));
     }
-    const attempt: Attempt = { jar: this.#options.sessions.newJar(), username, password, remember, epoch: this.#options.sessions.epoch };
+    const attempt: Attempt = { jar: this.#options.sessions.newJar(), username, password, remember, epoch: this.#options.sessions.epoch,
+      credentialRevision: this.#options.credentialRevision(username) };
     this.#attempt = attempt;
     return this.#run(attempt, { step: 'submitting' }, () => this.#start(attempt), true);
   }
@@ -168,6 +170,7 @@ export class LoginFlow {
     const initial = await transport.request(jar, 'direct', 'GET', loginUrl, { raw: true, headers: LOGIN_HEADERS });
     if (this.#attempt !== attempt) return IDLE;
     if (initial.status !== 200) throw new NetworkError('http', `CAS 登录页 HTTP ${initial.status}`, initial.status);
+    const { classifyLoginHtml, friendlyCasError, loginFormAction, readLoginPage, schoolFault } = await import('./html.ts');
     const page = readLoginPage(initial.text());
     const lt = page.fields.get('lt');
     if (!lt) {
@@ -338,13 +341,15 @@ export class LoginFlow {
       attempt.pending = undefined;
       const available = sessions.hasCas(jar);
       if (available && this.#attempt === attempt && epoch === sessions.epoch) {
-        this.#options.retainCas(jar, attempt.username, attempt.remember ? { username: attempt.username, password: attempt.password } : undefined);
+        this.#options.retainCas(jar, attempt.username, attempt.credentialRevision,
+          attempt.remember ? { username: attempt.username, password: attempt.password } : undefined);
       }
       const hint = available ? '可通过应用内 WebVPN 继续，无需重发验证码。' : '';
       throw new NetworkError(available ? 'need-vpn' : error.kind,
         '二次认证已返回跳转，但后续连接失败；尚未完成登录。' + error.message + hint, error.status);
     }
     const text = reply.text();
+    const { classifyLoginHtml, friendlyCasError, readLoginPage } = await import('./html.ts');
     const page = readLoginPage(text);
     const step = classifyLoginHtml(text, page);
     if (step === 'success' && !text.includes('验证码错误') && landed(reply, route)) return this.#finish(attempt, reply);
@@ -363,6 +368,7 @@ export class LoginFlow {
     if (this.#attempt !== attempt) return IDLE;
     const committed = await accept(attempt.jar, attempt.username, route === 'direct' || ready,
       () => this.#attempt === attempt && epoch === sessions.epoch,
+      attempt.credentialRevision,
       attempt.remember ? { username: attempt.username, password: attempt.password } : undefined);
     return committed ? { step: 'success', username: attempt.username } : IDLE;
   }

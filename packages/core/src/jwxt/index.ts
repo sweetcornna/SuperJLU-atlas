@@ -144,7 +144,7 @@ export function createJwxtBatch(client: SchoolClient, persist: Persist, clock: C
       const data = await optional(load(owner, app, 'WdksapController/cxxsksap', 'cxxsksap', { requestParamStr: JSON.stringify(params) }), null) ??
         await load(owner, app, 'modules/wdksap/wdksap', 'wdksap', params);
       const at = now();
-      return data.rows.map(parseExam).filter(present).map(exam => ({ ...exam, status: examStatus(exam, at) }));
+      return data.rows.map(row => parseExam(row, s(row.XNXQDM) || xnxq)).filter(present).map(exam => ({ ...exam, status: examStatus(exam, at) }));
     },
     async calendar() {
       const { value } = await term('calendar');
