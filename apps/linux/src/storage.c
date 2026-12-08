@@ -375,9 +375,16 @@ static JsonNode *legacy_read(const char *root, const char *path, GError **error)
     return clear ? json_bytes(clear) : NULL;
 }
 
-static gboolean quarantine(const char *root, const char *dir, const char *reason,
-                           const char **reset, GError **error)
+static gboolean recover_store(const char *root, const char *dir, const char *reason,
+                              gboolean locked, const char **reset, GError **error)
 {
+    if (!locked) {
+        *reset = reason;
+        if (!*error)
+            fail(error, CRYPTO, "Secret Service key is missing");
+        return FALSE;
+    }
+    g_clear_error(error);
     g_autofree char *uuid = g_uuid_string_random();
     g_autofree char *backup = g_strdup_printf("%s/store-reset-%s-%s", root, reason, uuid);
     if (g_rename(dir, backup) < 0) {
@@ -388,7 +395,14 @@ static gboolean quarantine(const char *root, const char *dir, const char *reason
     return TRUE;
 }
 
-static JsonNode *store_locked(const char *root, const char *dir, const char *op, JsonArray *args,
+static gboolean store_write(const char *op)
+{
+    return g_str_equal(op, "store.set") || g_str_equal(op, "store.delete") ||
+           g_str_equal(op, "store.compareAndSet");
+}
+
+static JsonNode *store_access(const char *root, const char *dir, const char *op, JsonArray *args,
+                              gboolean locked,
                               guint8 key[KEY_SIZE], gboolean *checked, const char **reset,
                               const char **changed, GError **error)
 {
@@ -397,7 +411,7 @@ static JsonNode *store_locked(const char *root, const char *dir, const char *op,
     gboolean versioned = g_str_equal(op, "store.getVersioned");
     gboolean cas = g_str_equal(op, "store.compareAndSet");
     gboolean deleted = g_str_equal(op, "store.delete");
-    gboolean write = deleted || cas || g_str_equal(op, "store.set");
+    gboolean write = store_write(op);
     JsonNode *next = deleted ? NULL : arg(args, cas ? 2 : 1);
     JsonNode *expect = arg(args, 1);
     gint64 expected = node_int(expect);
@@ -426,7 +440,7 @@ static JsonNode *store_locked(const char *root, const char *dir, const char *op,
                 names = record_names(dir, error);
             if (!names)
                 return NULL;
-            if (names->len && !quarantine(root, dir, "key-missing", reset, error))
+            if (names->len && !recover_store(root, dir, "key-missing", locked, reset, error))
                 return NULL;
         }
     }
@@ -452,8 +466,7 @@ static JsonNode *store_locked(const char *root, const char *dir, const char *op,
         load_record(dir, name, key, &rev, &value, error);
     }
     if (g_error_matches(*error, HOST_ERROR, CRYPTO)) {
-        g_clear_error(error);
-        if (!quarantine(root, dir, "corrupt", reset, error))
+        if (!recover_store(root, dir, "corrupt", locked, reset, error))
             return NULL;
         g_clear_pointer(&value, json_node_unref);
         if (live)
@@ -514,6 +527,20 @@ JsonNode *storage_run(const char *op, JsonArray *args, gboolean *checked, const 
     }
     g_autofree char *root = g_build_filename(g_get_user_config_dir(), ATLAS_SERVICE, NULL);
     if (g_str_has_prefix(op, "store.")) {
+        g_autofree char *dir = g_build_filename(root, "store", NULL);
+        guint8 key[KEY_SIZE];
+        const char *changed = NULL;
+        if (!store_write(op)) {
+            // Each rename publishes the revision and ciphertext as one record.
+            const char *needs_recovery = NULL;
+            JsonNode *result = store_access(root, dir, op, args, FALSE, key, checked, &needs_recovery,
+                &changed, error);
+            gnutls_memset(key, 0, sizeof key);
+            if (!needs_recovery || !reset)
+                return result;
+            // Check again under the writers' lock before quarantining the store.
+            g_clear_error(error);
+        }
         if (g_mkdir_with_parents(root, 0700) < 0) {
             fail(error, IO, g_strerror(errno));
             return NULL;
@@ -526,10 +553,10 @@ JsonNode *storage_run(const char *op, JsonArray *args, gboolean *checked, const 
                 close(fd);
             return NULL;
         }
-        g_autofree char *dir = g_build_filename(root, "store", NULL);
-        guint8 key[KEY_SIZE];
-        const char *changed = NULL;
-        JsonNode *result = store_locked(root, dir, op, args, key, checked, reset, &changed, error);
+        const char *recovered = NULL;
+        JsonNode *result = store_access(root, dir, op, args, TRUE, key, checked, &recovered, &changed, error);
+        if (reset)
+            *reset = recovered;
         gnutls_memset(key, 0, sizeof key);
         close(fd);
         if (changed)

@@ -95,8 +95,6 @@ def run(exe, base, backend):
     root.mkdir()
     os.environ["XDG_CONFIG_HOME"] = str(config)
     set_keyring(LegacyVault(root.name + ".Legacy"))
-    legacy = generate_legacy()
-    original = hashes(legacy)
 
     def gui(mode):
         return subprocess.Popen([exe, "--local-test", root, mode])
@@ -123,6 +121,43 @@ def run(exe, base, backend):
         )
         return json.loads((root / "self-test.json").read_text(encoding="utf-8"))["results"]
 
+    def readonly_mcp(label, rules):
+        tool = "oa_new_matches"
+        messages = [
+            {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25",
+                "clientInfo": {"name": "windows-cli-test", "version": "1"}, "capabilities": {}}},
+            {"method": "notifications/initialized"},
+            {"id": 2, "method": "tools/list"},
+            {"id": 3, "method": "tools/call", "params": {"name": tool, "arguments": {}}},
+        ]
+        env = {key: value for key, value in os.environ.items()
+               if key not in {"JLU_SCHEDULE_CSV", "JLU_GRADES_CSV", "JLU_EXAMS_CSV"}}
+
+        def files():
+            return {path.relative_to(root): (path.read_bytes(), path.stat().st_mtime_ns)
+                    for path in root.rglob("*") if path.is_file()}
+
+        before = files()
+        start = monotonic()
+        result = subprocess.run([exe, "--local-cli", root, "mcp"], env=env, text=True, encoding="utf-8",
+                                input="".join(json.dumps({"jsonrpc": "2.0", **msg}) + "\n" for msg in messages),
+                                capture_output=True, timeout=30)
+        elapsed = (monotonic() - start) * 1000
+        wait_webview()
+        assert result.returncode == 0 and not result.stderr, result
+        replies = {reply["id"]: reply["result"] for reply in map(json.loads, result.stdout.splitlines())}
+        assert set(replies) == {1, 2, 3} and replies[1]["protocolVersion"] == "2025-11-25", replies
+        assert "courses_today" in {item["name"] for item in replies[2]["tools"]}, replies[2]
+        assert {rule["keyword"] for rule in replies[3]["structuredContent"]["rules"]} == rules, replies[3]
+        after = files()
+        changed = {path for path in before.keys() | after.keys() if before.get(path) != after.get(path)}
+        assert not changed, sorted(changed)
+        print(f"PASS R4-4 MCP {label}: 3 replies, identical file bytes/mtime, {elapsed:.1f} ms", flush=True)
+
+    subprocess.run(["node", "--test", Path(__file__).with_name("mcp-stdio.cjs")], check=True)
+    readonly_mcp("empty profile", set())
+    legacy = generate_legacy()
+    original = hashes(legacy)
     first = finish(gui("migration"))
     key = base64.b64decode(backend.get_password(root.name, "storage-key"))
     archive_path = root / "store/v-core_state.enc"
@@ -164,6 +199,7 @@ def run(exe, base, backend):
             process.kill()
             process.wait()
     print("PASS storeChanged + store-cas: resident GUI and two CLI writers retained all changes", flush=True)
+    readonly_mcp("saved profile", {"迁移离线订阅", "CLI 外部写入", "CLI 同时写入"})
 
     csv = legacy / "data/schedule.csv"
     ics = base / "导出课表.ics"

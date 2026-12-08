@@ -13,12 +13,12 @@ struct CLI {
         let code: Int32
         do {
             let runtime = try CoreRuntime(script: resource, host: .standard(platform: "headless", bundle: bundle))
-            _ = try await runtime.run("await core.init()")
             let argv = Array(CommandLine.arguments.dropFirst())
             if argv == ["mcp"] {
                 try await serve(runtime)
                 code = 0
             } else {
+                _ = try await runtime.run("await core.init()")
                 let result = try await runtime.run("return await core.cli.run(argv, io)", arguments: ["argv": argv])
                 code = result.toInt32()
             }

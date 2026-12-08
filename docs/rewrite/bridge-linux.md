@@ -47,7 +47,7 @@ apps/linux/tests/run.sh build-linux/superjlu /tmp/superjlu-linux-results
 
 构建需要 Node 24 或更新版本和 GdkPixbuf 的 SVG 构建加载器（Ubuntu 包 `librsvg2-common`）。首次构建及依赖锁文件变动后执行 `npm ci`。Meson 在各自的构建目录生成 UI 和独立 CLI 的 IIFE 资源。Linux 适配器为托盘提供小组件快照，并为调试版传递模拟器地址。构建日志报告 UI 的 Brotli 体积。图标在构建时转换为 PNG，运行期使用已有的 GdkPixbuf。
 
-`superjlu mcp` 使用换行分隔的 JSON-RPC，持续读取 stdin 以便转发取消通知。stdin 结束后等待已接收的结果，再退出。其他参数通过 `globalThis.SuperJLUCore.createSuperJLU` 进入真实 CLI。无界面宿主使用 JavaScriptCore 和 GLib 定时器，交互输入 EOF 返回 130。CLI 能读取本地 CSV 文件或 `-` 标准输入，并以 UTF-8 写出 CSV 和 ICS。MCP 在启动处理器时读取 `JLU_SCHEDULE_CSV`、`JLU_GRADES_CSV` 和 `JLU_EXAMS_CSV` 指定的文件。登录和同步等持久化操作需要会话总线和已解锁的 Secret Service。
+`superjlu mcp` 使用换行分隔的 JSON-RPC，持续读取 stdin 以便转发取消通知。stdin 结束后等待已接收的结果，再退出。外壳把请求直接交给 `core.mcp.handle`。空档案首次读取仍会由原生存储创建 `.store-lock`。其他参数进入普通 CLI。无界面宿主使用 JavaScriptCore 和 GLib 定时器，交互输入 EOF 返回 130。CLI 能读取本地 CSV 文件或 `-` 标准输入，并以 UTF-8 写出 CSV 和 ICS。MCP 在启动处理器时读取 `JLU_SCHEDULE_CSV`、`JLU_GRADES_CSV` 和 `JLU_EXAMS_CSV` 指定的文件。登录和同步等持久化操作需要会话总线和已解锁的 Secret Service。
 
 ```sh
 apps/linux/tests/run.sh build-linux/superjlu /tmp/superjlu-online online

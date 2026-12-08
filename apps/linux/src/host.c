@@ -140,7 +140,8 @@ static void storage_thread(gpointer data, gpointer unused G_GNUC_UNUSED)
     g_autoptr(GTask) task = data;
     WorkCall *call = g_task_get_task_data(task);
     GError *error = NULL;
-    JsonNode *result = storage_run(call->op, call->args, &call->host->storage_checked, &call->reset, &error);
+    const char **reset = call->host->mcp ? NULL : &call->reset;
+    JsonNode *result = storage_run(call->op, call->args, &call->host->storage_checked, reset, &error);
     finish_work(task, result, error);
 }
 

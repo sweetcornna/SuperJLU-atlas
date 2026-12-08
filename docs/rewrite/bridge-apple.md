@@ -75,11 +75,11 @@ ln -s /Applications/SuperJLU.app/Contents/Helpers/superjlu ~/.local/bin/superjlu
 ~/.local/bin/superjlu today
 ```
 
-macOS App、CLI 和长驻 MCP 可同时运行，通过同一档案的修订号提交改动。JavaScriptCore 加载 `Contents/Resources/core.iife.js`。工厂使用 `globalThis.SuperJLUCore.createSuperJLU`。宿主同时注入全局 `HostBridge`，并将它作为工厂参数。初始化后普通命令交给 `core.cli.run(argv, io)`。支持 stdout、stderr、提示和命令退出码。密码提示由终端关闭回显。
+macOS App、CLI 和长驻 MCP 可同时读取同一档案。App 和普通 CLI 通过档案修订号提交改动。JavaScriptCore 加载 `Contents/Resources/core.iife.js`。工厂使用 `globalThis.SuperJLUCore.createSuperJLU`。宿主同时注入全局 `HostBridge`，并将它作为工厂参数。普通命令先调用 `core.init()`，再交给 `core.cli.run(argv, io)`。支持 stdout、stderr、提示和命令退出码。密码提示由终端关闭回显。
 
 CLI 接受显式文件路径与标准输入 `-`，原样读取 CSV 字节，输出用 UTF-8 原子写入普通文件。路径以启动 CLI 的工作目录解析，支持 `~`。禁止向 Atlas 档案、旧版档案、`~/.ssh` 和用户钥匙串目录写入，检查以解析符号链接后的路径为准。MCP 通过 `JLU_SCHEDULE_CSV`、`JLU_GRADES_CSV`、`JLU_EXAMS_CSV` 读取启动者指定的普通文件。
 
-以 `argv: ["mcp"]` 启动命令时，每行输入一个 UTF-8 JSON-RPC 消息。每条响应各占 stdout 一行，诊断走 stderr，通知可无响应。协议方法由核心 `mcp.handle` 处理。无窗口模式支持 HTTP、加密和偏好、旧版导入、灰度以及快照写入。界面、通知、剪贴板、文件选择等窗口相关操作返回 `unsupported`。单建 `superjlu` target 用于开发，运行时使用 App 包内的副本以找到核心。
+以 `argv: ["mcp"]` 启动命令时，外壳构造核心后将每行 UTF-8 JSON-RPC 消息交给 `core.mcp.handle`。每条响应各占 stdout 一行，诊断走 stderr，通知可无响应。空档案首次读取仍会由原生存储创建 `store.lock`。普通 CLI 的无窗口宿主支持 HTTP、加密和偏好、旧版导入、灰度以及快照写入。界面、通知、剪贴板、文件选择等窗口相关操作返回 `unsupported`。单建 `superjlu` target 用于开发，运行时使用 App 包内的副本以找到核心。
 
 ## 构建与验证
 
