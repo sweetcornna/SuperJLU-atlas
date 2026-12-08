@@ -1,6 +1,7 @@
 #include "storage.h"
 
 #include <bcrypt.h>
+#include <objbase.h>
 #include <wincred.h>
 
 #include <algorithm>
@@ -328,7 +329,7 @@ StoreRecord Storage::read_record(std::wstring_view name, const std::optional<Key
         encrypted = bytes.subspan(header_size);
     }
     const auto plain = decrypt(*key, aad, encrypted);
-    IJsonValue value{nullptr};
+    JsonValue value{nullptr};
     require(JsonValue::TryParse(winrt::to_hstring(std::string_view(
                 reinterpret_cast<const char*>(plain.data()), plain.size())), value),
             L"crypto", L"加密存档不是有效 JSON");

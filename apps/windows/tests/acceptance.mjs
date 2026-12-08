@@ -127,7 +127,7 @@ async function trial(index) {
     await page.locator('.side-sync-btn').getByText(/^已同步 /).waitFor();
     const syncMs = performance.now() - syncedAt;
     const syncStatus = JSON.parse(await page.locator('html').getAttribute('data-atlas-sync'));
-    assert(Object.keys(syncStatus).length >= 7 && Object.values(syncStatus).every(status => status === 'ok'),
+    assert(Object.keys(syncStatus).length === 10 && Object.values(syncStatus).every(status => status === 'ok'),
       JSON.stringify(syncStatus));
     const syncRequests = { ...sim.stats.byPath };
     assert((syncRequests['GET cas.jlu.edu.cn/tpass/code'] ?? 0) >= 1, syncRequests);
@@ -160,17 +160,30 @@ async function trial(index) {
     const switchMs = performance.now() - navigationStarted;
 
     const { stdout } = await exec('python', [evidence, 'memory', String(child.pid)]);
+    const nativeNavigation = await page.evaluate(() => new Promise((resolve, reject) => {
+      const channel = chrome.webview;
+      const id = 'acceptance-navigation';
+      const listen = ({ data }) => {
+        if (data.id !== id) return;
+        channel.removeEventListener('message', listen);
+        if (data.ok) resolve(data.result.external);
+        else reject(new Error(data.error.message));
+      };
+      channel.addEventListener('message', listen);
+      channel.postMessage({ id, op: 'test.navigation', args: [] });
+    }));
     const report = {
       startupMs: Number(startup.match(/process_start_to_ui_ready_ms=(\d+)/)?.[1]),
       loginMs: Math.round(syncedAt - loginStarted),
       syncMs: Math.round(syncMs),
       switchMs: Math.round(switchMs),
       memory: JSON.parse(stdout), requests: sim.stats.requests, browser: browser.version(),
-      consoleErrors, external, syncStatus,
+      consoleErrors, external, externalNavigations: nativeNavigation, syncStatus,
     };
     assert(Number.isFinite(report.startupMs), startup);
     assert.deepEqual(consoleErrors, [], 'WebView2 console errors');
     assert.deepEqual(external, [], 'External requests attempted by WebView2');
+    assert.deepEqual(nativeNavigation, [], 'External navigation attempted by WebView2');
     await quit(child);
 
     renewal = spawn(executable, ['--local-test', root, 'tray-measure'], { stdio: 'ignore' });

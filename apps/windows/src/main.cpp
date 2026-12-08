@@ -933,7 +933,7 @@ private:
             complete_test(args.GetObjectAt(0));
         } else if (debug_build && options_.test_page && op == L"test.maskVisible") {
             return boolean(IsWindowVisible(mask_) != FALSE);
-        } else if (debug_build && options_.test_page && op == L"test.navigation") {
+        } else if (debug_build && (options_.test_page || options_.simulator_test) && op == L"test.navigation") {
             return object({{L"info", test_info_}, {L"external", test_external_}});
         } else if (debug_build && options_.local_test == L"storage" && op == L"test.checkpoint") {
             atomic_write(root_ / L"storage-checkpoint.json", "{}");
