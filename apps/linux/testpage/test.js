@@ -80,6 +80,11 @@ await test('http.request · raw redirect and cookies', async () => {
   await rejects(request('/slow', { timeoutMs: 45 }), 'timeout');
   await rejects(request('/', { url: 'https://jlu.edu.cn.invalid/' }), 'denied');
 });
+await test('REV2-9 · decompressed maxBytes', async () => {
+  equal(atob((await request('/gzip/64', { maxBytes: 64 })).body), 'x'.repeat(64));
+  await rejects(request('/gzip/64', { maxBytes: 63 }), 'io');
+  await rejects(request(`/gzip/${24 * 1024 * 1024 + 1}`), 'io');
+});
 await test('store.get', async () => equal(await host.store.get('absent'), null));
 await test('store.set', async () => {
   const set = host.store.set('cross', { text: 'C → Python', n: 12 });
@@ -104,9 +109,36 @@ await test('legacy.read', async () => {
   await rejects(host.legacy.read('outside'), 'denied');
 });
 await test('image.decodeGray', async () => equal(await host.image.decodeGray(png), { width: 1, height: 1, pixels: 'lg==' }));
+await test('REV1-10 · original RGB threshold', async () => {
+  // RGBA pixels: translucent (49,49,49), then a value of 50 in each channel in turn.
+  const rgba = 'iVBORw0KGgoAAAANSUhEUgAAAAQAAAABCAYAAAD5PA/NAAAAF0lEQVR4nGMwNDRkNGJg+M9gBMQMRv8BG8YEKOBX8k8AAAAASUVORK5CYII=';
+  equal(await host.image.decodeGray(rgba, { mask: 'rgb-lt-50' }),
+    { width: 4, height: 1, pixels: 'AP///w==' });
+});
 await test('open.url', async () => {
   await rejects(host.open.url('file:///etc/passwd'), 'denied');
   await host.open.url(`${url}/external`, { preferInApp: true });
+});
+await test('external main-frame, popup and iframe navigation', async () => {
+  const frame = document.body.appendChild(document.createElement('iframe'));
+  await new Promise(resolve => {
+    frame.onload = resolve;
+    frame.srcdoc = '<!doctype html><body></body>';
+  });
+  const open = (doc, path, target) => {
+    const link = doc.body.appendChild(doc.createElement('a'));
+    link.href = `${url}/external-${path}`;
+    link.target = target;
+    link.click();
+    link.remove();
+  };
+  open(document, 'main', '_self');
+  open(document, 'popup', '_blank');
+  open(frame.contentDocument, 'iframe', '_self');
+  await pause(100);
+  equal(location.origin, 'superjlu-app://ui');
+  equal(frame.contentWindow.location.href, 'about:srcdoc');
+  frame.remove();
 });
 await test('file.save', async () => {
   equal(await host.file.save({ name: 'export.txt', mime: 'text/plain', data: 'Zm9v' }), 'saved');
