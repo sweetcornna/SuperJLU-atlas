@@ -33,24 +33,20 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
     private let test: Bool
     private var schedulePrefix: String { test ? "superjlu.test.schedule." : Self.prefix }
     var event: (([String: Any]) -> Void)?
-    private var replacement: Task<Void, Error>?
-    #if os(iOS)
-    static let refreshID = appID + ".reminders"
+    private var replacement: Task<[String: Any], Error>?
     private let store: DiskStore
     private let logger = Logger(subsystem: appID, category: "reminders")
+    #if os(iOS)
+    static let refreshID = appID + ".reminders"
+    #else
+    private var refill: Timer?
+    #endif
 
     init(store: DiskStore, test: Bool = false) {
         self.store = store
         self.test = test
         super.init()
     }
-    #else
-
-    init(test: Bool = false) {
-        self.test = test
-        super.init()
-    }
-    #endif
 
     func connect() {
         UNUserNotificationCenter.current().delegate = self
@@ -83,41 +79,25 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    nonisolated private static let platformLimit = {
-        #if os(iOS)
-        64
-        #else
-        Int.max
-        #endif
-    }()
+    nonisolated private static let platformLimit = 64
 
-    func schedule(_ list: [[String: Any]]) async throws {
-        let prefix = schedulePrefix
-        let requests = try Self.scheduleRequests(list, now: .now, prefix: prefix, limit: .max)
-        try await enqueue {
-            #if os(iOS)
+    func schedule(_ list: [[String: Any]]) async throws -> [String: Any] {
+        let requests = try Self.scheduleRequests(list, now: .now, prefix: schedulePrefix, limit: .max)
+        return try await enqueue {
             try await self.store.set("notification-plan", list, encrypted: true)
-            try await self.apply(requests, replace: true)
-            #else
-            let center = UNUserNotificationCenter.current()
-            let next = Set(requests.map(\.identifier))
-            let obsolete = await center.pendingNotificationRequests().map(\.identifier)
-                .filter { $0.hasPrefix(prefix) && !next.contains($0) }
-            center.removePendingNotificationRequests(withIdentifiers: obsolete)
-            for request in requests { try await self.add(request) }
-            #endif
+            return try await self.apply(requests, replace: true)
         }
     }
 
-    private func enqueue(_ work: @escaping @MainActor () async throws -> Void) async throws {
+    private func enqueue(_ work: @escaping @MainActor () async throws -> [String: Any]) async throws -> [String: Any] {
         let previous = replacement
         let task = Task { @MainActor in
             _ = await previous?.result
             try Task.checkCancellation()
-            try await work()
+            return try await work()
         }
         replacement = task
-        try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+        return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
     }
 
     #if os(iOS)
@@ -137,15 +117,38 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    func badge(_ count: Int) async throws {
+        do { try await UNUserNotificationCenter.current().setBadgeCount(count) }
+        catch let error as UNError where error.code == .notificationsNotAllowed {
+            throw HostFailure("denied", error.localizedDescription)
+        }
+    }
+    #endif
+
     func resumeSchedule() async throws {
-        try await enqueue {
-            let list = try await self.store.get("notification-plan", encrypted: true) as? [[String: Any]] ?? []
+        _ = try await enqueue {
+            guard let list = try await self.store.get("notification-plan", encrypted: true) as? [[String: Any]] else {
+                #if os(macOS)
+                // The preceding host version did not persist its registered plan.
+                return Self.coverage([], total: 0)
+                #else
+                return try await self.apply([], replace: false)
+                #endif
+            }
             let requests = try Self.scheduleRequests(list, now: .now, prefix: self.schedulePrefix, limit: .max)
-            try await self.apply(requests, replace: false)
+            return try await self.apply(requests, replace: false)
         }
     }
 
-    private func apply(_ requests: [UNNotificationRequest], replace: Bool) async throws {
+    static func coverage(_ batch: [UNNotificationRequest], total: Int) -> [String: Any] {
+        let parts = (batch.last?.trigger as? UNCalendarNotificationTrigger)?.dateComponents
+        let date = parts.flatMap { SchoolTime.calendar.date(from: $0) }
+        let format = Date.ISO8601FormatStyle(timeZone: SchoolTime.zone).year().month().day().time(includingFractionalSeconds: false)
+        return ["coveredThrough": date.map(format.format) as Any? ?? null,
+                "scheduled": batch.count, "remaining": total - batch.count]
+    }
+
+    private func apply(_ requests: [UNNotificationRequest], replace: Bool) async throws -> [String: Any] {
         let center = UNUserNotificationCenter.current()
         let pending = await center.pendingNotificationRequests()
         let own = Set(pending.map(\.identifier).filter { $0.hasPrefix(schedulePrefix) })
@@ -158,31 +161,39 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
             try Task.checkCancellation()
             try await add(request)
         }
-        let first = batch.first?.trigger as? UNCalendarNotificationTrigger
-        let last = batch.last?.trigger as? UNCalendarNotificationTrigger
-        let coverage = last?.nextTriggerDate()?.ISO8601Format() ?? "none"
+        let result = Self.coverage(batch, total: requests.count)
+        let coverage = result["coveredThrough"] as? String ?? "none"
         logger.notice("Reminders registered=\(batch.count, privacy: .public) coverage_end=\(coverage, privacy: .public)")
-        if !test {
-            let scheduler = BGTaskScheduler.shared
-            if granted && batch.count < requests.count {
-                let refresh = BGAppRefreshTaskRequest(identifier: Self.refreshID)
-                refresh.earliestBeginDate = first?.nextTriggerDate()?.addingTimeInterval(1)
-                do { try scheduler.submit(refresh) }
-                catch { logger.info("Background reminder refresh unavailable: \(error.localizedDescription, privacy: .public)") }
-            } else {
-                scheduler.cancel(taskRequestWithIdentifier: Self.refreshID)
-            }
-        }
+        let next = pending.filter { !own.contains($0.identifier) } + batch
+        let nextSlot = next.compactMap { ($0.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate() }.min()
+        arrangeRefill(granted && batch.count < requests.count, at: nextSlot?.addingTimeInterval(1))
         if !granted && !requests.isEmpty { throw HostFailure("denied", "Notification permission is required") }
+        return result
     }
 
-    func badge(_ count: Int) async throws {
-        do { try await UNUserNotificationCenter.current().setBadgeCount(count) }
-        catch let error as UNError where error.code == .notificationsNotAllowed {
-            throw HostFailure("denied", error.localizedDescription)
+    private func arrangeRefill(_ needed: Bool, at date: Date?) {
+        guard !test else { return }
+        #if os(iOS)
+        let scheduler = BGTaskScheduler.shared
+        if needed {
+            let refresh = BGAppRefreshTaskRequest(identifier: Self.refreshID)
+            refresh.earliestBeginDate = date
+            do { try scheduler.submit(refresh) }
+            catch { logger.info("Background reminder refresh unavailable: \(error.localizedDescription, privacy: .public)") }
+        } else {
+            scheduler.cancel(taskRequestWithIdentifier: Self.refreshID)
         }
+        #else
+        refill?.invalidate()
+        if needed, let date {
+            let timer = Timer(fire: date, interval: 0, repeats: false) { [weak self] _ in
+                Task { @MainActor [weak self] in try await self?.resumeSchedule() }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            refill = timer
+        }
+        #endif
     }
-    #endif
 
     func show(_ notice: Notice) async throws {
         try await add(UNNotificationRequest(identifier: "superjlu.show." + notice.id, content: notice.content, trigger: nil))

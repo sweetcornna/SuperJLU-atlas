@@ -2,6 +2,7 @@ import Foundation
 
 #if os(iOS)
 import OSLog
+import Security
 
 enum SnapshotRecord {
     static let compressionThreshold = 32 * 1024
@@ -34,7 +35,7 @@ struct SnapshotStore {
     private static let logger = Logger(subsystem: appID, category: "widget")
 
     init(service: String = widgetService) {
-        item = Keychain(service: service, account: "widget-snapshot")
+        item = Keychain(service: service, account: "widget-snapshot", accessGroup: Keychain.widgetGroup)
     }
 
     func write(_ json: Data) throws {
@@ -43,10 +44,33 @@ struct SnapshotStore {
         Self.logger.info("Widget snapshot original_bytes=\(json.count, privacy: .public) stored_bytes=\(record.count, privacy: .public)")
     }
 
-    func read() -> ScheduleSnapshot? {
-        guard let record = try? item.read() else { return nil }
-        return try? ScheduleSnapshot.decode(SnapshotRecord.decode(record))
+    enum Availability {
+        case snapshot(ScheduleSnapshot), missing, locked
+
+        var snapshot: ScheduleSnapshot? {
+            if case .snapshot(let value) = self { return value }
+            return nil
+        }
+
+        func retry(at date: Date) -> Date? {
+            if case .locked = self { return date.addingTimeInterval(15 * 60) }
+            return nil
+        }
     }
+
+    static func load(_ read: () throws -> Data?) -> Availability {
+        do {
+            guard let record = try read() else { return .missing }
+            return .snapshot(try ScheduleSnapshot.decode(SnapshotRecord.decode(record)))
+        } catch let error as KeychainFailure where error.status == errSecInteractionNotAllowed {
+            return .locked
+        } catch {
+            return .missing
+        }
+    }
+
+    func availability() -> Availability { Self.load(item.read) }
+    func read() -> ScheduleSnapshot? { availability().snapshot }
     #else
     let url: URL
 

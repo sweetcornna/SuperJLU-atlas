@@ -26,15 +26,15 @@ struct ScheduleProvider: TimelineProvider {
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<ScheduleEntry>) -> Void) {
-        let started = ContinuousClock.now
+        let started = ProcessInfo.processInfo.systemUptime
         let now = Date()
-        let snapshot = snapshots.read()
+        let availability = snapshots.availability()
+        let snapshot = availability.snapshot
         let dates = snapshot?.timelineDates(from: now) ?? [now]
         let entries = dates.map { ScheduleEntry(date: $0, snapshot: snapshot) }
         let calendar = SchoolTime.calendar
-        let reload = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: dates.last!))!
-        let duration = started.duration(to: .now).components
-        let millis = Double(duration.seconds) * 1_000 + Double(duration.attoseconds) / 1e15
+        let reload = availability.retry(at: now) ?? calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: dates.last!))!
+        let millis = (ProcessInfo.processInfo.systemUptime - started) * 1000
         Logger(subsystem: appID, category: "widget").notice(
             "Timeline sessions=\(snapshot?.sessions.count ?? 0, privacy: .public) entries=\(entries.count, privacy: .public) elapsed_ms=\(millis, privacy: .public)"
         )

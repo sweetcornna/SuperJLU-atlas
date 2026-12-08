@@ -17,7 +17,7 @@ final class StatusMenu {
         let remaining = today.count { $0.end > now }
         NSApp.dockTile.badgeLabel = remaining > 0 ? String(remaining) : nil
         let caption = next.map { $0.start <= now ? WidgetWords["now"] : WidgetWords["next"] }
-        let empty = WidgetWords.empty(snapshot, today: today)
+        let empty = WidgetWords.empty(snapshot, today: today, at: now)
         let symbol = NSImage(systemSymbolName: "calendar", accessibilityDescription: "SuperJLU")
         symbol?.isTemplate = true
         item.button?.image = symbol

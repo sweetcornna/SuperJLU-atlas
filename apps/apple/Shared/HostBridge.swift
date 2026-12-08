@@ -9,7 +9,16 @@ protocol HostUI: AnyObject {
     var appAppearance: [String: Any] { get }
     func perform(_ operation: String, _ args: Arguments) async throws -> Any
     func snapshotChanged()
+    #if os(iOS)
+    func storageReset()
+    #endif
 }
+
+#if os(iOS)
+extension HostUI {
+    func storageReset() {}
+}
+#endif
 
 @MainActor
 final class AppleHost {
@@ -24,14 +33,15 @@ final class AppleHost {
     #endif
 
     init(platform: String, store: DiskStore, bundle: Bundle = .main,
-         snapshots: SnapshotStore, legacyRoot: URL? = nil, loopbackPort: Int? = nil) {
+         snapshots: SnapshotStore, legacyRoot: URL? = nil, loopbackPort: Int? = nil,
+         legacyKeys: Keychain? = nil) {
         self.platform = platform
         self.store = store
         self.bundle = bundle
         self.snapshots = snapshots
         http = HTTP(loopbackPort: loopbackPort)
         #if os(macOS)
-        legacy = legacyRoot.map { LegacyStore(root: $0) } ?? LegacyStore.userStore()
+        legacy = legacyRoot.map { LegacyStore(root: $0, keys: legacyKeys ?? Keychain(service: "jlu-toolkit")) } ?? LegacyStore.userStore()
         #endif
     }
 
@@ -63,6 +73,8 @@ final class AppleHost {
             return ["id": id, "ok": true, "result": try await call(op, args)]
         } catch let error as HostFailure {
             return ["id": id, "ok": false, "error": error.json]
+        } catch let error as KeychainFailure {
+            return ["id": id, "ok": false, "error": HostFailure("crypto", error.localizedDescription).json]
         } catch let error as CocoaError {
             let code = error.code == .fileReadNoSuchFile ? "not_found" : "io"
             return ["id": id, "ok": false, "error": HostFailure(code, error.localizedDescription).json]
@@ -72,6 +84,18 @@ final class AppleHost {
     }
 
     func call(_ op: String, _ values: [Any]) async throws -> Any {
+        let result = try await perform(op, values)
+        #if os(iOS)
+        if await store.takeReset() {
+            ui?.storageReset()
+            try snapshots.item.delete()
+            ui?.snapshotChanged()
+        }
+        #endif
+        return result
+    }
+
+    private func perform(_ op: String, _ values: [Any]) async throws -> Any {
         let args = Arguments(values: values)
         switch op {
         case "info":
@@ -88,9 +112,9 @@ final class AppleHost {
             return try await store.list()
         #if os(macOS)
         case "legacy.list":
-            return try legacy.list()
+            return try await legacy.list()
         case "legacy.read":
-            return try legacy.read(args.require(0))
+            return try await legacy.read(args.require(0))
         #else
         case "legacy.list", "legacy.read":
             throw HostFailure.unsupported(op)
@@ -149,7 +173,13 @@ enum GrayImage {
               let source = CGImageSourceCreateWithData(data as CFData, nil),
               let type = CGImageSourceGetType(source) as String?,
               ["public.jpeg", "public.png"].contains(type),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCache: false] as CFDictionary) else {
+              let metadata = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = metadata[kCGImagePropertyPixelWidth] as? Int, width > 0,
+              let height = metadata[kCGImagePropertyPixelHeight] as? Int, height > 0 else {
+            throw HostFailure.invalid("JPEG/PNG")
+        }
+        guard width <= 4_194_304 / height else { throw HostFailure("io", "Image exceeds 4 Mi pixels") }
+        guard let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCache: false] as CFDictionary) else {
             throw HostFailure.invalid("JPEG/PNG")
         }
         let result: Data

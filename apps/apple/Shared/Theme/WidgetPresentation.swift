@@ -7,7 +7,8 @@ enum WidgetWords {
 
     static subscript(key: String) -> String { words[key]! }
 
-    static func empty(_ snapshot: ScheduleSnapshot?, today: [ScheduleSnapshot.Session]) -> String {
+    static func empty(_ snapshot: ScheduleSnapshot?, today: [ScheduleSnapshot.Session], at date: Date) -> String {
+        if snapshot?.isExpired(at: date) == true { return "打开 SuperJLU 更新课表" }
         guard snapshot?.termStart != nil else { return "还没有课表" }
         return today.isEmpty ? Self["noClassToday"] : Self["doneToday"]
     }

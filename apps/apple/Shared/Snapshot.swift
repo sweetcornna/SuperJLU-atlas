@@ -14,20 +14,34 @@ struct ScheduleSnapshot: Decodable {
     let timezone: String
     let termStart: Date?
     let generatedAt: Date?
+    let termBoundary: Date?
+    let expiresAt: Date?
     let sessions: [Session]
     let strings: [String: String]
     let theme: [String: [String: String]]
 
-    private enum CodingKeys: String, CodingKey { case v, timezone, termStart, generatedAt, sessions, strings, theme }
+    private enum CodingKeys: String, CodingKey { case v, timezone, termStart, generatedAt, sessions, strings, theme, termBoundary, coveredThrough }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         v = try container.decode(Int.self, forKey: .v)
         timezone = try container.decode(String.self, forKey: .timezone)
         guard v == 2, timezone == "Asia/Shanghai" else { throw HostFailure.invalid("WidgetSnapshot v2") }
-        termStart = try container.decodeIfPresent(String.self, forKey: .termStart)
-            .flatMap { SchoolTime.parse($0 + "T00:00:00") }
+        let calendar = SchoolTime.calendar
+        func timestamp(_ value: String) -> Date? {
+            SchoolTime.parse(value.count == 10 ? value + "T00:00:00" : value)
+        }
+        termStart = try container.decodeIfPresent(String.self, forKey: .termStart).flatMap(timestamp)
+        termBoundary = try container.decodeIfPresent(String.self, forKey: .termBoundary).flatMap(timestamp)
         generatedAt = try container.decodeIfPresent(Date.self, forKey: .generatedAt)
+        let covered = try container.decodeIfPresent(String.self, forKey: .coveredThrough)
+        let explicitEnd = covered.flatMap { value in
+            timestamp(value).flatMap { value.count == 10 ? calendar.date(byAdding: .day, value: 1, to: $0) : $0 }
+        }
+        let legacyEnd = generatedAt.flatMap {
+            calendar.date(byAdding: .day, value: 14, to: calendar.startOfDay(for: $0))
+        }
+        expiresAt = [explicitEnd ?? legacyEnd, termBoundary].compactMap { $0 }.min()
         sessions = try container.decode([Session].self, forKey: .sessions)
         strings = try container.decode([String: String].self, forKey: .strings)
         theme = try container.decode([String: [String: String]].self, forKey: .theme)
@@ -44,33 +58,38 @@ struct ScheduleSnapshot: Decodable {
         return try decoder.decode(Self.self, from: data)
     }
 
+    func isExpired(at date: Date) -> Bool { expiresAt.map { date >= $0 } ?? false }
+
     func currentOrNext(at date: Date) -> Session? {
-        sessions.first { $0.end > date }
+        guard !isExpired(at: date) else { return nil }
+        return sessions.first { $0.end > date }
     }
 
     func today(at date: Date) -> [Session] {
+        guard !isExpired(at: date) else { return [] }
         let day = SchoolTime.calendar.startOfDay(for: date)
         let end = SchoolTime.calendar.date(byAdding: .day, value: 1, to: day)!
         return sessions.filter { $0.start < end && $0.end > day }
     }
 
     func nodes(after date: Date) -> [Date] {
-        Set(sessions.flatMap { [$0.start, $0.end] }.filter { $0 > date }).sorted()
+        var dates = Set(sessions.flatMap { [$0.start, $0.end] }.filter { $0 > date && !isExpired(at: $0) })
+        if let expiresAt, expiresAt > date { dates.insert(expiresAt) }
+        return dates.sorted()
     }
 
     func timelineDates(from date: Date) -> [Date] {
         let calendar = SchoolTime.calendar
         var boundaries = Set(nodes(after: date))
         let today = calendar.startOfDay(for: date)
-        let horizon = generatedAt.map { calendar.date(byAdding: .day, value: 14, to: calendar.startOfDay(for: $0))! }
         let lastCourseDay = sessions.last.map { calendar.startOfDay(for: $0.end) } ?? today
-        let through = max(today, horizon ?? lastCourseDay)
+        let through = expiresAt ?? lastCourseDay
         var midnight = calendar.date(byAdding: .day, value: 1, to: today)!
         while midnight <= through {
             boundaries.insert(midnight)
             midnight = calendar.date(byAdding: .day, value: 1, to: midnight)!
         }
-        if let termStart, termStart > date { boundaries.insert(termStart) }
+        if let termStart, termStart > date, !isExpired(at: termStart) { boundaries.insert(termStart) }
         return [date] + boundaries.sorted()
     }
 }

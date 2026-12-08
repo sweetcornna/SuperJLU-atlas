@@ -3,17 +3,14 @@ import AppKit
 @MainActor
 final class DesktopApp: NSObject, NSApplicationDelegate {
     private var controller: DesktopController?
-    private var lock: Int32 = -1
+    private var lock: AppDataLock?
     private var pendingLinks: [URL] = []
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         let root = appDataDirectory(test: BridgeTestMode.active)
         do {
-            try privateDirectory(root)
-            lock = Darwin.open(root.appendingPathComponent("app.lock").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
-            guard lock >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-            if flock(lock, LOCK_EX | LOCK_NB) != 0 {
-                guard errno == EWOULDBLOCK else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            lock = try AppDataLock.acquire(root)
+            if lock == nil {
                 DistributedNotificationCenter.default().postNotificationName(.init(appID + ".activate"), object: nil)
                 NSApplication.shared.terminate(nil)
                 return
@@ -33,6 +30,11 @@ final class DesktopApp: NSObject, NSApplicationDelegate {
         controller.showWindow()
         for url in pendingLinks { controller.deepLink(url) }
         pendingLinks.removeAll()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        controller?.clearSensitiveClipboard()
+        lock?.release()
     }
 
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
