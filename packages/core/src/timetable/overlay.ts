@@ -1,6 +1,6 @@
 import { flatMap, fromEntries } from '../compat.ts';
 import type { CourseSlot, OverlayOp } from '../api.ts';
-import { carryOccurrences, isCourseColor, slotFrom } from './index.ts';
+import { carryOccurrences, isCourseColor, schoolSlotBaseId, slotFrom } from './index.ts';
 import type { TimetableSlot } from './index.ts';
 
 interface LegacyCourse {
@@ -301,7 +301,8 @@ export function changeOverlay(ops: LegacyOp[], slots: TimetableSlot[], action: O
 
 function matchingTargets(slots: TimetableSlot[], item: Target) {
   const { slotId, base } = item;
-  const exact = slotId ? slots.filter(slot => slot.id === slotId) : [];
+  const sharesWeeks = (slot: TimetableSlot) => !!base && slot.weeks.some(week => base.weeks.includes(week));
+  const exact = slotId ? slots.filter(slot => slot.id === slotId && (!base || sharesWeeks(slot))) : [];
   if (exact.length === 1) return exact;
 
   const match = targetPattern.exec(item.target)!;
@@ -311,16 +312,20 @@ function matchingTargets(slots: TimetableSlot[], item: Target) {
     ? item.jxbid === slot.classId && samePosition(slot) : keyFor(slot) === item.target));
 
   if (!base) return [];
+  const oldSchoolId = schoolSlotBaseId(slotId);
+  const sameSchoolId = (slot: TimetableSlot) => slot.source === 'school' && schoolSlotBaseId(slot.id) === oldSchoolId;
   const candidates = exact.length ? exact : slots.filter(slot => {
-    if (slot.source === 'school') return !!item.jxbid && item.jxbid === slot.classId && samePosition(slot);
+    if (slot.source === 'school') return sameSchoolId(slot) || !!item.jxbid && item.jxbid === slot.classId && samePosition(slot);
     const legacy = legacySources.get(slot);
     if (!legacy) return false;
     // Backups from earlier Atlas builds used one user ID for all rows of a v1 edit.
     if (slotId === 'user:' + legacy.id) return keyFor(slot) === item.target;
     return slotId.startsWith(legacy.prefix) && item.jxbid === slot.classId && samePosition(slot);
   });
-  const overlaps = candidates.filter(slot => slot.weeks.some(week => base.weeks.includes(week)));
+  const overlaps = candidates.filter(sharesWeeks);
   if (overlaps.length <= 1) return overlaps;
+  const savedSegment = overlaps.filter(slot => sameSchoolId(slot) && datesEqual(slot.weeks, base.weeks));
+  if (savedSegment.length === 1) return savedSegment;
   const rooms = overlaps.filter(slot => {
     const legacy = legacySources.get(slot);
     return legacy && slotId.startsWith(legacy.prefix) ? slotId.startsWith(legacy.room) : slot.place === base.location;

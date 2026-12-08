@@ -15,7 +15,7 @@ before(async () => {
 });
 after(async () => { await browser?.close(); await srv?.close(); });
 
-async function open(t) {
+async function open(t, earlierWeeks = []) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   t.after(() => ctx.close());
   const page = await ctx.newPage();
@@ -30,6 +30,7 @@ async function open(t) {
   const term = '2026-2027-1', student = 'fixture';
   const active = { ...blankSaved(), account: { username: student }, term, termStarts: { [term]: '2026-09-07' },
     schoolSlots: [{ id: 'course', name: '原课名', weekday: 2, periods: [1, 2], weeks: [8, 9], teacher: '', place: '', color: 'c0', source: 'school' }] };
+  if (earlierWeeks.length) active.schoolSlots.unshift({ ...active.schoolSlots[0], weeks: earlierWeeks });
   await page.evaluate(async ({ active, student, at }) => {
     const { host, app } = window.__sj;
     await host.store.set('rooms_meta', { route: 'direct', at, protocol: { action: '', fields: [], dicts: {} }, data: {
@@ -42,6 +43,18 @@ async function open(t) {
   }, { active, student, at: Date.parse(NOW) });
   return page;
 }
+
+test('R12-1 同教室分段课点开第 8 周，所有周修改只作用于第 8–9 周', async t => {
+  const page = await open(t, [7]);
+  await page.locator('.course', { hasText: '原课名' }).click();
+  assert.equal(await page.locator('.course-detail').getByText('第8-9周', { exact: true }).count(), 1);
+  await page.getByRole('button', { name: '修改', exact: true }).click();
+  await page.getByLabel('课程名').fill('后半段课程');
+  await page.getByRole('button', { name: '保存', exact: true }).click();
+  await page.locator('.course', { hasText: '后半段课程' }).waitFor();
+  assert.deepEqual(await page.evaluate(() => [7, 8, 9].map(week => window.__sj.app.schedule.week(week)[0]?.name)),
+    ['原课名', '后半段课程', '后半段课程']);
+});
 
 test('L7-2 收藏开关向真实核心提交单个楼宇', async t => {
   const page = await open(t);
