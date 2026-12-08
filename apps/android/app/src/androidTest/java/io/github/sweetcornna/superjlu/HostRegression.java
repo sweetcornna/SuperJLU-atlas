@@ -62,12 +62,14 @@ public final class HostRegression extends Instrumentation {
                 case "R5A-4" -> updateNoticeOncePerCoverage();
                 case "R5A-5" -> resetSurvivesUnacknowledgedPage();
                 case "R5A-5-restart" -> resetReachesCoreOnRestart();
+                case "R6A-1" -> ambiguousLegacyKeyLookupPreservesArchive();
                 case "R6A-2" -> resetPrecedesReadReply();
                 case "R6A-2-replay" -> failedResetReceiptCanReplay();
                 case "R6A-3" -> sameHeaderReplacementReachesPage(false);
                 case "R6A-3-marker" -> sameHeaderReplacementReachesPage(true);
                 case "R6A-4" -> lateReminderUsesClassStart();
-                case "R6A-1" -> ambiguousLegacyKeyLookupPreservesArchive();
+                case "R6A-5" -> commitForgottenAccount();
+                case "R6A-5-restart" -> finishForgottenAccountCleanup();
                 case "R6A-6" -> damagedLegacyHeaderCannotBlockManualReset();
                 case "S3" -> staleCasCannotCrossAReset();
                 case "S7" -> silentFileChangesReachPage();
@@ -181,7 +183,6 @@ public final class HostRegression extends Instrumentation {
         check(reader.compareAndSet("unused", staleMissing, "stale", null) == null, "old missing-record CAS wrote");
         check("new".equals(reader.get("sample")) && reader.getVersioned("sample").rev() > stale, "revision was reused");
 
-        writer.clearQuarantines();
         writer = new HostStore(fixture);
         long previous = writer.getVersioned("sample").rev();
         writer.resetLocal();
@@ -580,6 +581,32 @@ public final class HostRegression extends Instrumentation {
         }).get();
         waitFor(() -> notification("still-useful") != null);
         check(notification("too-late") == null, "posted an obsolete class reminder");
+    }
+
+    private void commitForgottenAccount() throws Exception {
+        var fixture = storeFixture(resetFixture);
+        app().store = new HostStore(fixture);
+        var quarantine = archiveFixture(fixture, "forgotten-r6", 0);
+        android.system.Os.chmod(quarantine.getPath(), 0500);
+        launchCore();
+        waitFor(() -> pageVisible() && "true".equals(webValue("window.__androidE2E?.app.state.get().ready")));
+        webValue("const {app, host} = window.__androidE2E; const setPref = host.prefs.set;"
+                + "host.prefs.set = (key, ...args) => key === 'android-clear-quarantines' ? new Promise(() => {}) : setPref(key, ...args);"
+                + "app.auth.forgetAccount('fixture').then(() => document.body.dataset.forgot = 'yes'); true");
+        waitFor(() -> "\"yes\"".equals(webValue("document.body.dataset.forgot")));
+        check(quarantine.isDirectory(), "fixture did not interrupt cleanup");
+        check(new File(fixture.getNoBackupFilesDir(), "storage-forget.pending").isFile(), "commit did not save cleanup intent");
+    }
+
+    private void finishForgottenAccountCleanup() throws Exception {
+        var fixture = storeFixture(resetFixture);
+        app().store = new HostStore(fixture);
+        var quarantine = new File(fixture.getNoBackupFilesDir(), "quarantine-forgotten-r6");
+        android.system.Os.chmod(quarantine.getPath(), 0700);
+        var archive = (JSONObject) app().store.get("core_state"); // First access in a new app process.
+        check(archive.getJSONObject("credentialRevisions").has("fixture"), "forget was not committed");
+        check(!quarantine.exists() && !new File(fixture.getNoBackupFilesDir(), "storage-forget.pending").exists(),
+                "a committed forget left a recent quarantine after restart");
     }
 
     private void damagedLegacyHeaderCannotBlockManualReset() throws Exception {

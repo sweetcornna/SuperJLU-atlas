@@ -54,6 +54,7 @@ final class HostStore {
     private final File wrapped;
     private final File moving;
     private final File pending;
+    private final File forgetting;
     private final File generation;
     private final File legacyHighWater;
     private final SharedPreferences prefs;
@@ -93,6 +94,7 @@ final class HostStore {
         wrapped = new File(privateDir, "storage-key.wrapped");
         moving = new File(controlDir, "storage-reset.moving");
         pending = new File(controlDir, "storage-reset.pending");
+        forgetting = new File(controlDir, "storage-forget.pending");
         generation = new File(controlDir, "storage.generation");
         legacyHighWater = new File(controlDir, "storage.legacy-high-water");
         prefs = context.getSharedPreferences("host-prefs", Context.MODE_PRIVATE);
@@ -129,7 +131,8 @@ final class HostStore {
     private Long change(String name, Long expected, Object value, boolean deleted, String source) throws Exception {
         name(name);
         return locked(() -> {
-            long current = publicRecord(name).rev();
+            var currentRecord = publicRecord(name);
+            long current = currentRecord.rev();
             if (expected != null && expected != current) return null;
             long base = revisionBase();
             if (current == StoreCodec.MAX_REVISION || (base != 0 && current - base == REVISION_SPAN - 1)) {
@@ -138,9 +141,24 @@ final class HostStore {
             long next = current + 1;
             byte[] blob = StoreCodec.sealRecord(key(), name, nonce(), encode(value), next, deleted);
             if (base == 0 && next >= REVISION_SPAN) rememberLegacyRevision(next);
+            boolean forget = name.equals(CORE_STATE) && credentialForgotten(currentRecord.value(), value);
+            byte[] prefix = forget || source != null ? Arrays.copyOf(blob, StoreCodec.RECORD_PREFIX) : null;
+            if (forget) {
+                // The journal names this exact ciphertext commit by revision and nonce.
+                write(forgetting, prefix);
+                syncDirectory(controlDir);
+            }
             long inode = write(file(publicDir, name), blob, source != null);
             if (source == null) localWrites.remove(name);
-            else localWrites.put(name, new LocalWrite(Arrays.copyOf(blob, StoreCodec.RECORD_PREFIX), inode, source));
+            else localWrites.put(name, new LocalWrite(prefix, inode, source));
+            if (forget) {
+                try {
+                    finishForgottenAccount();
+                } catch (IOException error) {
+                    // The credential change has committed. The journal remains for the next storage access.
+                    android.util.Log.e("SuperJLUStore", "Could not remove forgotten account archives", error);
+                }
+            }
             if (name.equals(CORE_STATE) && value instanceof JSONObject archive && archive.has(RESET_RECEIPT)) {
                 try {
                     acknowledgeReset(readReset(), archive);
@@ -325,6 +343,7 @@ final class HostStore {
             try (var stream = new FileOutputStream(new File(controlDir, "storage.lock"), true);
                  var lock = stream.getChannel().lock()) {
                 finishQuarantine();
+                finishForgottenAccount();
                 return operation.run();
             }
         }
@@ -447,17 +466,34 @@ final class HostStore {
         }
     }
 
+    private static boolean credentialForgotten(Object current, Object proposed) {
+        if (!(proposed instanceof JSONObject archive)) return false;
+        var next = archive.optJSONObject("credentialRevisions");
+        if (next == null) return false;
+        var previous = current instanceof JSONObject old ? old.optJSONObject("credentialRevisions") : null;
+        var accounts = next.keys();
+        while (accounts.hasNext()) {
+            String account = accounts.next();
+            String revision = next.optString(account, "");
+            if (!revision.isEmpty() && (previous == null || !revision.equals(previous.optString(account)))) return true;
+        }
+        return false;
+    }
+
+    private void finishForgottenAccount() throws IOException {
+        if (!forgetting.exists()) return;
+        byte[] commit = read(forgetting);
+        if (commit == null) return;
+        if (Arrays.equals(commit, recordPrefix(CORE_STATE))) {
+            syncDirectory(publicDir);
+            removeQuarantines(Long.MAX_VALUE);
+        }
+        unlink(forgetting);
+    }
+
     void pruneQuarantines() throws Exception {
-        cleanQuarantines(System.currentTimeMillis() - QUARANTINE_RETENTION_MS);
-    }
-
-    void clearQuarantines() throws Exception {
-        cleanQuarantines(Long.MAX_VALUE);
-    }
-
-    private void cleanQuarantines(long cutoff) throws Exception {
         withLock(() -> {
-            removeQuarantines(cutoff);
+            removeQuarantines(System.currentTimeMillis() - QUARANTINE_RETENTION_MS);
             return null;
         });
     }
@@ -582,6 +618,19 @@ final class HostStore {
 
     static void mkdir(File directory) throws IOException {
         if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException("无法创建存储目录");
+    }
+
+    private static void syncDirectory(File directory) throws IOException {
+        try {
+            var fd = Os.open(directory.getPath(), OsConstants.O_RDONLY, 0);
+            try {
+                Os.fsync(fd);
+            } finally {
+                Os.close(fd);
+            }
+        } catch (ErrnoException error) {
+            throw new IOException(error);
+        }
     }
 
     private static void write(File file, byte[] bytes) throws IOException {
