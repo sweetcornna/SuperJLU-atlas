@@ -1,10 +1,11 @@
-#include "desktop.h"
-
+#include <windows.h>
 #include <shellapi.h>
 #include <shobjidl.h>
 #include <shlwapi.h>
 #include <wincodec.h>
 #include <winhttp.h>
+
+#include "desktop.h"
 
 #include <algorithm>
 #include <array>

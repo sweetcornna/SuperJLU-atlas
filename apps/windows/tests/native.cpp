@@ -73,10 +73,11 @@ static void vectors(const fs::path& file, const fs::path& output) {
 }
 
 static void allowlist() {
-    for (const auto host : {L"cas.jlu.edu.cn", L"deep.oa.jlu.edu.cn", L"API.GITHUB.COM", L"github.com",
-                            L"jdyy.cn", L"www.jdyy.cn", L"objects.githubusercontent.com"})
+    for (const auto host : {L"jlu.edu.cn", L"cas.jlu.edu.cn", L"deep.oa.jlu.edu.cn", L"API.GITHUB.COM", L"github.com",
+                            L"jdyy.cn", L"www.jdyy.cn", L"jdey.com.cn", L"m.zrlyyy.com",
+                            L"objects.githubusercontent.com", L"release-assets.githubusercontent.com"})
         expect(allowed_host(host, false), L"Allowed hostname rejected");
-    for (const auto host : {L"jlu.edu.cn", L"127.0.0.1", L"jlu.edu.cn.example.org", L"badjdyy.cn",
+    for (const auto host : {L"127.0.0.1", L"jlu.edu.cn.example.org", L"badjdyy.cn",
                             L"api.github.com.example.org", L"[::1]", L"localhost", L"evilgithub.com"})
         expect(!allowed_host(host, false), L"Unlisted hostname accepted");
     expect(allowed_host(L"127.0.0.1", true), L"Debug loopback rejected");

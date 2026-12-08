@@ -1,6 +1,7 @@
-#include "assets.h"
-
+#include <windows.h>
 #include <shlwapi.h>
+
+#include "assets.h"
 #include <algorithm>
 
 namespace atlas {

@@ -1,6 +1,7 @@
 #pragma once
-#include "common.h"
+#include <windows.h>
 #include <WebView2.h>
+#include "common.h"
 
 namespace atlas {
 inline constexpr std::wstring_view origin = L"https://app.superjlu.invalid/";

@@ -8,8 +8,13 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set(ATLAS_VERSION "2.0.0" CACHE STRING "Version shown by host.info")
 set(ATLAS_BUILD "development" CACHE STRING "Build identifier shown by host.info")
 option(ATLAS_DEBUG_BRIDGE "Build the loopback simulator and test page into the executable" OFF)
-set(ATLAS_ALLOWLIST "${CMAKE_CURRENT_SOURCE_DIR}/cmake/allowlist.json" CACHE FILEPATH
-    "JSON array exported from the shared core host allowlist")
+set(ATLAS_ALLOWLIST "" CACHE FILEPATH "Override the core allowlist with a JSON array")
+set(allowlist "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/core/src/allowlist.ts")
+if(ATLAS_ALLOWLIST)
+    set(allowlist "${ATLAS_ALLOWLIST}")
+elseif(NOT EXISTS "${allowlist}")
+    set(allowlist "${CMAKE_CURRENT_SOURCE_DIR}/cmake/allowlist.json")
+endif()
 set(ATLAS_UI_DIST "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/ui/dist" CACHE PATH "Built Atlas UI")
 set(ATLAS_CORE_IIFE "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/core/dist/core.iife.js" CACHE FILEPATH "Built Atlas core")
 
@@ -25,9 +30,9 @@ add_link_options("$<$<CONFIG:Release>:/LTCG;/OPT:REF;/OPT:ICF>")
 set(generated "${CMAKE_CURRENT_BINARY_DIR}/generated")
 file(MAKE_DIRECTORY "${generated}")
 add_custom_command(OUTPUT "${generated}/allowlist.generated.h"
-    COMMAND "${CMAKE_COMMAND}" "-DINPUT=${ATLAS_ALLOWLIST}" "-DOUTPUT=${generated}/allowlist.generated.h"
+    COMMAND "${CMAKE_COMMAND}" "-DINPUT=${allowlist}" "-DOUTPUT=${generated}/allowlist.generated.h"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/allowlist.cmake"
-    DEPENDS "${ATLAS_ALLOWLIST}" cmake/allowlist.cmake VERBATIM)
+    DEPENDS "${allowlist}" cmake/allowlist.cmake VERBATIM)
 
 add_library(atlas-native STATIC src/common.cpp src/storage.cpp src/http.cpp "${generated}/allowlist.generated.h")
 target_include_directories(atlas-native PUBLIC src PRIVATE "${generated}")
