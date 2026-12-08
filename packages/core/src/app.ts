@@ -29,7 +29,7 @@ import type { createMcpHandler } from './mcp/index.ts'; // MCP/CLI 按需加载�
 import { encodeVpnUrl } from './vpn/route.ts';
 import { classNotifications } from './notify/index.ts';
 import { blankSaved, createPersist, createState, createStateWriter, initialSession, moduleIds, normalizeSaved, replayCredentials, restoreStatuses, STATE_KEY, stateWriterId, waitForStateWrites } from './state.ts';
-import type { ArchivedTerm, CoreState, SavedState, StateArchive } from './state.ts';
+import type { ArchivedTerm, CoreState, SavedState, StateArchive, TermSyncTimes } from './state.ts';
 import { applyAdjustments, datedAdjustments, hashText, mergePeriods, sessionsForDay, sessionsForWeek, termSessions, weekOf, currentWeek } from './timetable/index.ts';
 import { attending, slotAttendance } from './timetable/attendance.ts';
 import type { TimetableSlot } from './timetable/index.ts';
@@ -313,8 +313,10 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
       const sessions = allSessions();
       const published = await settleAll([
         capabilities.includes('widgets') && (async () => {
+          const record = source();
+          const confirmedWeeks = current.demo || record.termSyncedAt?.schedule ? calendar(record)?.weeks : undefined;
           const snapshot = widgetSnapshot(instant, current.calendar, sessions, current.exams,
-            current.demo || current.sync.schedule.status === 'ok', options.widgetStyle);
+            confirmedWeeks, options.widgetStyle);
           const { generatedAt, ...content } = snapshot;
           const key = JSON.stringify([generatedAt.slice(0, 10), content]);
           if (key === lastWidget) return;
@@ -464,6 +466,11 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     record.term = term;
   }
 
+  function saveTermHistory(record: SavedState, term: string, updates: ArchivedTerm, syncedAt: TermSyncTimes) {
+    const previous = record.history?.[term];
+    record.history = { ...record.history, [term]: { ...previous, ...updates, syncedAt: { ...previous?.syncedAt, ...syncedAt } } };
+  }
+
   function applyResult<K extends Exclude<JwxtModule, TermModule>>(record: SavedState, module: K, value: JwxtResult[K]): Partial<AppState> {
     switch (module) {
       case 'grades': record.schoolGrades = value as JwxtResult['grades']; return gradesState(record);
@@ -571,14 +578,26 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
         load('schedule'), load('calendar'), load('adjustments'), load('exams'),
       ]);
       const at = now();
+      const responses = [['schedule', slots], ['calendar', dates], ['adjustments', adjustments], ['exams', exams]] as const;
+      const responseTerm = (value: JwxtResult[TermModule]) => 'termId' in value ? value.termId
+        : 'term' in value ? value.term : 'value' in term ? term.value : '';
+      const archiveUpdates = (target: string) => {
+        const updates: ArchivedTerm = {}, syncedAt: TermSyncTimes = {};
+        for (const [key, response] of responses) {
+          if (!response || 'error' in response || responseTerm(response.value) !== target) continue;
+          Object.assign(updates, { [key]: response.value });
+          if ('value' in term && !term.unconfirmed) syncedAt[key] = at;
+        }
+        return { updates, syncedAt };
+      };
       if (revision === epoch && termRevision !== externalTermRevision && (!('value' in term) || term.value !== saved.term)) {
         if ('value' in term) {
-          const updates = { ...(slots && 'value' in slots && { schedule: slots.value }),
-            ...(dates && 'value' in dates && { calendar: dates.value }),
-            ...(adjustments && 'value' in adjustments && { adjustments: adjustments.value }),
-            ...(exams && 'value' in exams && { exams: exams.value }) };
-          if (Object.keys(updates).length) await commit({ ...saved,
-            history: { ...saved.history, [term.value]: { ...saved.history?.[term.value], ...updates } } }, {}, !!syncing);
+          const { updates, syncedAt } = archiveUpdates(term.value);
+          if (Object.keys(updates).length) {
+            const record = { ...saved };
+            saveTermHistory(record, term.value, updates, syncedAt);
+            await commit(record, {}, !!syncing);
+          }
         }
         return staleSync(requested);
       }
@@ -590,40 +609,41 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
         ? term.value : '';
       const currentTerm = slots && 'error' in slots && record.term ? record.term : receivedTerm || record.term;
       if (receivedTerm && currentTerm !== receivedTerm) {
-        record.history = { ...record.history, [receivedTerm]: { ...record.history?.[receivedTerm],
-          ...(dates && 'value' in dates && { calendar: dates.value }),
-          ...(adjustments && 'value' in adjustments && { adjustments: adjustments.value }),
-          ...(exams && 'value' in exams && { exams: exams.value }),
-        } };
+        const { updates, syncedAt } = archiveUpdates(receivedTerm);
+        saveTermHistory(record, receivedTerm, updates, syncedAt);
       }
       if (record.term !== currentTerm) {
         const archived = record.history?.[currentTerm];
-        if (record.term) record.history = { ...record.history, [record.term]: {
-          ...record.history?.[record.term],
-          ...(record.sync.schedule.at && { schedule: { term: record.term, slots: record.schoolSlots } }),
+        if (record.term) saveTermHistory(record, record.term, {
+          ...((record.termSyncedAt?.schedule || record.schoolSlots.length) && { schedule: { term: record.term, slots: record.schoolSlots } }),
           ...(record.schoolCalendar && { calendar: record.schoolCalendar }),
           ...(record.adjustments.term === record.term && { adjustments: record.adjustments }),
-          ...(record.sync.exams.at && { exams: record.exams }),
-        } };
+          ...((record.termSyncedAt?.exams || record.exams.length) && { exams: record.exams }),
+        }, record.termSyncedAt ?? {});
         setTerm(record, currentTerm);
         record.schoolSlots = archived?.schedule?.slots ?? [];
         record.schoolCalendar = archived?.calendar ?? null;
         record.adjustments = archived?.adjustments ?? { term: '', items: [] };
         record.exams = archived?.exams ?? [];
-        for (const key of termModules) record.sync[key] = { status: archived?.[key] !== undefined ? 'ok' : 'stale',
-          at: archived?.[key] !== undefined ? at : record.sync[key].at };
+        record.termSyncedAt = archived?.syncedAt ?? {};
+        for (const key of termModules) {
+          const syncedAt = record.termSyncedAt[key];
+          record.sync[key] = { status: syncedAt ? 'ok' : 'stale', at: syncedAt ?? null };
+        }
       }
+      record.termSyncedAt = { ...record.termSyncedAt };
       let session = store.get().session;
-      for (const [key, response] of [['schedule', slots], ['calendar', dates], ['adjustments', adjustments], ['exams', exams]] as const) {
+      for (const [key, response] of responses) {
         if (!response) continue;
         if ('error' in response) {
           record.sync[key] = { status: 'error', at, error: errorFor(response.error) };
           session = expiredSession(session, response.error, at);
         } else {
-          const actual = 'termId' in response.value ? response.value.termId
-            : 'term' in response.value ? response.value.term : 'value' in term ? term.value : '';
+          const actual = responseTerm(response.value);
           const unconfirmed = 'unconfirmed' in term && term.unconfirmed;
-          record.sync[key] = { status: actual === currentTerm && !unconfirmed ? 'ok' : 'stale', at,
+          const confirmed = actual === currentTerm && !unconfirmed;
+          if (confirmed) record.termSyncedAt[key] = at;
+          record.sync[key] = { status: confirmed ? 'ok' : 'stale', at,
             ...(unconfirmed && { error: { code: 'school-down', message: '当前学期未确认，已按上次学期刷新' } }) };
         }
       }
@@ -695,19 +715,24 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
   }
   async function archiveTerm(term: string, requested: readonly TermModule[], batch: ReturnType<typeof createJwxtBatch>) {
     const generation = epoch, statuses: Partial<AppState['sync']> = {};
-    const updates: ArchivedTerm = {};
+    const updates: ArchivedTerm = {}, syncedAt: TermSyncTimes = {};
     await Promise.all(requested.map(async key => {
       try {
         const result = await batch.fetch[key]();
         Object.assign(updates, { [key]: result });
-        statuses[key] = { status: 'ok', at: now() };
+        const at = now();
+        syncedAt[key] = at;
+        statuses[key] = { status: 'ok', at };
       } catch (error) {
         statuses[key] = { status: 'error', at: now(), error: errorFor(error) };
       }
     }));
     if (generation !== epoch) return staleSync(requested);
-    if (Object.keys(updates).length) await commit({ ...saved,
-      history: { ...saved.history, [term]: { ...saved.history?.[term], ...updates } } }, {});
+    if (Object.keys(updates).length) {
+      const record = { ...saved };
+      saveTermHistory(record, term, updates, syncedAt);
+      await commit(record, {});
+    }
     return generation === epoch ? { ...saved.sync, ...statuses } : staleSync(requested);
   }
 

@@ -13,21 +13,20 @@ export const defaultWidgetStyle: WidgetStyle = {
   strings: { today: '今日课表', next: '下一节课', empty: '今天没有课', exams: '考试安排' },
 };
 export function widgetSnapshot(now: Date, calendar: Calendar | null, sessions: Session[], exams: Exam[],
-  scheduleConfirmed: boolean, style = defaultWidgetStyle): WidgetSnapshot {
+  confirmedWeeks?: number, style = defaultWidgetStyle): WidgetSnapshot {
   const start = localISO(now);
   const today = start.slice(0, 10) + 'T00:00:00';
   const termBoundary = calendar?.termStart && calendar.weeks ? addDays(calendar.termStart, calendar.weeks * 7) : null;
   const end = termBoundary && termBoundary + 'T00:00:00';
-  const dates = sessions.filter(session => session.date && (session.date >= today.slice(0, 10) || session.end > today));
-  let incomplete: string | null = null;
-  let lastSession = '';
-  for (const session of dates) {
-    const date = session.date!;
-    if ((!session.start || !session.end) && (!incomplete || date < incomplete)) incomplete = date;
-    if (date > lastSession) lastSession = date;
+  let coveredThrough = calendar?.termStart && confirmedWeeks ? addDays(calendar.termStart, confirmedWeeks * 7 - 1) : null;
+  if (coveredThrough) {
+    for (const session of sessions) {
+      const date = session.date;
+      if ((!session.start || !session.end) && date >= today.slice(0, 10) && date <= coveredThrough) {
+        coveredThrough = addDays(date, -1);
+      }
+    }
   }
-  const covered = termBoundary && (scheduleConfirmed ? addDays(termBoundary, -1) : lastSession || null);
-  const coveredThrough = covered && incomplete && incomplete <= covered ? addDays(incomplete, -1) : covered;
   const snapshot: WidgetSnapshot = {
     v: 2, generatedAt: start, timezone: 'Asia/Shanghai', termStart: calendar?.termStart ?? null,
     termBoundary, coveredThrough: coveredThrough && coveredThrough >= today.slice(0, 10) ? coveredThrough : null,

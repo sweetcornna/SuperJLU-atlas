@@ -57,19 +57,24 @@ function replayProfile(base: SavedState | undefined, local: SavedState, latest: 
     // instance switched semesters. Never apply that request to the new active term.
     const chosen = latest.term === base.term ? local : latest;
     if (chosen === latest && local.term) {
-      const refreshed = (key: 'schedule' | 'calendar' | 'adjustments' | 'exams', value: unknown) =>
-        local.sync[key].status === 'ok' && (local.sync[key] !== base.sync[key] || local.term !== base.term) && value != null;
       const previous = next.history?.[local.term];
+      const syncedAt = { ...previous?.syncedAt };
+      const refreshed = (key: 'schedule' | 'calendar' | 'adjustments' | 'exams', value: unknown) => {
+        const at = local.termSyncedAt?.[key];
+        if (!at || value == null || local.sync[key].status !== 'ok' || (local.sync[key] === base.sync[key] && local.term === base.term)) return false;
+        syncedAt[key] = at;
+        return true;
+      };
       const archived = { ...previous,
         ...(refreshed('schedule', local.schoolSlots) && { schedule: { term: local.term, slots: local.schoolSlots } }),
         ...(refreshed('calendar', local.schoolCalendar) && { calendar: local.schoolCalendar! }),
         ...(refreshed('adjustments', local.adjustments) && { adjustments: local.adjustments }),
         ...(refreshed('exams', local.exams) && { exams: local.exams }),
       };
-      if (Object.keys(archived).length) next.history = { ...next.history, [local.term]: archived };
+      if (Object.keys(archived).length) next.history = { ...next.history, [local.term]: { ...archived, syncedAt } };
     }
     Object.assign(next, {
-      term: chosen.term, schoolSlots: chosen.schoolSlots, schoolCalendar: chosen.schoolCalendar,
+      term: chosen.term, termSyncedAt: chosen.termSyncedAt, schoolSlots: chosen.schoolSlots, schoolCalendar: chosen.schoolCalendar,
       adjustments: chosen.adjustments, exams: chosen.exams,
       sync: { ...next.sync, schedule: chosen.sync.schedule, calendar: chosen.sync.calendar,
         adjustments: chosen.sync.adjustments, exams: chosen.sync.exams },
