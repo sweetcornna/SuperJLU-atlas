@@ -1,8 +1,18 @@
+import { fromEntries } from '../compat.ts';
 import type { BuiltinSchemeId, GpaRuleId, GpaRuleInfo, Grade, GradeTotals, Prefs, Scheme } from '../api.ts';
 
 const levelScores: Record<string, number> = { 优: 95, 优秀: 95, 良: 85, 良好: 85, 中: 75, 中等: 75, 及格: 65, 不及格: 55 };
 const legacyScores: Record<string, number> = { 优秀: 95, 良好: 85, 中等: 75, 及格: 65, 不及格: 55, 不通过: 0 };
-const decimalDigit = /\p{Nd}/u;
+// Starts of non-ASCII Unicode 17.0.0 decimal digit blocks.
+const decimalStarts = [
+  0x660, 0x6f0, 0x7c0, 0x966, 0x9e6, 0xa66, 0xae6, 0xb66, 0xbe6, 0xc66, 0xce6, 0xd66,
+  0xde6, 0xe50, 0xed0, 0xf20, 0x1040, 0x1090, 0x17e0, 0x1810, 0x1946, 0x19d0, 0x1a80, 0x1a90,
+  0x1b50, 0x1bb0, 0x1c40, 0x1c50, 0xa620, 0xa8d0, 0xa900, 0xa9d0, 0xa9f0, 0xaa50, 0xabf0, 0xff10,
+  0x104a0, 0x10d30, 0x10d40, 0x11066, 0x110f0, 0x11136, 0x111d0, 0x112f0, 0x11450, 0x114d0, 0x11650, 0x116c0,
+  0x116d0, 0x116da, 0x11730, 0x118e0, 0x11950, 0x11bf0, 0x11c50, 0x11d50, 0x11da0, 0x11de0, 0x11f50, 0x16130,
+  0x16a60, 0x16ac0, 0x16b50, 0x16d70, 0x1ccf0, 0x1d7ce, 0x1d7d8, 0x1d7e2, 0x1d7ec, 0x1d7f6, 0x1e140, 0x1e2f0,
+  0x1e4f0, 0x1e5f1, 0x1e950, 0x1fbf0,
+];
 function roundEven(value: number, digits: number): number {
   // A binary float can be exactly halfway at these precisions only at a multiple of 1/8 or 1/16.
   const binaryScale = 2 ** (digits + 1);
@@ -14,15 +24,8 @@ function roundEven(value: number, digits: number): number {
   return Number(value.toFixed(digits));
 }
 function legacyPoint(label: string): number | null {
-  let score = Object.prototype.hasOwnProperty.call(legacyScores, label) ? legacyScores[label]! : null;
-  if (score === null && /^(?:\p{Nd}+(?:\.\p{Nd}*)?|\.\p{Nd}+)$/u.test(label)) {
-    score = Number(label.replace(/[^0-9.]/gu, char => {
-      const code = char.codePointAt(0)!;
-      let first = code;
-      while (decimalDigit.test(String.fromCodePoint(first - 1))) first--;
-      return String((code - first) % 10);
-    }));
-  }
+  const score = Object.prototype.hasOwnProperty.call(legacyScores, label)
+    ? legacyScores[label]! : numericScore(label);
   return score === null ? null : score < 60 ? 0 : score >= 90 ? 4 : roundEven(1 + (score - 60) * 0.1, 2);
 }
 const passFail = /^(?:通过|不通过|未通过|合格|不合格|pass|fail)$/i;
@@ -32,12 +35,19 @@ export const finite = (value: unknown): number | null => {
   return Number.isFinite(number) ? number : null;
 };
 const scoreLabel = (value: unknown) => String(value ?? '').trim().normalize('NFKC');
-export function parseScore(value: unknown): number | null {
-  const label = scoreLabel(value);
-  if (Object.hasOwnProperty.call(levelScores, label)) return levelScores[label]!;
+function numericScore(value: unknown): number | null {
+  const label = scoreLabel(value).replace(/[^\x00-\x7f]/gu, char => {
+    const code = char.codePointAt(0)!;
+    const first = decimalStarts.find(start => start <= code && code < start + 10);
+    return first === undefined ? char : String(code - first);
+  });
   if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)\s*分?$/.test(label)) return null;
   const score = Number(label.replace(/分$/, ''));
   return score >= 0 && score <= 100 ? score : null;
+}
+export function parseScore(value: unknown): number | null {
+  const label = scoreLabel(value);
+  return Object.prototype.hasOwnProperty.call(levelScores, label) ? levelScores[label]! : numericScore(label);
 }
 
 export function natureCategory(nature: string): string {
@@ -147,7 +157,7 @@ export function restoreSchemes(keys: Record<string, string[]> = {}, rules: Recor
   return Array.from(new Set([...Object.keys(keys), ...Object.keys(rules)]), name => {
     const rule = Object.hasOwnProperty.call(rules, name) ? rules[name] : undefined;
     return { id: name, name, builtin: false, base: rule?.base ?? null,
-      overrides: rule?.overrides ?? Object.fromEntries((Array.isArray(keys[name]) ? keys[name]! : []).map(key => [key, true])) };
+      overrides: rule?.overrides ?? fromEntries((Array.isArray(keys[name]) ? keys[name]! : []).map(key => [key, true])) };
   }).filter(scheme => !builtinSchemes.some(builtin => builtin.id === scheme.id));
 }
 
@@ -170,7 +180,7 @@ export function saveScheme(previous: Scheme | undefined, source: Grade[], name: 
     const fallback = (prior ? overrides.get(prior) : undefined) ?? overrides.get(grade.legacyKey) ?? (!!base && grade.builtin[base]);
     if (include !== fallback) overrides.set(grade.key, include);
   }
-  return { id: name, name, base, overrides: Object.fromEntries(overrides), builtin: false };
+  return { id: name, name, base, overrides: fromEntries(overrides), builtin: false };
 }
 
 export function computeGrades(grades: Grade[], scheme: Scheme, rule: GpaRuleId, rules: ReturnType<typeof createGradeRules>, cohort: number | null, terms?: string[]): GradeTotals {

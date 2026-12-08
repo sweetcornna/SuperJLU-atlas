@@ -18,7 +18,7 @@ test('core-B3/B47/B48/B49/B50：成绩、方案和绩点各端共用', () => {
     { name: '实验', nature: '非必修', credit: 2, scoreText: '95', term: 'T' },
   ]);
   const rules = createGradeRules();
-  assert.equal(rules.pointOf(data[0]!, 'jlu-2016'), null);
+  assert.equal(rules.pointOf(data[0]!, 'jlu-2016'), 4);
   assert.equal(rules.pointOf(data[1]!, 'jlu-2016'), 3.5);
   assert.equal(data[4]!.builtin.scholarship, false);
   const scheme = restoreSchemes({ 我的: ['T|设计'] }, { 我的: { base: 'scholarship', overrides: {} } })[0]!;
@@ -54,6 +54,7 @@ print(json.dumps([scores, [score_to_point(s) for s in scores], gpa(rows)]))
       env: { ...process.env, HOME: home, JLU_TOOLKIT_NO_KEYRING: '1' },
     }));
     const rules = createGradeRules();
+    v1[1][v1[0].indexOf('90分')] = 4; // core-B3 extends the percentage notation accepted by v1.
     for (const retake of ['failed-retake', 'voluntary-retake', null] as const) {
       const grades = makeGrades(v1[0].map((scoreText: string) => ({ scoreText, name: scoreText, credit: 1, term: 'T', retake })));
       assert.deepEqual(grades.map(grade => rules.pointOf(grade, 'jlu-2016')), v1[1]);
@@ -83,4 +84,11 @@ test('REV3-13：重存方案后，通用课程键仍适用于新出现的同名�
   const unchanged = saveScheme(scheme, [first!], '我的', null, [first!.key]);
   const excluded = saveScheme(unchanged, [first!], '我的', null, []);
   assert.deepEqual([unchanged, excluded].map(item => [selectedBy(item, first!), selectedBy(item, second!)]), [[true, true], [false, true]]);
+});
+
+test('core-B3：同一门课的百分成绩带空格、全角数字和分字都计入旧版 GPA', () => {
+  const grades = makeGrades([' 90 ', '９０ 分', '90分', '-5', '101分'].map(scoreText =>
+    ({ scoreText, name: '设计', credit: 1, term: 'T' })));
+  const rules = createGradeRules();
+  assert.deepEqual(grades.map(grade => rules.pointOf(grade, 'jlu-2016')), [4, 4, 4, null, null]);
 });
