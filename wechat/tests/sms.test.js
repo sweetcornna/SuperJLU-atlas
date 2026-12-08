@@ -49,11 +49,11 @@ test('bad SMS codes and malformed account results never authenticate',async()=>{
 });
 
 test('SMS page sends no password, waits for consent and presents account selection',async()=>{
- const {storage}=boot('real'),p=page('login'),api=require('../miniprogram/services/api'),old=api.request,calls=[];
+ const {storage}=await boot('real'),p=page('login'),api=require('../miniprogram/services/api'),old=api.request,calls=[];
  p.setData({direct:true,sms:true,phone:'13800000000'});await p.start();assert.match(p.data.error,/隐私/);
  api.request=async(path,method,body)=>{calls.push({path,body});if(path.endsWith('/start'))return {step:'need_sms_code',captcha:'data:image/png;base64,fixture'};return {step:'choose_sms_account',accounts:[{index:0,label:'测试账号'}]};};
  try{
   p.setData({agreed:true});await p.start();assert.equal(calls[0].path,'/api/login/sms/start');assert.deepEqual(calls[0].body,{phone:'13800000000'});assert.equal(p.data.step,'need_sms_code');
-  p.setData({smsCode:'123456'});await p.verify();assert.equal(p.data.step,'choose_sms_account');assert.equal(p.data.smsCode,'');assert.equal(storage.has('phone'),false);assert.equal(storage.get('superjlu.consent'),true);
+  p.setData({smsCode:'123456'});await p.verify();assert.equal(p.data.step,'choose_sms_account');assert.equal(p.data.smsCode,'');assert.equal(!!(await storage.get('phone')),false);assert.equal(await storage.get('consent'),true);
  }finally{api.request=old;}
 });

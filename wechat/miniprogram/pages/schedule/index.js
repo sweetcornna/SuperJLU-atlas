@@ -1,11 +1,15 @@
 const a = require('../../utils/academic');
 const ui = require('../../utils/ui');
+const storage = require('../../services/storage');
 Page({
   data: { week:1, layout:'week', days:[], courses:[], periods:[], conflicts:[] },
-  onShow() {
-    const s = getApp().globalData;
+  async onShow() {
+    const app = getApp();
+    await app.ready;
+    if(app.startupError)return;
+    const s = app.globalData;
     this.snapshot = s.snapshot || {};
-    const monday = a.firstMonday(this.snapshot, s.mode);
+    const monday = a.firstMonday(this.snapshot, await storage.get('monday.'+s.mode));
     this.monday = monday;
     const current = a.currentWeek(monday);
     this.setData({ mode:s.mode, current, maxWeeks:(this.snapshot.calendar || {}).total_weeks || 20,

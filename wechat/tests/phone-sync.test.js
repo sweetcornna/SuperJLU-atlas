@@ -40,14 +40,36 @@ test('phone packet validation rejects stale, oversized, malformed and incomplete
  const extra=structuredClone(p);extra.secret='private-token';extra.data.courses[0].student='private-id';assert.equal(JSON.stringify(parse(encode(extra))).includes('private-'),false);
 });
 test('phone import previews without writes, requires consent and confirmation, then replaces all old account data',async()=>{
- const {app,storage,calls}=boot('real');const p=page('browser-sync'),old={courses:[{name:'old account'}],grades:[{name:'old grade'}],updated:'old'};storage.set('superjlu.cache.real',old);storage.set('superjlu.selection.real',{old:true});
- wx.getClipboardData=o=>o.success({data:encode(fixture())});p.paste();assert.equal(p.data.preview.courses,1);assert.equal(storage.get('superjlu.cache.real').updated,'old');p.apply();assert.match(p.data.error,/同意/);
- p.agree(event({},['local']));p.apply();assert.equal(storage.get('superjlu.cache.real').updated,'old');calls.findLast(c=>c[0]==='modal')[1].success({confirm:true});
- assert.equal(app.globalData.snapshot.courses[0].name,'测试课程');assert.equal(app.globalData.snapshot.grades.length,0);assert.equal(app.globalData.schoolLoggedIn,false);assert.equal(storage.has('superjlu.selection.real'),false);assert.equal(p.packet,null);
+ const {app,storage,calls}=await boot('real');const p=page('browser-sync'),old={courses:[{name:'old account'}],grades:[{name:'old grade'}],updated:'old'};await storage.set('cache.real',old);await storage.set('selection.real',{old:true});
+ wx.getClipboardData=o=>o.success({data:encode(fixture())});p.paste();assert.equal(p.data.preview.courses,1);assert.equal((await storage.get('cache.real')).updated,'old');p.apply();assert.match(p.data.error,/同意/);
+ p.agree(event({},['local']));p.apply();assert.equal((await storage.get('cache.real')).updated,'old');await calls.findLast(c=>c[0]==='modal')[1].success({confirm:true});
+ assert.equal(app.globalData.snapshot.courses[0].name,'测试课程');assert.equal(app.globalData.snapshot.grades.length,0);assert.equal(app.globalData.schoolLoggedIn,false);assert.equal(await storage.get('selection.real'),undefined);assert.equal(p.packet,null);
+ assert.equal(calls.findLast(c=>c[0]==='clipboard')[1].data,'');assert.match(p.data.clipboardStatus,/已清除/);
  const data=await app.load();assert.equal(data.connectionSource,'phone-browser');await assert.rejects(app.load(true),e=>e.code==='PHONE_BROWSER_REQUIRED');
  p.done();assert.equal(calls.at(-1)[1].url,'/pages/schedule/index');
 });
 test('reopening imported phone data needs no cloud, CAS session, or automatic clipboard access',async()=>{
- const {app,storage,calls}=boot('real');storage.set('superjlu.cache.real',parse(encode(fixture())).snapshot);const config=require('../miniprogram/config');config.transport='hybrid';
- try{app.onLaunch();assert.equal(app.globalData.directNetworkCheck,undefined);const data=await app.load();assert.equal(data.courses.length,1);const profile=page('profile');profile.onShow();await profile.refresh();assert.equal(calls.at(-1)[1].url,'/pages/browser-sync/index');}finally{config.transport='http';}
+ const {app,storage,calls}=await boot('real');await storage.set('cache.real',parse(encode(fixture())).snapshot);const config=require('../miniprogram/config');config.transport='hybrid';
+ try{await app.onLaunch();assert.equal(app.globalData.directNetworkCheck,undefined);const data=await app.load();assert.equal(data.courses.length,1);const profile=page('profile');await profile.onShow();await profile.refresh();assert.equal(calls.at(-1)[1].url,'/pages/browser-sync/index');}finally{config.transport='http';}
+});
+test('R5: cancelling a confirmed preview clears its clipboard text with an empty write', async () => {
+ const {calls}=await boot('real');
+ const p=page('browser-sync');
+ wx.getClipboardData=o=>o.success({data:encode(fixture())});
+ await p.paste();
+ p.agree(event({},['local']));
+ p.apply();
+ await calls.findLast(c=>c[0]==='modal')[1].success({confirm:false,cancel:true});
+ assert.deepEqual(calls.filter(c=>c[0]==='clipboard').map(c=>c[1].data), ['']);
+ assert.equal(p.packet,null);
+});
+test('R5: iOS refusal to write empty text leaves an actionable message', async () => {
+ await boot('real');
+ const p=page('browser-sync');
+ wx.getDeviceInfo=()=>({platform:'ios'});
+ wx.getClipboardData=o=>o.success({data:encode(fixture())});
+ wx.setClipboardData=o=>{assert.equal(o.data,'');o.fail();};
+ await p.paste();
+ await p.cancel();
+ assert.match(p.data.clipboardStatus,/iOS.*复制一段无敏感信息/);
 });

@@ -7,7 +7,7 @@ function date(value) {
   const d = new Date(+m[1], +m[2] - 1, +m[3], 12);
   return iso(d) === m[0] ? d : null;
 }
-function firstMonday(snapshot, mode) { return wx.getStorageSync('superjlu.monday.' + mode) || snapshot.first_monday || (snapshot.calendar || {}).first_monday || ''; }
+function firstMonday(snapshot, monday) { return monday || snapshot.first_monday || (snapshot.calendar || {}).first_monday || ''; }
 function currentWeek(monday, now = new Date()) {
   const start = date(monday);
   if (!start) return 1;

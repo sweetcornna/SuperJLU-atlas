@@ -5,14 +5,14 @@ const {SmsSchoolClient}=require('../miniprogram/services/school/sms');
 const {SchoolHttp}=require('../miniprogram/services/school/http');
 const CAS='https://cas.jlu.edu.cn/tpass',IEDU='https://iedu.jlu.edu.cn';
 const login='<form id="loginForm" action="/tpass/login?service=https%3A%2F%2Fiedu.jlu.edu.cn%2F"><input name="lt" value="LT-fixture"><input name="execution" value="e1s1"></form>';
-function setup(){
- const {storage}=boot('real');config.transport='hybrid';storage.set('superjlu.consent',true);storage.set('superjlu.hybridConsent',true);api.reset();
+async function setup(){
+ const {storage}=await boot('real');config.transport='hybrid';await storage.set('consent',true);await storage.set('hybridConsent',true);api.reset();
  wx.base64ToArrayBuffer=s=>Uint8Array.from(Buffer.from(s,'base64')).buffer;
  wx.arrayBufferToBase64=b=>Buffer.from(b).toString('base64');
  return storage;
 }
 test('hybrid SMS uses cloud CAS and redeems its ticket and queries only on the campus device',async()=>{
- setup();const cloud=[],device=[];let casAuthenticated=false;
+ await setup();const cloud=[],device=[];let casAuthenticated=false;
  wx.cloud={init(){},async callContainer(o){
   cloud.push(o);
   if(o.path==='/api/wechat/cloud-login')return {statusCode:200,data:{ok:true,token:'opaque',expires_in:7200}};
@@ -42,12 +42,12 @@ test('hybrid SMS uses cloud CAS and redeems its ticket and queries only on the c
  assert.ok(cloud.some(o=>o.path==='/api/cas/close'&&o.data.flow==='own-cas-flow'));
 });
 test('hybrid requires renewed cloud consent before transmitting authentication requests',async()=>{
- const storage=setup();storage.delete('superjlu.hybridConsent');let calls=0;
+ const storage=await setup();await storage.set('hybridConsent',undefined);let calls=0;
  wx.cloud={init(){},async callContainer(){calls++;throw new Error('must not send');}};
  try{await assert.rejects(new SchoolHttp().request(CAS+'/login'),/同意云端认证/);assert.equal(calls,0);}finally{api.reset();config.transport='http';}
 });
 test('hybrid cancellation discards late authentication data and closes the orphaned cloud flow',async()=>{
- setup();let deliver;const closed=[];
+ await setup();let deliver;const closed=[];
  wx.cloud={init(){},async callContainer(o){
   if(o.path.endsWith('cloud-login'))return {statusCode:200,data:{token:'t',expires_in:7200}};
   if(o.path==='/api/cas/close'){closed.push(o.data.flow);return {statusCode:200,data:{ok:true}};}
@@ -62,11 +62,11 @@ test('hybrid cancellation discards late authentication data and closes the orpha
  }finally{api.reset();config.transport='http';}
 });
 test('hybrid login exposes both original password and SMS methods with accurate cloud consent',async()=>{
- setup();const p=page('login');
+ await setup();const p=page('login');
  try{assert.equal(p.data.hybrid,true);assert.equal(p.data.sms,true);p.setData({phone:'13800000000'});p.passwordLogin();assert.equal(p.data.sms,false);assert.equal(p.data.phone,'');p.setData({password:'sensitive'});p.smsLogin();assert.equal(p.data.password,'');assert.equal(p.data.sms,true);}finally{api.reset();config.transport='http';}
 });
 test('EMAP source rejection does not repeat CAS authorization or report an expired login',async()=>{
- setup();const c=new SmsSchoolClient();c.finish();let calls=0;
+ await setup();const c=new SmsSchoolClient();c.finish();let calls=0;
  c.enter=async()=>{throw new Error('source rejection must not trigger another login');};
  c.http.request=async()=>{calls++;return {status:200,url:IEDU+'/',body:JSON.stringify({code:'#E2140100001',msg:'非法的页面跳转.'})};};
  try{
@@ -76,12 +76,12 @@ test('EMAP source rejection does not repeat CAS authorization or report an expir
 });
 
 test('EMAP entry exchanges for the exact application and initializes the portal before queries',async()=>{
- setup();const c=new SmsSchoolClient(),urls=[];c.finish();
+ await setup();const c=new SmsSchoolClient(),urls=[];c.finish();
  c.http.request=async(url)=>{urls.push(url);return {status:200,url:IEDU+'/jwapp/sys/wdkb/*default/index.do',body:'<html>application</html>'};};
  try{await c.enter('wdkb');assert.equal(urls.length,2);assert.equal(new URL(urls[0]).searchParams.get('service'),IEDU+'/jwapp/sys/wdkb/*default/index.do');assert.equal(urls[1],IEDU+'/jwapp/sys/emaphome/portal/index.do');}finally{api.reset();config.transport='http';}
 });
 test('query renews application authorization once and retains only response structure on persistent failure',async()=>{
- setup();const c=new SmsSchoolClient();c.finish();let attempts=0,entries=0;
+ await setup();const c=new SmsSchoolClient();c.finish();let attempts=0,entries=0;
  c.enter=async()=>{entries++;};
  c.http.request=async()=>({status:200,url:IEDU+'/',body:JSON.stringify(++attempts===1?{code:403,message:'unauthorized'}:{datas:{term:{rows:[{DM:'fixture'}]}}})});
  try{

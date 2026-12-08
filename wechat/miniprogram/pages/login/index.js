@@ -1,11 +1,17 @@
 const api=require('../../services/api'),ui=require('../../utils/ui'),config=require('../../config');
+const storage = require('../../services/storage');
 Page({
  data:{agreed:false,username:'',password:'',phone:'',smsCode:'',accounts:[],captchaCode:'',wechatCode:'',step:'idle',captcha:'',busy:false,error:'',syncError:'',countdown:0,direct:['direct','hybrid'].includes(config.transport),sms:['direct','hybrid'].includes(config.transport),hybrid:config.transport==='hybrid',endpoint:config.apiBase,network:'',checking:false},
- onShow(){if(this.data.direct&&getApp().globalData.directNetwork)this.setData({network:getApp().globalData.directNetwork.message});},
+ async onShow(){const app=getApp();await app.ready;if(this.data.direct&&app.globalData.directNetwork)this.setData({network:app.globalData.directNetwork.message});},
  async checkNetwork(){
   if(this.data.checking||this.data.busy)return;this.setData({checking:true,network:'正在检查校园网连接…'});
-  if(this.data.hybrid){if(!this.data.agreed){this.setData({checking:false,network:'请先阅读并同意下方隐私说明'});return;}wx.setStorageSync('superjlu.consent',true);wx.setStorageSync('superjlu.hybridConsent',true);}
-  try{const result=await getApp().checkSchoolNetwork();this.setData({network:result.message});}
+  try{
+   if(this.data.hybrid){
+    if(!this.data.agreed)return this.setData({network:'请先阅读并同意下方隐私说明'});
+    await storage.change({consent:true,hybridConsent:true});
+   }
+   const result=await getApp().checkSchoolNetwork();this.setData({network:result.message});
+  }
   catch(e){this.setData({network:e.message});}finally{this.setData({checking:false});}
  },
  onUnload(){clearInterval(this.timer);if(this.started && this.data.step!=='success')api.request('/api/login/cancel').catch(()=>{});},
@@ -25,9 +31,8 @@ Page({
   else if(!this.data.username.trim() || !this.data.password)return this.setData({error:'请填写邮箱前缀和密码'});
   return this.run(async()=>{
    this.started=true;
-   wx.setStorageSync('superjlu.consent',true);
-   if(this.data.hybrid)wx.setStorageSync('superjlu.hybridConsent',true);
-   if(getApp().globalData.mode!=='real')getApp().setMode('real');
+   await storage.change(this.data.hybrid ? {consent:true,hybridConsent:true} : {consent:true});
+   if(getApp().globalData.mode!=='real')await getApp().setMode('real');
    let result;
    try{result=await api.request(this.data.sms?'/api/login/sms/start':'/api/login/start','POST',this.data.sms?{phone:this.data.phone.trim()}:{username:this.data.username,password:this.data.password});}
    finally{this.setData({password:''});}

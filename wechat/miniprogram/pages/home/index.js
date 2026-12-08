@@ -1,9 +1,11 @@
 const a = require('../../utils/academic');
 const ui = require('../../utils/ui');
+const storage = require('../../services/storage');
 Page({
   data: { loading: true, mode: 'demo', courses: [], nextExam: null },
   async onShow() {
     const app = getApp();
+    await app.ready;
     if(app.globalData.snapshot&&app.globalData.snapshot.connectionSource==='phone-browser')this.setData({network:''});
     else if(['direct','hybrid'].includes(require('../../config').transport)) {
       this.setData({network:app.globalData.directNetwork?app.globalData.directNetwork.message:'正在检查校园网连接…'});
@@ -12,7 +14,7 @@ Page({
     try {
       const data = await app.load();
       const mode = app.globalData.mode;
-      const monday = a.firstMonday(data, mode), now = new Date();
+      const monday = a.firstMonday(data, await storage.get('monday.' + mode)), now = new Date();
       const week = a.currentWeek(monday), weekday = now.getDay() || 7;
       const courses = a.coursesOn(data, week, weekday).map((c,i) => ({ ...c, id:i, time:a.periodLabel(c,data.periods || {}) }));
       const nextExam = a.examList(data.exams).find(e => !e.past) || null;

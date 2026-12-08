@@ -1,14 +1,18 @@
 const a = require('../../utils/academic');
 const ui = require('../../utils/ui');
+const storage = require('../../services/storage');
 Page({
   data: { search:'', terms:['全部学期'], termIndex:0, template:'comprehensive', source:'school', schemes:[], visible:[], summary:{} },
-  onShow() {
-    this.mode=getApp().globalData.mode;
-    this.schoolGrades=(getApp().globalData.snapshot || {}).grades || [];
+  async onShow() {
+    const app=getApp();
+    await app.ready;
+    if(app.startupError)return;
+    this.mode=app.globalData.mode;
+    this.schoolGrades=(app.globalData.snapshot || {}).grades || [];
     this.grades=this.schoolGrades;
-    this.selected=wx.getStorageSync('superjlu.selection.'+this.mode) || {};
-    const schemes=wx.getStorageSync('superjlu.schemes.'+this.mode) || [];
-    this.setData({ mode:this.mode, source:'school', schemes, search:'', termIndex:0, importedAvailable:!!wx.getStorageSync('superjlu.import.'+this.mode) });
+    const [selection, schemes, imported]=await Promise.all(['selection','schemes','import'].map(key=>storage.get(key+'.'+this.mode)));
+    this.selected=selection || {};
+    this.setData({ mode:this.mode, source:'school', schemes:schemes || [], search:'', termIndex:0, importedAvailable:!!imported });
     this.setTerms();
     this.grades.forEach(g=>{if(typeof this.selected[g.key]!=='boolean')this.selected[g.key]=a.selectedBy(g,'comprehensive');});
     this.render();
@@ -21,51 +25,60 @@ Page({
         pointLabel:g.point===null || g.point===undefined ? '—' : Number(g.point).toFixed(1),
         counted:a.score(g.score)!==null, creditLabel:g.credit+' 学分'}));
     this.setData({ visible, summary:a.weighted(this.grades,this.selected) });
-    if(this.data.source==='school')wx.setStorageSync('superjlu.selection.'+this.mode,this.selected);
+  },
+  async select() {
+    this.render();
+    if(this.data.source==='school'){
+      try{await storage.set('selection.'+this.mode,{...this.selected});}catch(error){ui.error(error);}
+    }
   },
   search(e){this.setData({search:e.detail.value});this.render();},
   term(e){this.setData({termIndex:Number(e.detail.value)});this.render();},
   template(e){
     const template=e.currentTarget.dataset.template;this.selected={};
     this.grades.forEach(g=>{this.selected[g.key]=a.selectedBy(g,template);});
-    this.setData({template});this.render();
+    this.setData({template});return this.select();
   },
-  toggle(e){const k=e.currentTarget.dataset.key;this.selected[k]=!this.selected[k];this.setData({template:'custom'});this.render();},
+  toggle(e){const k=e.currentTarget.dataset.key;this.selected[k]=!this.selected[k];this.setData({template:'custom'});return this.select();},
   save(){
     wx.showModal({title:'保存计算方案',editable:true,placeholderText:'例如：大二奖学金',
-      success:res=>{
+      success:async res=>{
         if(!res.confirm || !res.content || !res.content.trim())return;
         const scheme={name:res.content.trim().slice(0,30),keys:this.grades.filter(g=>this.selected[g.key]).map(g=>g.key)};
         const schemes=[...this.data.schemes.filter(s=>s.name!==scheme.name),scheme].slice(-20);
-        wx.setStorageSync('superjlu.schemes.'+this.mode,schemes);this.setData({schemes});
-        wx.showToast({title:'已保存',icon:'success'});
+        try{
+          await storage.set('schemes.'+this.mode,schemes);this.setData({schemes});
+          wx.showToast({title:'已保存',icon:'success'});
+        }catch(error){ui.error(error);}
       }
     });
   },
   useScheme(e){
     const scheme=this.data.schemes[Number(e.currentTarget.dataset.i)];
     this.selected={};this.grades.forEach(g=>{this.selected[g.key]=scheme.keys.includes(g.key);});
-    this.setData({template:'custom'});this.render();
+    this.setData({template:'custom'});return this.select();
   },
   async importFile() {
     wx.chooseMessageFile({count:1,type:'file',extension:['csv'],success:res=>{
       const f=res.tempFiles[0];
       if(f.size>5*1024*1024)return ui.error(new Error('成绩单不能超过 5 MB'));
-      wx.getFileSystemManager().readFile({filePath:f.path,encoding:'utf8',success:r=>{
+      return wx.getFileSystemManager().readFile({filePath:f.path,encoding:'utf8',success:async r=>{
         try{
           const grades=require('../../utils/csv').parseGrades(r.data);
-          wx.setStorageSync('superjlu.import.'+this.mode,grades);this.showImport();
+          await storage.set('import.'+this.mode,grades);await this.showImport();
         }catch(e){ui.error(e);}
       },fail(){ui.error(new Error('读取文件失败'));}});
     },fail(){}});
   },
-  showImport(){
-    this.grades=wx.getStorageSync('superjlu.import.'+this.mode) || [];
+  async showImport(){
+    try{this.grades=await storage.get('import.'+this.mode) || [];}catch(error){return ui.error(error);}
     this.selected={};this.grades.forEach(g=>{this.selected[g.key]=true;});
     this.setData({source:'import',importedAvailable:true,template:'comprehensive',search:''});this.setTerms();this.render();
   },
-  school(){
-    this.grades=this.schoolGrades;this.selected=wx.getStorageSync('superjlu.selection.'+this.mode)||{};
+  async school(){
+    this.grades=this.schoolGrades;
+    try{this.selected=await storage.get('selection.'+this.mode)||{};}catch(error){return ui.error(error);}
+    this.grades.forEach(g=>{if(typeof this.selected[g.key]!=='boolean')this.selected[g.key]=a.selectedBy(g,'comprehensive');});
     this.setData({source:'school',template:'custom',search:''});this.setTerms();this.render();
   }
 });

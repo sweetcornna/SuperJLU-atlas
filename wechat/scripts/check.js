@@ -1,5 +1,5 @@
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
-const {root,boot,page}=require('../tests/helpers');
+const {root,page}=require('../tests/helpers');
 const mini=path.join(root,'miniprogram');
 const app=JSON.parse(fs.readFileSync(path.join(mini,'app.json'),'utf8'));
 const allowed=new Set(['view','text','block','scroll-view','button','input','picker','image','checkbox-group','checkbox','label','progress']);
@@ -19,7 +19,7 @@ function walk(p){
   }
  }
 }
-walk(mini);boot();
+walk(mini);
 for(const route of app.pages){
  for(const ext of ['.js','.wxml','.json'])assert.ok(fs.existsSync(path.join(mini,route+ext)),route+ext);
  const markup=fs.readFileSync(path.join(mini,route+'.wxml'),'utf8');
