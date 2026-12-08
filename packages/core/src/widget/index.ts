@@ -13,12 +13,14 @@ export const defaultWidgetStyle: WidgetStyle = {
   strings: { today: '今日课表', next: '下一节课', empty: '今天没有课', exams: '考试安排' },
 };
 export function widgetSnapshot(now: Date, calendar: Calendar | null, sessions: Session[], exams: Exam[],
-  confirmedWeeks?: number, style = defaultWidgetStyle): WidgetSnapshot {
+  confirmedWeeks?: number, holidayEnd?: string | null, style = defaultWidgetStyle): WidgetSnapshot {
   const start = localISO(now);
   const day = start.slice(0, 10), today = day + 'T00:00:00';
   const termBoundary = calendar?.termStart && calendar.weeks ? addDays(calendar.termStart, calendar.weeks * 7) : null;
   const end = termBoundary && termBoundary + 'T00:00:00';
-  let coveredThrough = calendar?.termStart && confirmedWeeks ? addDays(calendar.termStart, confirmedWeeks * 7 - 1) : null;
+  let coveredThrough = calendar?.termStart && calendar.termStart <= day && confirmedWeeks
+    ? addDays(calendar.termStart, confirmedWeeks * 7 - 1) : holidayEnd ?? null;
+  if (coveredThrough && coveredThrough < day) coveredThrough = holidayEnd ?? null;
   if (coveredThrough) {
     for (const session of sessions) {
       const date = session.date;
@@ -29,7 +31,8 @@ export function widgetSnapshot(now: Date, calendar: Calendar | null, sessions: S
   }
   const snapshot: WidgetSnapshot = {
     v: 2, generatedAt: start, timezone: 'Asia/Shanghai', termStart: calendar?.termStart ?? null,
-    termBoundary, coveredThrough: coveredThrough && coveredThrough >= day ? coveredThrough : null,
+    termBoundary: holidayEnd && termBoundary && termBoundary <= day ? null : termBoundary,
+    coveredThrough: coveredThrough && coveredThrough >= day ? coveredThrough : null,
     sessions: sessions.filter(session => session.start && session.end > today && (!end || session.start < end) &&
       session.adjusted?.kind !== 'cancelled').map(session => ({
       start: session.start, end: session.end, title: session.name, place: session.place, teacher: session.teacher || undefined,

@@ -801,3 +801,41 @@ test('R4-12：超预算的小组件快照保留从今天起的完整日期', asy
   assert.deepEqual(new Set(snapshot.sessions.map(s => s.start.slice(0, 10))).size, snapshot.sessions.length / 6);
   t.diagnostic(`${snapshot.sessions.length}/1008 节，${bytes} B，等待发布 ${(performance.now() - start).toFixed(2)} ms`);
 });
+
+test('R5A 范围外 #2：有前后两份校历的假期直到开学前一天都有覆盖', async () => {
+  const { host, record } = makeHost(), school = makeSchool();
+  let instant = new Date('2027-01-24T16:00:00Z'); // 上海时间 1 月 25 日零点
+  const app = createSuperJLU(host, { now: () => instant, client: school.client });
+  await app.sync.module('calendar');
+  await app.widgets.publish();
+  assert.equal(record.widgets.at(-1)?.coveredThrough, null);
+
+  school.responses.dqxnxq = [{ DM: '2026-2027-2' }];
+  school.responses.cxxljc = [{ XQKSRQ: '2027-03-01', ZZC: 20 }];
+  await app.sync.module('calendar');
+  await app.widgets.publish();
+  assert.equal(record.widgets.at(-1)?.coveredThrough, '2027-02-28');
+  assert.deepEqual(record.widgets.at(-1)?.sessions, []);
+
+  school.responses.dqxnxq = [{ DM: '2026-2027-1' }];
+  school.responses.cxxljc = [{ XQKSRQ: '2026-09-07', ZZC: 20 }];
+  await app.sync.module('calendar');
+  await app.widgets.publish();
+  assert.equal(app.state.get().calendar?.termId, '2026-2027-1');
+  assert.equal(record.widgets.at(-1)?.termBoundary, null);
+  assert.equal(record.widgets.at(-1)?.coveredThrough, '2027-02-28');
+
+  instant = new Date('2027-02-28T16:00:00Z'); // 上海时间 3 月 1 日零点
+  await app.widgets.publish();
+  assert.equal(record.widgets.at(-1)?.coveredThrough, null);
+});
+
+test('R5A 范围外 #2：只同步了未来的课表时，今天的覆盖仍未知', async () => {
+  const { host, record } = makeHost(), school = makeSchool();
+  const app = createSuperJLU(host, { now: () => new Date('2026-09-06T15:00:00Z'), client: school.client });
+  assert.equal((await app.sync.module('calendar')).status, 'ok');
+  assert.equal((await app.sync.module('schedule')).status, 'ok');
+  await app.widgets.publish();
+  assert.equal(record.widgets.at(-1)?.coveredThrough, null);
+  assert.ok(record.widgets.at(-1)?.sessions.length);
+});
