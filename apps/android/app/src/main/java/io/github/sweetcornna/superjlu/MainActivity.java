@@ -3,6 +3,8 @@ package io.github.sweetcornna.superjlu;
 import android.Manifest;
 import android.app.Activity;
 import android.app.NotificationManager;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
@@ -28,6 +30,7 @@ import org.json.JSONObject;
 
 import java.util.Locale;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 
 public final class MainActivity extends Activity {
     private static final int NOTIFICATION_REQUEST = 40;
@@ -45,6 +48,7 @@ public final class MainActivity extends Activity {
     private boolean uiReady;
     private WebMessagePort port;
     private final LinkedHashMap<String, JSONObject> pendingEvents = new LinkedHashMap<>();
+    private final LinkedHashSet<String> pendingStoreNames = new LinkedHashSet<>();
     private JSONObject network;
     private ConnectivityManager connectivity;
     private HostProtocol bridge;
@@ -65,6 +69,18 @@ public final class MainActivity extends Activity {
         @Override public void onAvailable(Network active) { networkChanged(); }
         @Override public void onLost(Network active) { networkChanged(); }
         @Override public void onCapabilitiesChanged(Network active, NetworkCapabilities caps) { networkChanged(); }
+    };
+
+    private final BroadcastReceiver storeEvents = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            String name = intent.getStringExtra(StoreEvents.NAME);
+            if (name == null) {
+                if (uiReady) dispatchStorageReset();
+            } else if (!bridge.storeSource.equals(intent.getStringExtra(StoreEvents.SOURCE))) {
+                if (uiReady) storeChanged(new JSONArray().put(name));
+                else pendingStoreNames.add(name);
+            }
+        }
     };
 
     @SuppressWarnings("deprecation")
@@ -122,6 +138,7 @@ public final class MainActivity extends Activity {
             entry = WebAssets.ORIGIN + path;
         }
         createWebView();
+        StoreEvents.register(this, storeEvents);
         connectivity = getSystemService(ConnectivityManager.class);
         connectivity.registerDefaultNetworkCallback(networkCallback);
         networkChanged();
@@ -151,14 +168,31 @@ public final class MainActivity extends Activity {
 
     private void destroyWebView() {
         main.removeCallbacks(startupFallback);
-        bridge.close();
-        if (port != null) port.close();
-        port = null;
+        disconnectPort();
         root.removeView(web);
         web.destroy();
         web = null;
+    }
+
+    private void disconnectPort() {
+        bridge.close();
+        if (port != null) port.close();
+        port = null;
         uiReady = false;
         backPending = false;
+    }
+
+    void reloadStarted(WebView page) {
+        if (page != web || port == null) return;
+        disconnectPort();
+        bridge = new HostProtocol(this, system);
+        splash.setVisibility(View.VISIBLE);
+        web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        event(WireJson.object("type", resumed ? "resume" : "pause"));
+        event(WireJson.object("type", "colorScheme", "value", dark ? "dark" : "light"));
+        if (network != null) event(network);
+        main.removeCallbacks(startupFallback);
+        main.postDelayed(startupFallback, SPLASH_TIMEOUT_MS);
     }
 
     void rendererGone(WebView failed) {
@@ -203,7 +237,7 @@ public final class MainActivity extends Activity {
                 "reduceMotion", Settings.Global.getFloat(getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, 1) == 0,
                 "safeArea", safeArea(),
                 "capabilities", new JSONArray(java.util.Arrays.asList("widgets", "notifications", "schedule-notifications",
-                        "file-save", "file-pick", "share", "haptics")),
+                        "file-save", "file-pick", "share", "haptics", "store-cas")),
                 "debug", BuildConfig.DEBUG);
     }
 
@@ -251,19 +285,30 @@ public final class MainActivity extends Activity {
         uiReady = true;
         for (JSONObject event : pendingEvents.values()) sendEvent(event);
         pendingEvents.clear();
+        if (!pendingStoreNames.isEmpty()) {
+            storeChanged(new JSONArray(pendingStoreNames));
+            pendingStoreNames.clear();
+        }
+        dispatchStorageReset();
         Log.i("SuperJLUStartup", "ui.ready process_ms=" + (SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime()));
         showAfterFrame(true);
     }
 
-    void failed() {
+    void failed(String code, String reason) {
+        switch (code) {
+            case "host", "core-load", "init", "render" -> Log.w("SuperJLUStartup",
+                    "ui.failed " + code + (reason.matches("[a-z][a-z0-9-]{0,31}") ? " " + reason : ""));
+            default -> throw new IllegalArgumentException("启动阶段无效");
+        }
         showAfterFrame(false);
     }
 
     private void showAfterFrame(boolean ready) {
         WebView page = web;
+        HostProtocol source = bridge;
         page.postVisualStateCallback(0, new WebView.VisualStateCallback() {
             @Override public void onComplete(long id) {
-                if (web != page) return;
+                if (web != page || bridge != source) return;
                 main.removeCallbacks(startupFallback);
                 showPage();
                 if (ready) reportFullyDrawn();
@@ -356,6 +401,23 @@ public final class MainActivity extends Activity {
         if (port != null) port.postMessage(new WebMessage(WireJson.object("event", value).toString()));
     }
 
+    private void storeChanged(JSONArray names) {
+        sendEvent(WireJson.object("type", "storeChanged", "names", names));
+    }
+
+    private void dispatchStorageReset() {
+        app.state.execute(() -> {
+            try {
+                String reason = app.store.takeReset();
+                if (reason != null) main.post(() -> {
+                    if (!isDestroyed()) event(WireJson.object("type", "storageReset", "reason", reason));
+                });
+            } catch (Exception error) {
+                Log.e("SuperJLUBridge", "Could not deliver storage reset", error);
+            }
+        });
+    }
+
     // API 33 and later use the OnBackInvokedCallback registered above.
     @android.annotation.SuppressLint("GestureBackNavigation")
     @SuppressWarnings("deprecation")
@@ -430,6 +492,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        unregisterReceiver(storeEvents);
         connectivity.unregisterNetworkCallback(networkCallback);
         destroyWebView();
         super.onDestroy();

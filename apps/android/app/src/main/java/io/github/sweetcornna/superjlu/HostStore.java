@@ -4,43 +4,61 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
+import android.security.keystore.KeyPermanentlyInvalidatedException;
 import android.system.ErrnoException;
 import android.system.Os;
 import android.system.OsConstants;
-import android.util.AtomicFile;
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 import org.json.JSONTokener;
 
 import java.io.File;
 import java.io.FileNotFoundException;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.DataInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
 import java.security.SecureRandom;
+import java.security.UnrecoverableKeyException;
 import java.util.Arrays;
+import java.util.TreeSet;
+import java.util.UUID;
 import java.util.regex.Pattern;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 
-/** All callers use the application's single state executor. */
 final class HostStore {
     private static final String ALIAS = "jlu-toolkit-storage";
     private static final Pattern NAME = Pattern.compile("[a-z0-9_-]{1,64}");
+    private static final Pattern RECORD_FILE = Pattern.compile("([a-z0-9_-]{1,64})\\.enc(?:\\.bak)?");
+    private static final Object PROCESS_LOCK = new Object();
 
+    private final Context context;
     private final File publicDir;
     private final File privateDir;
+    private final File controlDir;
+    private final File wrapped;
+    private final File moving;
+    private final File pending;
     private final SharedPreferences prefs;
     private final SecureRandom random = new SecureRandom();
     private SecretKey master;
+    private byte[] loadedWrap;
 
     HostStore(Context context) {
+        this.context = context;
         publicDir = new File(context.getFilesDir(), "store");
         privateDir = new File(context.getFilesDir(), "host");
+        controlDir = context.getNoBackupFilesDir();
+        wrapped = new File(privateDir, "storage-key.wrapped");
+        moving = new File(controlDir, "storage-reset.moving");
+        pending = new File(controlDir, "storage-reset.pending");
         prefs = context.getSharedPreferences("host-prefs", Context.MODE_PRIVATE);
     }
 
@@ -49,28 +67,66 @@ final class HostStore {
         return value;
     }
 
+    record Versioned(Object value, long rev, boolean deleted) {}
+    private static final Versioned MISSING = new Versioned(JSONObject.NULL, 0, true);
+
     Object get(String name) throws Exception {
-        return get(publicDir, name(name));
+        return getVersioned(name).value();
     }
 
-    void set(String name, Object value) throws Exception {
-        set(publicDir, name(name), value);
+    Versioned getVersioned(String name) throws Exception {
+        name(name);
+        return locked(() -> publicRecord(name));
     }
 
-    void delete(String name) throws HostFailure, IOException {
-        File target = file(publicDir, name(name));
-        unlink(sibling(target, ".new"));
-        unlink(sibling(target, ".bak"));
-        unlink(target);
+    void set(String name, Object value, String source) throws Exception {
+        change(name, null, value, false, source);
     }
 
-    JSONArray list() {
-        String[] records = publicDir.list((dir, name) -> name.endsWith(".enc") || name.endsWith(".enc.bak"));
-        var names = new java.util.TreeSet<String>();
-        if (records != null) {
-            for (String record : records) names.add(record.substring(0, record.indexOf('.')));
-        }
-        return new JSONArray(names);
+    void delete(String name, String source) throws Exception {
+        change(name, null, JSONObject.NULL, true, source);
+    }
+
+    Long compareAndSet(String name, long expected, Object value, String source) throws Exception {
+        return change(name, expected, value, false, source);
+    }
+
+    private Long change(String name, Long expected, Object value, boolean deleted, String source) throws Exception {
+        name(name);
+        return locked(() -> {
+            long current = publicRecord(name).rev();
+            if (expected != null && expected != current) return null;
+            if (current == StoreCodec.MAX_REVISION) throw new IOException("存储修订号已用尽");
+            long next = current + 1;
+            write(file(publicDir, name), StoreCodec.sealRecord(key(), name, nonce(), encode(value), next, deleted));
+            StoreEvents.send(context, name, source);
+            return next;
+        });
+    }
+
+    JSONArray list() throws Exception {
+        return locked(() -> {
+            var live = new JSONArray();
+            for (String name : recordNames(publicDir)) {
+                try {
+                    if (!readPublic(name).deleted()) live.put(name);
+                } catch (GeneralSecurityException | JSONException corrupt) {
+                    quarantine("corrupt");
+                    return new JSONArray();
+                }
+            }
+            return live;
+        });
+    }
+
+    String takeReset() throws Exception {
+        return locked(() -> {
+            byte[] notice = read(pending);
+            if (notice == null) return null;
+            String reason = new JSONObject(new String(notice, StandardCharsets.UTF_8)).getString("reason");
+            unlink(pending);
+            return reason;
+        });
     }
 
     Object pref(String name) throws Exception {
@@ -85,75 +141,168 @@ final class HostStore {
     }
 
     Object internal(String name) throws Exception {
-        return get(privateDir, name);
+        return locked(() -> {
+            byte[] blob = read(file(privateDir, name));
+            return blob == null ? JSONObject.NULL : decode(StoreCodec.open(master, name, blob));
+        });
     }
 
     void internal(String name, Object value) throws Exception {
-        set(privateDir, name, value);
+        locked(() -> {
+            write(file(privateDir, name), StoreCodec.seal(key(), name, nonce(), encode(value)));
+            return null;
+        });
     }
 
-    private Object get(File dir, String name) throws Exception {
-        File file = file(dir, name);
-        byte[] blob;
+    private Versioned publicRecord(String name) throws Exception {
         try {
-            blob = read(file);
-        } catch (FileNotFoundException missing) {
-            if (file.exists()) throw missing;
-            return JSONObject.NULL;
+            return readPublic(name);
+        } catch (GeneralSecurityException | JSONException corrupt) {
+            quarantine("corrupt");
+            return MISSING;
         }
-        byte[] payload = StoreCodec.open(master(false), name, blob);
-        return new JSONTokener(new String(payload, StandardCharsets.UTF_8)).nextValue();
     }
 
-    private void set(File dir, String name, Object value) throws Exception {
-        byte[] payload = WireJson.encode(value).getBytes(StandardCharsets.UTF_8);
-        byte[] nonce = new byte[12];
-        random.nextBytes(nonce);
-        write(file(dir, name), StoreCodec.seal(master(true), name, nonce, payload));
+    private Versioned readPublic(String name) throws Exception {
+        byte[] blob = read(file(publicDir, name));
+        if (blob == null) return MISSING;
+        StoreCodec.Record record = StoreCodec.openRecord(master, name, blob);
+        return new Versioned(decode(record.data()), record.rev(), record.deleted());
     }
 
-    private static File file(File dir, String name) {
-        return new File(dir, name + ".enc");
-    }
-
-    private SecretKey master(boolean create) throws Exception {
-        if (master != null) return master;
-        var wrapped = new File(privateDir, "storage-key.wrapped");
-        KeyStore keyStore = KeyStore.getInstance("AndroidKeyStore");
-        keyStore.load(null);
-        var wrapping = (SecretKey) keyStore.getKey(ALIAS, null);
-        byte[] raw;
-        try {
-            raw = read(wrapped);
-        } catch (FileNotFoundException missing) {
-            if (wrapped.exists()) throw missing;
-            raw = null;
-        }
-        if (raw != null && wrapping == null || raw == null && !create) {
-            throw new GeneralSecurityException("存储主密钥不可用");
-        }
-        byte[] key;
-        if (raw != null) {
-            key = StoreCodec.unwrap(wrapping, raw);
-        } else {
-            if (wrapping == null) {
-                var generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
-                generator.init(new KeyGenParameterSpec.Builder(ALIAS,
-                        KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
-                        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                        .setKeySize(256).build());
-                wrapping = generator.generateKey();
+    private static TreeSet<String> recordNames(File directory) {
+        var names = new TreeSet<String>();
+        String[] files = directory.list();
+        if (files != null) {
+            for (String filename : files) {
+                var match = RECORD_FILE.matcher(filename);
+                if (match.matches()) names.add(match.group(1));
             }
-            key = new byte[32];
-            random.nextBytes(key);
+        }
+        return names;
+    }
+
+    private <T> T locked(Work<T> operation) throws Exception {
+        synchronized (PROCESS_LOCK) {
+            mkdir(controlDir);
+            // Every process locks the same stable inode, including while the archive is moved.
+            try (var stream = new FileOutputStream(new File(controlDir, "storage.lock"), true);
+                 var lock = stream.getChannel().lock()) {
+                finishQuarantine();
+                loadKey();
+                return operation.run();
+            }
+        }
+    }
+
+    private void loadKey() throws Exception {
+        byte[] bytes = read(wrapped);
+        if (master != null && Arrays.equals(loadedWrap, bytes)) return;
+        master = null;
+        loadedWrap = null;
+        if (bytes == null) {
+            if (!recordNames(publicDir).isEmpty() || !recordNames(privateDir).isEmpty()) quarantine("key-missing");
+            return;
+        }
+
+        var keys = androidKeys();
+        try {
+            var wrapping = (SecretKey) keys.getKey(ALIAS, null);
+            if (wrapping != null) {
+                setKey(StoreCodec.unwrap(wrapping, bytes), bytes);
+                return;
+            }
+        } catch (GeneralSecurityException unreadable) {
+            // JLUK1 cannot be read with the device key (including a valid key from a different device).
+        }
+        quarantine("key-missing");
+    }
+
+    private SecretKey key() throws Exception {
+        if (master != null) return master;
+        var keys = androidKeys();
+        var wrapping = (SecretKey) keys.getKey(ALIAS, null);
+        if (wrapping == null) {
+            var generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+            generator.init(new KeyGenParameterSpec.Builder(ALIAS,
+                    KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(256).build());
+            wrapping = generator.generateKey();
+        }
+        byte[] raw = new byte[32];
+        random.nextBytes(raw);
+        try {
             Cipher cipher = StoreCodec.cipher();
             cipher.init(Cipher.ENCRYPT_MODE, wrapping);
-            write(wrapped, StoreCodec.wrap(cipher, key));
+            byte[] blob = StoreCodec.wrap(cipher, raw);
+            write(wrapped, blob);
+            setKey(raw, blob);
+            return master;
+        } finally {
+            Arrays.fill(raw, (byte) 0);
         }
-        master = new SecretKeySpec(key, "AES");
-        Arrays.fill(key, (byte) 0);
-        return master;
+    }
+
+    private void setKey(byte[] raw, byte[] blob) {
+        master = new SecretKeySpec(raw, "AES");
+        Arrays.fill(raw, (byte) 0);
+        loadedWrap = blob;
+    }
+
+    private static KeyStore androidKeys() throws Exception {
+        KeyStore keys = KeyStore.getInstance("AndroidKeyStore");
+        keys.load(null);
+        return keys;
+    }
+
+    private void quarantine(String reason) throws Exception {
+        master = null;
+        loadedWrap = null;
+        String directory = "quarantine-" + UUID.randomUUID();
+        write(moving, encode(WireJson.object("reason", reason, "directory", directory)));
+        finishQuarantine();
+    }
+
+    private void finishQuarantine() throws Exception {
+        byte[] move = read(moving);
+        if (move == null) return;
+        var notice = new JSONObject(new String(move, StandardCharsets.UTF_8));
+        var archive = new File(controlDir, notice.getString("directory"));
+        mkdir(archive);
+        if (publicDir.exists()) rename(publicDir, new File(archive, "store"));
+        if (privateDir.exists()) rename(privateDir, new File(archive, "host"));
+        // A permanently invalidated alias must be replaced. Other app keys are independent.
+        if (notice.getString("reason").equals("key-missing")) {
+            var keys = androidKeys();
+            try {
+                var wrapping = (SecretKey) keys.getKey(ALIAS, null);
+                if (wrapping != null) StoreCodec.cipher().init(Cipher.ENCRYPT_MODE, wrapping);
+            } catch (KeyPermanentlyInvalidatedException | UnrecoverableKeyException invalidated) {
+                keys.deleteEntry(ALIAS);
+            }
+        }
+        rename(moving, pending);
+        StoreEvents.send(context, null, null);
+    }
+
+    private byte[] nonce() {
+        byte[] nonce = new byte[12];
+        random.nextBytes(nonce);
+        return nonce;
+    }
+
+    private static Object decode(byte[] bytes) throws JSONException {
+        return new JSONTokener(new String(bytes, StandardCharsets.UTF_8)).nextValue();
+    }
+
+    private static byte[] encode(Object value) {
+        return WireJson.encode(value).getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static File file(File directory, String name) {
+        return new File(directory, name + ".enc");
     }
 
     private static File sibling(File file, String suffix) {
@@ -170,7 +319,14 @@ final class HostStore {
 
     private static byte[] read(File file) throws IOException {
         recoverBackup(file);
-        return new AtomicFile(file).readFully();
+        try (var input = new FileInputStream(file)) {
+            byte[] bytes = new byte[Math.toIntExact(input.getChannel().size())];
+            new DataInputStream(input).readFully(bytes);
+            return bytes;
+        } catch (FileNotFoundException missing) {
+            if (file.exists()) throw missing;
+            return null;
+        }
     }
 
     private static void unlink(File file) throws IOException {
@@ -181,9 +337,20 @@ final class HostStore {
         }
     }
 
+    private static void rename(File from, File to) throws IOException {
+        try {
+            Os.rename(from.getPath(), to.getPath());
+        } catch (ErrnoException error) {
+            throw new IOException(error);
+        }
+    }
+
+    private static void mkdir(File directory) throws IOException {
+        if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException("无法创建存储目录");
+    }
+
     private static void write(File file, byte[] bytes) throws IOException {
-        File dir = file.getParentFile();
-        if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("无法创建存储目录");
+        mkdir(file.getParentFile());
         recoverBackup(file);
         File staging = sibling(file, ".new");
         try {
@@ -191,11 +358,13 @@ final class HostStore {
                 stream.write(bytes);
                 stream.getFD().sync();
             }
-            Os.rename(staging.getPath(), file.getPath());
-        } catch (IOException | ErrnoException error) {
+            rename(staging, file);
+        } catch (IOException error) {
             try { unlink(staging); }
             catch (IOException cleanup) { error.addSuppressed(cleanup); }
             throw new IOException("无法提交存储文件", error);
         }
     }
+
+    private interface Work<T> { T run() throws Exception; }
 }

@@ -5,8 +5,13 @@ addEventListener('message', function connect(event) {
   const [port] = event.ports;
   let id = 0;
   const pending = new Map();
+  window.fixtureEvents = [];
   port.onmessage = ({data}) => {
     const answer = JSON.parse(data);
+    if (answer.event) {
+      window.fixtureEvents.push(answer.event);
+      return;
+    }
     const reply = pending.get(answer.id);
     if (!reply) return;
     pending.delete(answer.id);

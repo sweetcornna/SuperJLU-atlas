@@ -80,9 +80,8 @@ test('info + secure context', async () => {
 test('sandboxed HTML stays on the local page', async () => {
   const frame = document.createElement('iframe');
   frame.setAttribute('sandbox', 'allow-same-origin');
-  const url = URL.createObjectURL(new Blob(['<p>本地通知示例</p>'], {type: 'text/html'}));
   const loaded = new Promise(resolve => frame.addEventListener('load', resolve, {once: true}));
-  frame.src = url;
+  frame.srcdoc = '<p>本地通知示例</p>';
   frame.hidden = true;
   document.body.append(frame);
   await loaded;
@@ -90,7 +89,6 @@ test('sandboxed HTML stays on the local page', async () => {
     expect(frame.contentDocument.body.textContent === '本地通知示例');
   } finally {
     frame.remove();
-    URL.revokeObjectURL(url);
   }
 });
 test('R3A-12 only the entry main frame receives the host port', async () => {
@@ -102,6 +100,19 @@ test('R3A-12 only the entry main frame receives the host port', async () => {
     JSON.stringify(frameMessages));
   expect(await Promise.race([blockedFrame, pause(500).then(() => false)]), 'Foreign document was not blocked');
   expect(!frameMessages.some(event => event.state === 'port'), JSON.stringify(frameMessages));
+  const frame = document.createElement('iframe');
+  const blob = URL.createObjectURL(new Blob(['<p data-blob-probe>Blob</p>'], {type: 'text/html'}));
+  const loaded = new Promise(resolve => frame.addEventListener('load', resolve, {once: true}));
+  frame.src = blob;
+  frame.hidden = true;
+  document.body.append(frame);
+  try {
+    await Promise.race([loaded, pause(500)]);
+    expect(!frame.contentDocument?.querySelector('[data-blob-probe]'), 'Blob document was not blocked');
+  } finally {
+    frame.remove();
+    URL.revokeObjectURL(blob);
+  }
 });
 test('ui.ready + ui.setChrome + ui.haptic', async () => {
   expect(listeners.length === 0, 'Host events arrived before ui.ready');

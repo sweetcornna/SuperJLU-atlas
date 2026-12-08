@@ -55,4 +55,17 @@ public class WidgetSnapshotTest {
         }
         assertThrows(IllegalArgumentException.class, () -> SchoolTime.parse("2026-02-29T12:00"));
     }
+
+    @Test public void coveredThroughIsInclusiveInShanghai() throws Exception {
+        WidgetSnapshot data = WidgetSnapshot.parse(snapshot()
+                .put("termBoundary", "2027-01-18").put("coveredThrough", "2026-12-07"));
+        long last = SchoolTime.parse("2026-12-07T15:59:59Z");
+        long stale = SchoolTime.parse("2026-12-07T16:00:00Z");
+        assertFalse(data.needsUpdate(last));
+        assertEquals(stale, data.nextBoundary(last));
+        assertTrue(data.needsUpdate(stale));
+        assertNull(data.next(stale));
+        assertTrue(data.today(stale).isEmpty());
+        assertTrue(data.week(stale).isEmpty());
+    }
 }

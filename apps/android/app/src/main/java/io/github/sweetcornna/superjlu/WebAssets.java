@@ -18,7 +18,7 @@ final class WebAssets extends WebViewClient {
     private static final Map<String, String> HEADERS = java.util.Collections.singletonMap(
             "Content-Security-Policy",
             "default-src 'self'; script-src 'self'; style-src 'self'; "
-                    + "img-src 'self' data: blob:; frame-src 'self' data: blob:; "
+                    + "img-src 'self' data: blob:; frame-src 'self'; "
                     + "base-uri 'none'; form-action 'none'; object-src 'none'");
 
     private final MainActivity activity;
@@ -37,7 +37,7 @@ final class WebAssets extends WebViewClient {
         Uri uri = request.getUrl();
         if (local(uri)) {
             if (request.isForMainFrame() && "/android-settings".equals(uri.getPath())) BackgroundSettings.show(activity);
-            return request.isForMainFrame();
+            return request.isForMainFrame() && !entry.equals(uri.toString());
         }
         if (!request.isForMainFrame() && inlineFrame(uri)) return false;
         openExternal(uri);
@@ -81,6 +81,10 @@ final class WebAssets extends WebViewClient {
         }
     }
 
+    @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
+        if (entry.equals(url)) activity.reloadStarted(view);
+    }
+
     @Override public void onPageFinished(WebView view, String url) {
         if (view == activity.web && entry.equals(url)) connect.run();
     }
@@ -101,8 +105,7 @@ final class WebAssets extends WebViewClient {
     }
 
     private static boolean inlineFrame(Uri uri) {
-        String scheme = uri.getScheme();
-        return "data".equals(scheme) || "blob".equals(scheme) || "about".equals(scheme);
+        return "about".equals(uri.getScheme());
     }
 
     private static boolean local(Uri uri) {

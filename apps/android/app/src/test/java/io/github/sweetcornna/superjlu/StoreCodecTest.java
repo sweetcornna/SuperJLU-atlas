@@ -13,6 +13,34 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class StoreCodecTest {
+    @Test public void revisionsAndTombstonesRoundTripAndRejectTampering() throws Exception {
+        var key = new SecretKeySpec(new byte[32], "AES");
+        var seeded = new java.util.Random(31);
+        for (int sample = 0; sample < 128; sample++) {
+            var nonce = new byte[12];
+            var value = new byte[sample];
+            seeded.nextBytes(nonce);
+            seeded.nextBytes(value);
+            long revision = 1 + seeded.nextLong((1L << 53) - 1);
+            boolean deleted = seeded.nextBoolean();
+            byte[] blob = StoreCodec.sealRecord(key, "test", nonce, value, revision, deleted);
+            var record = StoreCodec.openRecord(key, "test", blob);
+            assertEquals(revision, record.rev());
+            assertEquals(deleted, record.deleted());
+            assertArrayEquals(value, record.data());
+            for (int byteIndex = 0; byteIndex < blob.length; byteIndex++) {
+                byte[] damaged = blob.clone();
+                damaged[byteIndex] ^= 1;
+                assertThrows(GeneralSecurityException.class, () -> StoreCodec.openRecord(key, "test", damaged));
+            }
+        }
+        byte[] old = StoreCodec.seal(key, "test", new byte[12], new byte[]{1});
+        var oldRecord = StoreCodec.openRecord(key, "test", old);
+        assertEquals(1L, oldRecord.rev());
+        assertFalse(oldRecord.deleted());
+        assertArrayEquals(new byte[]{1}, oldRecord.data());
+    }
+
     private static byte[] bytes(JSONObject vector, String key) throws Exception {
         return HexFormat.of().parseHex(vector.getString(key));
     }
