@@ -8,6 +8,11 @@
 #define APP_ID "io.github.sweetcornna.SuperJLU"
 #define ASSETS "/superjlu"
 #define ORIGIN "superjlu-app://ui"
+#define PORTAL "org.freedesktop.portal.Desktop"
+#define PORTAL_PATH "/org/freedesktop/portal/desktop"
+#define PORTAL_NOTIFICATION "org.freedesktop.portal.Notification"
+#define GTK_NOTIFICATIONS "org.gtk.Notifications"
+#define GTK_NOTIFICATIONS_PATH "/org/gtk/Notifications"
 
 typedef struct Desktop Desktop;
 typedef void (*HostEvent)(JsonObject *, gpointer);
@@ -33,7 +38,7 @@ typedef struct {
 } Host;
 
 typedef enum { DENIED, NOT_FOUND, TIMEOUT, NETWORK, TLS, CANCELLED, UNSUPPORTED,
-    IO, CRYPTO, INTERNAL } HostCode;
+    IO, CRYPTO, INTERNAL, CONFLICT } HostCode;
 #define HOST_ERROR (g_quark_from_static_string("superjlu-host-error"))
 
 typedef void (*HostReply)(JsonNode *result, const GError *error, gpointer data);
@@ -64,7 +69,20 @@ typedef struct StorageWatch StorageWatch;
 StorageWatch *storage_watch(HostEvent, gpointer);
 void storage_unwatch(StorageWatch *);
 void desktop_info(Desktop *, JsonArray *capabilities, JsonObject *info);
-void desktop_clear_snapshot(Desktop *);
+typedef struct {
+    int lock;
+    char *root;
+    gint64 generation;
+} DesktopStorage;
+gboolean storage_desktop_open(DesktopStorage *, GError **);
+void storage_desktop_close(DesktopStorage *);
+G_DEFINE_AUTO_CLEANUP_CLEAR_FUNC(DesktopStorage, storage_desktop_close)
+JsonNode *storage_publication_read(const DesktopStorage *, gboolean widget);
+gboolean notification_time(JsonObject *, GTimeZone *, gint64 *when);
+gboolean storage_record_notification(const DesktopStorage *, const char *app_id, const char *id, GError **);
+void storage_reconcile_notifications(const DesktopStorage *);
+gboolean storage_withdraw_notifications(const DesktopStorage *, GError **);
+void desktop_publications_changed(Desktop *, gboolean widget);
 gboolean desktop_defer_info(Desktop *, HostReply, gpointer);
 void desktop_dispatch(Host *, const char *, JsonArray *, HostReply, gpointer);
 int desktop_run(Host *, int argc, char **argv);

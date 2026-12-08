@@ -12,10 +12,15 @@ unset GNOME_KEYRING_CONTROL SSH_AUTH_SOCK WAYLAND_DISPLAY HOST_XDG_CONFIG_HOME F
 export GTK_USE_PORTAL=1 GIO_USE_PORTALS=1 LIBGL_ALWAYS_SOFTWARE=1 GSK_RENDERER=cairo GDK_BACKEND=x11 GTK_A11Y=none
 export SUPERJLU_SIMULATOR_BASE=http://127.0.0.1:18123
 here=$(dirname "$(realpath "$0")")
+mode=${3:-session}
+shift "$(( $# < 3 ? 2 : 3 ))"
 dbus-run-session -- xvfb-run -a -s '-screen 0 1100x760x24' sh -ec '
     printf "\n" | gnome-keyring-daemon --unlock --components=secrets >/dev/null
-    case "$4" in
-        measure) /usr/bin/python3 "$1/measure.py" "$2" 5 > "$3/startup.txt"; cat "$3/startup.txt" ;;
-        *) /usr/bin/python3 "$1/$4.py" "$2" "$3" ;;
+    mode=$4
+    here=$1 exe=$2 output=$3
+    shift 4
+    case "$mode" in
+        measure) /usr/bin/python3 "$here/measure.py" "$exe" 5 > "$output/startup.txt"; cat "$output/startup.txt" ;;
+        *) /usr/bin/python3 "$here/$mode.py" "$exe" "$output" "$@" ;;
     esac
-' sh "$here" "$exe" "$output" "${3:-session}"
+' sh "$here" "$exe" "$output" "$mode" "$@"

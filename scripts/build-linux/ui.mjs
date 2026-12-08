@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { brotliCompressSync } from 'node:zlib';
-import { coreEntry, options, UI } from '../../packages/ui/scripts/build.mjs';
+import { coreEntry, injectPreload, options, UI } from '../../packages/ui/scripts/build.mjs';
 import { genIcons, ROOT as DESIGN } from '../../packages/design/scripts/gen.mjs';
 import { guard } from '../build-common/guard.mjs';
 import { coreDefine } from '../build-common/version.mjs';
@@ -109,8 +109,9 @@ const [ui, html, core] = await Promise.all([
 ]);
 const files = [
   ...ui.outputFiles,
-  { path: join(config.outdir, 'index.html'), contents: Buffer.from(html.replace(
-    '<!--SPRITE-->', genIcons(join(DESIGN, 'icons')).compact)) },
+  { path: join(config.outdir, 'index.html'), contents: Buffer.from(injectPreload(
+    html.replace('<!--SPRITE-->', genIcons(join(DESIGN, 'icons')).compact), ui.metafile,
+    { outdir: config.outdir, absWorkingDir: config.absWorkingDir })) },
 ];
 for (const file of [...files, ...core.outputFiles]) {
   await mkdir(resolve(file.path, '..'), { recursive: true });

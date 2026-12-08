@@ -27,6 +27,7 @@ exe=$(realpath "$1")
 version=${2:-$(cat "$(dirname "$exe")/version")}
 resources=$(gresource list "$exe")
 printf '%s\n' "$resources" | grep -qx /superjlu/ui/main.js
+gresource extract "$exe" /superjlu/ui/index.html | grep -q 'rel="modulepreload" href="./chunks/'
 printf '%s\n' "$resources" | grep -qx /superjlu/core.iife.js
 printf '%s\n' "$resources" | grep -qx /superjlu/desktop/io.github.sweetcornna.SuperJLU.png
 if printf '%s\n' "$resources" | grep -Eq '^/superjlu/(testpage/|online\.js$)'; then

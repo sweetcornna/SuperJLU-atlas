@@ -154,7 +154,23 @@ def empty_clear_seen():
 def first_write_seen():
     profile = config / 'r6-missing-root' / 'deep' / 'config'
     assert not profile.exists()
-    expect_change(profile, 'sample', lambda: call(profile, 'set', 'sample', 'first'))
+    store = profile / 'superjlu-atlas/store'
+    env = {**os.environ, 'XDG_CONFIG_HOME': str(profile), 'SUPERJLU_TEST_WATCH_ATTACH': str(store)}
+    with subprocess.Popen([helper, '--watch'], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          bufsize=0, env=env) as observer:
+        def line():
+            assert select.select([observer.stdout], [], [], 5)[0], 'missing monitor signal'
+            return observer.stdout.readline().strip()
+
+        try:
+            assert line() == b'watching'
+            store.mkdir(parents=True)
+            assert line() == b'reattaching'
+            call(profile, 'set', 'sample', 'first')
+            observer.stdin.write(b'+')
+            assert json.loads(line()) == {'type': 'storeChanged', 'names': ['sample']}
+        finally:
+            observer.terminate()
 
 
 if __name__ == '__main__':

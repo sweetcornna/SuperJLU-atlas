@@ -24,6 +24,7 @@ assert (config.parent / 'private-test-session').is_file()
 assert 'DBUS_SESSION_BUS_ADDRESS' in os.environ
 subprocess.run([sys.executable, str(Path(__file__).with_name('r5_storage.py')), exe, output], check=True)
 subprocess.run([sys.executable, str(Path(__file__).with_name('r6_storage.py')), exe, output], check=True)
+subprocess.run([sys.executable, str(Path(__file__).with_name('r7_storage.py')), exe, output], check=True)
 check_mcp_readonly(exe)
 legacy = config / 'jlu-toolkit'
 old_data = config.parent / 'old-data'

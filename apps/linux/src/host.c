@@ -4,7 +4,7 @@
 #include <string.h>
 
 static const char *const errors[] = {"denied", "not_found", "timeout", "network", "tls",
-    "cancelled", "unsupported", "io", "crypto", "internal"};
+    "cancelled", "unsupported", "io", "crypto", "internal", "conflict"};
 
 static void app_info(Host *host, HostReply reply, gpointer data)
 {
@@ -171,11 +171,11 @@ static void work_done(GObject *object G_GNUC_UNUSED, GAsyncResult *result, gpoin
         }
         host->seen_storage_generation = call->reset.generation;
     }
-    if (cleared) {
+    if (cleared)
         host->reset_needs_ack = FALSE;
-        if (host->desktop)
-            desktop_clear_snapshot(host->desktop);
-    }
+    gboolean widget = g_str_equal(call->op, "widget.publish");
+    if (host->desktop && (cleared || widget || g_str_equal(call->op, "notify.schedule")))
+        desktop_publications_changed(host->desktop, widget && !error);
     call->reply(node, error, call->data);
     host->reply_reset = NULL;
     g_clear_pointer(&call->args, json_array_unref);
@@ -221,7 +221,7 @@ void host_dispatch(Host *host, const char *op, JsonArray *args, HostReply reply,
 {
     static const char *const storage_ops[] = {"store.get", "store.set", "store.delete", "store.list",
         "store.getVersioned", "store.compareAndSet", "store.clearAll",
-        "prefs.get", "prefs.set", "legacy.list", "legacy.read", NULL};
+        "prefs.get", "prefs.set", "legacy.list", "legacy.read", "widget.publish", "notify.schedule", NULL};
     if (g_str_equal(op, "info")) {
         if (!host->desktop || !desktop_defer_info(host->desktop, reply, data))
             app_info(host, reply, data);

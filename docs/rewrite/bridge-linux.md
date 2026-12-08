@@ -19,10 +19,10 @@ if (!response.ok) throw Object.assign(new Error(response.error.message), respons
 - `file.save`、`file.pick` 走 `GtkFileDialog`。取消分别返回 `"cancelled"`、`null`。`open.url` 将 HTTP(S) 链接交给系统默认浏览器。
 - CSP 拦截外部嵌入内容。对到达原生导航策略的请求，HTTP(S) 外链交给 `GtkUriLauncher`，其他外部协议被忽略。右键菜单保留文本复制及编辑区的剪切、粘贴和全选。重载或 Web 进程终止后，启动遮罩和事件队列由新页面的 `ui.ready` 接管。
 - `clipboard.write` 的 `sensitive` 会添加可被剪贴板管理器识别的提示。`expireSeconds` 到期时只清理自己的内容，提示是否被采纳取决于桌面环境。
-- 读取首份 `info` 前等待通知名称和托盘注册的首轮 D-Bus 探测。通知服务可用时公开 `notifications` 和 `schedule-notifications`。在有会话总线的桌面上，宿主可以提前接收提醒计划。原生通知服务出现或退出后触发 `resume`。核心重新读取能力，Linux 前端适配器刷新「更多」中的能力入口。原生包的 `notify.permission` 反映桌面通知服务状态。Flatpak 通过公开的通知门户投递，`notify.permission` 返回 `default`，此时提醒设置可以保存。门户明确拒绝时，`notify.show` 以 `denied` 返回。旧版门户可能先应答再丢弃，回执只表示门户收到了请求。计划整体替换并返回登记数量与最晚提醒时间。[通知门户接口](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Notification.html)
+- 读取首份 `info` 前等待通知名称和托盘注册的首轮 D-Bus 探测。通知服务可用时公开 `notifications` 和 `schedule-notifications`。在有会话总线的桌面上，宿主可以提前接收提醒计划。原生通知服务出现或退出后触发 `resume`。核心重新读取能力，Linux 前端适配器刷新「更多」中的能力入口。原生包的 `notify.permission` 反映桌面通知服务状态。Flatpak 通过公开的通知门户投递，`notify.permission` 返回 `default`，此时提醒设置可以保存。门户明确拒绝即时或定时通知时，后续 `notify.permission` 返回 `denied`，直至本进程收到成功投递回执。即时调用同时返回 `denied` 错误。旧版门户可能先应答再丢弃，回执只表示门户收到了请求。计划整体替换并返回登记数量与最晚提醒时间。[通知门户接口](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Notification.html)
 - `widget.publish` 校验版本 `2`。StatusNotifierItem 显示正在上或下一节课，跨日课程显示日期。课前提醒、上课起止和跨日续排共享一个 `CLOCK_REALTIME` 计时器。覆盖日期按北京时间计算，包含 `coveredThrough` 当天。到覆盖到期的零点或未来的 `termBoundary` 时通知核心刷新，先到的日期生效。覆盖过期、为 `null` 或缺省时，托盘显示「打开 SuperJLU 更新课表」。已知课次仍然显示。无覆盖日期时次日零点请求核心刷新。
 - 关闭窗口后应用驻留，提醒随应用运行。通过托盘、桌面启动器或 `Ctrl+,` 打开“后台设置”。原生包默认关闭登录时启动。开启后，通过 XDG autostart 启动隐藏窗口，恢复本地数据和课前提醒。AppImage 自动启动使用开启设置时的包路径。Flatpak 的后台权限由桌面管理。
-- 托盘退出与 `Ctrl+Q` 先发 `pause`，等页面完成存储操作，包括 CAS 所需的读取和提交，再撤回已送达的通知。待发送的提醒保存在应用进程里。`ui.haptic`、`ui.setBadge`、`back.handled` 返回 `unsupported`。
+- 托盘退出与 `Ctrl+Q` 先发 `pause`，等页面完成存储操作，包括 CAS 所需的读取和提交，再撤回已送达的通知。提醒计划保存在档案目录，进程退出时取消内存计时器，下次启动时续排未来的提醒。`ui.haptic`、`ui.setBadge`、`back.handled` 返回 `unsupported`。
 
 ## HTTP 与 Secret Service
 
@@ -38,13 +38,21 @@ GTK、CLI 和 MCP 共用 Atlas 目录下的 `.store-lock`。写操作持独占�
 
 1. **S1**　只有在档案绑定的钥匙串中反复查无密钥，或确认档案密钥后遇到认证标签校验失败，才隔离旧档。Linux 按档案标识搜索全部集合。确认缺失还需要原集合存在、创建时间相符且已解锁。服务不可用、集合变化、锁定和 IPC 失败经过有限退避后报 `crypto`，原目录保留。缺少绑定的旧档案用现有密文逐个验证候选密钥。无法确定唯一的密钥时保留原档并报 `crypto`。损坏的文件头和 JSON 报读取错误。
 2. **S2**　包装密钥始终保留。迁移密钥时先用新位置的密钥验证现有密文。Linux 只向持久集合追加新条目。默认集合是会话集合或缺省时，使用持久的 `login` 集合。读回新条目并验证密钥，迁移时再对现有密文验密，通过后保存绑定。旧条目继续保留。
-3. **S3**　隔离或清空后旧 CAS 修订号全部失效。Linux 将档案代次放在存储目录外的 `.store-profile`，公开修订号由 13 位代次和 40 位序号组成，总长度在 JavaScript 安全整数范围内。代次 0 保持旧档常用的序号。新代次内不存在的键以该代次的序号 0 参与 CAS。
+3. **S3**　隔离、清空或忘记账号后旧 CAS 修订号全部失效。Linux 将档案代次放在存储目录外的 `.store-profile`，公开修订号由 13 位代次和 40 位序号组成，总长度在 JavaScript 安全整数范围内。代次 0 保持旧档常用的序号。新代次内不存在的键以该代次的序号 0 参与 CAS。
 4. **S4**　重置理由和目标目录先落盘，再移动旧密文到同目录下的 `store-reset-<原因>-<唯一编号>`。在移动或启动中途退出，下次打开继续完成。核心首次读档返回前收到重置事件。GUI 就绪后的确认或核心持久化的关闭提示动作会清除待提示状态。
-5. **S5**　隔离档案保留 30 天，在 GUI 就绪或下次写入核心档案时清理。用户忘记账号或显式清空档案时一并清理。Linux 写入忘记账号变更前，先记下待提交密文的摘要。下次 GUI 或 CLI 打开档案时检查本次忘记是否已提交，已提交则继续清理。删除错误返回 `io`，清理成功后清标记。
+5. **S5**　隔离档案保留 30 天，在 GUI 就绪或下次写入核心档案时清理。用户忘记账号或显式清空档案时一并清理。Linux 写入忘记账号变更前，先记下待提交密文的摘要。下次 GUI 或 CLI 打开档案时检查本次忘记是否已提交，已提交则继续清理。忘记账号和显式清空时的删除错误返回 `io`，清理成功后清标记。
 6. **S6**　`coveredThrough` 缺省或为 `null` 时显示「打开 SuperJLU 更新课表」。已知的个人课程仍显示。只有已确认当天覆盖时，才可以显示当天无课。
 7. **S7**　接收方监视记录所在目录及其父目录，识别单条记录的原子替换、整档替换和隔离。配置路径尚未创建时，Linux 监视最近存在的祖先，目录出现后重挂并补扫。Linux 的 `storeChanged` 携带相关记录名，GUI、CLI 和 MCP 共用同一机制。空档案代次变化时也通知 `core_state`。
 
-`store.clearAll` 是用户确认后的整档清理入口。宿主在独占锁内推进档案代次，清除待提示重置状态并记录清理意图，然后删除活动记录和隔离目录。重启会继续未完成的清理。成功后桌面清空托盘快照、提醒队列并撤回已发送的通知。钥匙串条目保留。
+8. **S8**　`widget.publish` 和 `notify.schedule` 可带 `basis`。它取自 `store.getVersioned('core_state')` 的宿主修订号。原生在 `.store-lock` 内核对，不一致就返回 `conflict`。WebKit 和 JavaScriptCore 共用错误封包。快照和完整计划连同代次、来源修订落盘，省略 `basis` 时沿用 v1.3。无关写入以后原计划仍有效。代次变化使旧计划失效。Linux 在启动、文件监视回调和唤醒时以持久计划对账，进程内计时器的登记与读取计划同在一把锁内。
+9. **S9**　`clearAll` 只需要档案目录的文件访问权限，不读取包装密钥。带 SHA-256 校验的 `.store-generation` 原子保存代次高水位。清理先分配高水位加一，就算旧 `.store-profile` 的绑定或代次已经损坏，新修订也不会重用。损坏的旧绑定先移入隔离目录，随后随显式清理一并删除。
+10. **S10**　`.store-clearing` 在第一次删除前持久化清理代次和损坏绑定的隔离目标。活动档案、原生发布缓存、通知日志和隔离目录的清理范围固定。忘记账号先记下新档案代次与待提交密文的摘要，密文提交后再推进代次并清理。隔离先记下来源档和目标目录，再搬移密文。旧版导入只读；钥匙串迁移保留原条目。测试在这些步骤之间终止真实进程，重启后从应用自己写下的意图续跑。
+11. **S11**　监视器也跟踪清理标记的消失，已观察到同一代次的实例仍会收到完成事件。Flatpak 门户及原生 GTK 通知的可撤回 ID 先进入持久日志，投递和撤回都持同一把锁。系统确认撤回后才删除日志。直接使用 freedesktop 通知服务时，守护进程在接到发送请求后分配撤回 ID，GLib 负责同进程撤回。
+12. **S12**　失效的托盘和提醒缓存按当前档案代次重新加载。启动后的维护会处理原子写遗留的临时文件。删不掉的过期隔离档案写日志，在下次就绪或写入核心档案时再试，普通保存仍然提交。忘记账号和整档清理会把实际删除错误返回界面。
+13. **S13**　到点后重新拿档案锁，读取当前代次和完整计划，再投递提醒或更新托盘。清理和替换计划由同一把锁串行化。测试暂停桌面对文件事件的处理，确认外部进程清档后，到点仍能阻止旧提醒并移除旧托盘信息。
+14. **S14**　测试在真实 WebKit 文档中点击启动失败页的「重置本地数据…」和「确认重置」。截断密文与找不到旧密钥的两条路径都经正式桥调用 `store.clearAll`，并等待重载后的 `ui.ready`。
+
+`info().textScale` 读取 GNOME 的 `org.gnome.desktop.interface` 中的 `text-scaling-factor`。没有该设置时取 1。设置变化发出 `resume`，前端照常重读 `info`。发布快照、计划和通知 ID 是权限为 `0600` 的本机缓存，核心档案仍由 AES-GCM 加密。
 
 ## 构建与运行
 
@@ -55,13 +63,14 @@ meson test -C build-linux --print-errorlogs
 apps/linux/tests/run.sh build-linux/superjlu /tmp/superjlu-linux-results
 ```
 
-构建需要 Node 24 或更新版本和 GdkPixbuf 的 SVG 构建加载器（Ubuntu 包 `librsvg2-common`）。首次构建及依赖锁文件变动后执行 `npm ci`。Meson 在各自的构建目录生成 UI 和独立 CLI 的 IIFE 资源。Linux 适配器为托盘提供小组件快照，并为调试版传递模拟器地址。构建日志报告 UI 的 Brotli 体积。图标在构建时转换为 PNG，运行期使用已有的 GdkPixbuf。
+构建需要 Node 24 或更新版本和 GdkPixbuf 的 SVG 构建加载器（Ubuntu 包 `librsvg2-common`）。首次构建及依赖锁文件变动后执行 `npm ci`。Meson 在各自的构建目录生成 UI 和独立 CLI 的 IIFE 资源。Linux 构建复用前端生成核心启动块 `modulepreload` 的函数。Meson、打包和发布验收都使用共享的标签语法与版本换算。Linux 适配器为托盘提供小组件快照，并为调试版传递模拟器地址。构建日志报告 UI 的 Brotli 体积。图标在构建时转换为 PNG，运行期使用已有的 GdkPixbuf。
 
 `superjlu mcp` 使用换行分隔的 JSON-RPC，持续读取 stdin 以便转发取消通知。stdin 结束后等待已接收的结果，再退出。外壳把请求直接交给 `core.mcp.handle`。MCP 只读打开已有锁文件。空档案读取不会创建目录、锁文件或密钥。其他参数进入普通 CLI。无界面宿主使用 JavaScriptCore 和 GLib 定时器，交互输入 EOF 返回 130。CLI 能读取本地 CSV 文件或 `-` 标准输入，并以 UTF-8 写出 CSV 和 ICS。MCP 在启动处理器时读取 `JLU_SCHEDULE_CSV`、`JLU_GRADES_CSV` 和 `JLU_EXAMS_CSV` 指定的文件。登录和同步等持久化操作需要会话总线和已解锁的 Secret Service。
 
 ```sh
 apps/linux/tests/run.sh build-linux/superjlu /tmp/superjlu-online online
 apps/linux/tests/run.sh build-linux/superjlu /tmp/superjlu-ui acceptance
+apps/linux/tests/run.sh build-linux/superjlu /tmp/superjlu-r7-ui r7_ui
 SUPERJLU_SIMULATOR_BASE=http://127.0.0.1:18123 build-linux/superjlu
 ```
 
@@ -133,3 +142,20 @@ apps/linux/tests/run.sh build-linux/superjlu /tmp/superjlu-flatpak-test flatpak
 | GUI 稳态进程树 PSS | 354,555 KiB |
 
 测试标签为 `v2.0.1-rc.1`。deb 535,030 B、RPM 551,992 B、AppImage 1,485,304 B、Flatpak 561,744 B。汇总校验通过，四个包的 SHA-256 均匹配。Flatpak 图形启动实测一次，719.580 ms 到达 `ui.ready`。
+
+## 第七轮验收
+
+在 4090x2 的 Ubuntu 24.04 上运行。界面和通知验收使用只开回环的网络命名空间、Xvfb 和私有会话总线。Flatpak 用 GNOME 49 和实际总线代理连接测试通知门户。Meson 的 6 项测试通过。默认桥接、在线模拟器、五轮正式界面、只读 MCP、钥匙串故障、R6/R7 存储、正式重置和 Flatpak 模式通过。
+
+| 产物 | 字节数 |
+|---|---:|
+| ELF | 663,840 |
+| deb | 516,678 |
+| RPM | 534,334 |
+| AppImage | 1,464,824 |
+| Flatpak | 546,088 |
+| 发布版 UI 总资源（逐文件 Brotli） | 230,387 |
+
+发布资源检查通过，首页含 18 条核心预加载链接。CLI、MCP、AppImage 和 Flatpak 的版本为 `2.0.1-rc.1`，deb 和 RPM 为 `2.0.1~rc.1`。四包通过 `bash scripts/release/build-linux.sh --verify`。Meson 拒绝共享语法无效的 `v2.0.1-rc-test.1`。
+
+发布版五次启动的中位数为 494.5 ms，进程树私有内存中位数为 175,704 KiB。五轮正式界面的中位数为两步登录 588 ms、全量同步 1,001 ms、七页切换合计 404.5 ms、同步后托盘刷新 0.337 ms。

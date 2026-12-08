@@ -79,6 +79,8 @@ static void deliver_event(JsonObject *object, gpointer data)
 {
     Runner *runner = data;
     g_autoptr(JsonNode) event = json_object_node(object);
+    if (g_str_equal(json_object_get_string_member(object, "type"), "publicationsChanged"))
+        return;
     g_autofree char *json = json_to_string(event, FALSE);
     g_autoptr(JSCValue) callback = jsc_context_get_value(runner->context, "__hostEvent");
     g_autoptr(JSCValue) args = jsc_value_new_from_json(runner->context, json);

@@ -147,7 +147,7 @@ def invoke(connection, sender, path, interface, method, args, invocation):
         invocation.return_value(GLib.Variant('(a{sas}v)', (entries, GLib.Variant('y', 0))))
     elif method in ('AddNotification', 'RemoveNotification'):
         case = root / 'portal-case'
-        if method == 'AddNotification' and case.exists() and case.read_text() in ('no', 'rejected'):
+        if method == 'AddNotification' and case.exists() and case.read_text() in ('no', 'rejected', 'scheduled-rejected'):
             invocation.return_dbus_error('org.freedesktop.portal.Error.NotAllowed', 'Notifications disabled')
             return
         with (root / 'notifications.txt').open('a') as log:
