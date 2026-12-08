@@ -4,7 +4,6 @@ import UIKit
 import UniformTypeIdentifiers
 import UserNotifications
 import WebKit
-import WidgetKit
 
 @MainActor
 final class PhoneController: UIViewController, HostUI, UIDocumentPickerDelegate {
@@ -26,7 +25,8 @@ final class PhoneController: UIViewController, HostUI, UIDocumentPickerDelegate 
     private var scheme: String { traitCollection.userInterfaceStyle == .dark ? "dark" : "light" }
 
     var appAppearance: [String: Any] {
-        ["colorScheme": scheme, "reduceMotion": UIAccessibility.isReduceMotionEnabled, "safeArea": safeArea]
+        ["colorScheme": scheme, "reduceMotion": UIAccessibility.isReduceMotionEnabled, "safeArea": safeArea,
+         "textScale": UIFontMetrics.default.scaledValue(for: 1, compatibleWith: traitCollection)]
     }
 
     private var safeArea: [String: CGFloat] {
@@ -85,14 +85,17 @@ final class PhoneController: UIViewController, HostUI, UIDocumentPickerDelegate 
         notifications.connect()
     }
 
-    func snapshotChanged() { WidgetCenter.shared.reloadAllTimelines() }
-
     func resume() {
+        maintainSnapshot()
         shell.event(["type": "resume"])
         Task {
             do { try await notifications.resumeSchedule() }
             catch { Logger(subsystem: appID, category: "reminders").info("Could not refill reminders: \(error.localizedDescription, privacy: .public)") }
         }
+    }
+
+    func maintainSnapshot() {
+        Task { await bridge.store.maintainSnapshot() }
     }
 
     func perform(_ op: String, _ args: Arguments) async throws -> Any {
@@ -123,7 +126,6 @@ final class PhoneController: UIViewController, HostUI, UIDocumentPickerDelegate 
         case "clipboard.read": return pasteboard.string ?? ""
         case "clipboard.clear": pasteboard.items = []
         case "notify.permission": return try await notifications.permission(request: args.optional(0) ?? false)
-        case "notify.schedule": return try await notifications.schedule(args.require(0))
         case "notify.show": try await notifications.show(Notice(args.require(0)))
         case "ui.setChrome":
             let values: [String: Any] = try args.require(0)

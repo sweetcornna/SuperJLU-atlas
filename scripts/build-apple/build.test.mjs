@@ -21,6 +21,9 @@ test('Apple bundles stay in caller-supplied directories', async () => {
     const html = await readFile(join(out, 'ui', 'index.html'), 'utf8');
     assert.match(html, /src="\.\/main\.js"/);
     assert.doesNotMatch(html, /<!--SPRITE-->/);
+    const preloads = [...html.matchAll(/rel="modulepreload" href="([^"]+)"/g)];
+    assert.ok(preloads.length > 0);
+    await Promise.all(preloads.map(([, href]) => readFile(join(out, 'ui', href))));
     assert.match(await readFile(join(out, 'core.iife.js'), 'utf8'), /SuperJLUCore/);
     const current = statSync(sharedHTML, { throwIfNoEntry: false });
     assert.equal(current?.mtimeMs, previous?.mtimeMs);

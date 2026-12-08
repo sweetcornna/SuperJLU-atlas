@@ -49,6 +49,13 @@ struct Arguments {
         return value
     }
 
+    func publicationBasis() throws -> Int? {
+        guard values.indices.contains(1), !(values[1] is NSNull) else { return nil }
+        let basis: Int = try require(1)
+        guard (0...9_007_199_254_740_991).contains(basis) else { throw HostFailure.invalid("publication basis") }
+        return basis
+    }
+
     func optional<T>(_ index: Int, _ type: T.Type = T.self) -> T? {
         values.indices.contains(index) ? values[index] as? T : nil
     }

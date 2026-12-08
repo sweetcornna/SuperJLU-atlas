@@ -108,7 +108,6 @@ final class DesktopController: NSObject, HostUI, NSWindowDelegate {
     }
 
     @objc private func refreshStatus() { status.refresh() }
-    func snapshotChanged() { status.refresh() }
 
     func perform(_ op: String, _ args: Arguments) async throws -> Any {
         switch op {
@@ -140,7 +139,6 @@ final class DesktopController: NSObject, HostUI, NSWindowDelegate {
         case "clipboard.read": return clipboard.board.string(forType: .string) ?? ""
         case "clipboard.clear": clipboard.clear()
         case "notify.permission": return try await notifications.permission(request: args.optional(0) ?? false)
-        case "notify.schedule": return try await notifications.schedule(args.require(0))
         case "notify.show": try await notifications.show(Notice(args.require(0)))
         case "ui.setChrome":
             let values: [String: Any] = try args.require(0)

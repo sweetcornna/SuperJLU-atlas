@@ -11,11 +11,14 @@ final class StatusMenu {
     init(target: DesktopController) { self.target = target }
 
     func refresh() {
+        SnapshotStore(root: appDataDirectory(test: BridgeTestMode.active)).withAvailability { render($0.snapshot) }
+    }
+
+    private func render(_ snapshot: ScheduleSnapshot?) {
         #if DEBUG
         let started = ProcessInfo.processInfo.systemUptime
         #endif
         let now = Date()
-        let snapshot = SnapshotStore(root: appDataDirectory(test: BridgeTestMode.active)).read()
         let next = snapshot?.currentOrNext(at: now)
         let today = snapshot?.today(at: now) ?? []
         let remaining = today.count { $0.end > now }

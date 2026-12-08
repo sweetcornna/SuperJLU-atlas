@@ -42,6 +42,19 @@ final class StorageTests: XCTestCase {
         }
     }
 
+    func testGenerationWatermarkRoundTripsAndRejectsCorruption() throws {
+        for generation in [0, 1, 42, 65_536, 2_097_151] {
+            let data = GenerationWatermark.encode(generation)
+            XCTAssertEqual(try GenerationWatermark.decode(data), generation)
+            for offset in data.indices {
+                var corrupt = data
+                corrupt[offset] ^= 1
+                XCTAssertThrowsError(try GenerationWatermark.decode(corrupt))
+            }
+            XCTAssertThrowsError(try GenerationWatermark.decode(Data(data.dropLast())))
+        }
+    }
+
     func testKeychainAndEncryptedDisk() async throws {
         let fixture = try IsolatedStorage()
         defer { fixture.remove() }
@@ -134,6 +147,46 @@ final class StorageTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: recent.path))
     }
 
+    func testIsolationReplaysRealIntentBeforeAndAfterMovingTheArchive() async throws {
+        struct InjectedExit: Error {}
+        #if os(iOS)
+        let snapshotStage = "snapshot-delete"
+        #else
+        let snapshotStage = "snapshot-invalidated"
+        #endif
+        for stage in ["intent", snapshotStage, "snapshot", "isolation", "notifications"] {
+            let fixture = try IsolatedStorage()
+            defer { fixture.remove() }
+            let first = DiskStore(root: fixture.root, keys: fixture.keys, cleanupStep: {
+                if $0 == stage { throw InjectedExit() }
+            })
+            try await first.set("core_state", "old", encrypted: true)
+            _ = try await first.publishSnapshot(["v": 2, "timezone": "Asia/Shanghai", "sessions": [],
+                                                  "strings": [:], "theme": [:]], basis: 1)
+            let active = first.directory.appendingPathComponent("core_state.enc")
+            var ciphertext = try Data(contentsOf: active)
+            ciphertext[ciphertext.count - 1] ^= 1
+            try ciphertext.write(to: active, options: .atomic)
+            do {
+                _ = try await first.getVersioned("core_state")
+                XCTFail("Missed isolation crash point: \(stage)")
+            } catch is InjectedExit {}
+            let reopened = DiskStore(root: fixture.root, keys: fixture.keys)
+            let result = try await reopened.getVersioned("core_state")
+            XCTAssertTrue(result["value"] is NSNull, stage)
+            XCTAssertEqual(result["rev"] as? Int, 1 << 32, stage)
+            #if os(iOS)
+            await reopened.maintainSnapshot()
+            #endif
+            XCTAssertNil(reopened.snapshots.read(), stage)
+            let notice = try await reopened.pendingReset()
+            XCTAssertEqual(notice?.reason, .corrupt, stage)
+            let target = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: fixture.root, includingPropertiesForKeys: nil)
+                .first { $0.lastPathComponent.hasPrefix("quarantine-") })
+            XCTAssertEqual(try Data(contentsOf: target.appendingPathComponent("core_state.enc")), ciphertext)
+        }
+    }
+
     func testInterruptedDirectoryIsolationFinishesOnReopen() async throws {
         let fixture = try IsolatedStorage()
         defer { fixture.remove() }
@@ -197,7 +250,7 @@ final class StorageTests: XCTestCase {
         XCTAssertEqual(SecKeychainSetUserInteractionAllowed(false), errSecSuccess)
         XCTAssertEqual(SecKeychainLock(try XCTUnwrap(fixture.keys.keychain)), errSecSuccess)
 
-        let host = await AppleHost(platform: "headless", store: disk, snapshots: SnapshotStore(root: fixture.root))
+        let host = await AppleHost(platform: "headless", store: disk)
         let reply = await host.reply(["id": 1, "op": "store.getVersioned", "args": ["core_state"]])
         let error = reply["error"] as? [String: String]
         XCTAssertEqual(error?["code"], "crypto")
@@ -242,6 +295,38 @@ final class StorageTests: XCTestCase {
         let reopened = DiskStore(root: fixture.root, keys: Keychain(service: fixture.keys.service, userKeychains: { [other] }))
         let value = try await reopened.get("record", encrypted: true) as? String
         XCTAssertEqual(value, "still here")
+    }
+
+    func testMatchingKeychainPathCannotHideAValidCopy() async throws {
+        for wrongKey in [false, true] {
+            let archive = try IsolatedStorage()
+            defer { archive.remove() }
+            let copy = try IsolatedStorage()
+            defer { copy.remove() }
+            let original = try XCTUnwrap(archive.keys.keychain)
+            let duplicate = try XCTUnwrap(copy.keys.keychain)
+            let service = archive.keys.service
+            let keys = Keychain(service: service, userKeychains: { [original, duplicate] })
+            let first = DiskStore(root: archive.root, keys: keys)
+            try await first.set("core_state", "keep", encrypted: true)
+            let binding = archive.root.appendingPathComponent("store-keychain")
+            let recorded = try XCTUnwrap(decodedJSON(Data(contentsOf: binding)) as? [String: String])
+            let id = try XCTUnwrap(recorded["id"].flatMap(UUID.init(uuidString:)))
+            let copyKeys = Keychain(service: service, keychain: duplicate)
+            try copyKeys.archiveMarker(id).add(Data())
+            try copyKeys.add(XCTUnwrap(archive.keys.read()))
+            try archive.removeStorageKey()
+            if wrongKey { try archive.keys.add(Data(repeating: 42, count: 32)) }
+
+            let reopened = DiskStore(root: archive.root, keys: keys)
+            let value = try await reopened.getVersioned("core_state")
+            XCTAssertEqual(value["value"] as? String, "keep")
+            XCTAssertEqual(value["rev"] as? Int, 1)
+            let updated = try XCTUnwrap(decodedJSON(Data(contentsOf: binding)) as? [String: String])
+            XCTAssertEqual(updated["path"], try copyKeys.path())
+            let reset = try await reopened.pendingReset()
+            XCTAssertNil(reset)
+        }
     }
 
     func testArchiveRebindsAfterKeychainRelocation() async throws {
@@ -347,6 +432,13 @@ struct IsolatedStorage {
     #if os(macOS)
     private let password = UUID().uuidString
 
+    func removeStorageKey() throws {
+        var item: SecKeychainItem?
+        XCTAssertEqual(SecKeychainFindGenericPassword(keys.keychain, UInt32(keys.service.utf8.count), keys.service,
+            UInt32(keys.account.utf8.count), keys.account, nil, nil, &item), errSecSuccess)
+        XCTAssertEqual(SecKeychainItemDelete(try XCTUnwrap(item)), errSecSuccess)
+    }
+
     func unlock() throws {
         let keychain = try XCTUnwrap(keys.keychain)
         XCTAssertEqual(SecKeychainUnlock(keychain, UInt32(password.utf8.count), password, true), errSecSuccess)
@@ -436,6 +528,34 @@ extension StorageTests {
         let restored = try await disk.get("state", encrypted: true) as? [String: Bool]
         XCTAssertEqual(restored, ["new": true])
         XCTAssertEqual(try fixture.root.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+    }
+
+    func testSharedKeyMigrationResumesAtBothSidesOfDeletion() async throws {
+        struct InjectedExit: Error {}
+        for stage in ["shared-key-intent", "shared-key"] {
+            let fixture = try IsolatedStorage()
+            defer { fixture.remove() }
+            let disk = DiskStore(root: fixture.root, keys: fixture.keys, cleanupStep: {
+                if $0 == stage { throw InjectedExit() }
+            })
+            try privateDirectory(disk.directory)
+            let key = Data(0..<32)
+            try fixture.keys.sharedItem.add(key)
+            try JLUT1.seal(Data("true".utf8), name: "a", key: key)
+                .write(to: disk.directory.appendingPathComponent("a.enc"))
+            do {
+                _ = try await disk.get("a", encrypted: true)
+                XCTFail("Missed key migration crash point")
+            } catch is InjectedExit {}
+            let intent = fixture.root.appendingPathComponent("store-shared-key-cleanup")
+            XCTAssertTrue(FileManager.default.fileExists(atPath: intent.path))
+            XCTAssertEqual(try fixture.keys.read(), key)
+            let reopened = DiskStore(root: fixture.root, keys: fixture.keys)
+            let value = try await reopened.get("a", encrypted: true)
+            XCTAssertEqual(value as? Bool, true)
+            XCTAssertNil(try fixture.keys.sharedItem.read())
+            XCTAssertFalse(FileManager.default.fileExists(atPath: intent.path))
+        }
     }
 
     func testOldSharedKeyMovesIntoPrivateGroup() async throws {

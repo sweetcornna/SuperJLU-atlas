@@ -22,23 +22,24 @@ struct ScheduleProvider: TimelineProvider {
     }
 
     func getSnapshot(in context: Context, completion: @escaping (ScheduleEntry) -> Void) {
-        completion(ScheduleEntry(date: .now, snapshot: snapshots.read()))
+        snapshots.withAvailability { completion(ScheduleEntry(date: .now, snapshot: $0.snapshot)) }
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<ScheduleEntry>) -> Void) {
         let started = ProcessInfo.processInfo.systemUptime
         let now = Date()
-        let availability = snapshots.availability()
-        let snapshot = availability.snapshot
-        let dates = snapshot?.timelineDates(from: now) ?? [now]
-        let entries = dates.map { ScheduleEntry(date: $0, snapshot: snapshot) }
-        let calendar = SchoolTime.calendar
-        let reload = availability.retry(at: now) ?? calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: dates.last!))!
-        let millis = (ProcessInfo.processInfo.systemUptime - started) * 1000
-        Logger(subsystem: appID, category: "widget").notice(
-            "Timeline sessions=\(snapshot?.sessions.count ?? 0, privacy: .public) entries=\(entries.count, privacy: .public) elapsed_ms=\(millis, privacy: .public)"
-        )
-        completion(Timeline(entries: entries, policy: .after(reload)))
+        snapshots.withAvailability { availability in
+            let snapshot = availability.snapshot
+            let dates = snapshot?.timelineDates(from: now) ?? [now]
+            let entries = dates.map { ScheduleEntry(date: $0, snapshot: snapshot) }
+            let calendar = SchoolTime.calendar
+            let reload = availability.retry(at: now) ?? calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: dates.last!))!
+            completion(Timeline(entries: entries, policy: .after(reload)))
+            let millis = (ProcessInfo.processInfo.systemUptime - started) * 1000
+            Logger(subsystem: appID, category: "widget").notice(
+                "Timeline sessions=\(snapshot?.sessions.count ?? 0, privacy: .public) entries=\(entries.count, privacy: .public) elapsed_ms=\(millis, privacy: .public)"
+            )
+        }
     }
 }
 

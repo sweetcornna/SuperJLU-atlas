@@ -27,14 +27,42 @@ struct Notice {
     }
 }
 
+struct NotificationDeliveryCenter {
+    var pending: () async -> [UNNotificationRequest]
+    var delivered: () async -> [String]
+    var granted: () async -> Bool
+    var add: (UNNotificationRequest, @escaping (Error?) -> Void) -> Void
+    var remove: ([String]) -> Void
+
+    static var system: Self {
+        let center = UNUserNotificationCenter.current()
+        return Self(pending: { await center.pendingNotificationRequests() },
+                    delivered: { await center.deliveredNotifications().map { $0.request.identifier } },
+                    granted: {
+                        switch await center.notificationSettings().authorizationStatus {
+                        case .authorized, .provisional, .ephemeral: return true
+                        default: return false
+                        }
+                    },
+                    add: { center.add($0, withCompletionHandler: $1) },
+                    remove: {
+                        center.removePendingNotificationRequests(withIdentifiers: $0)
+                        center.removeDeliveredNotifications(withIdentifiers: $0)
+                    })
+    }
+}
+
 @MainActor
 final class Notifications: NSObject, UNUserNotificationCenterDelegate {
     nonisolated private static let prefix = "superjlu.schedule."
     private let test: Bool
     private var schedulePrefix: String { test ? "superjlu.test.schedule." : Self.prefix }
+    private var showPrefix: String { test ? "superjlu.test.show." : "superjlu.show." }
     var event: (([String: Any]) -> Void)?
     private var replacement: Task<[String: Any], Error>?
     private let store: DiskStore
+    private let injectedCenter: NotificationDeliveryCenter?
+    private lazy var center = injectedCenter ?? .system
     private let logger = Logger(subsystem: appID, category: "reminders")
     #if os(iOS)
     static let refreshID = appID + ".reminders"
@@ -42,9 +70,10 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
     private var refill: Timer?
     #endif
 
-    init(store: DiskStore, test: Bool = false) {
+    init(store: DiskStore, test: Bool = false, center: NotificationDeliveryCenter? = nil) {
         self.store = store
         self.test = test
+        injectedCenter = center
         super.init()
     }
 
@@ -81,19 +110,10 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
 
     nonisolated private static let platformLimit = 64
 
-    func schedule(_ list: [[String: Any]]) async throws -> [String: Any] {
-        let requests = try Self.scheduleRequests(list, now: .now, prefix: schedulePrefix, limit: .max)
-        return try await enqueue {
-            try await self.store.set("notification-plan", list, encrypted: true)
-            return try await self.apply(requests)
-        }
-    }
-
-    func clearArchive(snapshots: SnapshotStore) async throws {
-        _ = try await enqueue {
-            try await self.store.clearAll(snapshots: snapshots)
-            return try await self.apply([])
-        }
+    func schedule(_ list: [[String: Any]], basis: Int?) async throws -> [String: Any] {
+        _ = try Self.scheduleRequests(list, now: .now, limit: .max)
+        try await store.publishNotificationPlan(list, basis: basis)
+        return try await enqueue { try await self.reconcile() }
     }
 
     private func enqueue(_ work: @escaping @MainActor () async throws -> [String: Any]) async throws -> [String: Any] {
@@ -145,16 +165,14 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
     #endif
 
     func resumeSchedule() async throws {
-        _ = try await enqueue {
-            guard let list = try await self.store.get("notification-plan", encrypted: true) as? [[String: Any]] else {
-                #if os(macOS)
-                // The preceding host version did not persist its registered plan.
-                if try await self.store.lastClearGeneration() == nil { return Self.coverage([], total: 0) }
-                #endif
-                return try await self.apply([])
-            }
-            let requests = try Self.scheduleRequests(list, now: .now, prefix: self.schedulePrefix, limit: .max)
-            return try await self.apply(requests)
+        _ = try await enqueue { try await self.reconcile() }
+    }
+
+    private func reconcile() async throws -> [String: Any] {
+        while true {
+            try Task.checkCancellation()
+            let plan = try await store.notificationPlan()
+            if let result = try await apply(plan) { return result }
         }
     }
 
@@ -187,21 +205,31 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
             (before.userInfo as NSDictionary) == (after.userInfo as NSDictionary)
     }
 
-    private func apply(_ requests: [UNNotificationRequest]) async throws -> [String: Any] {
-        let center = UNUserNotificationCenter.current()
-        let pending = await center.pendingNotificationRequests()
+    private func apply(_ plan: DiskStore.NotificationPlan) async throws -> [String: Any]? {
+        let center = center
+        let prefix = plan.stamp.map { schedulePrefix + "\(plan.epoch.generation).\($0.inode).\($0.seconds).\($0.nanoseconds)." } ?? schedulePrefix
+        let requests = try Self.scheduleRequests(plan.list, now: .now, prefix: prefix, limit: .max)
+        let pending = await center.pending()
         let own = Set(pending.map(\.identifier).filter { $0.hasPrefix(schedulePrefix) })
+        let delivered = await center.delivered()
+        let observed = pending.map(\.identifier) + delivered
+        let ours = Set(observed.filter { $0.hasPrefix(schedulePrefix) || $0.hasPrefix(showPrefix) })
         let slots = max(0, Self.platformLimit - (pending.count - own.count))
-        let granted = try await permission(request: false) == "granted"
+        let granted = requests.isEmpty ? true : await center.granted()
         let batch = granted ? Array(requests.prefix(slots)) : []
-        let obsolete = own.subtracting(batch.map(\.identifier))
-        center.removePendingNotificationRequests(withIdentifiers: Array(obsolete))
+        // Keep past delivered reminders from this plan until it is replaced.
+        let keep = Set(batch.map(\.identifier)).union(delivered.filter { plan.stamp != nil && $0.hasPrefix(prefix) })
+        guard try await store.reconcileNotifications(plan, keep: keep, observed: ours,
+                                                     remove: center.remove) else { return nil }
         for request in Self.missingRequests(batch, pending: pending) {
             try Task.checkCancellation()
-            try await add(request)
+            guard try await add(request, epoch: plan.epoch, plan: plan) else { return nil }
         }
-        try Task.checkCancellation()
-        let registered = await center.pendingNotificationRequests()
+        let registered = await center.pending()
+        guard try await store.currentPlan(plan) else {
+            center.remove(batch.map(\.identifier))
+            return nil
+        }
         let missing = Set(Self.missingRequests(batch, pending: registered).map(\.identifier))
         let confirmed = batch.filter { !missing.contains($0.identifier) }
         let result = Self.coverage(confirmed, total: requests.count)
@@ -239,27 +267,58 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func show(_ notice: Notice) async throws {
-        try await add(UNNotificationRequest(identifier: "superjlu.show." + notice.id, content: notice.content, trigger: nil))
+        let epoch = try await store.notificationEpoch()
+        let cleanup = epoch.cleanup?.uuidString ?? "initial"
+        let request = UNNotificationRequest(identifier: showPrefix + "\(epoch.generation).\(cleanup)." + notice.id,
+                                            content: notice.content, trigger: nil)
+        _ = try await add(request, epoch: epoch)
     }
 
-    private func add(_ request: UNNotificationRequest) async throws {
+    private func add(_ request: UNNotificationRequest, epoch: DiskStore.NotificationEpoch,
+                     plan: DiskStore.NotificationPlan? = nil) async throws -> Bool {
+        let center = center
+        let accepted: Bool
         do {
-            try await UNUserNotificationCenter.current().add(request)
+            accepted = try await withCheckedThrowingContinuation { continuation in
+                Task {
+                    do {
+                        let started = try await store.beginNotification(request.identifier, epoch: epoch, plan: plan) {
+                            center.add(request) { error in
+                                if let error { continuation.resume(throwing: error) }
+                                else { continuation.resume(returning: true) }
+                            }
+                        }
+                        if !started { continuation.resume(returning: false) }
+                    } catch {
+                        continuation.resume(throwing: error)
+                    }
+                }
+            }
         } catch {
-            if try await permission(request: false) != "granted" {
-                throw HostFailure("denied", "Notification permission is required")
+            if try await store.permitsNotification(request.identifier) == false {
+                if let plan, try await store.currentPlan(plan) == false { return false }
+                if try await store.notificationEpoch() != epoch { return false }
+            }
+            if (error as? UNError)?.code == .notificationsNotAllowed {
+                throw HostFailure("denied", error.localizedDescription)
             }
             throw error
         }
+        guard accepted else { return false }
+        let current = try await store.permitsNotification(request.identifier)
+        if !current { center.remove([request.identifier]) }
+        return current
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                             willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        [.list, .banner, .sound]
+        guard (try? await store.permitsNotification(notification.request.identifier)) == true else { return [] }
+        return [.list, .banner, .sound]
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        if let link = response.notification.request.content.userInfo["deepLink"] as? String {
+        if let link = response.notification.request.content.userInfo["deepLink"] as? String,
+           (try? await store.permitsNotification(response.notification.request.identifier)) == true {
             await MainActor.run { self.event?(["type": "deepLink", "url": link]) }
         }
     }

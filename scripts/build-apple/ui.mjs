@@ -1,7 +1,7 @@
 import { build } from 'esbuild';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { coreEntry, options, UI } from '../../packages/ui/scripts/build.mjs';
+import { coreEntry, injectPreload, options, UI } from '../../packages/ui/scripts/build.mjs';
 import { genIcons, ROOT as DESIGN } from '../../packages/design/scripts/gen.mjs';
 import { guard } from '../build-common/guard.mjs';
 
@@ -35,6 +35,7 @@ const result = await build({ ...config, outdir, define: { ...config.define, __SJ
 await mkdir(outdir, { recursive: true });
 const template = await readFile(join(UI, 'src/index.html'), 'utf8');
 const { compact } = genIcons(join(DESIGN, 'icons'));
-const html = template.replace('<!--SPRITE-->', compact);
+const html = injectPreload(template.replace('<!--SPRITE-->', compact), result.metafile,
+  { outdir, absWorkingDir: config.absWorkingDir ?? process.cwd() });
 await writeFile(join(outdir, 'index.html'), html);
 console.log(`Apple UI with real core: ${Object.values(result.metafile.outputs).reduce((sum, file) => sum + file.bytes, 0)} B (JS + CSS)`);
