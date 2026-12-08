@@ -1,0 +1,20 @@
+{
+ "target": "atlas-ui",
+ "status": "unavailable",
+ "reason": "packages/ui/dist/index.html 尚不存在（前端未构建/未合入）",
+ "env": {
+  "date": "2026-12-08T07:43:04.124Z",
+  "git": "dc81534",
+  "node": "v26.3.0",
+  "python": "3.13.12 OpenSSL 3.5.5 27 Jan 2026",
+  "os": "Darwin 27.0.0 arm64",
+  "cpu": "Apple M5 Pro",
+  "cpus": 15,
+  "memGB": 24,
+  "loadavg": [
+   8.28,
+   10.77,
+   10.96
+  ]
+ }
+}

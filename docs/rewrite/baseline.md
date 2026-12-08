@@ -115,3 +115,34 @@
 这是源码运行的 Python 进程（macOS `ps -o rss`），不含浏览器/WebView 进程；Windows EXE（PyInstaller 解包）与 Android（Chaquopy + WebView，PSS 121 MB）更大，见 §1。
 
 <!-- bench:end -->
+
+## 7. 解读：v1 的时间花在哪里（手写，基于上表与模拟器按路径统计）
+
+一次 sync 的 64 个往返按路径分（local-0，模拟器 `/__sim/stats` byPath）：
+
+| 类别 | 往返数 | 说明 |
+|---|---|---|
+| 门户 `emaphome/portal/index.do` | 19 | 每个模块（甚至同模块内多次）都先 GET 门户"保活/确认会话" |
+| 进入应用 `*/default/index.do` | 19 | wdkb 6、xywccx 6、xsfacx 4、cjcx 2、studentWdksapApp 1：同一应用在一次 sync 中被反复进入 |
+| 数据接口（教务） | 21 | 去重后 16 个接口；`dqxnxq` 2 次、`grpyfacx` 3 次、`cxxsscfa` 3 次 |
+| OA 通知列表 | 5 | 前 5 页 × 15 条 |
+
+登录 12 个往返中，验证步 8 个：CAS 提交 → 回跳 iedu（2 次 `/`）→ 门户 3 次 → 预进入 wdkb、cjcx。
+
+**结论（给新核心）**：
+1. 64 个往返里约 60% 是"导航"（门户 + 进入应用），真正取数据的只有 21 + 5 个。会话内每个应用只进一次、去掉门户保活，sync 可降到 ≈ 6（进应用）+ 16（数据）+ 5（OA）≈ 27 个往返；同学期第二次 sync 还可以省掉学期/校历/培养方案。
+2. v1 全部串行且每请求新建 TCP+TLS 连接（`http.client` 统计连接数 = 请求数）。模拟器默认不额外计握手（`connectRtts=0`），所以表中网络耗时 ≈ 往返数 × RTT 是**偏乐观的 v1 基线**；真实网络下 v1 每个请求还要多 1–2 个 RTT 握手，新实现复用连接的收益会比本表显示的更大。用 `--connect-rtts 2` 可以看这部分。
+3. 互不依赖的模块（课表/成绩/考试/OA/学业）可并行：在 30 ms RTT 下，理论下限约为"依赖链深度 × RTT"（学期 → 进应用 → 数据 ≈ 3–4 个 RTT ≈ 0.1 s），而 v1 是 2.1 s。这一部分受网络约束，不能只靠本地代码优化达到。
+4. 本地可控部分（local-0）：登录 28–48 ms、sync 75 ms、快照 1.9 ms、绩点 0.02 ms、通知搜索 1 ms——v1 本地计算已经很快，**新实现的主要收益在往返数与并行，而不是本地计算**。页面切换的 JS 同步耗时约 0.4 ms，双 rAF 读数被 60 Hz 帧率量化在 ~33 ms（两帧），说明 v1 切换 tab 本身不是瓶颈；首屏可交互 ~100 ms（源码桌面版，本机 HTTP），Android 冷启动 2.7–3.0 s 的大头在 Chaquopy/Python 启动而不在页面。
+5. 空教室首次查询 34 个往返（≈1.1 s @30 ms），其中 23 个是元数据发现的探测（见 §4）；新核心应内置元数据或只取已知接口。
+6. 体积：首页 HTML 246,482 B（gzip 76,620 B）每次启动全量下发；`/api/data` 同步后 114,137 B。新前端目标"brotli 后 < 120 KB 首屏 + 按 tab 懒加载"。
+
+## 8. 存疑与不确定（如实标注）
+
+- 延迟模型：每请求固定 RTT，不含握手、服务端处理时间、抖动、丢包；真实教务在选课季的服务端耗时可能远大于 RTT。新旧对比用同一模型，**比值**比绝对值可信。
+- 模拟器行为取自 v1 代码与 fixtures，真实服务器的未知行为（会话过期后 XHR 的响应、OA 每页条数、错密锁定阈值、微信码有效期）是假设值，见 `packages/sim/README.md` "存疑"。
+- 成绩 80 → 79：v1 `jwxt.row_to_grade` 对 `XF <= 0` 返回 None，0 学分课程的成绩行不进成绩列表（因此也不显示）。这里只记录现象，是否属于 bug 请主 Agent 判断后再决定是否进台账。
+- 登录"进程内首次"与"热态"差 20 ms（local-0），主要是 Pillow 与验证码模板的惰性导入；源码桌面版第一次登录要付这部分，Android（Chaquopy）上会更大，这里没有测。
+- 测量时同机还有其他 Agent 在构建（loadavg 7–14），min–max 区间反映了这部分噪声；网络场景的耗时主要由注入的 RTT 决定，受影响小。
+- UI 套件在 macOS 上跑 Playwright 自带的 Chromium/WebKit（headless），不等于 Android WebView / WKWebView 真机；双 rAF 读数受 headless 帧率限制（60 Hz）。
+- RSS 是源码运行的 Python 进程（macOS），不是 PyInstaller EXE 或 Android 进程。
