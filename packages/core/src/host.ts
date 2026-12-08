@@ -74,7 +74,7 @@ export interface HostBridge {
     delete(name: string): Promise<void>;
     list(): Promise<string[]>;
     // v1.3 可选（声明能力 'store-cas' 时必须实现）：多进程/多实例一致性（桌面 GUI 与 CLI/MCP、Android 多窗口、iOS App 与扩展）。
-    // 修订号由宿主按 name 维护：与密文在同一次原子提交中持久化；记录不存在为 0；set/delete/compareAndSet 成功都使之 +1（单调，不回退）。
+    // 修订号由宿主按 name 维护：与密文在同一次原子提交中持久化；记录不存在为 0；set/delete/compareAndSet 成功都使之 +1（单调，不回退）。v1.3 补充：存储重置（隔离）后修订号也绝不重复——重置前取得的任何修订号在重置后都必须使 compareAndSet 失败（例如按档案代次编码：重置后不存在的记录返回当前代次的起始修订号，严格大于重置前任何值）。
     getVersioned?(name: string): Promise<{ value: unknown | null; rev: number }>;
     // 在跨进程互斥内（文件锁 / NSFileCoordinator / 命名互斥体）比较当前修订号：相等才写入并返回新修订号；不等返回 null 且不写。
     compareAndSet?(name: string, expectedRev: number, value: unknown): Promise<number | null>;
