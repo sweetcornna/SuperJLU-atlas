@@ -1,0 +1,217 @@
+import AppKit
+import WebKit
+
+@MainActor
+final class DesktopController: NSObject, HostUI, NSWindowDelegate {
+    let shell = WebShell(bridge: .standard(platform: "macos", test: BridgeTestMode.active), directory: appPageDirectory(),
+                         elapsed: superjlu_launch_elapsed_ms)
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 980, height: 690),
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+    private let launchCover = NSView()
+    private let notifications = Notifications(test: BridgeTestMode.active)
+    private lazy var status = StatusMenu(target: self)
+    private var appearanceObservation: NSKeyValueObservation?
+    private var pasteboardExpiry: Timer?
+    private lazy var pasteboard = BridgeTestMode.active ? NSPasteboard.withUniqueName() : .general
+
+    var capabilities: [String] { ["tray", "menu-bar", "notifications", "schedule-notifications", "file-save", "file-pick"] }
+
+    private var scheme: String {
+        NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? LaunchTheme.dark : LaunchTheme.light
+    }
+
+    var appAppearance: [String: Any] {
+        ["colorScheme": scheme, "reduceMotion": NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, "safeArea": safeArea]
+    }
+
+    private var safeArea: [String: CGFloat] {
+        let insets = window.contentView?.safeAreaInsets ?? NSEdgeInsets()
+        return ["top": insets.top, "right": insets.right, "bottom": insets.bottom, "left": insets.left]
+    }
+
+    override init() {
+        super.init()
+        shell.bridge.ui = self
+        shell.external = { NSWorkspace.shared.open($0) }
+        notifications.event = { [weak self] event in
+            self?.showWindow()
+            self?.shell.event(event)
+        }
+        notifications.connect()
+        window.title = "SuperJLU"
+        window.minSize = NSSize(width: 500, height: 400)
+        window.center()
+        window.setFrameAutosaveName("SuperJLU")
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        let content = NSView()
+        window.contentView = content
+        launchCover.wantsLayer = true
+        applyLaunchColor()
+        shell.web.underPageBackgroundColor = .clear
+        for child in [shell.web, launchCover] {
+            child.translatesAutoresizingMaskIntoConstraints = false
+            content.addSubview(child)
+            NSLayoutConstraint.activate([
+                child.topAnchor.constraint(equalTo: content.topAnchor), child.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+                child.leadingAnchor.constraint(equalTo: content.leadingAnchor), child.trailingAnchor.constraint(equalTo: content.trailingAnchor)
+            ])
+        }
+        shell.placeholderChanged = { [weak self] active in self?.launchCover.isHidden = !active }
+        appearanceObservation = NSApp.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.applyLaunchColor()
+                self.shell.event(["type": "colorScheme", "value": self.scheme])
+            }
+        }
+        let distributed = DistributedNotificationCenter.default()
+        distributed.addObserver(self, selector: #selector(activate), name: .init(appID + ".activate"), object: nil)
+        distributed.addObserver(self, selector: #selector(refreshStatus), name: snapshotChangedNotification, object: nil)
+    }
+
+    private func applyLaunchColor() {
+        let (r, g, b) = try! rgb(scheme == "dark" ? LaunchTheme.charcoal : LaunchTheme.paper)
+        launchCover.layer?.backgroundColor = NSColor(srgbRed: r, green: g, blue: b, alpha: 1).cgColor
+    }
+
+    func windowDidResize(_ notification: Notification) { shell.safeArea(safeArea) }
+    func windowDidChangeScreen(_ notification: Notification) { shell.safeArea(safeArea) }
+
+    func showWindow() {
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func deepLink(_ url: URL) {
+        showWindow()
+        shell.event(["type": "deepLink", "url": url.absoluteString])
+    }
+
+    @objc private func activate() { showWindow() }
+    @objc private func refreshStatus() { status.refresh() }
+    func snapshotChanged() { status.refresh() }
+
+    func perform(_ op: String, _ args: Arguments) async throws -> Any {
+        switch op {
+        case "open.url":
+            guard NSWorkspace.shared.open(try externalURL(args.require(0))) else {
+                throw HostFailure("io", "Could not open URL")
+            }
+        case "file.save":
+            guard window.attachedSheet == nil else { return "cancelled" }
+            let file = try ExportFile(args.require(0))
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = file.name
+            if BridgeTestMode.automatic { DispatchQueue.main.async { panel.cancel(nil) } }
+            guard await panel.beginSheetModal(for: window) == .OK, let url = panel.url else { return "cancelled" }
+            try file.data.write(to: url, options: .atomic)
+            return "saved"
+        case "file.pick":
+            guard window.attachedSheet == nil else { return null }
+            let filter = try FileSelection(args.require(0))
+            let panel = NSOpenPanel()
+            panel.allowedContentTypes = filter.types
+            if BridgeTestMode.automatic { DispatchQueue.main.async { panel.cancel(nil) } }
+            guard await panel.beginSheetModal(for: window) == .OK, let url = panel.url else { return null }
+            return try filter.read(url)
+        case "clipboard.write":
+            try writeClipboard(args.require(0), options: args.optional(1) ?? [:])
+        case "clipboard.read": return pasteboard.string(forType: .string) ?? ""
+        case "clipboard.clear":
+            pasteboardExpiry?.invalidate()
+            pasteboard.clearContents()
+        case "notify.permission": return try await notifications.permission(request: args.optional(0) ?? false)
+        case "notify.schedule": try await notifications.schedule(args.require(0))
+        case "notify.show": try await notifications.show(Notice(args.require(0)))
+        case "ui.setChrome":
+            let values: [String: Any] = try args.require(0)
+            guard let scheme = values["colorScheme"] as? String, ["light", "dark"].contains(scheme),
+                  let background = values["background"] as? String else { throw HostFailure.invalid("chrome") }
+            let (r, g, b) = try rgb(background)
+            window.appearance = NSAppearance(named: scheme == "dark" ? .darkAqua : .aqua)
+            window.backgroundColor = NSColor(srgbRed: r, green: g, blue: b, alpha: 1)
+        case "ui.setBadge":
+            let count: Int = try args.require(0)
+            NSApp.dockTile.badgeLabel = count > 0 ? String(count) : nil
+        case "ui.ready": shell.ready()
+        default: throw HostFailure.unsupported(op)
+        }
+        return null
+    }
+
+    private func writeClipboard(_ text: String, options: [String: Any]) throws {
+        let board = pasteboard
+        let item = NSPasteboardItem()
+        item.setString(text, forType: .string)
+        let sensitive = options["sensitive"] as? Bool == true
+        if sensitive {
+            item.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
+            item.setData(Data(), forType: .init("org.nspasteboard.TransientType"))
+        }
+        pasteboardExpiry?.invalidate()
+        board.clearContents()
+        guard board.writeObjects([item]) else { throw HostFailure("io", "Could not write clipboard") }
+        if sensitive {
+            let change = board.changeCount
+            pasteboardExpiry = Timer.scheduledTimer(withTimeInterval: options["expireSeconds"] as? Double ?? 60,
+                                                    repeats: false) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    if let board = self?.pasteboard, board.changeCount == change { board.clearContents() }
+                }
+            }
+        }
+    }
+
+    @objc func menuCommand(_ item: NSMenuItem) {
+        showWindow()
+        if let name = item.representedObject as? String { shell.event(["type": "command", "name": name]) }
+    }
+
+    func commandItem(_ title: String, command: String, key: String = "") -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: #selector(menuCommand), keyEquivalent: key)
+        item.representedObject = command
+        item.target = self
+        return item
+    }
+
+    func installMenus() {
+        let bar = NSMenu()
+        func submenu(_ title: String) -> NSMenu {
+            let item = NSMenuItem()
+            let menu = NSMenu(title: title)
+            item.submenu = menu
+            bar.addItem(item)
+            return menu
+        }
+
+        let app = submenu("SuperJLU")
+        app.addItem(withTitle: "关于 SuperJLU", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        app.addItem(.separator())
+        app.addItem(commandItem("设置…", command: "open-tab:settings", key: ","))
+        app.addItem(.separator())
+        app.addItem(withTitle: "隐藏 SuperJLU", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        app.addItem(withTitle: "退出 SuperJLU", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+
+        let edit = submenu("编辑")
+        for (title, selector, key) in [
+            ("撤销", "undo:", "z"), ("剪切", "cut:", "x"), ("复制", "copy:", "c"),
+            ("粘贴", "paste:", "v"), ("全选", "selectAll:", "a")
+        ] { edit.addItem(withTitle: title, action: Selector(selector), keyEquivalent: key) }
+
+        let tabs = submenu("导航")
+        let pages = [("课表", "schedule"), ("成绩", "grades"), ("学业", "academic"), ("教室", "rooms"),
+                     ("考试", "exams"), ("通知", "notices"), ("更多", "more")]
+        for (index, page) in pages.enumerated() {
+            tabs.addItem(commandItem(page.0, command: "open-tab:" + page.1, key: String(index + 1)))
+        }
+        tabs.addItem(.separator())
+        tabs.addItem(commandItem("同步", command: "sync", key: "r"))
+        let windows = submenu("窗口")
+        windows.addItem(withTitle: "最小化", action: #selector(NSWindow.miniaturize(_:)), keyEquivalent: "m")
+        windows.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        NSApp.windowsMenu = windows
+        NSApp.mainMenu = bar
+        status.refresh()
+    }
+}

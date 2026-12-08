@@ -1,0 +1,2 @@
+:root{color-scheme:light dark;background:light-dark(#faf9f5,#262624);font:17px system-ui}
+main{padding:calc(2rem + env(safe-area-inset-top)) 2rem 2rem}

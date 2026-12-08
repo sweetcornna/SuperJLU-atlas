@@ -1,0 +1,164 @@
+name: SuperJLU
+options:
+  deploymentTarget:
+    iOS: "17.0"
+    macOS: "13.0"
+  createIntermediateGroups: true
+configs:
+  Debug: debug
+  Release: release
+configFiles:
+  Debug: Config/Signing.xcconfig
+  Release: Config/Signing.xcconfig
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "2.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+    DEAD_CODE_STRIPPING: YES
+  configs:
+    Release:
+      SWIFT_OPTIMIZATION_LEVEL: "-Osize"
+      SWIFT_COMPILATION_MODE: wholemodule
+      DEPLOYMENT_POSTPROCESSING: YES
+      STRIP_INSTALLED_PRODUCT: YES
+      COPY_PHASE_STRIP: YES
+      ENABLE_HARDENED_RUNTIME: YES
+
+targetTemplates:
+  App:
+    type: application
+    settings:
+      base:
+        PRODUCT_NAME: SuperJLU
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.sweetcornna.superjlu
+        SWIFT_OBJC_BRIDGING_HEADER: Shared/Web/LaunchClock.h
+    postBuildScripts:
+      - name: 拷贝包内资源与命令行
+        path: scripts/bundle-assets.sh
+        basedOnDependencyAnalysis: false
+  Tests:
+    type: bundle.unit-test
+    sources:
+      - path: Shared
+        excludes: [Web, Theme]
+      - path: tests
+        excludes: [vectors, generate-vectors.py, http-fixture.py, core-fixture.js, test-cli.py]
+      - path: tests/vectors
+        type: folder
+        buildPhase: resources
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+
+targets:
+  SuperJLU-iOS:
+    templates: [App]
+    platform: iOS
+    sources: [Shared, iOS]
+    dependencies:
+      - target: SuperJLUWidget
+    info:
+      path: Config/Generated/iOS-Info.plist
+      properties:
+        CFBundleDisplayName: SuperJLU
+        CFBundleURLTypes:
+          - CFBundleURLSchemes: [superjlu]
+        LSRequiresIPhoneOS: true
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+    settings:
+      base:
+        CODE_SIGN_ENTITLEMENTS: Config/iOS.entitlements
+        TARGETED_DEVICE_FAMILY: "1,2"
+  SuperJLUWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Widget
+      - Shared/Snapshot.swift
+      - Shared/Support.swift
+    info:
+      path: Config/Generated/Widget-Info.plist
+      properties:
+        CFBundleDisplayName: SuperJLU
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.sweetcornna.superjlu.widget
+        CODE_SIGN_ENTITLEMENTS: Config/Widget.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SKIP_INSTALL: YES
+  SuperJLU-macOS:
+    templates: [App]
+    platform: macOS
+    sources: [Shared, macOS]
+    dependencies:
+      - target: superjlu
+        link: false
+        embed: false
+    info:
+      path: Config/Generated/macOS-Info.plist
+      properties:
+        CFBundleDisplayName: SuperJLU
+        CFBundleURLTypes:
+          - CFBundleURLSchemes: [superjlu]
+        NSHumanReadableCopyright: SuperJLU contributors
+    settings:
+      base:
+        CODE_SIGN_ENTITLEMENTS: Config/DeveloperID.entitlements
+  superjlu:
+    type: tool
+    platform: macOS
+    sources:
+      - CLI
+      - path: Shared
+        excludes: [Web, Theme]
+    settings:
+      base:
+        PRODUCT_NAME: superjlu
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.sweetcornna.superjlu.cli
+        CODE_SIGN_ENTITLEMENTS: Config/DeveloperID.entitlements
+        SKIP_INSTALL: YES
+  HostTests-macOS:
+    templates: [Tests]
+    platform: macOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.sweetcornna.superjlu.tests.mac
+  HostTests-iOS:
+    templates: [Tests]
+    platform: iOS
+    dependencies:
+      - target: SuperJLU-iOS
+        link: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.sweetcornna.superjlu.tests.ios
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/SuperJLU.app/SuperJLU"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+
+schemes:
+  SuperJLU-iOS:
+    build:
+      targets:
+        SuperJLU-iOS: all
+    test:
+      targets: [HostTests-iOS]
+  SuperJLU-macOS:
+    build:
+      targets:
+        SuperJLU-macOS: all
+    test:
+      targets: [HostTests-macOS]
+  superjlu:
+    build:
+      targets:
+        superjlu: all

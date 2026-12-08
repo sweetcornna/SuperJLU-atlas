@@ -1,0 +1,136 @@
+import Foundation
+import XCTest
+
+final class BridgeTests: XCTestCase {
+    @MainActor
+    func testBridgeEnvelopesAndOperations() async throws {
+        let fixture = try IsolatedStorage()
+        defer { fixture.remove() }
+        let server = try await LocalHTTP.start()
+        defer { server.stop() }
+        let path = fixture.root.appendingPathComponent("widget.json")
+        let host = AppleHost(platform: "test", store: DiskStore(root: fixture.root, keys: fixture.keys),
+                             snapshotURL: { path }, legacyRoot: fixture.root.appendingPathComponent("legacy"))
+        let ui = TestUI()
+        host.ui = ui
+
+        func invoke(_ op: String, _ args: [Any] = [], code: String? = nil) async -> Any {
+            let reply = await host.reply(["id": op, "op": op, "args": args])
+            XCTAssertEqual(reply["id"] as? String, op)
+            XCTAssertEqual(reply["ok"] as? Bool, code == nil, "\(op): \(reply)")
+            if let code { XCTAssertEqual((reply["error"] as? [String: String])?["code"], code) }
+            return reply["result"] ?? null
+        }
+
+        let info = await invoke("info") as? [String: Any]
+        XCTAssertEqual(info?["platform"] as? String, "test")
+        _ = await invoke("store.set", ["bridge", ["a", true, 1]])
+        let record = await invoke("store.get", ["bridge"]) as? [NSObject]
+        XCTAssertEqual(record?.count, 3)
+        let list = await invoke("store.list") as? [String]
+        XCTAssertEqual(list, ["bridge"])
+        _ = await invoke("store.delete", ["bridge"])
+        let deleted = await invoke("store.get", ["bridge"])
+        XCTAssertTrue(deleted is NSNull)
+        _ = await invoke("prefs.set", ["theme", "dark"])
+        let preference = await invoke("prefs.get", ["theme"]) as? String
+        XCTAssertEqual(preference, "dark")
+        _ = await invoke("store.get", ["../escape"], code: "denied")
+        _ = await invoke("http.request", [["method": "GET", "url": "http://127.0.0.1:\(server.port)/echo",
+                                           "headers": [[String]](), "timeoutMs": 3000]])
+        let png = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADklEQVR4nGNgYGD4/x8AAwMB/zKHA2oAAAAASUVORK5CYII="
+        let gray = await invoke("image.decodeGray", [png]) as? [String: Any]
+        XCTAssertEqual(gray?["width"] as? Int, 2)
+        XCTAssertEqual(gray?["height"] as? Int, 2)
+        XCTAssertEqual(Data(base64Encoded: gray?["pixels"] as? String ?? ""), Data([0, 0, 255, 255]))
+
+        let snapshot: [String: Any] = ["v": 2, "timezone": "Asia/Shanghai", "sessions": [],
+                                       "strings": [:], "theme": ["light": [:], "dark": [:]]]
+        _ = await invoke("widget.publish", [snapshot])
+        let stored = try Data(contentsOf: path)
+        XCTAssertEqual(try ScheduleSnapshot.decode(stored).v, 2)
+        // plat-7.3(2): the v1 Android parser accepted any version.
+        for version in [1, 99] {
+            _ = await invoke("widget.publish", [snapshot.merging(["v": version]) { _, new in new }], code: "denied")
+        }
+        XCTAssertEqual(try Data(contentsOf: path), stored)
+        #if os(macOS)
+        _ = await invoke("legacy.list")
+        #else
+        _ = await invoke("legacy.list", code: "unsupported")
+        #endif
+        _ = await invoke("legacy.read", ["../denied"], code: {
+            #if os(macOS)
+            "denied"
+            #else
+            "unsupported"
+            #endif
+        }())
+
+        let native: [(String, [Any])] = [
+            ("open.url", ["https://example.invalid"]), ("file.save", [["name": "x.txt", "mime": "text/plain", "data": ""]]),
+            ("file.pick", [["accept": [".txt"], "maxBytes": 10]]), ("clipboard.write", ["test"]),
+            ("clipboard.read", []), ("clipboard.clear", []), ("notify.permission", [false]),
+            ("notify.schedule", [[]]), ("notify.show", [["id": "fixture", "title": "test", "body": "test"]]),
+            ("ui.setChrome", [["colorScheme": "dark", "background": "#262624"]]),
+            ("ui.haptic", ["light"]), ("ui.setBadge", [0]), ("ui.ready", [])
+        ]
+        for (op, arguments) in native { _ = await invoke(op, arguments) }
+        XCTAssertEqual(ui.calls, native.map(\.0))
+        _ = await invoke("back.handled", [true], code: "unsupported")
+        _ = await invoke("on", code: "unsupported")
+        host.ui = nil
+        _ = await invoke("file.pick", code: "unsupported")
+        let malformed = await host.reply(["id": 42, "op": "info", "args": "not an array"])
+        XCTAssertEqual(malformed["id"] as? Int, 42)
+        XCTAssertEqual((malformed["error"] as? [String: String])?["code"], "denied")
+    }
+
+    func testSnapshotDatesAndClassBoundaries() throws {
+        let data = Data("""
+            {"v":2,"timezone":"Asia/Shanghai","sessions":[
+                {"start":"2027-01-01T08:00:00","end":"2027-01-01T09:00:00","title":"数学","place":"一教"},
+                {"start":"2027-01-02T00:20:00+08:00","end":"2027-01-02T01:00:00+08:00","title":"物理","place":"二教"}
+            ],"strings":{},"theme":{}}
+            """.utf8)
+        let snapshot = try ScheduleSnapshot.decode(data)
+        let date = try XCTUnwrap(SchoolTime.parse("2027-01-01T00:00:00Z"))
+        XCTAssertEqual(snapshot.sessions.first?.start, date)
+        XCTAssertEqual(snapshot.today(at: date).map(\.title), ["数学"])
+        XCTAssertEqual(snapshot.nodes(after: date).count, 3)
+        XCTAssertEqual(snapshot.currentOrNext(at: date.addingTimeInterval(3600))?.title, "物理")
+        let midnight = try XCTUnwrap(SchoolTime.parse("2027-01-02T00:00:00"))
+        XCTAssertTrue(snapshot.timelineDates(from: date).contains(midnight))
+        XCTAssertEqual(snapshot.today(at: midnight).map(\.title), ["物理"])
+        let late = midnight.addingTimeInterval(-1800)
+        XCTAssertTrue(snapshot.timelineDates(from: late).contains(midnight))
+    }
+
+    @MainActor
+    func testNotificationsTruncateEarliest64AndUseShanghaiTime() throws {
+        let start = try XCTUnwrap(SchoolTime.parse("2027-01-01T00:00:00"))
+        let entries: [[String: Any]] = (1...70).reversed().map { hour in
+            ["id": "\(hour)", "title": "课", "body": "测试",
+             "at": start.addingTimeInterval(Double(hour * 3600)).ISO8601Format()]
+        }
+        let requests = try Notifications.scheduleRequests(entries, now: start)
+        XCTAssertEqual(requests.count, 64)
+        XCTAssertTrue(requests.first?.identifier.hasSuffix(".1") == true)
+        XCTAssertTrue(requests.last?.identifier.hasSuffix(".64") == true)
+    }
+}
+
+@MainActor
+private final class TestUI: HostUI {
+    var calls: [String] = []
+    var capabilities: [String] { [] }
+    var appAppearance: [String: Any] { [:] }
+
+    func perform(_ operation: String, _ args: Arguments) async throws -> Any {
+        if operation == "on" || operation == "back.handled" { throw HostFailure.unsupported(operation) }
+        calls.append(operation)
+        return null
+    }
+
+    func snapshotChanged() {}
+}
