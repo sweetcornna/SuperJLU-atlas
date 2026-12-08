@@ -71,6 +71,7 @@ struct SnapshotStore {
 
     func availability() -> Availability { Self.load(item.read) }
     func read() -> ScheduleSnapshot? { availability().snapshot }
+    func clear() throws { try item.delete() }
     #else
     let url: URL
 
@@ -85,6 +86,11 @@ struct SnapshotStore {
 
     func read() -> ScheduleSnapshot? {
         try? ScheduleSnapshot.decode(Data(contentsOf: url))
+    }
+
+    func clear() throws {
+        do { try FileManager.default.removeItem(at: url) }
+        catch let error as CocoaError where error.code == .fileNoSuchFile {}
     }
     #endif
 }

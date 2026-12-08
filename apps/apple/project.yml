@@ -156,6 +156,7 @@ targets:
     platform: macOS
     sources:
       - CLI/BrowserURL.swift
+      - CLI/CliFiles.swift
       - CLI/CoreRuntime.swift
       - CLI/Stdio.swift
     postBuildScripts:

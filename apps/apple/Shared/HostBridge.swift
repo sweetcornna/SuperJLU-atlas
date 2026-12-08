@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import OSLog
+import notify
 
 @MainActor
 protocol HostUI: AnyObject {
@@ -9,16 +10,7 @@ protocol HostUI: AnyObject {
     var appAppearance: [String: Any] { get }
     func perform(_ operation: String, _ args: Arguments) async throws -> Any
     func snapshotChanged()
-    #if os(iOS)
-    func storageReset()
-    #endif
 }
-
-#if os(iOS)
-extension HostUI {
-    func storageReset() {}
-}
-#endif
 
 @MainActor
 final class AppleHost {
@@ -26,8 +18,11 @@ final class AppleHost {
     let store: DiskStore
     let http: HTTP
     weak var ui: (any HostUI)?
+    var event: (([String: Any]) async -> Void)?
+    var startupFailed: ((String, String?) -> Void)?
     private let bundle: Bundle
     private let snapshots: SnapshotStore
+    private var storeObserver: Int32 = 0
     #if os(macOS)
     private let legacy: LegacyStore
     #endif
@@ -43,7 +38,20 @@ final class AppleHost {
         #if os(macOS)
         legacy = legacyRoot.map { LegacyStore(root: $0, keys: legacyKeys ?? Keychain(service: "jlu-toolkit")) } ?? LegacyStore.userStore()
         #endif
+        notify_register_dispatch(store.changeNotification, &storeObserver, .main) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                do {
+                    let names = try await self.store.changedNames()
+                    if !names.isEmpty { await self.event?(["type": "storeChanged", "names": names]) }
+                } catch {
+                    Logger(subsystem: appID, category: "store").error("Could not read store changes")
+                }
+            }
+        }
     }
+
+    deinit { notify_cancel(storeObserver) }
 
     static func standard(platform: String, bundle: Bundle = .main, test: Bool = false) -> AppleHost {
         let root = appDataDirectory(test: test)
@@ -85,13 +93,17 @@ final class AppleHost {
 
     func call(_ op: String, _ values: [Any]) async throws -> Any {
         let result = try await perform(op, values)
-        #if os(iOS)
-        if await store.takeReset() {
-            ui?.storageReset()
-            try snapshots.item.delete()
+        if let reset = await store.takeReset() {
+            do { try snapshots.clear() }
+            catch { Logger(subsystem: appID, category: "store").error("Could not clear the old widget snapshot") }
+            await event?(["type": "storageReset", "reason": reset.rawValue])
+            #if os(macOS)
+            DistributedNotificationCenter.default().postNotificationName(snapshotChangedNotification, object: nil,
+                                                                          userInfo: nil, deliverImmediately: true)
+            #else
             ui?.snapshotChanged()
+            #endif
         }
-        #endif
         return result
     }
 
@@ -104,6 +116,12 @@ final class AppleHost {
             return try await http.request(args.require(0))
         case "store.get", "prefs.get":
             return try await store.get(args.require(0), encrypted: op == "store.get")
+        case "store.getVersioned":
+            return try await store.getVersioned(args.require(0))
+        case "store.compareAndSet":
+            let expected: Int = try args.require(1)
+            guard (0...9_007_199_254_740_991).contains(expected) else { throw HostFailure.invalid("store revision") }
+            return try await store.compareAndSet(args.require(0), expected, args.require(2, Any.self)) as Any? ?? null
         case "store.set", "prefs.set":
             try await store.set(args.require(0), args.require(1, Any.self), encrypted: op == "store.set")
         case "store.delete":
@@ -135,6 +153,10 @@ final class AppleHost {
             #endif
         case "ui.ready" where platform == "headless":
             break
+        case "ui.failed":
+            let phase: String = try args.require(0)
+            guard ["host", "core-load", "init", "render"].contains(phase) else { throw HostFailure.invalid("startup phase") }
+            startupFailed?(phase, args.optional(1))
         default:
             guard let ui else { throw HostFailure.unsupported(op) }
             return try await ui.perform(op, args)
@@ -145,7 +167,7 @@ final class AppleHost {
     private func info() -> [String: Any] {
         let os = ProcessInfo.processInfo.operatingSystemVersion
         var capabilities = ui?.capabilities ?? []
-        capabilities.append("widgets")
+        capabilities += ["widgets", "store-cas"]
         #if os(macOS)
         capabilities.append("legacy-import")
         #endif

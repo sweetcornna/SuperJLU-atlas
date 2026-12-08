@@ -1,4 +1,5 @@
 import AppKit
+import OSLog
 import SwiftUI
 
 @MainActor
@@ -10,6 +11,9 @@ final class StatusMenu {
     init(target: DesktopController) { self.target = target }
 
     func refresh() {
+        #if DEBUG
+        let started = ProcessInfo.processInfo.systemUptime
+        #endif
         let now = Date()
         let snapshot = SnapshotStore(root: appDataDirectory(test: BridgeTestMode.active)).read()
         let next = snapshot?.currentOrNext(at: now)
@@ -62,6 +66,13 @@ final class StatusMenu {
         }
         RunLoop.main.add(timer, forMode: .common)
         tick = timer
+        #if DEBUG
+        if SimulatorAcceptance.active {
+            let duration = (ProcessInfo.processInfo.systemUptime - started) * 1000
+            Logger(subsystem: appID, category: "acceptance").notice(
+                "Tray sessions=\(snapshot?.sessions.count ?? 0, privacy: .public) elapsed_ms=\(duration, privacy: .public)")
+        }
+        #endif
     }
 }
 

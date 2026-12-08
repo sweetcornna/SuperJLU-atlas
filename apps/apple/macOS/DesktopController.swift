@@ -83,7 +83,6 @@ final class DesktopController: NSObject, HostUI, NSWindowDelegate {
             }
         }
         let distributed = DistributedNotificationCenter.default()
-        distributed.addObserver(self, selector: #selector(activate), name: .init(appID + ".activate"), object: nil)
         distributed.addObserver(self, selector: #selector(refreshStatus), name: snapshotChangedNotification, object: nil)
         DesktopClockEvents.observe(self, action: #selector(refreshAfterSystemChange))
     }
@@ -108,7 +107,6 @@ final class DesktopController: NSObject, HostUI, NSWindowDelegate {
         shell.event(["type": "deepLink", "url": url.absoluteString])
     }
 
-    @objc private func activate() { showWindow() }
     @objc private func refreshStatus() { status.refresh() }
     func snapshotChanged() { status.refresh() }
 
@@ -155,7 +153,6 @@ final class DesktopController: NSObject, HostUI, NSWindowDelegate {
             // The schedule owns the Dock badge on macOS.
             let _: Int = try args.require(0)
         case "ui.ready": shell.ready()
-        case "ui.failed": shell.failed(args.optional(0) ?? "SuperJLU 启动失败")
         default: throw HostFailure.unsupported(op)
         }
         return null

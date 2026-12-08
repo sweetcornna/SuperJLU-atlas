@@ -12,10 +12,6 @@ struct CLI {
         let resource = contents.appendingPathComponent("Resources/core.iife.js")
         let code: Int32
         do {
-            guard let lock = try AppDataLock.acquire(appDataDirectory()) else {
-                throw RuntimeFailure(message: "请先退出 SuperJLU 或其他正在运行的 superjlu 命令")
-            }
-            defer { lock.release() }
             let runtime = try CoreRuntime(script: resource, host: .standard(platform: "headless", bundle: bundle))
             _ = try await runtime.run("await core.init()")
             let argv = Array(CommandLine.arguments.dropFirst())
