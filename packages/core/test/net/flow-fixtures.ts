@@ -21,11 +21,14 @@ export function memoryPersist(values = new Map<string, unknown>()): Persist {
   };
 }
 
-export function createFixtureServer(debug = true) {
+export function createFixtureServer(debug = true, usernames = ['student']) {
   const requests: HttpRequest[] = [];
   const storage = new Map<string, any>();
   let ticket = 0;
-  const tickets = new Set<string>();
+  const tickets = new Map<string, string>();
+  let owner = usernames[0]!;
+  const owned = usernames.length > 1;
+  const sessionCookie = (name: string) => 'edu-' + generation + (owned ? '-' + name : '');
   let generation = 0;
   let webvpn = false;
   let portal = false;
@@ -67,10 +70,10 @@ export function createFixtureServer(debug = true) {
         function redirect(location: string, cookie?: string) {
           return reply(302, '', [['location', location], ...(cookie ? [['set-cookie', cookie] as [string, string]] : [])]);
         }
-        function issue(service: string, cookie?: string): HttpResponse {
+        function issue(service: string, cookie?: string, username = owner): HttpResponse {
           const destination = new URL(service);
           const token = 'ST-' + ++ticket;
-          tickets.add(token);
+          tickets.set(token, username);
           destination.searchParams.set('ticket', token);
           return redirect(destination.href, cookie);
         }
@@ -80,7 +83,7 @@ export function createFixtureServer(debug = true) {
             lastService = url.searchParams.get('service') ?? IEDU + '/';
             if (cookie.includes('CASTGC=login') && fake.allowCas) {
               exchanges++;
-              return issue(lastService);
+              return issue(lastService, undefined, owned ? /CASTGC=login-(\w+)/.exec(cookie)?.[1] : owner);
             }
             return reply(200, FIRST, [['set-cookie', 'CASID=challenge; Path=/tpass; Secure']]);
           }
@@ -90,16 +93,18 @@ export function createFixtureServer(debug = true) {
             fake.otpSubmissions++;
             assert.equal(form.get('code'), '7875');
             if (form.get('WxCode') !== '123456') return reply(200, '验证码错误' + SECOND('LT-2'));
-            if (fake.otpSubmissions > 1) assert.equal(form.get('lt'), 'LT-2');
-            return issue(lastService, 'CASTGC=login; Path=/tpass; Secure');
+            if (!owned && fake.otpSubmissions > 1) assert.equal(form.get('lt'), 'LT-2');
+            return issue(lastService, 'CASTGC=login' + (owned ? '-' + owner : '') + '; Path=/tpass; Secure');
           }
           assert.equal(form.get('pl'), String(fake.acceptedPassword.length));
-          assert.equal(form.get('ul'), String('student'.length));
+          const username = usernames.find(candidate => form.get('rsa') === strEnc(candidate + fake.acceptedPassword + 'LT-0'));
+          assert.ok(username);
+          assert.equal(form.get('ul'), String(username.length));
           assert.equal(form.get('sl'), '0');
-          assert.equal(form.get('rsa'), strEnc('student' + fake.acceptedPassword + 'LT-0'));
+          owner = username;
           assert.equal(form.get('rememberMe'), 'true');
           if (fake.requireSecondFactor) return reply(200, SECOND('LT-1'));
-          return issue(lastService, 'CASTGC=login; Path=/tpass; Secure');
+          return issue(lastService, 'CASTGC=login' + (owned ? '-' + owner : '') + '; Path=/tpass; Secure');
         }
 
         if (url.pathname === '/tpass/code' && url.hostname === 'cas.jlu.edu.cn') {
@@ -121,13 +126,15 @@ export function createFixtureServer(debug = true) {
           const viaVpn = school.hostname !== url.hostname;
           if (viaVpn && !cookie.includes('VPN=ok')) return redirect(VPN + '/login');
           if (url.searchParams.has('ticket')) {
-            assert.ok(tickets.delete(url.searchParams.get('ticket')!), 'single-use ticket consumed exactly once');
+            const ticket = url.searchParams.get('ticket')!;
+            const username = tickets.get(ticket);
+            assert.ok(username && tickets.delete(ticket), 'single-use ticket consumed exactly once');
             if (fake.failTicketCallback && !viaVpn) throw { code: 'network', message: 'Synthetic callback failure' };
             url.searchParams.delete('ticket');
-            return redirect(url.href, `JSESSIONID=edu-${generation}; Path=/; Secure`);
+            return redirect(url.href, `JSESSIONID=${sessionCookie(username)}; Path=/; Secure`);
           }
           const cas = CAS + '?service=' + encodeURIComponent(url.href);
-          if (!cookie.includes(`JSESSIONID=edu-${generation}`)) {
+          if (!usernames.some(username => cookie.includes(`JSESSIONID=${sessionCookie(username)}`))) {
             if (fake.expiredJwxtAsHtml && request.method === 'POST') return reply(200, '<form id="loginForm"><input type=password>');
             return redirect(cas);
           }
@@ -138,6 +145,12 @@ export function createFixtureServer(debug = true) {
             assert.match(cookie, /_WEU=app/);
             assert.equal(headers(request)['x-requested-with'], 'XMLHttpRequest');
             assert.equal(headers(request).origin, viaVpn ? VPN : IEDU);
+            if (owned && url.pathname.endsWith('/xscjcx.do')) {
+              const username = usernames.find(name => cookie.includes(`JSESSIONID=${sessionCookie(name)}`));
+              return reply(200, JSON.stringify({ code: '0', datas: { xscjcx: { rows: [{
+                KCM: username + ':school', XF: 2, ZCJ: 94, XNXQDM: '2026-2027-1',
+              }] } } }), [['content-type', 'application/json']]);
+            }
             return reply(200, '{"code":"0","datas":{"data":{"rows":[{"value":"ok"}]}}}', [['content-type', 'application/json']]);
           }
           return reply(200, '教务门户');

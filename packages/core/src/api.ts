@@ -115,6 +115,7 @@ export interface AppState {
   notices: NoticeItem[]; subscriptions: Subscription[];
   sync: Record<ModuleId, ModuleStatus>;
   update: { latest: string; url: string; notes: string } | null;
+  persistence?: { state: 'saved' | 'pending' | 'error'; message?: string }; // v1.1：本地写盘状态，error 时 UI 提示"未保存"，pause 会重试
 }
 
 // ---------- API ----------
@@ -123,11 +124,11 @@ export interface SuperJLU {
   init(): Promise<void>;                                  // 读加密存储 → state；首次运行做 v1 数据迁移；不联网
   auth: {
     start(username: string, password: string, remember: boolean): Promise<LoginStep>;
-    sendCode(): Promise<LoginStep>; verify(code: string): Promise<LoginStep>; cancel(): void;
+    sendCode(): Promise<LoginStep>; verify(code: string): Promise<LoginStep>; cancel(): void | Promise<void> /* v1.1：可 await 等待取消落盘 */;
     logout(opts?: { forgetPassword?: boolean }): Promise<void>; forgetAccount(username: string): Promise<void>;
     check(): Promise<SessionState>;                       // 访问一次教务确认会话
   };
-  vpn: { start(username: string, password: string, remember: boolean): Promise<LoginStep>; sendCode(): Promise<LoginStep>; verify(code: string): Promise<LoginStep>; cancel(): void; };
+  vpn: { start(username: string, password: string, remember: boolean): Promise<LoginStep>; sendCode(): Promise<LoginStep>; verify(code: string): Promise<LoginStep>; cancel(): void | Promise<void> /* v1.1：可 await 等待取消落盘 */; };
   sync: { all(opts?: { force?: boolean }): Promise<Record<ModuleId, ModuleStatus>>; module(m: ModuleId): Promise<ModuleStatus>; };
   schedule: {
     weekOf(date: string): number; currentWeek(): number | null;

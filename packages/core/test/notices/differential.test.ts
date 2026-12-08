@@ -23,6 +23,7 @@ const vectors = JSON.parse(python.stdout) as {
   oa_details: [string, string, LegacyArticle][];
   college_lists: [string, string, LegacyItem[]][];
   college_details: [string, string, string, LegacyBody][];
+  deep_details: [string, string, string, string][];
   catalog: Record<string, string>;
   room: [unknown, { fields: string[]; dicts: Record<string, string>; actions: string[] },
     Record<string, string>, Record<string, unknown>[], { name: string; building: string; seats: string; kind: string }[]];
@@ -67,6 +68,12 @@ for (const [name, url, html, legacy] of vectors.college_details) test(`学院详
   sameOutput(actual.text, legacy.text, '纯文本');
   sameOutput(actual.html, legacy.html, 'HTML');
   assert.deepEqual(actual.attachments, legacy.attachments);
+});
+
+for (const [name, url, html, text] of vectors.deep_details) test(`F-4：HTML 限深正文与 v1 差分 ${name}`, () => {
+  assert.ok(text.includes('正文'));
+  assert.equal(parseCollegeDetail(html, url).text, text);
+  assert.equal(parseOaDetail(html.replace('v_news_content', 'content_font')).text, text);
 });
 
 test('全部学院目录与 v1 一致', () => {

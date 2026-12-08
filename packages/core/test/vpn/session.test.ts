@@ -14,8 +14,8 @@ test('core-B10 validates the VPN portal before switching and keeps CAS out of VP
   assert.deepEqual(await net.vpn.verify('123456'), { step: 'success', username: 'student' });
   assert.equal(net.client.route, 'webvpn');
   assert.ok(fake.confirmedVpn);
-  assert.ok(fake.storage.get('session-vpn').cookies.every(cookie => cookie.domain === 'vpn.jlu.edu.cn'));
-  assert.ok(fake.storage.get('session-cas').cookies.some(cookie => cookie.name === 'CASTGC'));
+  assert.ok(fake.storage.get('session').vpn.cookies.every(cookie => cookie.domain === 'vpn.jlu.edu.cn'));
+  assert.ok(fake.storage.get('session').cas.cookies.some(cookie => cookie.name === 'CASTGC'));
   assert.equal((await net.client.emap('wdkb', 'modules/fixture/read.do')).code, '0');
   const restored = createNetwork(fake.host, fake.persist);
   await restored.restore();

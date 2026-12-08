@@ -1,8 +1,8 @@
 const events = [];
 const host = __superjluCreateHost(request => webkit.messageHandlers.superjlu.postMessage(request), listener => {
   const handler = event => listener(event.detail);
-  addEventListener('superjlu-host-event', handler);
-  return () => removeEventListener('superjlu-host-event', handler);
+  addEventListener('superjlu:host-event', handler);
+  return () => removeEventListener('superjlu:host-event', handler);
 });
 const off = host.on(event => events.push(event));
 const results = document.getElementById('results');
@@ -49,8 +49,8 @@ const request = (path, extra = {}) => host.http.request({
 });
 const capabilities = config.capabilities;
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNg+M/wHwAEAQH/cetH5QAAAABJRU5ErkJggg==';
-const snapshot = { v: 2, generatedAt: '2026-08-15T10:00:00', timezone: 'Asia/Shanghai', termStart: null,
-  sessions: [{ start: '2026-08-15T11:00:00', end: '2026-08-15T12:00:00', title: '示例课表', place: '教室',
+const snapshot = { v: 2, generatedAt: new Date().toISOString(), timezone: 'Asia/Shanghai', termStart: null,
+  sessions: [{ start: new Date(Date.now() + 60_000).toISOString(), end: new Date(Date.now() + 120_000).toISOString(), title: '示例课表', place: '教室',
     periods: [1, 2], color: '#ab5e46', week: 1 }], exams: [], theme: { light: {}, dark: {} }, strings: {} };
 
 await test('info', async () => {
@@ -79,6 +79,12 @@ await test('http.request · raw redirect and cookies', async () => {
   equal((await request('/cache')).body, btoa('2'));
   await rejects(request('/slow', { timeoutMs: 45 }), 'timeout');
   await rejects(request('/', { url: 'https://jlu.edu.cn.invalid/' }), 'denied');
+  await rejects(request('/', { url: 'http://127.0.0.1:18124/' }), 'denied');
+});
+await test('REV2-9 · decompressed maxBytes', async () => {
+  equal(atob((await request('/gzip/64', { maxBytes: 64 })).body), 'x'.repeat(64));
+  await rejects(request('/gzip/64', { maxBytes: 63 }), 'io');
+  await rejects(request(`/gzip/${24 * 1024 * 1024 + 1}`), 'io');
 });
 await test('store.get', async () => equal(await host.store.get('absent'), null));
 await test('store.set', async () => {
@@ -104,9 +110,36 @@ await test('legacy.read', async () => {
   await rejects(host.legacy.read('outside'), 'denied');
 });
 await test('image.decodeGray', async () => equal(await host.image.decodeGray(png), { width: 1, height: 1, pixels: 'lg==' }));
+await test('REV1-10 · original RGB threshold', async () => {
+  // RGBA pixels: translucent (49,49,49), then a value of 50 in each channel in turn.
+  const rgba = 'iVBORw0KGgoAAAANSUhEUgAAAAQAAAABCAYAAAD5PA/NAAAAF0lEQVR4nGMwNDRkNGJg+M9gBMQMRv8BG8YEKOBX8k8AAAAASUVORK5CYII=';
+  equal(await host.image.decodeGray(rgba, { mask: 'rgb-lt-50' }),
+    { width: 4, height: 1, pixels: 'AP///w==' });
+});
 await test('open.url', async () => {
   await rejects(host.open.url('file:///etc/passwd'), 'denied');
   await host.open.url(`${url}/external`, { preferInApp: true });
+});
+await test('external main-frame, popup and iframe navigation', async () => {
+  const frame = document.body.appendChild(document.createElement('iframe'));
+  await new Promise(resolve => {
+    frame.onload = resolve;
+    frame.srcdoc = '<!doctype html><body></body>';
+  });
+  const open = (doc, path, target) => {
+    const link = doc.body.appendChild(doc.createElement('a'));
+    link.href = `${url}/external-${path}`;
+    link.target = target;
+    link.click();
+    link.remove();
+  };
+  open(document, 'main', '_self');
+  open(document, 'popup', '_blank');
+  open(frame.contentDocument, 'iframe', '_self');
+  await pause(100);
+  equal(location.href, 'superjlu-app://ui/index.html');
+  equal(frame.contentWindow.location.href, 'about:srcdoc');
+  frame.remove();
 });
 await test('file.save', async () => {
   equal(await host.file.save({ name: 'export.txt', mime: 'text/plain', data: 'Zm9v' }), 'saved');
@@ -145,7 +178,7 @@ await test('HostEvent.deepLink', async () => {
   equal(events.find(event => event.type === 'deepLink')?.url, 'superjlu://tab/schedule');
 });
 await test('HostEvent.colorScheme', async () => {
-  equal(events.find(event => event.type === 'colorScheme')?.value, 'light');
+  equal(events.findLast(event => event.type === 'colorScheme')?.value, 'light');
 });
 off();
 status.textContent = failures ? `${failures} 项失败` : `${results.children.length} 项全部通过`;

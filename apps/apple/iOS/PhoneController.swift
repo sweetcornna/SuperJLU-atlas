@@ -1,4 +1,5 @@
 import SafariServices
+import OSLog
 import UIKit
 import UniformTypeIdentifiers
 import UserNotifications
@@ -7,10 +8,10 @@ import WidgetKit
 
 @MainActor
 final class PhoneController: UIViewController, HostUI, UIDocumentPickerDelegate {
-    let shell = WebShell(bridge: .standard(platform: "ios", test: BridgeTestMode.active), directory: appPageDirectory(),
-                         elapsed: superjlu_launch_elapsed_ms)
+    private let bridge = AppleHost.standard(platform: "ios", test: BridgeTestMode.active)
+    lazy var shell = WebShell(bridge: bridge, directory: appPageDirectory(), elapsed: superjlu_launch_elapsed_ms)
     private let launchCover = UIView()
-    private let notifications = Notifications(test: BridgeTestMode.active)
+    lazy var notifications = Notifications(store: bridge.store, test: BridgeTestMode.active)
     private var pickerReply: CheckedContinuation<URL?, Never>?
     private var statusStyle: UIStatusBarStyle = .default
     private lazy var pasteboard = BridgeTestMode.active ? UIPasteboard.withUniqueName() : .general
@@ -21,7 +22,7 @@ final class PhoneController: UIViewController, HostUI, UIDocumentPickerDelegate 
         ["notifications", "schedule-notifications", "file-pick", "share", "haptics"]
     }
 
-    private var scheme: String { traitCollection.userInterfaceStyle == .dark ? LaunchTheme.dark : LaunchTheme.light }
+    private var scheme: String { traitCollection.userInterfaceStyle == .dark ? "dark" : "light" }
 
     var appAppearance: [String: Any] {
         ["colorScheme": scheme, "reduceMotion": UIAccessibility.isReduceMotionEnabled, "safeArea": safeArea]
@@ -41,7 +42,10 @@ final class PhoneController: UIViewController, HostUI, UIDocumentPickerDelegate 
         shell.web.isOpaque = false
         shell.web.backgroundColor = .clear
         shell.web.scrollView.contentInsetAdjustmentBehavior = .never
-        launchCover.backgroundColor = UIColor(named: "LaunchBackground")
+        launchCover.backgroundColor = UIColor { traits in
+            let color = SJColor.bg.resolve(dark: traits.userInterfaceStyle == .dark)
+            return UIColor(red: color.red, green: color.green, blue: color.blue, alpha: color.alpha)
+        }
         view.backgroundColor = launchCover.backgroundColor
         for layer in [shell.web, launchCover] {
             layer.translatesAutoresizingMaskIntoConstraints = false
@@ -63,6 +67,14 @@ final class PhoneController: UIViewController, HostUI, UIDocumentPickerDelegate 
     }
 
     func snapshotChanged() { WidgetCenter.shared.reloadAllTimelines() }
+
+    func resume() {
+        shell.event(["type": "resume"])
+        Task {
+            do { try await notifications.resumeSchedule() }
+            catch { Logger(subsystem: appID, category: "reminders").info("Could not refill reminders: \(error.localizedDescription, privacy: .public)") }
+        }
+    }
 
     func perform(_ op: String, _ args: Arguments) async throws -> Any {
         switch op {

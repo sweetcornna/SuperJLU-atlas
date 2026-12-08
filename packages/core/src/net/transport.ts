@@ -5,8 +5,10 @@ import type { RequestOptions, Response, Route, Site } from '../internal.ts';
 import { canonicalUrl, isProxiedHost, isVpnHost, routeUrl, VPN_ORIGIN } from '../vpn/route.ts';
 import type { CookieJar } from './cookies.ts';
 import { timeoutError, within } from './deadline.ts';
-import { decodeResponse, encodeBase64, enforceBodyLimit, responseHead } from './response.ts';
+import { decodeResponse, encodeBase64, enforceBodyLimit, responseFallback, responseHead } from './response.ts';
 import { HTML_ACCEPT, isCasLogin, looksLikeLogin, looksLikeVpnLogin, siteFor } from './sites.ts';
+import { requireEmapPermission } from './emap-policy.ts';
+import type { EmapScope } from './emap-policy.ts';
 import { parseUrl } from './url.ts';
 
 export const REDIRECTS = new Set([301, 302, 303, 307, 308]);
@@ -28,6 +30,7 @@ export interface TransportOptions extends RequestOptions {
   stopAtCas?: boolean;
   // CAS login posts navigate with GET on every redirect, including 307/308.
   casRedirect?: boolean;
+  emapScope?: EmapScope;
   onRedirect?: (target: URL) => void;
 }
 
@@ -90,11 +93,11 @@ function locationFor(location: string, logical: URL, routed: URL, wire: URL): UR
   return canonicalUrl(target);
 }
 
-function inspect(site: Site | undefined, initial: URL, final: URL, route: Route, response: Response, body: string): void {
+function inspect(site: Site | undefined, initial: URL, final: URL, route: Route, response: Response, body: string, fallback: Awaited<ReturnType<typeof responseFallback>>): void {
   const type = response.headers.get('content-type')?.[0]?.trim() ?? '';
   const html = !type || /^(?:text\/html|application\/xhtml(?:\+xml)?)\s*(?:;|$)/i.test(type);
   let text: string | undefined;
-  const head = () => text ??= responseHead(body, type);
+  const head = () => text ??= responseHead(body, type, fallback);
   if (route === 'webvpn' && isProxiedHost(initial.hostname) &&
       ((isVpnHost(final.hostname) && final.hostname !== initial.hostname) || (html && looksLikeVpnLogin(final, head())))) {
     throw new NetworkError('need-vpn', '应用内 WebVPN 会话不可用，请在「更多 → 登录」选择「校外 WebVPN」重新连接；教务登录和本地数据已保留。');
@@ -184,6 +187,7 @@ export class Transport {
 
     let current = initial;
     for (let hops = 0; ; hops++) {
+      requireEmapPermission(method, current, opts.emapScope);
       const routed = routeUrl(current, route);
       if (!isAllowed(current) || !isAllowed(routed)) throw new NetworkError('http', '该地址不在网络白名单中。');
       let wire = routed;
@@ -205,11 +209,12 @@ export class Transport {
       const wireUrl = wire.href.split('#', 1)[0]!;
       const raw = await this.#hop({ method, url: wireUrl, headers, body, timeoutMs: 0 }, current, wire, opts, deadline);
       enforceBodyLimit(raw, opts.maxBytes ?? MAX_RESPONSE_BYTES);
-      const response = decodeResponse(raw, current.href);
+      const fallback = globalThis.TextDecoder ? undefined : await responseFallback(raw.headers.find(([name]) => name.toLowerCase() === 'content-type')?.[1]);
+      const response = decodeResponse(raw, current.href, fallback);
       for (const line of response.headers.get('set-cookie') ?? []) jar.set(line, routed);
       const location = REDIRECTS.has(response.status) ? response.headers.get('location')?.[0] : undefined;
       if (!location || opts.followRedirects === false) {
-        if (!opts.raw) inspect(site, initial, current, route, response, raw.body);
+        if (!opts.raw) inspect(site, initial, current, route, response, raw.body, fallback);
         return response;
       }
       if (hops === 8) throw new NetworkError('http', '重定向超过 8 跳。', response.status);

@@ -2,5 +2,12 @@
     <string name="widget_today">今日课程</string>
     <string name="widget_next">下一节课</string>
     <string name="widget_week">本周剩余课程</string>
-    <string name="widget_empty">暂无课程</string>
+    <string name="widget_today_label">今天</string>
+    <string name="widget_next_label">下一节</string>
+    <string name="widget_week_label">本周剩余</string>
+    <string name="widget_now">正在上</string>
+    <string name="widget_empty">打开 SuperJLU 同步课表</string>
+    <string name="widget_no_class_today">今天没有课</string>
+    <string name="widget_no_class_week">本周没有剩余课程</string>
+    <string name="widget_no_class_next">近期没有课</string>
 </resources>

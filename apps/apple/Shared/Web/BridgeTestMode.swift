@@ -28,6 +28,11 @@ enum BridgeTestMode {
     @MainActor
     static func finished(_ title: String, web: WKWebView) {
         Logger(subsystem: appID, category: "bridge-test").notice("\(title, privacy: .public)")
+        capture(web)
+    }
+
+    @MainActor
+    static func capture(_ web: WKWebView) {
         #if os(macOS)
         guard let path = ProcessInfo.processInfo.environment["SUPERJLU_TEST_CAPTURE"] else { return }
         web.takeSnapshot(with: nil) { image, _ in

@@ -1,0 +1,7 @@
+.android-more > .page {
+  min-height: 0;
+}
+
+.android-more > .page:first-child {
+  padding-bottom: var(--sp-4);
+}

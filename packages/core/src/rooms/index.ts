@@ -1,6 +1,8 @@
 import type { Room, RoomDay, RoomMeta, RoomQuery, SuperJLU } from '../api.ts';
 import { NetworkError, ParseError } from '../internal.ts';
 import type { Clock, Persist, SchoolClient } from '../internal.ts';
+import { requireRoomPath } from '../net/emap-policy.ts';
+import type { TransportOptions } from '../net/transport.ts';
 import { asRow, fieldString, requireRows } from './emap.ts';
 import type { Row } from './emap.ts';
 
@@ -72,11 +74,9 @@ export function parseRoomProtocol(data: unknown): Protocol {
 
 function modulePath(path: string): string {
   const url = new URL(path, `https://iedu.jlu.edu.cn${root}modules/`);
-  if (url.origin !== 'https://iedu.jlu.edu.cn' || !url.pathname.startsWith('/jwapp/')) {
-    throw new ParseError('rooms.meta', '教务返回了未知的教室接口');
-  }
-  const pathName = url.pathname.startsWith(root) ? url.pathname.slice(root.length) : url.pathname;
-  return pathName.replace(/^modules\/modules\//, 'modules/') + url.search;
+  const target = new URL(url.href.replace(root + 'modules/modules/', root + 'modules/'));
+  requireRoomPath(target);
+  return target.pathname.startsWith(root) ? target.pathname.slice(root.length) : target.pathname;
 }
 
 function field(protocol: Protocol, keys: string[]) {
@@ -162,10 +162,14 @@ export function createRoomsModule(ctx: Context) {
         // The kxjas metadata request has already entered the app. Global EMAP
         // dictionaries are outside /jwapp/sys, so they use its established session.
         const origin = 'https://iedu.jlu.edu.cn';
-        const r = await client.request('POST', origin + path, { site: 'jwxt', form: form ?? {}, idempotent: true,
-          headers: { Referer: origin + root + '*default/index.do', Origin: origin, 'X-Requested-With': 'XMLHttpRequest' } });
+        const options: TransportOptions = { site: 'jwxt', form: form ?? {}, idempotent: true, emapScope: 'rooms',
+          headers: { Referer: origin + root + '*default/index.do', Origin: origin, 'X-Requested-With': 'XMLHttpRequest' } };
+        const r = await client.request('POST', origin + path, options);
         if (r.status !== 200) throw new NetworkError('http', '教室字典请求失败', r.status);
-        data = r.json();
+        try { data = r.json(); } catch (error) {
+          if (!(error instanceof SyntaxError)) throw error;
+          throw new ParseError('rooms', '教室字典返回的内容不是 JSON，请稍后再试。');
+        }
       } else {
         data = await client.emap(APP, path, form);
       }

@@ -10,13 +10,24 @@ configure_file(output: 'config.h', configuration: conf)
 
 python = find_program('python3')
 glib_compile_resources = find_program('glib-compile-resources')
-assets = custom_target('assets', output: 'assets.c', command: [python,
-  files('tools/assets.py'), meson.current_source_dir(), glib_compile_resources, '@OUTPUT@',
-  get_option('debug_bridge') ? 'test' : 'release'],
-  build_always_stale: true)
-allowlist = custom_target('allowlist', output: 'allowlist.h', command: [python,
-  files('tools/allowlist.py'), meson.current_source_dir() / '../../packages/core/src/allowlist.ts', '@OUTPUT@'],
-  build_always_stale: true)
+root = meson.current_source_dir() / '../..'
+design = root / 'packages/design/generated'
+if get_option('prepared_assets')
+  assets = files('packaging/prepared-assets.c')
+  icon = files('packaging/io.github.sweetcornna.SuperJLU.png')
+else
+  npm = find_program('npm')
+  thumbnailer = find_program('gdk-pixbuf-thumbnailer')
+  vector = configure_file(input: [design / 'brand-mark.svg', design / 'widget-theme.json', root / 'packages/design/tokens.json'],
+    output: 'io.github.sweetcornna.SuperJLU.svg', command: [python, files('tools/brand.py'), '@INPUT@', '@OUTPUT@'])
+  icon = configure_file(input: vector, output: 'io.github.sweetcornna.SuperJLU.png',
+    command: [thumbnailer, '-s', '256', '@INPUT@', '@OUTPUT@'])
+  assets = custom_target('assets', output: 'assets.c', depfile: 'assets.d', command: [python,
+    files('tools/assets.py'), meson.current_source_dir(), glib_compile_resources, npm, '@OUTPUT@', '@DEPFILE@',
+    get_option('debug_bridge') ? 'debug' : 'release'])
+endif
+allowlist = custom_target('allowlist', input: files('../../packages/core/src/allowlist.ts'), output: 'allowlist.h',
+  command: [python, files('tools/allowlist.py'), '@INPUT@', '@OUTPUT@'])
 
 gio = dependency('gio-2.0', version: '>=2.80')
 json = dependency('json-glib-1.0')
@@ -24,12 +35,13 @@ secret = dependency('libsecret-1')
 crypto = dependency('gnutls')
 executable('superjlu', 'src/main.c', 'src/host.c', 'src/desktop.c', 'src/tray.c', 'src/storage.c',
   'src/crypto.c', 'src/http.c', 'src/headless.c', assets, allowlist,
+  include_directories: include_directories('../../packages/design/generated/c'),
   dependencies: [gio, dependency('gio-unix-2.0'), json, secret, crypto, dependency('gtk4', version: '>=4.12'),
     dependency('webkitgtk-6.0', version: '>=2.42'), dependency('javascriptcoregtk-6.0'),
     dependency('libsoup-3.0'), dependency('gdk-pixbuf-2.0')], install: true)
 install_data('data/io.github.sweetcornna.SuperJLU.desktop', install_dir: get_option('datadir') / 'applications')
 install_data('data/io.github.sweetcornna.SuperJLU.metainfo.xml', install_dir: get_option('datadir') / 'metainfo')
-install_data('data/ui/io.github.sweetcornna.SuperJLU.svg', install_dir: get_option('datadir') / 'icons/hicolor/scalable/apps')
+install_data(icon, install_dir: get_option('datadir') / 'icons/hicolor/256x256/apps')
 
 if get_option('debug_bridge')
   crypto_test = executable('crypto-test', 'tests/crypto-test.c', 'src/crypto.c',

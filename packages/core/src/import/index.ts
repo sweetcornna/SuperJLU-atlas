@@ -24,7 +24,22 @@ type SheetRows = Iterable<unknown[] | undefined>;
 const names: Record<Column, string> = { name: '课程名', score: '总成绩', credit: '学分', nature: '课程性质', point: '绩点', term: '学年学期', year: '学年' };
 const must: Column[] = ['name', 'score', 'credit'];
 const clean = (value: unknown): string => value == null ? '' : String(value).trim();
-const normalized = (value: string) => value.normalize('NFKC').toLowerCase().replace(/\([^)]*\)|\[[^\]]*\]|[\s_\-:：/]+/g, '');
+function normalized(value: string): string {
+  const label = value.normalize('NFKC').toLowerCase();
+  const lastParen = label.lastIndexOf(')'), lastBracket = label.lastIndexOf(']');
+  const openings = /[([]/g;
+  const parts: string[] = [];
+  let at = 0;
+  for (const match of label.matchAll(openings)) {
+    const i = match.index;
+    const paren = match[0] === '(';
+    if (i < at || i >= (paren ? lastParen : lastBracket)) continue;
+    parts.push(label.slice(at, i));
+    at = label.indexOf(paren ? ')' : ']', i + 1) + 1;
+  }
+  parts.push(label.slice(at));
+  return parts.join('').replace(/[\s_\-:：/]+/g, '');
+}
 export interface ImportResult { grades: Grade[]; notes: string[] }
 
 function columns(headers: string[]) {

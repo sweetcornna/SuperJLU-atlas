@@ -1,5 +1,5 @@
 // A synthetic implementation of the frozen Core API for testing the CLI host.
-globalThis.SuperJLU = {
+globalThis.SuperJLUCore = {
   createSuperJLU(host) {
     return {
       async init() {

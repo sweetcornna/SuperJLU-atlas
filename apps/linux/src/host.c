@@ -110,8 +110,9 @@ static void app_info(Host *host, HostReply reply, gpointer data)
     reply(node, NULL, data);
 }
 
-static void decode_gray(const char *encoded, HostReply reply, gpointer data)
+static void decode_gray(const char *encoded, JsonObject *options, HostReply reply, gpointer data)
 {
+    gboolean mask = g_strcmp0(node_string(member(options, "mask")), "rgb-lt-50") == 0;
     gsize size = 0;
     g_autofree guint8 *bytes = encoded ? g_base64_decode(encoded, &size) : NULL;
     const char *format = NULL;
@@ -144,6 +145,10 @@ static void decode_gray(const char *encoded, HostReply reply, gpointer data)
     for (int y = 0; y < height; y++) {
         const guint8 *pixel = source + (gsize)y * stride;
         for (int x = 0; x < width; x++, pixel += channels) {
+            if (mask) {
+                gray[(gsize)y * width + x] = pixel[0] < 50 && pixel[1] < 50 && pixel[2] < 50 ? 0 : 255;
+                continue;
+            }
             guint intensity = (299 * pixel[0] + 587 * pixel[1] + 114 * pixel[2] + 500) / 1000;
             if (channels == 4)
                 intensity = (intensity * pixel[3] + 255 * (255 - pixel[3]) + 127) / 255;
@@ -211,7 +216,7 @@ void host_dispatch(Host *host, const char *op, JsonArray *args, HostReply reply,
     else if (g_strv_contains(storage_ops, op))
         queue_storage(op, args, reply, data);
     else if (g_str_equal(op, "image.decodeGray"))
-        decode_gray(node_string(arg(args, 0)), reply, data);
+        decode_gray(node_string(arg(args, 0)), node_object(arg(args, 1)), reply, data);
     else if (host->desktop)
         desktop_dispatch(host, op, args, reply, data);
     else if (g_str_equal(op, "notify.permission"))

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import http.server
+import gzip
 from pathlib import Path
 import signal
 import sys
@@ -34,6 +35,12 @@ class HTTP(http.server.BaseHTTPRequestHandler):
             self.send(200, [('Cache-Control', 'max-age=3600')], str(self.cache_requests).encode())
         elif self.path == '/slow':
             time.sleep(0.6)
+            self.send(200, [])
+        elif self.path.startswith('/gzip/'):
+            size = int(self.path.rsplit('/', 1)[1])
+            self.send(200, [('Content-Encoding', 'gzip')], gzip.compress(b'x' * size))
+        elif self.path.startswith('/external'):
+            (root / 'unexpected-web-request').write_text(self.path)
             self.send(200, [])
         else:
             self.send(404, [])
@@ -117,6 +124,8 @@ def invoke(connection, sender, path, interface, method, args, invocation):
     elif method in counts or method == 'OpenURI':
         if method == 'OpenURI':
             (root / 'external.txt').write_text(args[1] + '\n')
+            with (root / 'external-urls.txt').open('a') as log:
+                log.write(args[1] + '\n')
         else:
             counts[method] += 1
         options = args[2]

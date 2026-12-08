@@ -6,8 +6,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     private(set) var controller: PhoneController!
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        // Start WebKit as soon as UIKit has launched, before the window scene connects.
         controller = PhoneController()
+        controller.notifications.registerBackgroundRefresh()
         return true
     }
 
@@ -36,7 +36,7 @@ final class PhoneSceneDelegate: UIResponder, UIWindowSceneDelegate {
         forward(options.urlContexts)
     }
 
-    func sceneDidBecomeActive(_ scene: UIScene) { controller?.shell.event(["type": "resume"]) }
+    func sceneDidBecomeActive(_ scene: UIScene) { controller?.resume() }
     func sceneWillResignActive(_ scene: UIScene) { controller?.shell.event(["type": "pause"]) }
 
     func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) { forward(contexts) }

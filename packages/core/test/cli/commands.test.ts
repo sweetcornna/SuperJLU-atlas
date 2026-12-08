@@ -4,6 +4,7 @@ import fc from 'fast-check';
 import { runCli } from '../../src/cli/index.ts';
 import { parseArgs } from '../../src/cli/args.ts';
 import { range } from '../../src/cli/views.ts';
+import { parseOaList } from '../../src/notices/oa.ts';
 import { fakeSuperJLU } from '../mcp/fake.ts';
 
 async function cli(app, argv, prompt?) {
@@ -29,6 +30,37 @@ test('中文帮助、版本与未知命令，机器输出为一行 JSON', async 
   assert.equal((await json(app, ['today', '--date'], 2)).error.code, 2);
   assert.equal((await cli(app, ['--json', 'status'])).code, 0);
   assert.equal((await cli(app, ['route', '--json', '--json'])).code, 2);
+});
+
+test('F-5：CLI 错误输出同样去除控制字符', async () => {
+  const { app } = fakeSuperJLU();
+  app.schedule.day = () => { throw new Error('坏\u001b]52;c;ZXZpbA==\u0007数据'); };
+  const result = await cli(app, ['today', '--date', '2026-09-09']);
+  assert.notEqual(result.code, 0);
+  assert.ok(!/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/.test(result.stderr), JSON.stringify(result.stderr));
+  assert.match(result.stderr, /坏/);
+});
+
+test('F-5：终端课表和通知列表去除控制字符，JSON 保留原值', async () => {
+  const { app } = fakeSuperJLU();
+  const controls = '\u001b\u0007\u009b\r';
+  const day = app.schedule.day('2026-09-09');
+  app.schedule.day = () => day.map(row => ({ ...row, name: '课程' + controls + '名' }));
+  const [notice] = parseOaList('<a class="font14" href="getInformation.action?id=1">通知&#27;&#7;标题</a>', new Date()).items;
+  assert.ok(notice);
+  const original = app.notices.search('')[0]!;
+  app.notices.search = () => [{ ...original, title: notice.title }, { ...original, source: 'college:cs', title: notice.title }];
+  for (const [args, expected] of [
+    [['today', '--date', '2026-09-09'], '课程名'],
+    [['oa', 'notices'], '通知标题'],
+    [['college', 'cs'], '通知标题'],
+  ] as const) {
+    const result = await cli(app, [...args]);
+    assert.equal(result.code, 0, result.stderr);
+    assert.ok(result.stdout.includes(expected));
+    assert.doesNotMatch(result.stdout, /[\u001b\u0007\u009b\r]/);
+  }
+  assert.equal((await json(app, ['today', '--date', '2026-09-09'])).items[0].name, '课程' + controls + '名');
 });
 
 test('登录密码和微信验证码均不回显，图形码由核心自动识别', async () => {

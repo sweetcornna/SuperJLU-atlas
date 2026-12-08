@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { compareVersions, createUpdateModule } from '../../src/update/index.ts';
+import { ParseError } from '../../src/internal.ts';
 import { fakeHost } from '../network/fake.ts';
+
+test('F-7：发布接口 200 HTML 映射为中文解析错误', async () => {
+  const host = fakeHost(async req => ({ status: 200, url: req.url, headers: [], body: btoa('<html>maintenance</html>') }));
+  host.info = async () => ({ appVersion: '2.0.0', platform: 'linux' }) as Awaited<ReturnType<typeof host.info>>;
+  await assert.rejects(createUpdateModule({ host }).check(), error =>
+    error instanceof ParseError && error.where === 'update' && /更新.*不是 JSON/.test(error.message));
+});
 
 test('R1：安卓版只请求 Atlas 的公开正式发布', async () => {
   const repo = 'sweetcornna/SuperJLU-atlas';

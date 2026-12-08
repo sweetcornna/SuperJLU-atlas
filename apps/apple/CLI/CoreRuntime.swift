@@ -22,10 +22,15 @@ final class CoreRuntime {
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             throw RuntimeFailure(message: "Core resource missing at \(script.path). Run the CLI bundled inside SuperJLU.app.")
         }
+        var options: [String: Any] = [:]
+        #if DEBUG
+        if let origin = DebugSchoolSimulator.origin { options["simulatorBase"] = origin.absoluteString }
+        #endif
+        let argument = String(decoding: try encodedJSON(options), as: UTF8.self)
         try evaluate("""
-            const factory = globalThis.SuperJLU?.createSuperJLU ?? globalThis.SuperJLUCore?.createSuperJLU ?? globalThis.createSuperJLU;
+            const factory = globalThis.SuperJLUCore?.createSuperJLU;
             if (typeof factory !== 'function') throw new Error('core.iife.js must export createSuperJLU');
-            globalThis.core = factory(HostBridge);
+            globalThis.core = factory(HostBridge, \(argument));
             """, url: nil)
     }
 

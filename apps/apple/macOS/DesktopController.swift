@@ -17,7 +17,7 @@ final class DesktopController: NSObject, HostUI, NSWindowDelegate {
     var capabilities: [String] { ["tray", "menu-bar", "notifications", "schedule-notifications", "file-save", "file-pick"] }
 
     private var scheme: String {
-        NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? LaunchTheme.dark : LaunchTheme.light
+        NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? "dark" : "light"
     }
 
     var appAppearance: [String: Any] {
@@ -39,9 +39,11 @@ final class DesktopController: NSObject, HostUI, NSWindowDelegate {
         }
         notifications.connect()
         window.title = "SuperJLU"
-        window.minSize = NSSize(width: 500, height: 400)
+        window.contentMinSize = NSSize(width: SJLayout.windowMinWidth, height: SJLayout.windowMinHeight)
         window.center()
-        window.setFrameAutosaveName("SuperJLU")
+        let frameName = NSWindow.FrameAutosaveName("SuperJLU")
+        _ = window.setFrameUsingName(frameName)
+        window.setFrameAutosaveName(frameName)
         window.isReleasedWhenClosed = false
         window.delegate = self
         let content = NSView()
@@ -71,8 +73,10 @@ final class DesktopController: NSObject, HostUI, NSWindowDelegate {
     }
 
     private func applyLaunchColor() {
-        let (r, g, b) = try! rgb(scheme == "dark" ? LaunchTheme.charcoal : LaunchTheme.paper)
-        launchCover.layer?.backgroundColor = NSColor(srgbRed: r, green: g, blue: b, alpha: 1).cgColor
+        let color = SJColor.bg.resolve(dark: scheme == "dark")
+        launchCover.layer?.backgroundColor = NSColor(
+            srgbRed: color.red, green: color.green, blue: color.blue, alpha: color.alpha
+        ).cgColor
     }
 
     func windowDidResize(_ notification: Notification) { shell.safeArea(safeArea) }
@@ -188,7 +192,7 @@ final class DesktopController: NSObject, HostUI, NSWindowDelegate {
         let app = submenu("SuperJLU")
         app.addItem(withTitle: "关于 SuperJLU", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         app.addItem(.separator())
-        app.addItem(commandItem("设置…", command: "open-tab:settings", key: ","))
+        app.addItem(commandItem("设置…", command: "settings", key: ","))
         app.addItem(.separator())
         app.addItem(withTitle: "隐藏 SuperJLU", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         app.addItem(withTitle: "退出 SuperJLU", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -200,8 +204,8 @@ final class DesktopController: NSObject, HostUI, NSWindowDelegate {
         ] { edit.addItem(withTitle: title, action: Selector(selector), keyEquivalent: key) }
 
         let tabs = submenu("导航")
-        let pages = [("课表", "schedule"), ("成绩", "grades"), ("学业", "academic"), ("教室", "rooms"),
-                     ("考试", "exams"), ("通知", "notices"), ("更多", "more")]
+        let pages = [("课表", "schedule"), ("成绩", "grades"), ("考试", "exams"), ("学业", "academic"),
+                     ("教室", "rooms"), ("通知", "notices"), ("更多", "more")]
         for (index, page) in pages.enumerated() {
             tabs.addItem(commandItem(page.0, command: "open-tab:" + page.1, key: String(index + 1)))
         }
