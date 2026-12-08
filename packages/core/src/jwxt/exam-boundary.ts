@@ -14,5 +14,7 @@ export function inExamTermBoundary(current: string, day: string, start?: string 
   const [first, next, semester] = current.split('-');
   // Use the usual start dates only when school has not published the calendar.
   const estimated = semester === '1' ? `${first}-09-01` : `${next}-${semester === '2' ? '03' : '07'}-01`;
-  return Math.abs(dayDiff(day, estimated)) <= 6 * 7;
+  // R13-2：校历未发布时，教务已切到新学期但尚未开学（寒暑假）的整段都算交界，上学期补考可能还没考；开学后仍看六周。
+  const diff = dayDiff(day, estimated);
+  return diff >= -120 && diff <= 6 * 7;
 }

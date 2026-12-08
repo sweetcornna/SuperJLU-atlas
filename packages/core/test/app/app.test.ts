@@ -320,12 +320,32 @@ for (const calendar of ['可读', '空', '缺失'] as const) {
   }
 }
 
-test('R12-2：校历未发布时，先按已知学期识别提早切换，再按日期判定', async () => {
+for (const fullSync of [false, true]) {
+  test(`R13-2：寒假新设备首次同步（1 月 17 日，教务已切春季、春季校历为空）× ${fullSync ? '全量同步' : '单独同步考试'} 仍查秋季补考`, async () => {
+    const { host } = makeHost();
+    const school = makeSchool();
+    const { byTerm, requests } = examTerms(school);
+    const autumn = '2026-2027-1', spring = '2026-2027-2';
+    const app = createSuperJLU(host, { client: school.client, now: () => new Date('2027-01-17T04:00:00Z') });
+    school.responses.dqxnxq = [{ DM: spring }];
+    school.responses.cxxljc = [];
+    byTerm[autumn] = [{ KCM: '秋季补考', KSSJMS: '2027-01-26 08:00-10:00' }];
+    byTerm[spring] = [];
+    requests.length = 0;
+    const exams = fullSync ? (await app.sync.all()).exams : await app.sync.module('exams');
+    assert.equal(exams.status, 'ok');
+    assert.deepEqual([...new Set(requests)].sort(), [autumn, spring]);
+    assert.deepEqual(app.state.get().exams.map(exam => [exam.name, exam.term]), [['秋季补考', autumn]]);
+  });
+}
+
+test('R12-2：校历未发布时，先按已知学期识别提早切换，再按日期判定（R13-2：寒假内一直补查，开学六周后停止）', async () => {
   const { host } = makeHost();
   const school = makeSchool();
   const { byTerm, requests } = examTerms(school);
   const autumn = '2026-2027-1', spring = '2026-2027-2';
-  const app = createSuperJLU(host, { client: school.client, now: () => new Date('2027-01-16T04:00:00Z') });
+  let day = '2027-01-16';
+  const app = createSuperJLU(host, { client: school.client, now: () => new Date(`${day}T04:00:00Z`) });
   await app.sync.all();
   school.responses.dqxnxq = [{ DM: spring }];
   school.responses.cxxljc = [];
@@ -334,6 +354,10 @@ test('R12-2：校历未发布时，先按已知学期识别提早切换，再按
   assert.equal((await app.sync.module('exams')).status, 'ok');
   assert.deepEqual(requests.sort(), [autumn, spring]);
   assert.deepEqual(app.state.get().exams, []);
+  requests.length = 0;
+  assert.equal((await app.sync.module('exams')).status, 'ok');
+  assert.deepEqual(requests.sort(), [autumn, spring], '校历未发布、尚未开学：补考可能后发布，继续补查秋季');
+  day = '2027-04-13';
   requests.length = 0;
   assert.equal((await app.sync.module('exams')).status, 'ok');
   assert.deepEqual(requests, [spring]);
