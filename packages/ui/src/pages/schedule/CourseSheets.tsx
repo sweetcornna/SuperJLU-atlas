@@ -7,11 +7,11 @@ import { openSheet, confirmDialog, Button, Badge, Icon, TextField, Segmented } f
 import { weekdayLabel, weekdayOf, WEEKDAY_CN, monthDay, hm } from '../../app/time.ts';
 import { courseKey, periodsText, timeRange, weeksText } from './logic.ts';
 
-async function run(ops: OverlayOp[], done: string, undoCount = ops.length) {
+async function run(op: OverlayOp, done: string) {
   try {
-    for (const op of ops) await ctx.app.schedule.overlay(op);
+    await ctx.app.schedule.overlay(op);
     haptic('success');
-    toast(done, { kind: 'ok', action: { label: '撤销', run: async () => { try { for (let i = 0; i < undoCount; i++) await ctx.app.schedule.overlay({ op: 'undo' }); toast('已撤销'); } catch (e) { toast(errorText(e), { kind: 'error' }); } } } });
+    toast(done, { kind: 'ok', action: { label: '撤销', run: async () => { try { await ctx.app.schedule.overlay({ op: 'undo' }); toast('已撤销'); } catch (e) { toast(errorText(e), { kind: 'error' }); } } } });
     return true;
   } catch (e) { haptic('error'); toast(errorText(e), { kind: 'error' }); return false; }
 }
@@ -45,11 +45,11 @@ function Detail({ s, week, close }: { s: Session; week: number; close: () => voi
         <div class="cd-actions">
           <Button variant="secondary" icon="edit" onClick={() => { close(); openCourseForm({ slot, week }); }}>修改</Button>
           {slot.weeks.includes(week) && slot.weeks.length > 1 && (
-            <Button variant="secondary" icon="eye-off" onClick={async () => { if (await run([{ op: 'hide', id: slot.id, weeks: [week] }], `第 ${week} 周的「${slot.name}」已标记为不上`)) close(); }}>本周不上</Button>
+            <Button variant="secondary" icon="eye-off" onClick={async () => { if (await run({ op: 'hide', id: slot.id, weeks: [week] }, `第 ${week} 周的「${slot.name}」已标记为不上`)) close(); }}>本周不上</Button>
           )}
           <Button variant="danger" icon="trash" onClick={async () => {
             const ok = await confirmDialog({ title: slot.source === 'user' ? `删除你添加的「${slot.name}」？` : `在课表里隐藏「${slot.name}」的所有周？`, message: slot.source === 'user' ? '可以马上撤销。' : '刷新课表也不会再出现；可以马上撤销，或在设置的「我的课表修改」里恢复。', confirm: '删除', danger: true });
-            if (ok && await run([{ op: 'hide', id: slot.id }], '已删除')) close();
+            if (ok && await run({ op: 'hide', id: slot.id }, '已删除')) close();
           }}>{slot.source === 'user' ? '删除' : '删除这门课'}</Button>
         </div>
       ) : null}
@@ -94,9 +94,11 @@ function Form({ init, close }: { init: FormInit; close: () => void }) {
     setBusy(true);
     const slot = { name: name.trim(), place: place.trim(), teacher: teacher.trim(), weekday: weekday as CourseSlot['weekday'], periods: [from, to] as [number, number] };
     let ok: boolean;
-    if (!src) ok = await run([{ op: 'add', slot: { ...slot, weeks } }], '已添加，刷新课表也不会覆盖');
-    else if (scope === 'week') ok = await run([{ op: 'hide', id: src.id, weeks: [init.week] }, { op: 'add', slot: { ...slot, weeks: [init.week], color: src.color } }], `已只修改第 ${init.week} 周`);
-    else ok = await run([{ op: 'edit', id: src.id, patch: { ...slot, weeks } }], '已保存，刷新课表也不会覆盖');
+    if (!src) ok = await run({ op: 'add', slot: { ...slot, weeks } }, '已添加，刷新课表也不会覆盖');
+    else if (scope === 'week') {
+      const edit = { op: 'edit' as const, id: src.id, week: init.week, patch: slot };
+      ok = await run(edit, `已只修改第 ${init.week} 周`);
+    } else ok = await run({ op: 'edit', id: src.id, patch: { ...slot, weeks } }, '已保存，刷新课表也不会覆盖');
     setBusy(false);
     if (ok) close();
   }

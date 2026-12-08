@@ -34,7 +34,7 @@ import type { ArchivedTerm, CoreState, SavedState, StateArchive, StateGuard, Sta
 import { applyAdjustments, datedAdjustments, hashText, mergePeriods, sessionsForDay, sessionsForWeek, termSessions, weekOf, currentWeek } from './timetable/index.ts';
 import { attending, slotAttendance } from './timetable/attendance.ts';
 import type { TimetableSlot } from './timetable/index.ts';
-import { applyOverlay, changeOverlay, overlayEdits, readOverlay, termOverlay } from './timetable/overlay.ts';
+import { applyOverlay, overlayEdits, readOverlay, termOverlay } from './timetable/overlay.ts';
 import { localISO, mondayOf, normalizedLocal, validDay } from './timetable/time.ts';
 import type { WidgetStyle } from './widget/index.ts';
 
@@ -1236,22 +1236,9 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
       const term = source().term;
       const seed = JSON.stringify([draftOwner, ++draftNumber]);
       const id = Number.parseInt(hashText(seed), 36).toString(16).padStart(8, '0');
-      await publishAfter(editProfile(record => {
-        const before = record.overlay;
-        if (op.op === 'undo') {
-          if (record.overlayUndo?.term !== term) throw new Error('没有可以撤销的课表修改');
-          record.overlay = record.overlayUndo.before;
-          record.overlayUndo = undefined;
-        } else {
-          const base = slotsForTerm(record, term);
-          const current = termOverlay(before, term);
-          const list = op.op === 'reset' ? [] : changeOverlay(current, op.op === 'ack' ? base : applyOverlay(base, current).slots, op, id);
-          record.overlay = { version: 2, terms: { ...before.terms, [term]: list } };
-          record.overlayUndo = { term, before };
-        }
-        if (op.op === 'reset') record.edited = [...new Set([...record.edited ?? [], 'overlay:' + term])];
-        return record;
-      }));
+      const { editOverlay } = await import('./timetable/edit.ts');
+      // 撤销不进暂停重试队列：重放时撤掉的会是之后那次修改（撤销快照只保留最近一次）。
+      await publishAfter(editProfile(record => editOverlay(record, term, slotsForTerm(record, term), op, id), undefined, op.op !== 'undo'));
     },
     exportOverlay: () => JSON.stringify(source().overlay, null, 2),
     async importOverlay(raw) {
