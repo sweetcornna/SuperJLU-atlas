@@ -38,5 +38,5 @@ test('safeLink 模糊测试：任意输入只返回 null 或 http(s) 绝对地�
 });
 
 test('清洗名单覆盖脚本、样式、嵌入、表单与 SVG/MathML', () => {
-  for (const t of ['script', 'style', 'iframe', 'object', 'embed', 'form', 'svg', 'math', 'base', 'meta', 'link']) assert.ok(DROP_TAGS.includes(t), t);
+  for (const t of ['script', 'style', 'iframe', 'object', 'embed', 'form', 'svg', 'math', 'base', 'meta', 'link', 'area', 'map']) assert.ok(DROP_TAGS.includes(t), t);
 });

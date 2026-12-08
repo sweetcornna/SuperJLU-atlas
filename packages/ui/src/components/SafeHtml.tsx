@@ -24,6 +24,8 @@ function b64Blob(mime: string, data: string): Blob {
 }
 
 export interface SafeLinkItem { href: string; text: string }
+/** 一律删除的属性（除 img 的 src 经 srcFor 映射、a 的 href 转 data-href 外）：事件、样式、所有可能触发加载或导航的 URL 属性。 */
+const STRIP_ATTRS = new Set(['style', 'data-sj-style', 'src', 'srcset', 'href', 'xlink:href', 'action', 'formaction', 'background', 'ping', 'poster', 'srcdoc', 'data', 'codebase', 'cite', 'longdesc', 'lowsrc', 'dynsrc', 'usemap', 'manifest', 'icon', 'target', 'download', 'rel', 'http-equiv']);
 export function sanitize(html: string, srcFor: (src: string) => string | null): { html: string; links: SafeLinkItem[] } {
   const links: SafeLinkItem[] = [];
   // <template> 内容是惰性的（不加载图片、不跑脚本）。WebKit 在父页上下文里解析任何 style="" 都会按父页 CSP 上报
@@ -33,17 +35,18 @@ export function sanitize(html: string, srcFor: (src: string) => string | null): 
   const doc = { body: tpl.content };
   for (const el of [...doc.body.querySelectorAll(DROP_TAGS.join(','))]) el.remove();
   for (const el of [...doc.body.querySelectorAll('*')]) {
+    const img = el.tagName === 'IMG' ? el.getAttribute('src') ?? '' : null;
+    const href = el.tagName === 'A' ? el.getAttribute('href') : null;
     for (const a of [...el.attributes]) {
       const n = a.name.toLowerCase();
-      if (n.startsWith('on') || n === 'style' || n === 'data-sj-style' || n === 'srcset' || n === 'formaction' || n === 'background' || n === 'ping') el.removeAttribute(a.name);
+      if (n.startsWith('on') || STRIP_ATTRS.has(n) || n.endsWith(':href')) el.removeAttribute(a.name);
     }
-    if (el.tagName === 'IMG') {
-      const s = srcFor(el.getAttribute('src') ?? '');
-      if (s) el.setAttribute('src', s); else { el.removeAttribute('src'); el.setAttribute('data-missing', ''); }
-    } else if (el.hasAttribute('src')) el.removeAttribute('src');
+    if (img !== null) {
+      const s = srcFor(img);
+      if (s) el.setAttribute('src', s); else el.setAttribute('data-missing', '');
+    }
     if (el.tagName === 'A') {
-      const h = safeLink(el.getAttribute('href'));
-      for (const a of ['href', 'target', 'download', 'ping', 'rel']) el.removeAttribute(a);
+      const h = safeLink(href);
       if (h) {
         el.setAttribute('data-href', h);
         el.setAttribute('title', h);

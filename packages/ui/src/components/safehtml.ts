@@ -19,7 +19,7 @@ export function safeLink(href: string | null | undefined): string | null {
 }
 
 /** 清洗时直接移除的元素（连同内容）。 */
-export const DROP_TAGS = ['script', 'style', 'link', 'meta', 'base', 'iframe', 'frame', 'frameset', 'object', 'embed', 'form', 'input', 'button', 'textarea', 'select', 'template', 'svg', 'math', 'noscript', 'video', 'audio', 'source', 'track', 'canvas', 'portal'];
+export const DROP_TAGS = ['script', 'style', 'link', 'meta', 'base', 'iframe', 'frame', 'frameset', 'object', 'embed', 'form', 'input', 'button', 'textarea', 'select', 'template', 'svg', 'math', 'noscript', 'video', 'audio', 'source', 'track', 'canvas', 'portal', 'area', 'map', 'applet', 'param', 'image'];
 
 /** 注入 iframe 的排版样式（颜色取父页 token 的当前值）。 */
 export function frameCss(v: Record<string, string>): string {

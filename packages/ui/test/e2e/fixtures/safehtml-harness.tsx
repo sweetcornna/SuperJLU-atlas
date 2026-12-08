@@ -2,7 +2,7 @@
 import { render } from 'preact';
 import '../../../../design/generated/tokens.css';
 import '../../../src/styles/base.css';
-import { SafeHtml } from '../../../src/components/SafeHtml.tsx';
+import { SafeHtml, sanitize } from '../../../src/components/SafeHtml.tsx';
 import { FRAME_SANDBOX, srcdocFor } from '../../../src/components/safehtml.ts';
 
 const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
@@ -16,6 +16,7 @@ const EVIL = `<h2>教务通知</h2><p onclick="parent.__pwned=1">正文 <a href=
 <table><tr><td>表格</td></tr></table>`;
 const w = window as unknown as { __links: string[]; __pwned: number };
 w.__links = []; w.__pwned = 0;
+(window as unknown as { __sanitize: typeof sanitize }).__sanitize = sanitize; // 模糊测试入口
 
 function Raw() {
   // 不经清洗：验证仅靠 sandbox（无 allow-scripts）+ srcdoc 内 CSP 也执行不了脚本、发不出外部请求
