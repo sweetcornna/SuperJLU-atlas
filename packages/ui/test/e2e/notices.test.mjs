@@ -92,8 +92,8 @@ test('刷新：失败横幅可重试；登录过期给「重新登录」；加�
     await page.getByRole('button', { name: '加载更多' }).click();
     await page.waitForFunction(n => document.querySelectorAll('.notices .nrow').length >= n, want);
   }
+  // R12-UI1：取到最后一页时核心就报告来源没有下一页，按钮随即换成「没有更多了」（不必再点一次空的）
   await toBottom();
-  await page.getByRole('button', { name: '加载更多' }).click();
   await page.locator('.nmore', { hasText: '没有更多了' }).waitFor();
   assert.equal(await rows(page).count(), 70);
   await clean(diag, ctx);

@@ -43,9 +43,10 @@ export async function refreshNotices(more = false) {
   const before = st.notices.map(n => n.id);
   busy.value = more ? 'more' : 'refresh';
   try {
-    await ctx.app.notices.refresh(more ? { more: true } : undefined);
+    const r = await ctx.app.notices.refresh(more ? { more: true } : undefined);
     outcome.value = null;
-    exhausted.value = more ? state.value.notices.length <= before.length : false;
+    // R12-UI1：按核心给的「来源还有下一页」决定，不按条数有没有增加猜（重开 App 后可能先翻到已缓存的页）
+    exhausted.value = more && !r.hasMore;
   } catch (e) {
     outcome.value = { f: classify(e), partial: isPartial(before, state.value.notices), more };
   } finally { busy.value = null; }

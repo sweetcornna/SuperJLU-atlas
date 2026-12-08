@@ -1385,7 +1385,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
         await writer.commit(latest => generation === latest.storageGeneration && sameReset(notice, latest.storageReset)
           ? { ...latest, storageReset: undefined, storageResetAcknowledged: true } : abort);
       },
-      refresh: opts => noticeAction(async () => { if (!demo) await (await noticesModule()).refresh(opts); }),
+      refresh: opts => noticeAction(async () => demo ? { hasMore: false } : (await noticesModule()).refresh(opts)),
       search(q) {
         const keyword = q.trim().toLowerCase();
         return store.get().notices.filter(item => (item.title + '\n' + item.dept).toLowerCase().includes(keyword));

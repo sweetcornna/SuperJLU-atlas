@@ -127,13 +127,14 @@ export function createPagesB(c: Ctx) {
 
   const notices: SuperJLU['notices'] = {
     async refresh(o) {
-      if (demo()) return;
+      const end = { hasMore: false }; // 与核心一致：返回来源是否还有下一页
+      if (demo()) return end;
       const f = await faults();
       await wait();
       if (f.noticesRefresh === 'fail') throw netErr('offline', '连不上学校 OA，请检查网络；校外请用 WebVPN');
       if (f.noticesRefresh === 'session') throw sessionErr('oa');
       if (o?.more) {
-        if (bulk || extraPages >= MAX_PAGES) return; // 没有更多：与核心一致，静默返回
+        if (bulk || extraPages >= MAX_PAGES) return end; // 没有更多：与核心一致，静默返回
         extraPages++;
         if (f.noticesRefresh === 'partial') {
           // 契约变更请求中的语义：已取到的页先发布，再报告后续页失败（当前真实核心会吞掉后续页的网络错误或不发布已取到的页）
@@ -142,6 +143,7 @@ export function createPagesB(c: Ctx) {
         }
       } else { extraPages = 0; bulk = f.notices ?? 0; }
       set({ notices: baseNotices() });
+      return { hasMore: !bulk && extraPages < MAX_PAGES };
     },
     search(q) { const k = q.trim().toLowerCase(); return state.get().notices.filter(n => (n.title + '\n' + n.dept).toLowerCase().includes(k)); },
     async detail(id): Promise<NoticeDetail> {

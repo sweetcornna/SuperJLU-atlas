@@ -36,13 +36,16 @@ export interface NoticeCache {
   nextSubscription: number;
   oaMembership?: Record<string, string[]>;
   oaNames?: Record<string, string>;
+  /** 各 OA 栏目「加载更多」已经翻到的页（随缓存保存：重开 App、刷新前几页之后都从这里接着翻）与来源是否还有下一页。 */
+  oaPages?: Record<string, OaPage>;
   seen?: Partial<Record<NoticeChannel, string[]>>;
   matches?: NoticeMatch[];
   claimed?: Record<string, string[]>;
 }
 
 export type NoticeReduction = (latest: NoticeCache) => NoticeCache;
-type ChannelRefresh = { reduce: NoticeReduction; found: Set<string>; advance?(): void; failure?: { error: unknown } };
+type ChannelRefresh = { reduce: NoticeReduction; found: Set<string>; failure?: { error: unknown } };
+type OaPage = { page: number; total: number | null; more: boolean };
 type CachedArticle = Article & { oaVersion?: number };
 
 interface LegacyRow {
@@ -65,6 +68,7 @@ const referer = { Referer: OA_BASE };
 const accept: [string, string][] = [['Accept', 'text/html,image/*,*/*'], ['Accept-Language', 'zh-CN,zh;q=0.9']];
 const descending = (a: string, b: string) => a === b ? 0 : a > b ? -1 : 1;
 const articleKey = (item: NoticeItem) => restoreCollegeIdentity(item).id;
+const isOa = (channel: string) => channel === 'oa' || /^oa:\d+$/.test(channel);
 
 export function claimNoticeMatches(cache: NoticeCache, candidates: NoticeMatch[]) {
   const keys = new Map(cache.subscriptions.map(rule => [rule.id, subscriptionKey(rule)]));
@@ -138,10 +142,9 @@ export function createNoticesModule(ctx: Context) {
   let cache: NoticeCache = { items: [], subscriptions: [], details: Object.create(null), pins_verified: {}, oaChannelById: {}, nextSubscription: 1 };
   let load: Promise<void> | undefined;
   let lastSave = Promise.resolve();
-  const cursors = new Map<string, { page: number; total: number | null; more: boolean }>();
   let watching: Promise<NoticeMatch[]> | undefined;
   let watchingChannel: NoticeChannel | undefined;
-  let refreshTask: { more: boolean; result: Promise<void> } | undefined;
+  let refreshTask: { more: boolean; result: Promise<{ hasMore: boolean }> } | undefined;
   const pendingDetails = new Map<string, Promise<CachedArticle>>();
   const imageWorkers = [Promise.resolve(), Promise.resolve(), Promise.resolve()];
   let imageRequest = 0;
@@ -229,8 +232,8 @@ export function createNoticesModule(ctx: Context) {
   }
 
   async function refreshOa(more: boolean, channel = OA_CHANNEL, pages = 5, keyword = '', explicit = false): Promise<ChannelRefresh> {
-    const previous = cursors.get(channel);
-    if (more && previous && !previous.more) return { reduce: (latest: NoticeCache) => latest, found: new Set<string>(), advance: undefined };
+    const previous = current().oaPages?.[channel];
+    if (more && previous && !previous.more) return { reduce: (latest: NoticeCache) => latest, found: new Set<string>() };
     const start = more ? (previous?.page ?? 0) + 1 : 1;
     const items = new Map<string, NoticeItem>();
     const channelIds: Record<string, string> = {};
@@ -272,12 +275,16 @@ export function createNoticesModule(ctx: Context) {
       for (const [id, entry] of Object.entries(channelIds)) membership[id] = [...new Set([
         ...(membership[id] ?? (latest.oaChannelById[id] ? [latest.oaChannelById[id]!] : [])), entry,
       ])];
+      // 翻页位置只往后走：刷新（同步、订阅检查）只读前几页，不把已经加载更多到的页退回去
+      const prior = latest.oaPages?.[channel], page = Math.max(prior?.page ?? 0, cursor);
       const cache = { ...latest, oaChannelById: { ...latest.oaChannelById, ...channelIds }, oaMembership: membership,
         oaNames: { ...latest.oaNames, ...names },
-        pins_verified: verified ? { ...latest.pins_verified, [channel]: true } : latest.pins_verified };
+        pins_verified: verified ? { ...latest.pins_verified, [channel]: true } : latest.pins_verified,
+        ...(!keyword && { oaPages: { ...latest.oaPages, [channel]: { page, total,
+          more: total === null ? page > cursor ? prior!.more : next : page < total } } }) };
       return merge(cache, canonicalChannel(`oa:${channel}`), [...items.values()], verified);
     };
-    return { reduce, found, failure, advance() { if (!keyword && cursor >= start) cursors.set(channel, { page: cursor, total, more: next }); } };
+    return { reduce, found, failure };
   }
 
   function inChannel(cache: NoticeCache, item: NoticeItem, channel: NoticeChannel) {
@@ -307,13 +314,13 @@ export function createNoticesModule(ctx: Context) {
   }
 
   async function refreshChannel(channel: NoticeChannel, more: boolean, pages?: number, keyword = '', explicit = false): Promise<ChannelRefresh> {
-    if (channel === 'oa' || /^oa:\d+$/.test(channel)) return refreshOa(more, oaChannel(channel), pages, keyword, explicit);
+    if (isOa(channel)) return refreshOa(more, oaChannel(channel), pages, keyword, explicit);
     const c = collegeChannels.get(channel as NoticeSource);
-    if (!c || c.parser === 'link' || more) return { reduce: (latest: NoticeCache) => latest, found: new Set<string>(), advance: undefined };
+    if (!c || c.parser === 'link' || more) return { reduce: (latest: NoticeCache) => latest, found: new Set<string>() };
     const r = await readCollege(c.url, 10_000);
     const type = r.headers.find(([k]) => k === 'content-type')?.[1];
     const items = parseCollegeList(await pageText(decodeBase64(r.body), type), channel as NoticeSource);
-    return { reduce: (latest: NoticeCache) => merge(latest, channel, items), found: new Set(items.map(articleKey)), advance: undefined };
+    return { reduce: (latest: NoticeCache) => merge(latest, channel, items), found: new Set(items.map(articleKey)) };
   }
 
   async function refreshAll(more: boolean) {
@@ -321,14 +328,14 @@ export function createNoticesModule(ctx: Context) {
     const sources = [...new Set(ctx.noticeChannels?.() ?? ['oa' as const])];
     const results = await settleAll(sources.map(source => refreshChannel(source, more)));
     const completed = flatMap(results, result => result.status === 'fulfilled' ? [result.value] : []);
-    if (completed.length) {
-      await commit(latest => completed.reduce((cache, result) => result.reduce(cache), latest));
-      for (const result of completed) result.advance?.();
-    }
+    if (completed.length) await commit(latest => completed.reduce((cache, result) => result.reduce(cache), latest));
     const error = results.find(r => r.status === 'rejected');
     if (error?.status === 'rejected') throw error.reason;
     const partial = completed.find(result => result.failure);
     if (partial) throw partial.failure!.error;
+    // 学院频道没有分页；OA 栏目看保存的翻页位置
+    const pages = current().oaPages;
+    return { hasMore: sources.some(source => isOa(source) && !!pages?.[oaChannel(source)]?.more) };
   }
 
   function refresh({ more = false } = {}) {
@@ -348,7 +355,6 @@ export function createNoticesModule(ctx: Context) {
     if (online || more) {
       const result = await refreshChannel(channel, more, pages, search, true);
       await commit(result.reduce);
-      result.advance?.();
       if (result.failure) throw result.failure.error;
       if (search) return current().items.filter(item => result.found.has(articleKey(item)));
     }
@@ -395,7 +401,6 @@ export function createNoticesModule(ctx: Context) {
         claimed = claim.hits;
         return claim.cache;
       });
-      result.advance?.();
       if (result.failure) throw result.failure.error;
       hits = [...hits, ...claimed];
       ctx.requireCurrent?.();
