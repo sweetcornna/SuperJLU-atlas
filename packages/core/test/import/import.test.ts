@@ -1,9 +1,10 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import fc from 'fast-check';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { parseCsv } from '../../src/import/csv.ts';
-import { importGrades } from '../../src/import/index.ts';
+import { importGrades, importRows } from '../../src/import/index.ts';
 import { fuzzSpreadsheet } from './fuzz.ts';
 
 test('CSV 支持 UTF-8 BOM、GB18030、引号换行和三种分隔符', () => {
@@ -50,4 +51,38 @@ test('模糊输入保留容器标识，覆盖 ZIP/CFB 内部结构', () => {
       fuzzSpreadsheet(data);
     }), { numRuns: 180 });
   }
+});
+
+test('REV3-15：导入优先采用总评列，同级最终成绩歧义有明确提示', () => {
+  const load = (heading: string) => importGrades('成绩.csv', Buffer.from(`课程名称,${heading},学分\n数学,60,95,2`));
+  assert.equal(load('考试成绩,总评成绩').grades[0]?.score, 95);
+  assert.throws(() => load('总成绩,总评成绩'), /多个.*总成绩/);
+});
+
+test('REV3-16：宽表推断只访问实际单元格', () => {
+  const header = ['课程名称', '学分', '自定义分数', ...Array.from({ length: 2000 }, (_, i) => '备注' + i)];
+  let emptyLookups = 0;
+  const data = Array.from({ length: 80 }, (_, i) => new Proxy(['课程' + i, 2, 75], {
+    get(target, key, receiver) {
+      if (typeof key === 'string' && /^\d+$/.test(key) && Number(key) >= 3) emptyLookups++;
+      return Reflect.get(target, key, receiver);
+    },
+  }));
+  assert.equal(importRows([header, ...data]).grades.length, 80);
+  assert.equal(emptyLookups, 0);
+});
+
+test('REV3-16：解压大小合规的密集 XLSX 仍受解析预算约束', () => {
+  const payload = execFileSync('python3', ['-B', '-c', `
+import io, sys, zipfile
+out = io.BytesIO()
+with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
+    z.writestr('xl/workbook.xml', '<workbook><sheet name="成绩" r:id="r1"/></workbook>')
+    z.writestr('xl/_rels/workbook.xml.rels', '<Relationships><Relationship Id="r1" Type="/worksheet" Target="sheet.xml"/></Relationships>')
+    data = '<row>' + '<c/>' * 1000 + '</row>'
+    header = '<row>' + ''.join('<c t="inlineStr"><is><t>' + title + '</t></is></c>' for title in ['课程', '成绩', '学分']) + '</row>'
+    z.writestr('xl/sheet.xml', '<worksheet><sheetData>' + header + data * 1000 + '</sheetData></worksheet>')
+sys.stdout.buffer.write(out.getvalue())
+`]);
+  assert.throws(() => importGrades('成绩.xlsx', payload), /XLSX 解析内容过大/);
 });
