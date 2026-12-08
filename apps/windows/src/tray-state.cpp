@@ -193,7 +193,9 @@ void ReminderPlan::restore(const IJsonValue& saved) {
     for (const auto& id : data.GetNamedArray(L"delivered")) delivered.emplace(id.GetString());
     pending_ = parse_plan(data.GetNamedArray(L"pending"), delivered);
     delivered_ = std::move(delivered);
-    for (const auto& id : data.GetNamedValue(L"active", JsonArray()).GetArray()) active_.emplace(id.GetString());
+    if (data.HasKey(L"active")) {
+        for (const auto& id : data.GetNamedArray(L"active")) active_.emplace(id.GetString());
+    }
     basis_ = data.GetNamedValue(L"basis", nil());
 }
 
