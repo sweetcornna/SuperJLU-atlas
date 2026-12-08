@@ -19,7 +19,7 @@ import { emptySession } from './auth/sessions.ts';
 import { sessionSiteIds } from './auth/sites.ts';
 import { noticeCatalog, noticeChannels, noticeMatchesText, noticeSource } from './notices/channels.ts';
 import { canonicalSavedNotices, noticeCache } from './notices/subscriptions.ts';
-import type { createNoticesModule, NoticeReduction } from './notices/index.ts';
+import type { createNoticesModule, NoticeReduction, NoticeRefreshResult } from './notices/index.ts';
 import type { createRoomsModule } from './rooms/index.ts';
 import { ROOM_META_KEY } from './rooms/meta-key.ts';
 import type { createAcademicModule } from './academic/index.ts';
@@ -64,7 +64,10 @@ export interface ModuleContext {
   sessionEpoch(): number;
   onCalculated(session: AcademicSession): Promise<string | void>;
 }
-export type NoticesAssembly = SuperJLU['notices'] & {
+type NoticesApi = Omit<SuperJLU['notices'], 'refresh'> & {
+  refresh(opts?: { more?: boolean }): Promise<NoticeRefreshResult>;
+};
+export type NoticesAssembly = NoticesApi & {
   init?(): Promise<void>;
   flush?(): Promise<void>;
   snapshot?(): Pick<AppState, 'notices' | 'subscriptions'>;
@@ -99,7 +102,9 @@ export interface SyncDiagnostics {
   /** Calls to SchoolClient.emap per module; shared calls are attributed to their initiator. */
   emap: Partial<Record<ModuleId, number>>;
 }
-export type CoreApp = Omit<GradeApp, 'state'> & { state: Store<CoreState>; syncDiagnostics(): SyncDiagnostics };
+export type CoreApp = Omit<GradeApp, 'state' | 'notices'> & {
+  state: Store<CoreState>; notices: NoticesApi; syncDiagnostics(): SyncDiagnostics;
+};
 
 const termModules = ['schedule', 'calendar', 'adjustments', 'exams'] as const;
 const legacyMigrationDone = 'legacy_migration_done';
@@ -636,18 +641,21 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     const guard = module === 'notices' ? undefined : batch.guard;
     const finish = trackSync([module]);
     const operation = (async (): Promise<ModuleStatus> => {
-      let status: ModuleStatus;
+      let status: ModuleStatus & { partial?: true };
       let result: JwxtResult[Exclude<JwxtModule, TermModule>] | undefined;
       let failure: unknown;
+      let partial: true | undefined;
       try {
-        if (module === 'notices') await (await noticesModule()).refresh();
-        else result = await batch.fetch[module]();
+        if (module === 'notices') {
+          const refreshed = await (await noticesModule()).refresh();
+          if (refreshed.partial) { partial = true; throw refreshed.error; }
+        } else result = await batch.fetch[module]();
         status = { status: 'ok', at: now() };
       } catch (error) {
         if (revision !== epoch || error === staleWrite) return staleStatus();
         const at = now();
         failure = error;
-        status = { status: 'error', at, error: errorFor(error) };
+        status = { status: 'error', at, error: errorFor(error), ...(partial && { partial }) };
       }
       if (revision !== epoch) return staleStatus();
       const student = batch.student();
@@ -779,12 +787,14 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
   }
   /**
    * R13-UI3：手动刷新通知的成功 / 失败写进当前档案的 sync.notices（与全量同步同一份、同一个重试键），重开 App 后横幅按它显示；
-   * 错误照常抛给调用方。「加载更多」不经这里（翻页失败不改刷新结果）；刷新途中换了档案或进了演示就不写。
+   * 首页失败照常抛出，后续页断网时保留已取页面和错误。「加载更多」单独报告结果。
    */
-  async function recordNoticeRefresh<T>(task: Promise<T>): Promise<T> {
+  async function recordNoticeRefresh(task: Promise<NoticeRefreshResult>): Promise<NoticeRefreshResult> {
     const revision = epoch;
     const settled = await task.then(value => ({ value }), (error: unknown) => ({ error }));
-    const status: ModuleStatus = 'error' in settled ? { status: 'error', at: now(), error: errorFor(settled.error) } : { status: 'ok', at: now() };
+    const at = now();
+    const status: ModuleStatus & { partial?: true } = 'error' in settled ? { status: 'error', at, error: errorFor(settled.error) }
+      : settled.value.partial ? { status: 'error', at, error: errorFor(settled.value.error), partial: true } : { status: 'ok', at };
     if (revision === epoch && !demo) {
       await editProfile(record => ({ ...record, sync: { ...record.sync, notices: status } }), undefined, 'notices').catch(staleSyncWrite);
     }
@@ -1432,7 +1442,10 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
       list: query => noticeAction(async () => {
         const module = await noticesModule();
         if (!demo && module.list) return module.list(query);
-        if (!demo && (query.refresh || query.more)) await module.refresh({ more: query.more });
+        if (!demo && (query.refresh || query.more)) {
+          const result = await module.refresh({ more: query.more });
+          if (result.partial) throw result.error;
+        }
         return store.get().notices.filter(item => item.source === noticeSource(query.channel) && noticeMatchesText(item, query.keyword ?? ''));
       }),
       catalog: () => customNotices?.catalog?.() ?? customNotices?.channels() ?? noticeCatalog(saved.noticeMeta?.oaNames),

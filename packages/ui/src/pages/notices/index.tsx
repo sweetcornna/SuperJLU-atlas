@@ -4,6 +4,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { effect, signal } from '@preact/signals';
 import type { NoticeDetail, NoticeItem, NoticeSource } from '../../types.ts';
+import type { NoticeRefreshResult } from '../../../../core/src/notices/index.ts';
 import { state, ctx, today, isMobile, loginDone, onScopeChange, profileOf } from '../../app/context.ts';
 import { push, pop, goTab, intent, dispatch } from '../../app/nav.ts';
 import { registerKeys } from '../../app/keys.ts';
@@ -40,16 +41,16 @@ const openNotice = (id: string) => push({ name: 'detail', params: { id } });
 let channelCache: Channel[] | null = null;
 const channels = (): Channel[] => (channelCache ??= ctx.app.notices.channels());
 
-/** 刷新 / 加载更多；与核心一致，演示模式与未登录不发请求。刷新的成功 / 失败由核心写进 sync.notices；加载更多出错时若列表已变（取到一部分）标为部分成功。 */
+/** 刷新的结果由核心写进 sync.notices，「加载更多」在本页单独显示。 */
 export async function refreshNotices(more = false) {
   const st = state.value, owner = profileOf(st);
   if (busy.value || st.demo || !st.account) return;
-  const before = st.notices.map(n => n.id);
+  const before = more ? st.notices.map(n => n.id) : [];
   busy.value = more ? 'more' : 'refresh';
   try {
-    const r = await ctx.app.notices.refresh(more ? { more: true } : undefined);
+    const r = await ctx.app.notices.refresh(more ? { more: true } : undefined) as NoticeRefreshResult;
     if (owner !== profileOf(state.peek())) return; // 途中换了档案：结果属于旧档案
-    moreErr.value = null; // 刷新后翻页从头接着来，之前加载更多的失败也一并收起
+    moreErr.value = more && r.partial ? { f: classify(r.error), partial: true } : null;
     // R12-UI1：按核心给的「来源还有下一页」决定，不按条数有没有增加猜（重开 App 后可能先翻到已缓存的页）
     exhausted.value = more && !r.hasMore;
   } catch (e) {
@@ -132,7 +133,7 @@ function ListSkeleton() {
 
 /** 一条失败横幅：more = 「加载更多」的失败（重试接着翻页），否则是刷新 / 同步的失败。 */
 function FailBanner({ f, more = false, partial = false }: { f: Friendly; more?: boolean; partial?: boolean }) {
-  const retry = { label: '重试', run: () => void refreshNotices(more) };
+  const retry = { label: more && partial ? '重试翻页' : '重试', run: () => void refreshNotices(more) };
   if (f.kind === 'session-expired') return <Banner kind="warn" title="登录已过期" action={{ label: '重新登录', run: () => void openLogin({ reason: 'expired' }) }}>重新登录后才能读取最新通知；下面是之前取到的通知。</Banner>;
   if (f.kind === 'need-vpn') return <Banner kind="warn" title="校外需要 WebVPN" action={{ label: '去切换', run: () => { goTab('more'); push({ name: 'network' }, 'more'); } }}>{f.text}</Banner>;
   if (partial) return <Banner kind="warn" title="只取到了一部分通知" action={retry}>{f.text} 已显示取到的部分，可以稍后重试。</Banner>;
@@ -146,7 +147,7 @@ function OutcomeBanner() {
   const f = s.status === 'error' && s.error ? classify(s.error) : null;
   // 刷新与加载更多同为「登录已过期」或「需要 WebVPN」时两条横幅一模一样：只留刷新那条（它成功时也会收起加载更多的失败）
   const same = f && m && f.kind === m.f.kind && (f.kind === 'session-expired' || f.kind === 'need-vpn');
-  return <>{f && <FailBanner f={f} />}{m && !same && <FailBanner f={m.f} more partial={m.partial} />}</>;
+  return <>{f && <FailBanner f={f} partial={'partial' in s && s.partial === true} />}{m && !same && <FailBanner f={m.f} more partial={m.partial} />}</>;
 }
 
 // ---------- 根页 ----------
