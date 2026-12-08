@@ -20,6 +20,8 @@ import { createAcademicModule } from './academic/index.ts';
 import { createCampusModule } from './campus/index.ts';
 import { createNetworkModule } from './network/index.ts';
 import { createUpdateModule } from './update/index.ts';
+import { createMcpHandler } from './mcp/index.ts';
+import { runCli } from './cli/index.ts';
 import { encodeVpnUrl } from './vpn/route.ts';
 import { classNotifications } from './notify/index.ts';
 import { blankSaved, createPersist, createState, createStateWriter, initialSession, moduleIds, restoreStatuses, STATE_KEY } from './state.ts';
@@ -505,6 +507,7 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
     return operation ? operation() : pendingFeature();
   }
 
+  let mcpHandler: ReturnType<typeof createMcpHandler> | undefined;
   const app: CoreApp = {
     state: store,
     init,
@@ -682,12 +685,12 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
     },
     widgets: { publish },
     mcp: {
-      async handle(message) {
-        const id = message && typeof message === 'object' && 'id' in message ? message.id : null;
-        return { jsonrpc: '2.0', id, error: { code: -32601, message: 'MCP 功能尚未装配' } };
+      handle(message) {
+        mcpHandler ??= createMcpHandler(app);
+        return mcpHandler(message);
       },
     },
-    cli: { async run(_argv, io) { io.err('CLI 功能尚未装配'); return 2; } },
+    cli: { run: (argv, io) => runCli(app, argv, io) },
     syncDiagnostics: () => ({ http: { ...syncDiagnosticsValue.http }, emap: { ...syncDiagnosticsValue.emap } }),
   };
   return app;
