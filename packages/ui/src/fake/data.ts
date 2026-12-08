@@ -46,8 +46,8 @@ export const CANCELS: { name: string; week: number; weekday: number; detail: str
   { name: '体育（羽毛球）', week: 8, weekday: 3, detail: '第8周 周三 停课（校运动会）' },
 ];
 
-/** [学期, 课名, 学分, 成绩, 性质, 教务单科绩点] —— 前 17 行为 v1 demo/grades.csv */
-export const GRADE_ROWS: [string, string, number, string, string, number | null][] = [
+/** [学期, 课名, 学分, 成绩, 性质, 教务单科绩点, 重修原因?] —— 前 17 行为 v1 demo/grades.csv；末尾几行覆盖重修、0 学分、无法换算、未标注性质、缺教务绩点 */
+export const GRADE_ROWS: [string, string, number, string, string, number | null, ('failed-retake' | 'voluntary-retake' | null)?][] = [
   ['2024-2025-1', '高等数学A（上）', 5, '92', '必修', 4.0], ['2024-2025-1', '线性代数', 3, '88', '必修', 3.8], ['2024-2025-1', '大学物理', 4, '81', '必修', 3.1],
   ['2024-2025-1', '程序设计基础', 4, '95', '必修', 4.0], ['2024-2025-1', '大学英语Ⅰ', 3, '86', '必修', 3.6], ['2024-2025-1', '体育Ⅰ', 1, '优秀', '必修', 4.0],
   ['2024-2025-1', '思想道德与法治', 3, '90', '必修', 4.0], ['2024-2025-2', '高等数学A（下）', 5, '89', '必修', 3.9], ['2024-2025-2', '离散数学', 3, '93', '必修', 4.0],
@@ -58,6 +58,8 @@ export const GRADE_ROWS: [string, string, number, string, string, number | null]
   ['2025-2026-2', '汇编语言', 3, '91', '必修', 4.0], ['2025-2026-2', '概率论基础', 3, '77', '必修', 2.7], ['2025-2026-2', '数据可视化', 2, '中等', '选修', 2.7],
   ['2025-2026-2', '计算机图形学', 3, '83', '限选', 3.3], ['2025-2026-2', '毛泽东思想和中国特色社会主义理论体系概论', 5, '88', '必修', 3.8],
   ['2025-2026-2', '大学英语Ⅳ', 2, '80', '必修', 3.0], ['2025-2026-2', '体育Ⅳ', 1, '良好', '必修', 3.7], ['2025-2026-2', '人工智能导论', 2, '94', '选修', 4.0],
+  ['2024-2025-2', '大学物理实验', 1, '不及格', '必修', 0], ['2025-2026-1', '大学物理实验', 1, '良好', '必修', 3.7, 'failed-retake'],
+  ['2024-2025-1', '形势与政策Ⅰ', 0, '通过', '必修', null], ['2025-2026-2', '社会实践', 2, '缓考', '必修', null], ['2025-2026-2', '程序设计实训', 2, '88', '未标注', null],
 ];
 
 export const EXAM_ROWS: [string, string, string, string, string, string][] = [
@@ -78,10 +80,32 @@ export const OFFICIAL_GPA: OfficialGpa = {
   ],
 };
 
-const g = (code: string, name: string, required: number, earned: number, inProgress = 0): CompletionGroup => ({ code, name, required, earned, inProgress, courses: [], children: [] });
+type C = CompletionGroup['courses'][number];
+const g = (code: string, name: string, required: number, earned: number, inProgress = 0, courses: C[] = [], children: CompletionGroup[] = []): CompletionGroup => ({ code, name, required, earned, inProgress, courses, children });
+const c = (code: string, name: string, credit: number, status: '已修' | '在修' | '未修' | '未通过', term?: string, score?: string): C => ({ code, name, credit, status, ...(term ? { term } : {}), ...(score ? { score } : {}) });
+/** 学业完成课组（状态取值与核心 jwxt/plan.ts renderCompletion 一致：已修 / 在修 / 未修 / 未通过）。 */
 export const COMPLETION_GROUPS: CompletionGroup[] = [
-  g('B01', '通识教育必修课', 21, 12, 3), g('B02', '通识教育选修课', 12, 3, 0), g('A02', '学科基础课', 36, 20, 4),
-  g('A03', '专业必修课', 62, 14, 16), g('A04', '专业选修课', 24, 0, 2), g('C01', '实践教学环节', 10, 2, 2),
+  g('B01', '通识教育必修课', 21, 12, 3, [
+    c('B0101', '思想道德与法治', 3, '已修', '2024-2025-1', '90'), c('B0102', '中国近现代史纲要', 3, '已修', '2025-2026-1', '85'),
+    c('B0103', '马克思主义基本原理', 3, '在修', '2026-2027-1'), c('B0104', '毛泽东思想和中国特色社会主义理论体系概论', 5, '已修', '2025-2026-2', '88'),
+    c('B0105', '形势与政策', 2, '未修'), c('B0106', '大学英语Ⅰ–Ⅳ', 5, '未修'),
+  ]),
+  g('B02', '通识教育选修课', 12, 3, 0, [], [
+    g('B0201', '人文社科类', 6, 2, 0, [c('B020101', '创新创业基础', 1, '已修', '2025-2026-1', '通过'), c('B020102', '数据可视化', 2, '已修', '2025-2026-2', '中等')]),
+    g('B0202', '自然科学类', 6, 1, 0, [c('B020201', '人工智能导论', 2, '已修', '2025-2026-2', '94')]),
+  ]),
+  g('A02', '学科基础课', 36, 20, 4, [
+    c('A0201', '高等数学A（上）', 5, '已修', '2024-2025-1', '92'), c('A0202', '高等数学A（下）', 5, '已修', '2024-2025-2', '89'), c('A0203', '线性代数', 3, '已修', '2024-2025-1', '88'),
+    c('A0204', '离散数学', 3, '已修', '2024-2025-2', '93'), c('A0205', '大学物理', 4, '已修', '2024-2025-1', '81'), c('A0206', '概率论与数理统计', 4, '在修', '2026-2027-1'),
+    c('A0207', '大学物理实验', 1, '未通过', '2024-2025-2', '不及格'), c('A0208', '复变函数', 2, '已修', '2025-2026-1', '74'),
+  ]),
+  g('A03', '专业必修课', 62, 14, 16, [
+    c('A0301', '程序设计基础', 4, '已修', '2024-2025-1', '95'), c('A0302', '数据结构', 4, '在修', '2026-2027-1'), c('A0303', '操作系统', 4, '在修', '2026-2027-1'),
+    c('A0304', '计算机网络', 4, '在修', '2026-2027-1'), c('A0305', '编译原理', 4, '在修', '2026-2027-1'), c('A0306', '计算机组成原理', 4, '已修', '2025-2026-1', '87'),
+    c('A0307', '汇编语言', 3, '已修', '2025-2026-2', '91'), c('A0308', '软件工程', 3, '未修'), c('A0309', '数据库系统', 4, '未修'),
+  ]),
+  g('A04', '专业选修课', 24, 0, 2),
+  g('C01', '实践教学环节', 10, 2, 2),
 ];
 
 export const ROOM_META: RoomMeta = {
@@ -114,8 +138,8 @@ export const CAMPUS_LINKS: CampusLink[] = [
   { id: 'pay', name: '校园缴费', desc: '学费、网费', url: 'https://pay.jlu.edu.cn/', needsVpnOffCampus: false, sso: false },
 ];
 
+/** 同核心 examStatus：start/end 为完整日期时间（YYYY-MM-DDTHH:MM），按结束时间判定已结束。 */
 export const EXAM_STATUS = (e: Pick<Exam, 'date' | 'start' | 'end'>, nowIso: string): Exam['status'] => {
-  if (!e.date || !e.start || !e.end) return 'unscheduled';
-  const s = e.date + 'T' + e.start, en = e.date + 'T' + e.end;
-  return nowIso < s ? 'upcoming' : nowIso < en ? 'ongoing' : 'finished';
+  if (!e.start) return 'unscheduled';
+  return nowIso < e.start ? 'upcoming' : e.end && nowIso < e.end ? 'ongoing' : 'finished';
 };

@@ -2,13 +2,14 @@
 // 不联网、不读写真实存储；登录流程可模拟图形码重试、微信码错误、网络错误等各步骤。
 // 导出与真实核心同名的 createSuperJLU，构建时 '#core' 可在两者之间切换。
 import type {
-  AppState, CourseSlot, Exam, Grade, GpaRuleId, GpaRuleInfo, GradeTotals, HostBridge, LoginStep, ModuleId, ModuleStatus, NoticeDetail,
+  AppState, CourseSlot, Exam, Grade, GpaRuleId, GradeTotals, HostBridge, LoginStep, ModuleId, ModuleStatus, NoticeDetail,
   NoticeItem, NoticeSource, OverlayOp, Prefs, Room, Scheme, Session, Subscription, SuperJLU, UserError, WidgetSnapshot, Adjustment,
 } from '../types.ts';
 import { createStore } from './store.ts';
 import * as D from './data.ts';
 import { addDays, diffDays, dayMs, shDate, shIso, weekdayOf, hm, isoMs } from '../app/time.ts';
 import { COURSE_KEYS, widgetStrings, widgetTheme } from '../tokens.ts';
+import { builtinSchemes, computeGrades, createGradeRules, makeGrades, saveScheme as buildScheme } from '../../../core/src/grades/index.ts';
 
 export type FakeSeed = 'student' | 'demo' | 'empty' | 'loading' | 'error' | 'noterm';
 export interface FakeOptions { now?: () => Date; simulatorBase?: string; seed?: FakeSeed; latency?: number }
@@ -27,23 +28,63 @@ function slotsFrom(rows: typeof D.SCHOOL_ROWS, source: 'school' | 'user', prefix
   });
 }
 
-function gradeOf(term: string, name: string, credit: number, scoreText: string, nature: string, reported: number | null, i: number): Grade {
-  const LEVEL: Record<string, number> = { 优秀: 95, 良好: 85, 中等: 75, 及格: 65, 不及格: 55 };
-  const passFail = scoreText === '通过' || scoreText === '不通过';
-  const score = passFail ? null : /^\d+(\.\d+)?$/.test(scoreText) ? +scoreText : LEVEL[scoreText] ?? null;
-  const sport = /^(体育|军事)/.test(name), english = /英语/.test(name);
-  return {
-    key: JSON.stringify([term, name, nature, i]), legacyKey: term + '|' + name, term, name, nature, category: nature === '必修' ? '专业教育' : '通识教育',
-    credit, scoreText, score, reportedPoint: reported, passFail, retake: null,
-    builtin: { postgraduate: nature === '必修' && !sport && !/军事/.test(name), scholarship: nature === '必修' && !sport && !english, comprehensive: credit > 0 && !passFail },
-  };
+/** 演示成绩 → Grade（性质归类、内置方案归属、键都由核心 makeGrades 生成）。 */
+function gradesFrom(rows: typeof D.GRADE_ROWS): Grade[] {
+  return makeGrades(rows.map(([term, name, credit, scoreText, nature, reportedPoint, retake]) => ({ term, name, credit, scoreText, nature, reportedPoint, ...(retake ? { retake } : {}) })));
 }
-function point2016(g: Grade): number | null {
-  if (g.passFail || g.score === null) return null;
-  const LV: Record<string, number> = { 优秀: 4.0, 良好: 3.7, 中等: 2.7, 及格: 1.3, 不及格: 0 };
-  if (g.scoreText in LV) return LV[g.scoreText]!;
-  const s = g.score;
-  return s >= 90 ? 4 : s >= 60 ? Math.round((1 + (s - 60) * 0.1) * 10) / 10 : 0;
+
+/**
+ * 测试/截图旋钮（只在 FakeApp 里有效）：页面加载前设置 globalThis.__SJ_FAKE__（Playwright addInitScript）。
+ *   grades: N      用 N 门合成成绩替换演示成绩（长列表性能）
+ *   academic: 'ok' | 'unknown' | 'fail'   学业重算任务的结局（默认 ok；unknown = 已提交但无法确认结果）
+ *   exams: 'none'  已登录但教务没有考试安排
+ *   errors: { 模块: 错误码 }   启动时这些模块处于同步失败
+ */
+export interface FakeKnobs { grades?: number; academic?: 'ok' | 'unknown' | 'fail'; exams?: 'none'; errors?: Partial<Record<ModuleId, UserError['code']>> }
+const knobs = (): FakeKnobs => ((globalThis as { __SJ_FAKE__?: FakeKnobs }).__SJ_FAKE__ ?? {});
+
+/** FakeApp 的极简 CSV 导入（逗号分隔、UTF-8、无引号转义）：只为前端开发看导入报告；真实解析见 packages/core/src/import。 */
+function fakeCsv(b64: string): { grades: Grade[]; notes: string[] } {
+  const text = new TextDecoder().decode(Uint8Array.from(atob(b64), c => c.charCodeAt(0))).replace(/^\uFEFF/, '');
+  const rows = text.split(/\r?\n/).map(l => l.split(',').map(c => c.trim())).filter(r => r.some(Boolean));
+  const find = (h: string[], words: string[]) => h.findIndex(c => words.includes(c));
+  const hi = rows.findIndex(r => find(r, ['课程名', '课程名称', '课程']) >= 0);
+  if (hi < 0) throw err('parse', '没有找到「课程名」列。请确认表头包含课程名、成绩、学分');
+  const h = rows[hi]!;
+  const col = { name: find(h, ['课程名', '课程名称', '课程']), score: find(h, ['总成绩', '成绩', '分数']), credit: find(h, ['学分']), term: find(h, ['学年学期', '学期']), nature: find(h, ['课程性质', '性质']), point: find(h, ['绩点']) };
+  if (col.score < 0 || col.credit < 0) throw err('parse', '没有找到「' + (col.score < 0 ? '成绩' : '学分') + '」列。请确认表头包含课程名、成绩、学分');
+  const notes = ['识别到的列：' + Object.entries(col).filter(([, i]) => i >= 0).map(([, i]) => h[i]).join('、')];
+  if (col.term < 0) notes.push('没有「学期」列：全部课程记为“未标注学期”');
+  if (col.nature < 0) notes.push('没有「课程性质」列：保研/奖学金方案的计入范围请手动核对');
+  if (col.point < 0) notes.push('没有「绩点」列：绩点按所选规则换算');
+  let skipped = 0;
+  const out: Parameters<typeof makeGrades>[0] = [];
+  for (const r of rows.slice(hi + 1)) {
+    const name = r[col.name] ?? '', credit = Number(r[col.credit]);
+    if (!name || !Number.isFinite(credit)) { skipped++; continue; }
+    const p = col.point >= 0 ? Number(r[col.point]) : NaN;
+    out.push({ term: col.term >= 0 ? r[col.term] || '未标注学期' : '未标注学期', name, credit, scoreText: r[col.score] ?? '', nature: col.nature >= 0 ? r[col.nature] ?? '' : '', reportedPoint: r[col.point] && Number.isFinite(p) ? p : null });
+  }
+  if (skipped) notes.push(skipped + ' 行缺少课程名或学分，已跳过');
+  if (!out.length) throw err('parse', '成绩单里没有可识别的课程行');
+  return { grades: makeGrades(out), notes };
+}
+
+/** 合成 n 门成绩：8 个学期、混合百分制/等级制/通过制/重修/0 学分/无法换算，确定性（不随机）。 */
+export function syntheticGrades(n: number): Grade[] {
+  const terms = ['2022-2023-1', '2022-2023-2', '2023-2024-1', '2023-2024-2', '2024-2025-1', '2024-2025-2', '2025-2026-1', '2025-2026-2'];
+  const natures = ['必修', '必修', '必修', '选修', '限选', '必修'];
+  const levels = ['优秀', '良好', '中等', '及格', '不及格'];
+  const rows: typeof D.GRADE_ROWS = [];
+  for (let i = 0; i < n; i++) {
+    const k = (i * 37 + 11) % 100;
+    const scoreText = i % 29 === 7 ? '通过' : i % 41 === 3 ? '缓考' : i % 9 === 4 ? levels[i % 5]! : String(55 + (k % 46));
+    const credit = i % 31 === 5 ? 0 : [1, 1.5, 2, 2, 3, 3, 4, 5][i % 8]!;
+    const num = Number(scoreText);
+    const reported = Number.isFinite(num) && i % 5 !== 0 ? (num < 60 ? 0 : Math.min(4, Math.round((1 + (num - 60) * 0.1) * 10) / 10)) : null;
+    rows.push([terms[i % terms.length]!, `专业课程 ${String(i + 1).padStart(3, '0')}`, credit, scoreText, natures[i % natures.length]!, reported, i % 23 === 9 ? 'failed-retake' : null]);
+  }
+  return gradesFrom(rows);
 }
 
 export function createSuperJLU(host: HostBridge, opts: FakeOptions = {}): SuperJLU {
@@ -59,6 +100,10 @@ export function createSuperJLU(host: HostBridge, opts: FakeOptions = {}): SuperJ
   let loginAttempts = 0;
   const readIds = new Set<string>();
 
+  const knob = knobs();
+  const demoGrades = () => (knob.grades ? syntheticGrades(knob.grades) : gradesFrom(D.GRADE_ROWS));
+  let imported: { name: string; grades: Grade[] } | null = null;
+  const academicJobs = new Map<string, number>();
   const syncOk = (at: string | null): Record<ModuleId, ModuleStatus> => Object.fromEntries(MODULES.map(m => [m, { status: at ? 'ok' : 'idle', at }])) as Record<ModuleId, ModuleStatus>;
   const has = seed === 'student' || seed === 'demo' || seed === 'error' || seed === 'noterm';
   const syncedAt = '2026-10-27T07:42:00';
@@ -73,12 +118,8 @@ export function createSuperJLU(host: HostBridge, opts: FakeOptions = {}): SuperJ
     calendar: has ? (seed === 'noterm' ? { ...D.TERM, termStart: null, source: 'default' } : D.TERM) : null,
     periods: D.PERIODS,
     slots: has ? [...schoolSlots, ...slotsFrom(D.USER_ROWS, 'user', 'u', colors)] : [],
-    adjustments: [], grades: has ? D.GRADE_ROWS.map((r, i) => gradeOf(...r, i)) : [], gradeSource: 'school',
-    schemes: [
-      { id: 'postgraduate', name: '保研加权', base: 'postgraduate', overrides: {}, builtin: true },
-      { id: 'scholarship', name: '奖学金加权', base: 'scholarship', overrides: {}, builtin: true },
-      { id: 'comprehensive', name: '所有课程', base: 'comprehensive', overrides: {}, builtin: true },
-    ],
+    adjustments: [], grades: has ? demoGrades() : [], gradeSource: 'school',
+    schemes: [...builtinSchemes],
     exams: [], officialGpa: has ? D.OFFICIAL_GPA : null,
     completion: has ? { plan: '计算机科学与技术（示例）', totalRequired: 165, totalEarned: 51, groups: D.COMPLETION_GROUPS, fetchedAt: syncedAt } : null,
     notices: [], subscriptions: has ? [{ id: 'sub1', keyword: '推免', sources: 'all', createdAt: '2026-09-10T12:00:00' }] : [],
@@ -86,7 +127,11 @@ export function createSuperJLU(host: HostBridge, opts: FakeOptions = {}): SuperJ
   };
   if (seed === 'error') initial.sync = { ...initial.sync, schedule: { status: 'error', at: syncedAt, error: err('session-expired', '登录已过期，显示的是上次同步的课表') } };
   if (seed === 'loading') initial.sync = Object.fromEntries(MODULES.map(m => [m, { status: 'running', at: null }])) as AppState['sync'];
+  for (const [m, code] of Object.entries(knob.errors ?? {}) as [ModuleId, UserError['code']][]) {
+    initial.sync = { ...initial.sync, [m]: { status: 'error', at: syncedAt, error: err(code, code === 'offline' ? '网络不可用，显示的是上次同步的数据' : code === 'session-expired' ? '登录已过期，显示的是上次同步的数据' : '教务暂时无法访问，请稍后重试') } };
+  }
   const state = createStore(initial);
+  let schoolGrades = initial.grades;
   const set = (patch: Partial<AppState>) => state.update(s => ({ ...s, ...patch }));
   const nowIso = () => shIso(now());
 
@@ -194,36 +239,21 @@ export function createSuperJLU(host: HostBridge, opts: FakeOptions = {}): SuperJ
     }
     return {
       v: 2, generatedAt: nowIso(), timezone: 'Asia/Shanghai', termStart: termStart(), sessions,
-      exams: state.get().exams.filter(e => e.date && e.start && e.end && e.status !== 'finished').map(e => ({ start: e.date + 'T' + e.start, end: e.date + 'T' + e.end, title: e.name, place: e.place })),
+      exams: state.get().exams.filter(e => e.start && e.end && e.status !== 'finished').map(e => ({ start: e.start!, end: e.end!, title: e.name, place: e.place })),
       theme: widgetTheme, strings: widgetStrings,
     };
   }
 
   // ---------- 成绩 ----------
-  const RULES: GpaRuleInfo[] = [
-    { id: 'jlu-2016', label: '吉大 2016 版', summary: '百分制 60 分 1.0、每分 +0.1、90 分以上 4.0；等级制 优 4.0 / 良 3.7 / 中 2.7 / 及格 1.3', cohorts: { to: 2024 }, verified: false },
-    { id: 'jlu-new', label: '新版（待官方细则）', summary: '待官方细则', cohorts: { from: 2025 }, verified: false },
-    { id: 'reported', label: '教务单科绩点', summary: '优先用教务给出的单科绩点，缺失时按年级规则估算', cohorts: null, verified: true },
-  ];
-  const effectiveRule = (): GpaRuleId => { const p = state.get().prefs; return p.gpaRule !== 'auto' ? p.gpaRule : (p.cohort ?? 2024) >= 2025 ? 'jlu-new' : 'jlu-2016'; };
-  const pointOf = (g: Grade, rule: GpaRuleId) => (rule === 'reported' ? g.reportedPoint ?? point2016(g) : point2016(g));
+  // 换算、方案、汇总直接复用真实核心的纯函数（packages/core/src/grades），FakeApp 与真实核心口径一致（jlu-new 默认停用等）。
+  const rules = createGradeRules();
+  const effectiveRule = (): GpaRuleId => rules.effective(state.get().prefs.gpaRule, state.get().prefs.cohort);
+  const pointOf = (g: Grade, rule: GpaRuleId) => rules.pointOf(g, rule, state.get().prefs.cohort);
   function compute(o: { scheme: string; rule?: GpaRuleId; terms?: string[] }): GradeTotals {
-    const st = state.get(), rule = o.rule ?? effectiveRule();
-    const sch = st.schemes.find(s => s.id === o.scheme) ?? st.schemes[2]!;
-    const excluded: GradeTotals['excluded'] = [];
-    let credits = 0, ws = 0, wp = 0, wpc = 0, courses = 0, est = 0;
-    for (const g of st.grades) {
-      if (o.terms && !o.terms.includes(g.term)) continue;
-      const sel = g.key in sch.overrides ? sch.overrides[g.key]! : sch.base ? g.builtin[sch.base] : true;
-      if (!sel) { excluded.push({ key: g.key, reason: 'not-selected' }); continue; }
-      if (g.passFail) { excluded.push({ key: g.key, reason: 'pass-fail' }); continue; }
-      if (!(g.credit > 0)) { excluded.push({ key: g.key, reason: 'zero-credit' }); continue; }
-      if (g.score === null) { excluded.push({ key: g.key, reason: 'unparseable' }); continue; }
-      courses++; credits += g.credit; ws += g.score * g.credit;
-      const p = pointOf(g, rule);
-      if (p !== null) { wp += p * g.credit; wpc += g.credit; if (rule !== 'reported' || g.reportedPoint === null) est++; }
-    }
-    return { rule, scheme: sch.id, terms: o.terms ?? 'all', credits, courses, weightedScore: credits ? Math.round((ws / credits) * 100) / 100 : null, gpa: wpc ? Math.round((wp / wpc) * 1000) / 1000 : null, excluded, estimatedPoints: est, warnings: rule === 'jlu-new' ? ['新版绩点规则未核实'] : [] };
+    const st = state.get();
+    const sch = st.schemes.find(s => s.id === o.scheme);
+    if (!sch) throw new Error('找不到所选成绩方案');
+    return computeGrades(st.grades, sch, o.rule ?? effectiveRule(), rules, st.prefs.cohort, o.terms);
   }
 
   // ---------- 通知 ----------
@@ -282,8 +312,9 @@ export function createSuperJLU(host: HostBridge, opts: FakeOptions = {}): SuperJ
     const patch: Partial<AppState> = {};
     if (m === 'schedule' && !state.get().slots.length) patch.slots = [...schoolSlots, ...slotsFrom(D.USER_ROWS, 'user', 'u', colors)];
     if (m === 'calendar' && !state.get().calendar) patch.calendar = D.TERM;
-    if (m === 'grades' && !state.get().grades.length) patch.grades = D.GRADE_ROWS.map((r, i) => gradeOf(...r, i));
+    if (m === 'grades' && !state.get().grades.length && state.get().gradeSource === 'school') patch.grades = demoGrades();
     if (m === 'exams') patch.exams = examsNow();
+    if (m === 'completion' && !state.get().completion) patch.completion = demoCompletion();
     if (m === 'adjustments') patch.adjustments = adjustmentsList();
     if (m === 'notices') patch.notices = notices();
     if (m === 'officialGpa') patch.officialGpa = D.OFFICIAL_GPA;
@@ -291,9 +322,11 @@ export function createSuperJLU(host: HostBridge, opts: FakeOptions = {}): SuperJ
     set({ ...patch, sync: { ...state.get().sync, [m]: st } });
     return st;
   }
-  const examsNow = (): Exam[] => D.EXAM_ROWS.map(([name, s, e, place, seat, kind], i) => {
-    const date = s ? s.slice(0, 10) : null, start = s ? s.slice(11, 16) : null, end = e ? e.slice(11, 16) : null;
-    return { id: 'e' + i, name, date, start, end, place, ...(seat ? { seat } : {}), kind, status: D.EXAM_STATUS({ date, start, end }, nowIso()) };
+  const demoCompletion = () => ({ plan: '计算机科学与技术（示例）', totalRequired: 165, totalEarned: 51, groups: D.COMPLETION_GROUPS, fetchedAt: syncedAt });
+  const examsNow = (): Exam[] => knob.exams === 'none' ? [] : D.EXAM_ROWS.map(([name, s, e, place, seat, kind], i) => {
+    // 与真实核心（jwxt/rows.ts parseExam）一致：start/end 是完整的上海本地日期时间 YYYY-MM-DDTHH:MM；没有时间时为 null，地点缺省“待定”
+    const date = s ? s.slice(0, 10) : null, start = s || null, end = e || null;
+    return { id: 'e' + i, name, date, start, end, place: place || '待定', ...(seat ? { seat } : {}), kind, status: D.EXAM_STATUS({ date, start, end }, nowIso()) };
   });
 
   const app: SuperJLU = {
@@ -347,25 +380,33 @@ export function createSuperJLU(host: HostBridge, opts: FakeOptions = {}): SuperJ
       },
     },
     grades: {
-      rules: () => RULES, effectiveRule, compute, pointOf,
+      rules: () => rules.info, effectiveRule, compute, pointOf,
       async saveScheme(s) {
-        const id = 'custom-' + (state.get().schemes.length + 1);
-        const sel = new Set(s.selected);
-        const overrides: Record<string, boolean> = {};
-        for (const g of state.get().grades) { const base = s.base ? g.builtin[s.base] : true; if (base !== sel.has(g.key)) overrides[g.key] = sel.has(g.key); }
-        const scheme: Scheme = { id, name: s.name, base: s.base, overrides, builtin: false };
-        set({ schemes: [...state.get().schemes, scheme] });
+        await wait(latency / 3);
+        const st = state.get();
+        const scheme = buildScheme(st.schemes.find(x => !x.builtin && x.name === s.name.trim().slice(0, 40)), st.grades, s.name, s.base, s.selected);
+        set({ schemes: [...st.schemes.filter(x => x.id !== scheme.id), scheme] });
         return scheme;
       },
-      async deleteScheme(id) { set({ schemes: state.get().schemes.filter(s => s.id !== id || s.builtin) }); },
+      async deleteScheme(id) {
+        const st = state.get();
+        set({ schemes: st.schemes.filter(s => s.id !== id || s.builtin), ...(st.prefs.defaultScheme === id ? { prefs: { ...st.prefs, defaultScheme: 'comprehensive' } } : {}) });
+      },
       async importFile(name, b64) {
         await wait();
         if (b64.length > 7_000_000) throw err('parse', '成绩单超过 5 MB');
         if (!/\.(csv|xlsx|xls)$/i.test(name)) throw err('parse', '请选择 .xlsx、.xls 或 .csv 成绩单');
-        set({ gradeSource: 'import', importedFile: name });
-        return { count: state.get().grades.length, notes: ['FakeApp：沿用演示成绩'] };
+        const r = /\.csv$/i.test(name) ? fakeCsv(b64) : { grades: gradesFrom(D.GRADE_ROWS), notes: ['FakeApp 不解析 Excel，沿用演示成绩（真实核心会读取 .xlsx/.xls）'] };
+        imported = { name, grades: r.grades };
+        set({ gradeSource: 'import', importedFile: name, grades: r.grades });
+        return { count: r.grades.length, notes: r.notes };
       },
-      async useSource(s) { set({ gradeSource: s }); },
+      async useSource(s) {
+        if (s === 'import' && !imported) throw err('parse', '请先导入成绩单');
+        if (s === state.get().gradeSource) return;
+        if (s === 'import') { schoolGrades = state.get().grades; set({ gradeSource: 'import', grades: imported!.grades }); }
+        else set({ gradeSource: 'school', grades: schoolGrades });
+      },
     },
     rooms: {
       async meta() { await wait(latency / 2); return D.ROOM_META; },
@@ -398,8 +439,29 @@ export function createSuperJLU(host: HostBridge, opts: FakeOptions = {}): SuperJ
       channels: () => [{ id: 'oa' as NoticeSource, name: '校内通知（OA）', group: '学校' }, { id: 'college:cs' as NoticeSource, name: '计算机科学与技术学院', group: '学院' }, { id: 'college:math' as NoticeSource, name: '数学学院', group: '学院' }],
     },
     academic: {
-      async recalculate() { await wait(); return { jobId: 'job1' }; },
-      async job() { await wait(latency / 2); return { state: 'done', progress: 1, message: '教务已重新计算' }; },
+      // 与真实核心同语义：recalculate 立即返回任务号，后台"提交 → 轮询进度"；progress 为 0–100；
+      // 已提交但确认不了结果时 state=error + "尚未确认…"（UI 必须按"结果未知"处理，不能当普通失败重试）。
+      async recalculate(confirm) {
+        if (confirm !== true) throw err('parse', '请确认请求教务重新计算学业');
+        if (state.get().demo) throw err('internal', '请退出演示模式后使用这项服务');
+        await wait(latency / 3);
+        const id = 'job' + (academicJobs.size + 1);
+        academicJobs.set(id, 0);
+        return { jobId: id };
+      },
+      async job(id) {
+        await wait(latency / 3);
+        const polls = academicJobs.get(id);
+        if (polls === undefined) return { state: 'error', message: '本地没有这次重算任务' };
+        academicJobs.set(id, polls + 1);
+        const outcome = knob.academic ?? 'ok';
+        if (outcome === 'fail') return { state: 'error', message: '暂时无法请求计算，请检查登录与网络。' };
+        if (polls < 3) return { state: 'running', progress: polls * 30, message: polls ? '教务正在重新计算，请稍候。' : '正在请求教务重新计算。' };
+        if (outcome === 'unknown') return { state: 'error', progress: 60, message: '尚未确认教务计算完成。请稍后从教务更新，或到教务网站查看。' };
+        const c = state.get().completion ?? demoCompletion();
+        set({ completion: { ...c, fetchedAt: nowIso() }, sync: { ...state.get().sync, completion: { status: 'ok', at: nowIso() }, plan: { status: 'ok', at: nowIso() } } });
+        return { state: 'done', progress: 100, message: '教务已重新计算。' };
+      },
     },
     campus: { links: () => D.CAMPUS_LINKS, async jump(id) { const l = D.CAMPUS_LINKS.find(x => x.id === id); if (!l) throw err('internal', '未知入口'); return { url: l.url, viaVpn: false }; } },
     network: {
@@ -412,7 +474,7 @@ export function createSuperJLU(host: HostBridge, opts: FakeOptions = {}): SuperJ
         if (k === 'theme') await host.prefs.set('theme', v).catch(() => {});
       },
     },
-    demo: { async enter() { set({ demo: true, calendar: D.TERM, slots: [...schoolSlots, ...slotsFrom(D.USER_ROWS, 'user', 'u', colors)], grades: D.GRADE_ROWS.map((r, i) => gradeOf(...r, i)), exams: examsNow(), notices: notices(), sync: syncOk(nowIso()) }); }, async exit() { set({ demo: false, slots: [], grades: [], exams: [], notices: [], calendar: null, sync: syncOk(null) }); } },
+    demo: { async enter() { set({ demo: true, calendar: D.TERM, slots: [...schoolSlots, ...slotsFrom(D.USER_ROWS, 'user', 'u', colors)], grades: gradesFrom(D.GRADE_ROWS), completion: demoCompletion(), officialGpa: D.OFFICIAL_GPA, exams: examsNow(), notices: notices(), sync: syncOk(nowIso()) }); }, async exit() { set({ demo: false, slots: [], grades: [], completion: null, officialGpa: null, exams: [], notices: [], calendar: null, sync: syncOk(null) }); } },
     update: { async check() { await wait(); return null; } },
     widgets: { async publish() { await host.widget.publish(buildSnapshot()); } },
     mcp: {
