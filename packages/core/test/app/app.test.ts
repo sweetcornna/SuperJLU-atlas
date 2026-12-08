@@ -206,8 +206,9 @@ test('C8-1：已迁入的历史档案补认领时保留原账号已有的修改'
 test('C8-2 / C9-2：新学期单刷考试保留旧学期待考、课表和按学期导出', async () => {
   const { host, record } = makeHost();
   const school = makeSchool();
+  const { byTerm } = examTerms(school);
   school.responses.cxxszhxqkb![0]!.SKZC = '0'.repeat(20) + '1';
-  school.responses.cxxsksap = [{ KCM: '旧学期仍待考', KSSJMS: '2027-01-26 08:00-10:00' },
+  byTerm['2026-2027-1'] = [{ KCM: '旧学期仍待考', KSSJMS: '2027-01-26 08:00-10:00' },
     { KCM: '旧学期已结束', KSSJMS: '2027-01-24 08:00-10:00' }];
   const open = () => createSuperJLU(host, { client: school.client, now: () => new Date('2027-01-25T00:00:00Z') });
   const app = open();
@@ -215,7 +216,6 @@ test('C8-2 / C9-2：新学期单刷考试保留旧学期待考、课表和按学
   assert.deepEqual(app.schedule.day('2027-01-25').map(slot => slot.name), ['数学']);
   school.responses.dqxnxq = [{ DM: '2026-2027-2' }];
   school.responses.cxxljc = [{ XQKSRQ: '2027-03-01', ZZC: 20 }];
-  school.responses.cxxsksap = [];
   assert.equal((await app.sync.module('exams')).status, 'ok');
   assert.deepEqual(app.schedule.day('2027-01-25').map(slot => slot.name), ['数学']);
   await app.widgets.publish();
@@ -232,12 +232,77 @@ test('C8-2 / C9-2：新学期单刷考试保留旧学期待考、课表和按学
   assert.equal((await reopened.sync.module('schedule')).status, 'ok');
   assert.equal(reopened.state.get().calendar?.termId, '2026-2027-2');
   assert.equal(reopened.schedule.week(21)[0]?.date, '2027-07-19');
-  school.responses.cxxsksap = [{ KCM: '新学期考试', KSSJMS: '2027-03-08 08:00-10:00' },
+  byTerm['2026-2027-2'] = [{ KCM: '新学期考试', KSSJMS: '2027-03-08 08:00-10:00' },
     { KCM: '新学期历史考试', KSSJMS: '2027-01-24 08:00-10:00' }];
   await reopened.sync.module('exams');
   assert.deepEqual(reopened.state.get().exams.map(exam => [exam.name, exam.status]), [
     ['新学期考试', 'upcoming'], ['新学期历史考试', 'finished'], ['旧学期仍待考', 'upcoming'],
   ]);
+});
+
+function examTerms(school: ReturnType<typeof makeSchool>) {
+  const byTerm: typeof school.responses = {};
+  const requests: string[] = [];
+  const emap = school.client.emap;
+  school.client.emap = async <T>(...args: Parameters<typeof emap>) => {
+    const [, path, form] = args;
+    if (!path.endsWith('/cxxsksap.do')) return emap<T>(...args);
+    const term: string = JSON.parse(String(form?.requestParamStr)).XNXQDM;
+    requests.push(term);
+    const rows = byTerm[term] ?? [];
+    return { code: '0', datas: { cxxsksap: { rows, totalSize: rows.length } } } as T;
+  };
+  return { byTerm, requests };
+}
+
+for (const fullSync of [false, true]) {
+  test(`C10-1：交界期首次${fullSync ? '全量同步' : '同步考试'}发现旧学期待考`, async () => {
+    const { host } = makeHost();
+    const school = makeSchool();
+    const { byTerm, requests } = examTerms(school);
+    school.responses.dqxnxq = [{ DM: '2026-2027-2' }];
+    school.responses.cxxljc = [{ XQKSRQ: '2027-02-22', ZZC: 20 }];
+    byTerm['2026-2027-1'] = [{ KCM: '旧学期补考', KSSJMS: '2027-01-26 08:00-10:00' },
+      { KCM: '旧学期已结束', KSSJMS: '2027-01-17 08:00-10:00' }];
+    const app = createSuperJLU(host, { client: school.client, now: () => new Date(fullSync ? '2027-01-18T00:00:00Z' : '2027-01-25T00:00:00Z') });
+    const exams = fullSync ? (await app.sync.all()).exams : await app.sync.module('exams');
+    assert.equal(exams.status, 'ok');
+    assert.deepEqual(app.state.get().exams.map(exam => exam.name), ['旧学期补考']);
+    assert.deepEqual(requests.sort(), ['2026-2027-1', '2026-2027-2']);
+    assert.equal(school.calls.filter(path => path.endsWith('/cxxljc.do')).length, Number(fullSync));
+    assert.match(await app.data!.exportCsv('exams', '2026-2027-1'), /旧学期已结束/);
+    assert.doesNotMatch(await app.data!.exportCsv('exams'), /旧学期/);
+  });
+}
+
+test('C10-1：缓存仍有旧学期待考时刷新改期，考试结束后只读当前学期', async () => {
+  const { host } = makeHost();
+  const school = makeSchool();
+  const { byTerm, requests } = examTerms(school);
+  const previous = '2026-2027-1', current = '2026-2027-2';
+  let date = new Date('2027-01-25T00:00:00Z');
+  const open = () => createSuperJLU(host, { client: school.client, now: () => date });
+  const app = open();
+  byTerm[previous] = [{ KCM: '旧学期补考', KSSJMS: '2027-04-20 08:00-10:00' }];
+  await app.sync.all();
+  school.responses.dqxnxq = [{ DM: current }];
+  school.responses.cxxljc = [{ XQKSRQ: '2027-03-01', ZZC: 20 }];
+  date = new Date('2027-04-19T00:00:00Z');
+  byTerm[previous] = [{ KCM: '旧学期补考', KSSJMS: '2027-04-22 08:00-10:00' }];
+  assert.equal(app.state.get().calendar?.termId, previous);
+  requests.length = 0;
+  assert.equal((await app.sync.module('exams')).status, 'ok');
+  assert.deepEqual(app.state.get().exams.map(exam => exam.start), ['2027-04-22T08:00']);
+  assert.deepEqual(requests.sort(), [previous, current]);
+  const reopened = open();
+  await reopened.init();
+  assert.equal(reopened.state.get().exams[0]?.start, '2027-04-22T08:00');
+  assert.match(await reopened.data!.exportCsv('exams', previous), /2027-04-22/);
+  date = new Date('2027-04-23T00:00:00Z');
+  requests.length = 0;
+  assert.equal((await reopened.sync.module('exams')).status, 'ok');
+  assert.deepEqual(requests, [current]);
+  assert.deepEqual(reopened.state.get().exams, []);
 });
 
 test('C10-2：同教学班周一和周三各一次，周一教务改教室并延长周数后个人修改留在周一', async () => {

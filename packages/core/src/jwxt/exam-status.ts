@@ -7,3 +7,7 @@ export function examStatus(exam: Pick<Exam, 'start' | 'end'>, value: string): Ex
   if (now < normalizedLocal(exam.start)) return 'upcoming';
   return exam.end && now < normalizedLocal(exam.end) ? 'ongoing' : 'finished';
 }
+
+export function pendingExam(status: Exam['status'], date: Exam['date'], day: string): boolean {
+  return status === 'upcoming' || status === 'ongoing' || status === 'unscheduled' && !!date && date >= day;
+}
