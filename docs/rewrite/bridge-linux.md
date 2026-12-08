@@ -49,3 +49,5 @@ APPIMAGETOOL=/tmp/superjlu-appimage/appimagetool APPIMAGE_RUNTIME=/tmp/superjlu-
 ```
 
 AppImage 依赖宿主的 WebKitGTK 6.0、GTK4、GLib 和其他与该构建 ABI 兼容的系统库。deb 面向 Ubuntu 24.04 同代系统。RPM 需要提供对应 ELF ABI 的 RPM 发行版。Flatpak 使用 GNOME Platform 49，需要单独安装或拉取该运行时。打包和运行不需要签名材料。
+
+Flatpak 清单位于 `apps/linux/packaging/io.github.sweetcornna.SuperJLU.json`。可用 `flatpak-builder --user --install-deps-from=flathub --repo=flatpak-repo flatpak-build apps/linux/packaging/io.github.sweetcornna.SuperJLU.json` 构建，再用 `flatpak build-bundle flatpak-repo SuperJLU.flatpak io.github.sweetcornna.SuperJLU master` 导出。

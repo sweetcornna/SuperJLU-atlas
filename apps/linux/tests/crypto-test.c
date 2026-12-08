@@ -28,13 +28,24 @@ int main(int argc, char **argv)
 
         gsize size;
         const guint8 *bytes = g_bytes_get_data(sealed, &size);
-        for (gsize j = 0; j <= size; j++) {
+        for (gsize j = 0; j < size; j++) {
             g_autoptr(GBytes) prefix = g_bytes_new_static(bytes, j);
-            g_autoptr(GBytes) reject = jlut_decrypt(input, "different-name", prefix, &error);
+            g_autoptr(GBytes) reject = jlut_decrypt(input, name, prefix, &error);
             g_assert_null(reject);
             g_assert_nonnull(error);
             g_clear_error(&error);
         }
+        g_autoptr(GBytes) wrong_name = jlut_decrypt(input, "different-name", sealed, &error);
+        g_assert_null(wrong_name);
+        g_assert_nonnull(error);
+        g_clear_error(&error);
+        guint8 *modified = g_memdup2(bytes, size);
+        modified[size - 1] ^= 1;
+        g_autoptr(GBytes) tampered = g_bytes_new_take(modified, size);
+        g_autoptr(GBytes) wrong_tag = jlut_decrypt(input, name, tampered, &error);
+        g_assert_null(wrong_tag);
+        g_assert_nonnull(error);
+        g_clear_error(&error);
         g_autoptr(GBytes) out = jlut_encrypt(input, name, clear, &error);
         g_assert_no_error(error);
         g_autoptr(GBytes) roundtrip = jlut_decrypt(input, name, out, &error);

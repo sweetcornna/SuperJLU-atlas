@@ -39,6 +39,7 @@ struct Tray {
     GDBusConnection *bus;
     guint item, menu, watch;
     gboolean available;
+    GCancellable *registration;
     char *title, *open, *quit, *summary;
 };
 
@@ -119,19 +120,40 @@ static void method(GDBusConnection *bus G_GNUC_UNUSED, const char *sender G_GNUC
     g_dbus_method_invocation_return_value(invocation, NULL);
 }
 
+typedef struct { Tray *tray; GCancellable *cancel; } Registration;
+
+static void registered(GObject *source, GAsyncResult *result, gpointer data)
+{
+    g_autofree Registration *call = data;
+    g_autoptr(GCancellable) cancel = call->cancel;
+    g_autoptr(GVariant) reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), result, NULL);
+    if (!g_cancellable_is_cancelled(cancel))
+        call->tray->available = reply != NULL;
+}
+
+static void cancel_registration(Tray *tray)
+{
+    if (tray->registration)
+        g_cancellable_cancel(tray->registration);
+    g_clear_object(&tray->registration);
+    tray->available = FALSE;
+}
+
 static void appeared(GDBusConnection *bus, const char *name G_GNUC_UNUSED, const char *owner, gpointer data)
 {
     Tray *tray = data;
-    g_autoptr(GVariant) result = g_dbus_connection_call_sync(bus, owner, "/StatusNotifierWatcher", WATCHER,
-        "RegisterStatusNotifierItem", g_variant_new("(s)", ITEM_PATH), G_VARIANT_TYPE_UNIT,
-        G_DBUS_CALL_FLAGS_NONE, 500, NULL, NULL);
-    tray->available = result != NULL;
+    cancel_registration(tray);
+    tray->registration = g_cancellable_new();
+    Registration *call = g_new(Registration, 1);
+    *call = (Registration){tray, g_object_ref(tray->registration)};
+    g_dbus_connection_call(bus, owner, "/StatusNotifierWatcher", WATCHER, "RegisterStatusNotifierItem",
+        g_variant_new("(s)", ITEM_PATH), G_VARIANT_TYPE_UNIT, G_DBUS_CALL_FLAGS_NONE, -1,
+        tray->registration, registered, call);
 }
 
 static void vanished(GDBusConnection *bus G_GNUC_UNUSED, const char *name G_GNUC_UNUSED, gpointer data)
 {
-    Tray *tray = data;
-    tray->available = FALSE;
+    cancel_registration(data);
 }
 
 Tray *tray_new(GDBusConnection *bus, GApplication *app, GKeyFile *labels)
@@ -159,6 +181,7 @@ void tray_free(Tray *tray)
     if (!tray)
         return;
     g_bus_unwatch_name(tray->watch);
+    cancel_registration(tray);
     g_dbus_connection_unregister_object(tray->bus, tray->menu);
     g_dbus_connection_unregister_object(tray->bus, tray->item);
     g_free(tray->open);

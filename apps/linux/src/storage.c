@@ -296,8 +296,10 @@ JsonNode *storage_run(const char *op, JsonArray *args, GError **error)
     const char *name = node_string(arg(args, 0));
     if (g_str_has_prefix(op, "legacy.")) {
         const char *host_config = g_getenv("HOST_XDG_CONFIG_HOME");
-        g_autofree char *legacy = g_build_filename(host_config ? host_config : g_get_user_config_dir(),
-                                                  LEGACY_SERVICE, NULL);
+        g_autofree char *default_host_config = g_getenv("FLATPAK_ID") && !host_config ?
+            g_build_filename(g_get_home_dir(), ".config", NULL) : NULL;
+        const char *config = host_config ? host_config : default_host_config;
+        g_autofree char *legacy = g_build_filename(config ? config : g_get_user_config_dir(), LEGACY_SERVICE, NULL);
         if (g_str_equal(op, "legacy.read"))
             return legacy_read(legacy, name, error);
         g_autoptr(GPtrArray) names = g_ptr_array_new_with_free_func(g_free);
