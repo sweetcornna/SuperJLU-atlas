@@ -164,6 +164,8 @@ export interface StateArchive {
   inactive: [string | null, SavedState][];
   migrationOwner?: string | null;
   auth?: { session: SessionRecord; credentials: CredentialRecord | null };
+  loginCommit?: string;
+  sessionRevisions?: Partial<Record<'direct' | 'webvpn' | 'cas' | 'vpn', string>>;
   auxiliary?: Record<string, unknown>;
   storageGeneration?: number;
   credentialRevisions?: Record<string, string>;
@@ -219,7 +221,11 @@ export const waitForStateWrites = () => writes;
 export const stateWriterId = () => Math.random().toString(36).slice(2);
 
 export const abort = Symbol('abort');
-export type StateReduction = (latest: StateArchive, context: { empty: boolean; cancelIf(predicate: () => boolean): void }) => StateArchive | typeof abort;
+type Rollback = (latest: StateArchive) => StateArchive;
+export type StateReduction = (latest: StateArchive, context: {
+  empty: boolean;
+  cancelIf(predicate: () => boolean, rollback: Rollback): void;
+}) => StateArchive | typeof abort;
 
 export function createStateWriter(storage: HostBridge['store'], hasCas: HasCas, normalize: (archive: StateArchive) => StateArchive,
   report: (status: CoreState['persistence']) => void, adopt: (snapshot: StateArchive, external: boolean) => Promise<void>) {
@@ -295,16 +301,29 @@ export function createStateWriter(storage: HostBridge['store'], hasCas: HasCas, 
       await observe(latest);
       if (conflict) throw new StorageConflict();
       const original = current!;
-      let cancelled: (() => boolean) | undefined;
-      const change = op(original, { empty: latest.value === null, cancelIf: predicate => { cancelled = predicate; } });
+      let cancellation: { predicate: () => boolean; rollback: Rollback } | undefined;
+      const change = op(original, { empty: latest.value === null, cancelIf: (predicate, rollback) => { cancellation = { predicate, rollback }; } });
       if (change === abort || change === original) return change === abort ? undefined : original;
       const written = await write(change, latest);
       if (!written) return null;
-      if (cancelled?.()) {
-        const newest = await load();
-        const reverted = sameRead(written, newest) ? await write(original, newest) : null;
-        await observe(reverted ?? await load());
-        return undefined;
+      if (cancellation) {
+        const { predicate, rollback } = cancellation;
+        let newest = await load();
+        if (predicate()) {
+          const reverted = await retryCas(async () => {
+            const snapshot = archiveAt(newest), reverted = rollback(snapshot);
+            if (reverted === snapshot) return newest;
+            const committed = await write(reverted, newest);
+            if (!committed) newest = await load();
+            return committed;
+          });
+          await observe(reverted);
+          return undefined;
+        }
+        if (!sameRead(written, newest)) {
+          await observe(newest);
+          return current;
+        }
       }
       const next = written.value as StateArchive;
       committed = written;

@@ -29,7 +29,7 @@ import type { createNetworkModule } from './network/index.ts';
 import type { createUpdateModule } from './update/index.ts';
 import type { createMcpHandler } from './mcp/index.ts'; // MCP/CLI 按需加载：浏览器包不含（ESM 拆块，IIFE/CJS 内联）
 import { encodeVpnUrl } from './vpn/route.ts';
-import { abort, blankSaved, createPersist, createState, createStateWriter, initialSession, moduleIds, normalizeSaved, restoreStatuses, STATE_KEY, stateWriterId, staleWrite, waitForStateWrites } from './state.ts';
+import { abort, blankSaved, createPersist, createState, createStateWriter, initialSession, moduleIds, normalizeSaved, STATE_KEY, stateWriterId, staleWrite, waitForStateWrites } from './state.ts';
 import type { ArchivedTerm, CoreState, SavedState, StateArchive, StateGuard, StateReduction, TermSyncTimes } from './state.ts';
 import { applyAdjustments, datedAdjustments, hashText, mergePeriods, sessionsForDay, sessionsForWeek, termSessions, weekOf, currentWeek } from './timetable/index.ts';
 import { attending, slotAttendance } from './timetable/attendance.ts';
@@ -184,6 +184,8 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
   let auxiliary: StateArchive['auxiliary'];
   let credentialRevisions: StateArchive['credentialRevisions'];
   let sessionClearRevisions: StateArchive['sessionClearRevisions'];
+  let loginCommit: StateArchive['loginCommit'];
+  let sessionRevisions: StateArchive['sessionRevisions'];
   const sessionFence = (site?: SessionSite, snapshot = archive()) => {
     const { storageGeneration, sessionClearRevisions: cleared } = snapshot;
     const username = snapshot.active.account?.username ?? '';
@@ -195,6 +197,13 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     Object.hasOwnProperty.call(snapshot.credentialRevisions ?? {}, username) ? snapshot.credentialRevisions![username] : '';
   const loginFence = (username: string, latest: StateArchive) => sessionFence(undefined, latest) + ':' + forgetRevision(username, latest);
   const credentialRevision = (username: string) => loginFence(username, archive());
+  const replacementFence = (site?: SessionSite, latest = archive()) => {
+    const revisions = latest.sessionRevisions;
+    const route = latest.active.prefs.route;
+    const segments = site === 'vpn' || site === 'cas' ? [revisions?.[site]] :
+      [revisions?.[route], revisions?.cas, route === 'webvpn' ? revisions?.vpn : undefined];
+    return sessionFence(site, latest) + JSON.stringify(segments);
+  };
   function jwxtGuard(): StateGuard {
     const original = archive(), username = original.active.account?.username ?? '';
     const token = sessionFence('jwxt', original), forgotten = forgetRevision(username, original);
@@ -209,7 +218,8 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
   const legacyRecords = new Map<string, unknown>();
   const legacySessionKeys = new Set(['session', 'session-cas', 'session-vpn', 'session-pay', 'session-ilearn', 'session-xsxk', 'session-lib']);
   const archive = (): StateArchive => ({ version: 2, active: saved, inactive: [...profiles], migrationOwner,
-    auth: authRecords, auxiliary, storageGeneration, credentialRevisions, sessionClearRevisions, legacyMigrationBlocked, legacySessionHandled, forgotten, storageReset, storageResetAcknowledged });
+    auth: authRecords, auxiliary, storageGeneration, credentialRevisions, sessionClearRevisions, loginCommit, sessionRevisions,
+    legacyMigrationBlocked, legacySessionHandled, forgotten, storageReset, storageResetAcknowledged });
   const writer = createStateWriter(host.store, hasCas, normalizeArchive, persistence => {
     const previous = store.get().persistence;
     if (previous.state !== persistence.state || previous.message !== persistence.message) patch({ persistence: { ...previous, ...persistence, message: persistence.message } });
@@ -256,7 +266,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     },
   };
   const network = dependencies.createNetwork?.(host, networkPersist, {
-    now: clock.now, simulatorBase: options.simulatorBase, commit: commitNetwork, credentialRevision, sessionFence,
+    now: clock.now, simulatorBase: options.simulatorBase, commit: commitNetwork, credentialRevision, sessionFence: replacementFence,
     onStep(route, step) { if (!demo) patch(route === 'direct' ? { login: step } : { vpnLogin: step }); },
   });
   const client = options.client ?? network?.client ?? {
@@ -336,6 +346,8 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     if (identityChanged) invalidate();
     storageGeneration = next.storageGeneration ?? 0;
     sessionClearRevisions = next.sessionClearRevisions;
+    loginCommit = next.loginCommit;
+    sessionRevisions = next.sessionRevisions;
     saved = next.active;
     profiles = new Map(next.inactive);
     authRecords = next.auth;
@@ -842,24 +854,6 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
       if (revision === epoch && !demo && customNotices) patch(noticeSnapshot(saved));
     }
   }
-  function selectAccount(latest: StateArchive, username: string | null, route = latest.active.prefs.route) {
-    const saved = latest.active;
-    const previous = saved.account?.username ?? null;
-    const nextProfiles = new Map(latest.inactive);
-    let record = saved;
-    if (previous !== username) {
-      const next = nextProfiles.get(username);
-      nextProfiles.delete(username);
-      nextProfiles.set(previous, saved);
-      const prefs = { ...saved.prefs, cohort: next?.prefs.cohort ?? null,
-        defaultScheme: next?.prefs.defaultScheme ?? 'comprehensive', gpaRule: next?.prefs.gpaRule ?? saved.prefs.gpaRule };
-      record = next ? { ...next, prefs } : { ...blankSaved(prefs), termSyncedAt: {} };
-    }
-    const account = username === null ? null : record.account ?? { username, studentId: accountId(username) };
-    const prefs = { ...record.prefs, route,
-      cohort: record.explicitCohort ? record.prefs.cohort : inferredCohort(account?.studentId ?? account?.username) };
-    return { record: { ...record, account, prefs, sync: restoreStatuses(record.sync, now()) }, profiles: nextProfiles };
-  }
   function networkState() {
     return { session: demo ? initialSession() : network?.session() ?? initialSession(), savedAccounts: network?.savedAccounts() ?? [] };
   }
@@ -875,16 +869,17 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     }
     const original = archive();
     if (host.legacy && change.forgotten) await host.prefs.set(legacyForgottenKey(change.forgotten), true);
-    const forgottenRevision = change.forgotten && stateWriterId();
     const clear = change.action === 'session' ? change.site : undefined;
     const clearRevision = clear || change.action === 'logout' ? stateWriterId() : undefined;
     const owner = change.session?.owner;
+    const revision = stateWriterId();
+    const credentialOwner = change.forgotten ?? change.remember?.username;
+    const { sessionParts, rollbackLogin, selectAccount } = await import('./auth/login-commit.ts');
     const result = await writer.commit((latest, context) => {
       if ((original.storageGeneration ?? 0) !== (latest.storageGeneration ?? 0) ||
           change.action !== 'forget' && !sameProfile(original, latest) ||
           change.action === 'login' && (!owner || !valid() || loginFence(owner, latest) !== change.credentialRevision) ||
-          change.fence !== undefined && change.fence !== sessionFence(change.site, latest)) return abort;
-      if (change.action === 'login') context.cancelIf(() => !valid());
+          change.fence !== undefined && change.fence !== replacementFence(change.site, latest)) return abort;
       const previous = latest.auth?.session ?? emptySession(latest.active.prefs.route);
       const credentials = change.remember || change.forgotten
         ? editCredentials(latest.auth?.credentials, change.remember, change.forgotten) : latest.auth?.credentials ?? null;
@@ -900,20 +895,27 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
         case 'login':
         case 'logout': {
           session = change.reduceSession?.(previous) ?? emptySession(active.prefs.route);
-          const selected = selectAccount(latest, session.owner, session.route);
+          const selected = selectAccount(latest, session.owner, session.route, now());
           active = selected.record;
           inactive = [...selected.profiles];
           break;
         }
       }
-      return { ...latest, active, inactive, auth: { session, credentials },
+      const parts = sessionParts.filter(part => session[part] !== previous[part]);
+      const next = { ...latest, active, inactive, auth: { session, credentials },
+        ...(parts.length && { sessionRevisions: { ...latest.sessionRevisions, ...fromEntries(parts.map(part => [part, revision])) } }),
         ...(clearRevision && { sessionClearRevisions: clear ? { ...latest.sessionClearRevisions, [clear]: clearRevision } :
           fromEntries(sessionSiteIds.map(site => [site, clearRevision])) }),
-        ...(forgottenRevision && { credentialRevisions: { ...latest.credentialRevisions, [change.forgotten!]: forgottenRevision },
-          forgotten: [...new Set([...latest.forgotten ?? [], change.forgotten!])] }),
-        ...(change.action === 'login' || change.action === 'logout' ? { legacySessionHandled: true } : {}) };
+        ...(credentialOwner && { credentialRevisions: { ...latest.credentialRevisions, [credentialOwner]: revision } }),
+        ...(change.forgotten && { forgotten: [...new Set([...latest.forgotten ?? [], change.forgotten])] }),
+        ...(change.action === 'login' || change.action === 'logout' ? {
+          legacySessionHandled: true, loginCommit: change.action === 'login' ? revision : undefined,
+        } : {}) };
+      if (change.action === 'login') context.cancelIf(() => !valid(), rollbackLogin(latest, next, change.remember));
+      return next;
     });
-    if (!result) return false;
+    if (!result || change.action === 'login' && (result.loginCommit !== revision ||
+        (change.remember ? revision : forgetRevision(owner!, original)) !== forgetRevision(owner!, result))) return false;
     activate();
     network?.installSession?.(result.auth!.session);
     network?.installCredentials?.(result.auth!.credentials);
@@ -945,9 +947,10 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     const revision = epoch;
     const step = await action();
     if (!network?.records && step.step === 'success') {
+      const { selectAccount } = await import('./auth/login-commit.ts');
       const committed = await writer.commit(latest => {
         if (epoch !== revision || !current()) return abort;
-        const selected = selectAccount(latest, step.username, route);
+        const selected = selectAccount(latest, step.username, route, now());
         return { ...latest, active: selected.record, inactive: [...selected.profiles] };
       });
       if (committed) automaticPublish();
@@ -987,6 +990,8 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     legacyMigrationBlocked = head.legacyMigrationBlocked ?? false;
     legacySessionHandled = head.legacySessionHandled ?? false;
     sessionClearRevisions = head.sessionClearRevisions;
+    loginCommit = head.loginCommit;
+    sessionRevisions = head.sessionRevisions;
     auxiliary = head.auxiliary;
     saved = normalizeSaved(head.active, now());
     profiles = new Map();
@@ -1330,8 +1335,9 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
         await init();
         await network?.auth.logout(opts);
         if (network?.records) return;
+        const { selectAccount } = await import('./auth/login-commit.ts');
         await writer.commit(latest => {
-          const selected = selectAccount(latest, null);
+          const selected = selectAccount(latest, null, latest.active.prefs.route, now());
           return { ...latest, active: selected.record, inactive: [...selected.profiles], legacySessionHandled: true };
         });
         automaticPublish();
