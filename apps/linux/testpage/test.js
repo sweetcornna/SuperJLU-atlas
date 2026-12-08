@@ -156,7 +156,13 @@ await test('L8 · first info waits for desktop capability probes', async () => {
   for (const cap of ['widgets', 'haptics', 'share', 'background-sync']) equal(capabilities.includes(cap), false);
 });
 await test('ui.setChrome', () => host.ui.setChrome({ colorScheme: config.colorScheme, background: '#262624' }));
-await host.store.get('early-reset');
+try {
+  await host.store.get('early-reset');
+} catch (error) {
+  await webkit.messageHandlers.superjlu.postMessage({ id: 0, op: 'test.report',
+    args: [`R5L-3 first read failed: ${error.code} ${error.message}`] });
+  throw error;
+}
 const earlyReset = events.find(event => event.type === 'storageReset');
 await webkit.messageHandlers.superjlu.postMessage({ id: 0, op: 'test.report',
   args: ['R5L-3 before first read reply: ' + (earlyReset?.reason ?? 'none')] });

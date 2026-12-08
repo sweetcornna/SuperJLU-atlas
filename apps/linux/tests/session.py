@@ -258,7 +258,15 @@ with (output / 'app.log').open('w') as log, (output / 'mock.log').open('w') as f
             with early_log.open('w') as stream:
                 app = subprocess.Popen([exe, '--testpage'], env=env, stdout=stream, stderr=stream)
                 try:
-                    until(lambda: f'R5L-3 before first read reply: {reason}' in early_log.read_text(), reason)
+                    def first_reply():
+                        for line in early_log.read_text().splitlines():
+                            if line.startswith('R5L-3 '):
+                                return line
+                        if app.poll() is not None:
+                            raise RuntimeError(f'{reason}: app exited with status {app.returncode}')
+
+                    line = until(first_reply, f'{reason} first storage reply')
+                    assert line == f'R5L-3 before first read reply: {reason}', line
                     assert 'ui.ready' not in early_log.read_text()
                 finally:
                     app.kill()
