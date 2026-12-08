@@ -1,6 +1,7 @@
 #!/bin/bash
 set +x
 set -euo pipefail
+umask 077
 
 source "$(dirname "${BASH_SOURCE[0]}")/release-common.sh"
 release_inputs "${1:?用法：release-macos.sh <输出目录>}" macos
