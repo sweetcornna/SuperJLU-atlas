@@ -169,9 +169,14 @@ function Body() {
   const st = state.value, c = st.completion, og = st.officialGpa;
   const [filter, setFilter] = useState<CourseFilter>('all');
   const [open, setOpen] = useState<Set<string>>(() => new Set());
+  // UI4-P3-7：筛选时默认展开全部课组（直接看到符合的课程），但用户仍可逐个收起——另记一份「筛选时手动收起」的集合，换筛选时清空
+  const [closedF, setClosedF] = useState<Set<string>>(() => new Set());
   const counts = useMemo(() => (c ? statusCounts(c.groups) : null), [c]);
-  const allOpen = useMemo(() => new Set(c ? allCodes(c.groups) : []), [c]); // 筛选时展开全部课组，直接看到符合的课程
-  const toggle = (code: string) => setOpen(s => { const n = new Set(s); if (n.has(code)) n.delete(code); else n.add(code); return n; });
+  const allOpen = useMemo(() => new Set(c ? allCodes(c.groups) : []), [c]);
+  const filteredOpen = useMemo(() => new Set([...allOpen].filter(k => !closedF.has(k))), [allOpen, closedF]);
+  const flip = (s: Set<string>, code: string) => { const n = new Set(s); if (n.has(code)) n.delete(code); else n.add(code); return n; };
+  const toggle = (code: string) => (filter === 'all' ? setOpen(s => flip(s, code)) : setClosedF(s => flip(s, code)));
+  const pickFilter = (v: CourseFilter) => { setFilter(v); setClosedF(new Set()); };
   const running = ACADEMIC_MODULES.some(m => st.sync[m].status === 'running');
   const errs = ACADEMIC_MODULES.map(m => st.sync[m].status === 'error' ? st.sync[m].error : undefined).filter(e => e !== undefined);
   const owner = ownerOf(st);
@@ -237,12 +242,12 @@ function Body() {
               <div class="ac-tree-head">
                 <h2 id="ac-tree-h" class="t-title3">培养方案课组</h2>
                 {counts && counts.all > 0 && (
-                  <Segmented<CourseFilter> size="sm" label="按课程状态筛选" value={filter} onChange={setFilter}
+                  <Segmented<CourseFilter> size="sm" label="按课程状态筛选" value={filter} onChange={pickFilter}
                     options={[{ value: 'all', label: '全部' }, { value: '已修', label: `已修 ${counts.已修}` }, { value: '在修', label: `在修 ${counts.在修}` }, { value: '未修', label: `未修 ${counts.未修}` }, { value: '未通过', label: `未通过 ${counts.未通过}` }]} />
                 )}
               </div>
               {c.groups.length ? (
-                <ul class="ac-groups card">{c.groups.map(g => <GroupRow key={g.code} g={g} depth={0} filter={filter} open={filter === 'all' ? open : allOpen} toggle={toggle} />)}</ul>
+                <ul class="ac-groups card">{c.groups.map(g => <GroupRow key={g.code} g={g} depth={0} filter={filter} open={filter === 'all' ? open : filteredOpen} toggle={toggle} />)}</ul>
               ) : <p class="t-callout ink2">暂时没有课组明细，只显示总学分。点「从教务更新」重新同步培养方案；如仍不显示，说明教务没有返回你所在专业的课组数据。</p>}
               {filter !== 'all' && counts && !counts[filter] && <p class="t-callout ink2 ac-none" role="status">没有「{filter}」的课程。</p>}
             </section>

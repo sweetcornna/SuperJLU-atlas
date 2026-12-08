@@ -30,11 +30,14 @@ export function coreEntry(kind) {
  * 按页懒加载的样式：src/pages/<名>/<名>.css（课表除外——它在首屏 main.css 里；_ 开头的共享目录除外）
  * 各自作为独立 CSS 入口输出到 dist/pages/<名>.css，不进 main.css；运行时由 app/tabs.tsx 的 loadPageCss 插 <link>。
  * 页面 JS 里不要 import 这个 CSS（import 了就会被打进首屏）。返回有样式的页面名（排序后）。
+ * 例外（UI4-P3-9）：页面自己以文本导入并 adoptCss 注入的（notices / rooms / more / login，FE3 为共享 shared.css 选的方案），
+ * 不再同时作为 <link> 入口——否则同一份 CSS 下载两遍、两份规则重复生效；login 不是 tab，它的 link 入口从来没人用。
  */
 export function pageCss() {
   const dir = join(UI, 'src/pages');
+  const selfAdopted = n => existsSync(join(dir, n, 'index.tsx')) && readFileSync(join(dir, n, 'index.tsx'), 'utf8').includes(`from './${n}.css' with { type: 'text' }`);
   return readdirSync(dir, { withFileTypes: true })
-    .filter(d => d.isDirectory() && d.name !== 'schedule' && !d.name.startsWith('_') && existsSync(join(dir, d.name, d.name + '.css')))
+    .filter(d => d.isDirectory() && d.name !== 'schedule' && !d.name.startsWith('_') && existsSync(join(dir, d.name, d.name + '.css')) && !selfAdopted(d.name))
     .map(d => d.name).sort();
 }
 

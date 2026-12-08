@@ -1,5 +1,7 @@
 // 考试 → iCalendar（RFC 5545）。核心的 schedule.exportIcs 只导出课程，考试由这里生成：
-// 文本按规范转义（\\ ; , 换行），每行按 UTF-8 字节折行到 ≤ 75 octets，CRLF 换行，带 Asia/Shanghai VTIMEZONE，UID 稳定（同一场考试重复导入不会重复）。
+// 文本按规范转义（\\ ; , 换行），每行按 UTF-8 字节折行到 ≤ 75 octets，CRLF 换行，带 Asia/Shanghai VTIMEZONE。
+// UID 只由考试 id（教务 KSRWID/WID）决定：同一场考试重复导入不会重复，改期后再导入按「更新」处理（UI4-P3-8）；
+// SEQUENCE 取导出时刻（2026 年起的分钟数），保证后导出的版本序号更大，日历据此用新时间替换旧事件。
 import type { Exam } from '../../types.ts';
 import { examTimes } from './logic.ts';
 
@@ -49,14 +51,14 @@ export function examsIcs(exams: Exam[], now: Date, opts: { alarms?: number[]; in
     'BEGIN:VTIMEZONE', 'TZID:Asia/Shanghai', 'BEGIN:STANDARD', 'DTSTART:19910915T020000', 'TZOFFSETFROM:+0900', 'TZOFFSETTO:+0800', 'TZNAME:CST', 'END:STANDARD', 'END:VTIMEZONE',
   ];
   let count = 0, skipped = 0;
-  const stamp = utc(now);
+  const stamp = utc(now), sequence = Math.max(0, Math.floor((now.getTime() - Date.UTC(2026, 0, 1)) / 60_000));
   for (const e of exams) {
     const t = examTimes(e);
     if (!t || (!opts.includeFinished && t.end <= now.getTime())) { skipped++; continue; }
     count++;
     const title = '考试：' + e.name + (e.kind ? `（${e.kind}）` : '');
     const where = [e.place && e.place !== '待定' ? e.place : '', e.seat ? '座位 ' + e.seat : ''].filter(Boolean).join(' · ');
-    lines.push('BEGIN:VEVENT', `UID:exam-${fnv(JSON.stringify([e.id, e.name, e.start]))}@superjlu`, `DTSTAMP:${stamp}`,
+    lines.push('BEGIN:VEVENT', `UID:exam-${fnv(e.id)}@superjlu`, `DTSTAMP:${stamp}`, `SEQUENCE:${sequence}`,
       `DTSTART;TZID=Asia/Shanghai:${local(t.start)}`, `DTEND;TZID=Asia/Shanghai:${local(t.end)}`,
       `SUMMARY:${escapeText(title)}`);
     if (where) lines.push(`LOCATION:${escapeText(where)}`);

@@ -11,6 +11,7 @@ import { PageHeader, IconButton, Button, Card, EmptyState, Skeleton, Banner, Pro
 import { WeekGrid } from './WeekGrid.tsx';
 import { openCourseDetail, openCourseForm } from './CourseSheets.tsx';
 import { clampWeek, maxPeriod, nowInfo, weekCount, weekDates, weekOfDate } from './logic.ts';
+import { safeFileName } from '../../app/files.ts';
 
 /** 登录页按需加载（不进首屏）。 */
 const openLoginLazy = (o?: { reason?: 'expired' }) => { import('../login/index.tsx').then(m => m.openLogin(o), e => toast(errorText(e, '登录页加载失败，请重试'), { kind: 'error' })); };
@@ -18,7 +19,8 @@ const openLoginLazy = (o?: { reason?: 'expired' }) => { import('../login/index.t
 function NowCard({ week, onJump }: { week: number; onJump(s: Session): void }) {
   const st = state.value, now = clock.value;
   const cw = ctx.app.schedule.currentWeek();
-  const info = useMemo(() => nowInfo(ctx.app.schedule.next(shIso(now)), now, cw), [now, st.slots, st.calendar, st.prefs.applyAdjustments]);
+  // UI4-P3-5：与周视图同一组依赖——调课同步（adjustments）或作息（periods）变化后立即重算，不等下一分钟
+  const info = useMemo(() => nowInfo(ctx.app.schedule.next(shIso(now)), now, cw), [now, st.slots, st.calendar, st.adjustments, st.periods, st.prefs.applyAdjustments]);
   if (info.kind === 'none' && !st.slots.length) return null;
   return (
     <button type="button" class={'now-card ' + info.kind} onClick={() => info.session && onJump(info.session)} disabled={!info.session} aria-label={`${info.label}：${info.title}，${info.sub}`}>
@@ -137,7 +139,7 @@ export default function SchedulePage({ active }: PageProps) {
     else if (v === 'ics') {
       try {
         const ics = app.schedule.exportIcs({ reminderMinutes: st.prefs.classReminderMinutes ?? undefined });
-        const r = await ctx.host.file.save({ name: `SuperJLU-${cal?.termId ?? '课表'}.ics`, mime: 'text/calendar', data: btoa(unescape(encodeURIComponent(ics))) });
+        const r = await ctx.host.file.save({ name: safeFileName('SuperJLU-' + (cal?.termId ?? '课表'), 'ics'), mime: 'text/calendar', data: btoa(unescape(encodeURIComponent(ics))) });
         if (r !== 'cancelled') toast(r === 'shared' ? '已打开分享' : '已导出日历文件', { kind: 'ok' });
       } catch (e) { toast(errorText(e), { kind: 'error' }); }
     }

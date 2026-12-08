@@ -121,10 +121,12 @@ export function WeekGrid(p: WeekGridProps) {
       onClick={e => { const c = cellOf(e.target); if (c && (e as MouseEvent).detail === 1 && seedFor(c) && !matchMedia('(pointer: coarse)').matches) showHint(c, 'mouse'); }}
       onContextMenu={e => { if (cellOf(e.target) && (g.current?.type ?? 'mouse') !== 'mouse') e.preventDefault(); }}>
       <div class={'wk-track' + (p.dir ? (p.dir > 0 ? ' from-right' : ' from-left') : '')} ref={track} key={p.week}>
-        <div class="wk-grid" style={{ gridTemplateColumns: cols, gridTemplateRows: rows }} role="grid" aria-label={`第 ${p.week} 周课表`} aria-rowcount={p.maxP + 1} aria-colcount={8}>
+        {/* UI4-P3-4：不声明 role=grid（没有 row/gridcell，也没有方向键漫游，读屏按表格模式找不到单元格反而更糟）；
+            作为一组按钮呈现，每个课块的名称自带星期与节次 */}
+        <div class="wk-grid" style={{ gridTemplateColumns: cols, gridTemplateRows: rows }} role="group" aria-label={`第 ${p.week} 周课表`}>
           <div class="hcell corner" style={{ gridRow: 1, gridColumn: 1 }} aria-hidden="true">{p.dates ? <span class="t-caption ink3">{+p.dates[0]!.slice(5, 7)}月</span> : null}</div>
           {WEEKDAY_CN.map((w, i) => (
-            <div class={'hcell' + (i === todayIdx ? ' today' : '')} style={{ gridRow: 1, gridColumn: i + 2 }} role="columnheader" aria-label={'周' + w + (p.dates ? ' ' + p.dates[i] : '') + (i === todayIdx ? ' 今天' : '')}>
+            <div class={'hcell' + (i === todayIdx ? ' today' : '')} style={{ gridRow: 1, gridColumn: i + 2 }}>
               <span class="hday">{'周' + w}</span>{p.dates && <span class="hdate num">{i === todayIdx ? '今天' : shortDate(p.dates[i]!)}</span>}
             </div>
           ))}
@@ -150,7 +152,7 @@ function Block({ x, periods, highlight, user, onOpen }: { x: Placed; periods: Pe
   return (
     <button type="button" class={'course' + (cancelled ? ' cancelled' : '') + (mark === '调' ? ' moved' : '') + (highlight ? ' pulse' : '') + (span <= 1 ? ' short' : '')} data-c={key}
       style={{ gridRow: `${x.from + 1} / ${x.to + 2}`, gridColumn: x.weekday + 1, '--c': `var(--${key})`, '--c-ink': `var(--${key}-ink)`, '--c-bar': `var(--${key}-bar)`, '--i': x.col, '--n': x.cols }}
-      aria-label={`${s.name}，${t0}–${t1}${s.place ? '，' + s.place : ''}${cancelled ? '，本周停课' : mark === '调' ? '，调课' : mark === '自' ? '，你添加的课' : ''}`}
+      aria-label={`周${WEEKDAY_CN[x.weekday - 1] ?? ''} 第 ${x.from === x.to ? x.from : x.from + '–' + x.to} 节 ${s.name}，${t0}–${t1}${s.place ? '，' + s.place : ''}${cancelled ? '，本周停课' : mark === '调' ? '，调课' : mark === '自' ? '，你添加的课' : ''}`}
       onClick={e => { e.stopPropagation(); onOpen(s); }}>
       <span class="c-name">{s.name}</span>
       {s.place && <span class="c-place">{s.place}</span>}
