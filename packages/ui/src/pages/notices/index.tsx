@@ -2,9 +2,9 @@
 // 详情：SafeHtml 沙箱正文（无脚本、链接经宿主 open.url、图片经 notices.image，对照 ui-S5）、附件、打开原文、标记已读；
 // 频道与关键词订阅管理（频道顺序保持，对照 ui-B6）。进入本页不联网；2000 条通知分批渲染 + content-visibility，切 tab 不重渲染列表。
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { signal } from '@preact/signals';
+import { effect, signal } from '@preact/signals';
 import type { NoticeDetail, NoticeItem, NoticeSource } from '../../types.ts';
-import { state, ctx, today, isMobile } from '../../app/context.ts';
+import { state, ctx, today, isMobile, loginDone } from '../../app/context.ts';
 import { push, pop, goTab, intent } from '../../app/nav.ts';
 import { registerKeys } from '../../app/keys.ts';
 import { toast } from '../../app/toast.ts';
@@ -25,6 +25,8 @@ const query = signal('');
 const filter = signal<Filter>('all');
 const busy = signal<'refresh' | 'more' | null>(null);
 const outcome = signal<{ f: Friendly; partial: boolean; more: boolean } | null>(null);
+// R11：手动刷新遇到「登录已过期」后重新登录成功，过期横幅随之收起（登录后的自动同步会更新通知），与空教室 UI9-4/UI10-2 一致
+effect(() => { if (loginDone.value && outcome.peek()?.f.kind === 'session-expired') outcome.value = null; });
 const exhausted = signal(false);
 
 const fail = (e: unknown) => { toast(classify(e).text, { kind: 'error' }); };

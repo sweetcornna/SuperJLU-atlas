@@ -145,3 +145,20 @@ test('UI10-2 会话真的过期（jwxt=expired）后在该页走登录表单：�
   assert.deepEqual(await page.evaluate(() => window.__days.slice(1)), first, '重查一次，楼宇和日期与原来相同');
   assert.deepEqual(errors, []);
 });
+
+// ---------------- R11 UI-1 ----------------
+test('R11 通知：刷新遇到会话过期 → 横幅「重新登录」→ 登录成功后不再显示「登录已过期」', async () => {
+  const { page, ctx, diag } = await open(browser, srv.url, { platform: 'macos' });
+  await page.locator('[data-tab="notices"]').first().click();
+  await page.waitForSelector('.nlist, .notices .empty');
+  await faults(page, { noticesRefresh: 'session' });
+  await page.getByRole('button', { name: '刷新通知' }).click();
+  const expired = page.locator('.notices .banner', { hasText: '登录已过期' });
+  await expired.waitFor();
+  await faults(page, {});
+  await expired.getByRole('button', { name: '重新登录' }).click();
+  await loginSaved(page);
+  await page.waitForTimeout(500);
+  assert.equal(await expired.count(), 0, '登录成功后不再显示登录已过期');
+  await clean(diag, ctx);
+});
