@@ -17,9 +17,10 @@ import type { NetworkChange, NetworkCommit } from './net/index.ts';
 import { normalizeUsername } from './auth/credentials.ts';
 import { emptySession } from './auth/sessions.ts';
 import { noticeMatchesText, noticeSource } from './notices/channels.ts';
-import { createNoticesModule } from './notices/index.ts';
+import { createNoticesModule, noticeOrder } from './notices/index.ts';
+import type { NoticeCache } from './notices/index.ts';
 import { searchRooms } from './rooms/search.ts';
-import { createRoomsModule } from './rooms/index.ts';
+import { createRoomsModule, ROOM_META_KEY } from './rooms/index.ts';
 import type { createAcademicModule } from './academic/index.ts';
 import type { AcademicSession } from './academic/index.ts';
 import { createCampusModule } from './campus/index.ts';
@@ -40,10 +41,11 @@ import type { WidgetStyle } from './widget/index.ts';
 
 export interface NetworkAssembly extends Pick<SuperJLU, 'auth' | 'vpn' | 'sessions'> {
   client: SchoolClient;
-  restore(route?: Route, owner?: string | null): Promise<void>;
+  restore(route?: Route, owner?: string | null, advance?: boolean): Promise<void>;
   records?(): NonNullable<StateArchive['auth']>;
   fence?(): void;
   installCredentials?(credentials: NonNullable<StateArchive['auth']>['credentials']): void;
+  installSession?(session: NonNullable<StateArchive['auth']>['session']): void;
   session(): AppState['session'];
   username(): string | undefined;
   savedAccounts(): string[];
@@ -74,7 +76,7 @@ export interface CoreDependencies {
     now: () => Date; simulatorBase?: string; onStep(route: Route, step: LoginStep): void; commit: NetworkCommit;
   }): NetworkAssembly;
   createNoticesModule?(context: ModuleContext): NoticesAssembly;
-  createRoomsModule?(context: ModuleContext): SuperJLU['rooms'];
+  createRoomsModule?(context: ModuleContext): SuperJLU['rooms'] & { reloadMeta?(): Promise<void> };
   createAcademicModule?(context: ModuleContext): SuperJLU['academic'];
   createCampusModule?(context: ModuleContext): SuperJLU['campus'];
   createNetworkModule?(context: ModuleContext): SuperJLU['network'];
@@ -126,7 +128,11 @@ function inferredCohort(username: string | undefined): number | null {
 export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): CoreApp {
   const clock: Clock = { now: options.now ?? (() => new Date()) };
   const now = () => localISO(clock.now());
-  const persist = createPersist(host);
+  let hostInfo: ReturnType<HostBridge['info']> | undefined;
+  const info = () => hostInfo ??= host.info();
+  let storeCas: Promise<boolean> | undefined;
+  const hasCas = () => storeCas ??= info().then(value => value.capabilities.includes('store-cas'));
+  const persist = createPersist(host.store, hasCas);
   const { store, patch } = createState();
   const dependencies: CoreDependencies = {
     createNetwork, createRoomsModule, createCampusModule, createNetworkModule, createUpdateModule,
@@ -141,6 +147,9 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
   let saved = blankSaved(), demo: ReturnType<typeof createDemo> | undefined;
   let epoch = 0;
   let initial: Promise<void> | undefined;
+  let pendingReset: AppState['storageReset'];
+  let pendingStateChange = false;
+  let resetting: Promise<void> | undefined;
   let draftNumber = 0;
   const draftOwner = stateWriterId();
   const loginGeneration = { direct: 0, webvpn: 0 };
@@ -153,11 +162,12 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
   let authRecords: StateArchive['auth'];
   let legacySessionHandled = false;
   let forgotten: string[] = [];
+  let storageReset: AppState['storageReset'];
   const legacyRecords = new Map<string, unknown>();
   const legacySessionKeys = new Set(['session', 'session-cas', 'session-vpn', 'session-pay', 'session-ilearn', 'session-xsxk', 'session-lib']);
   const archive = (): StateArchive => ({ version: 2, active: saved, inactive: [...profiles], migrationOwner,
-    auth: authRecords, legacySessionHandled, forgotten });
-  const writer = createStateWriter(host.store, archive, persistence => {
+    auth: authRecords, legacySessionHandled, forgotten, storageReset });
+  const writer = createStateWriter(host.store, hasCas, archive, persistence => {
     const previous = store.get().persistence;
     if (previous.state !== persistence.state || previous.message !== persistence.message) patch({ persistence });
   }, acceptExternal);
@@ -218,7 +228,7 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
     patch({ ...scheduleState(record), ...gradesState(record), demo: !!demo, account: record.account, prefs: record.prefs,
       exams: refreshedExams(record), officialGpa: record.officialGpa, completion: renderCompletion(record.completion, record.plan, record.schoolGrades, record.schoolSlots),
       notices: record.notices, subscriptions: record.subscriptions, sync: record.sync,
-      legacyLoginNeedsConfirmation: !record.account && record.migration?.requiresLogin || undefined, ...changes });
+      legacyLoginNeedsConfirmation: !record.account && record.migration?.requiresLogin || undefined, storageReset, ...changes });
   }
 
   async function acceptExternal(next: StateArchive) {
@@ -226,18 +236,21 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
       next.active.prefs.route !== saved.prefs.route;
     const sessionChanged = JSON.stringify(next.auth?.session) !== JSON.stringify(authRecords?.session);
     const credentialsChanged = JSON.stringify(next.auth?.credentials) !== JSON.stringify(authRecords?.credentials);
-    if (identityChanged || sessionChanged) invalidate();
+    const resetChanged = !sameReset(storageReset, next.storageReset);
+    if (identityChanged) invalidate();
     saved = next.active;
     profiles = new Map(next.inactive);
     authRecords = next.auth;
     migrationOwner = next.migrationOwner;
     legacySessionHandled = next.legacySessionHandled ?? false;
     forgotten = next.forgotten ?? [];
+    storageReset = next.storageReset;
     noticeScope = undefined;
     if (identityChanged || sessionChanged || credentialsChanged) {
-      await network?.restore(saved.prefs.route, saved.account?.username ?? null);
+      await network?.restore(saved.prefs.route, saved.account?.username ?? null, identityChanged);
     }
     if (!demo) restoreView(networkState());
+    else if (resetChanged) patch({ storageReset });
   }
 
   function commit(record: SavedState, changed: Partial<AppState>, deferWrite = false): Promise<void> {
@@ -252,8 +265,6 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
     return writer.save();
   }
   const allSessions = () => upcoming ??= termSessions(store.get().slots, store.get().calendar, store.get().periods);
-  let hostInfo: ReturnType<HostBridge['info']> | undefined;
-  const info = () => hostInfo ??= host.info();
   let effects: Promise<void> = Promise.resolve();
   let lastWidget: string | undefined;
   let lastReminders: { key: string; coveredThrough?: string | null; remaining?: number } | undefined;
@@ -419,6 +430,8 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
   }
   const customNotices = dependencies.createNoticesModule?.(ctx);
   let noticeScope: { epoch: number; module: ReturnType<typeof createNoticesModule> } | undefined;
+  const savedNotices = (): NoticeCache => ({ details: {}, pins_verified: {}, oaChannelById: {}, nextSubscription: 1,
+    ...saved.noticeMeta, items: saved.notices, subscriptions: saved.subscriptions });
   function noticesModule(): NoticesAssembly {
     if (customNotices) return customNotices;
     if (noticeScope?.epoch === epoch) return noticeScope.module;
@@ -429,13 +442,14 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
     const module = createNoticesModule({ ...ctx, requireCurrent: assertCurrent, subscriptionId: stateWriterId,
       async readCache() {
         assertCurrent();
-        return { details: {}, pins_verified: {}, oaChannelById: {}, nextSubscription: 1, ...saved.noticeMeta,
-          items: saved.notices, subscriptions: saved.subscriptions };
+        return savedNotices();
       },
-      async writeCache({ items, subscriptions, ...noticeMeta }, refresh) {
+      async writeCache(snapshot, refresh, previous) {
+        const { replayNoticeCache } = await import('./state-replay.ts');
         assertCurrent();
+        const { items, subscriptions, ...noticeMeta } = replayNoticeCache(previous, snapshot, savedNotices());
         const alreadyRead = new Set(saved.notices.filter(item => item.read).map(item => item.id));
-        const notices = items.map(item => alreadyRead.has(item.id) && !item.read ? { ...item, read: true } : item);
+        const notices = items.map(item => alreadyRead.has(item.id) && !item.read ? { ...item, read: true } : item).sort(noticeOrder);
         await commit({ ...saved, noticeMeta, notices, subscriptions }, { notices, subscriptions },
           refresh && noticeSyncGeneration === epoch);
       },
@@ -711,11 +725,15 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
     return { session: demo ? initialSession() : network?.session() ?? initialSession(), savedAccounts: network?.savedAccounts() ?? [] };
   }
 
-  function commitNetwork(change: NetworkChange, valid: () => boolean, activate: () => void): Promise<boolean> {
+  async function commitNetwork(change: NetworkChange, valid: () => boolean, activate: () => void): Promise<boolean> {
     const generation = epoch;
     const priorCredentials = authRecords?.credentials;
+    const priorSession = authRecords?.session;
+    const replay = change.action === 'refresh' && change.session && await hasCas()
+      ? (await import('./state-replay.ts')).replaySession : undefined;
     const records = () => ({
-      session: change.session ?? authRecords?.session ?? emptySession(saved.prefs.route),
+      session: replay ? replay(priorSession, change.session!, authRecords?.session)
+        : change.session ?? authRecords?.session ?? emptySession(saved.prefs.route),
       credentials: change.credentials === undefined ? authRecords?.credentials ?? null :
         replayCredentials(priorCredentials, change.credentials, authRecords?.credentials),
     });
@@ -728,11 +746,16 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
         legacySessionHandled: legacySessionHandled || change.action === 'logout' || change.action === 'login',
         forgotten: change.forgotten ? [...new Set([...forgotten, change.forgotten])] : forgotten };
     };
-    return writer.transaction(next, () => valid() &&
+    // A retry can install a newer session for the same account. Its changed fields
+    // are merged above. An account or route change still ends the operation.
+    return writer.transaction(next, (atomicRebase = false) => (valid() || atomicRebase && !!replay && priorSession !== authRecords?.session) &&
       (change.action === 'login' || change.action === 'logout' || change.action === 'forget' || generation === epoch), result => {
       activate();
       authRecords = result.auth;
-      if (authRecords) network?.installCredentials?.(authRecords.credentials);
+      if (authRecords) {
+        network?.installCredentials?.(authRecords.credentials);
+        if (replay && JSON.stringify(change.session) !== JSON.stringify(authRecords.session)) network?.installSession?.(authRecords.session);
+      }
       legacySessionHandled = result.legacySessionHandled ?? false;
       forgotten = result.forgotten ?? [];
       if (change.action === 'login' || change.action === 'logout' || change.action === 'route' || change.action === 'session') {
@@ -802,10 +825,11 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
   };
 
   function init(): Promise<void> {
-    if (store.get().ready) return writer.refresh().then(() => {});
+    if (store.get().ready) return resetting ?? writer.refresh().then(() => {});
     return initial ??= (async () => {
-      await waitForStateWrites();
-      const prior = await persist.get<SavedState | StateArchive>(STATE_KEY);
+      if (!await hasCas()) await waitForStateWrites();
+      const loaded = await writer.load();
+      const prior = loaded.value;
       if (prior) {
         saved = normalizeSaved(prior.version === 2 ? prior.active : prior, now());
         if (prior.version === 2) {
@@ -816,9 +840,10 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
           authRecords = prior.auth;
           legacySessionHandled = prior.legacySessionHandled ?? false;
           forgotten = prior.forgotten ?? [];
+          storageReset = prior.storageReset;
         }
       }
-      writer.restore(prior, archive());
+      writer.restore(loaded, archive());
       const unverifiedLegacySession = !legacySessionHandled && authRecords?.session.owner &&
         saved.migration?.imported.some(path => /^session\.(?:enc|json)$/.test(path));
       if (unverifiedLegacySession && authRecords && saved.migration) {
@@ -828,12 +853,12 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
         legacySessionHandled = true;
       }
       let migrated = false;
-      if (host.legacy) {
+      if (host.legacy && !pendingReset) {
         const { migrateLegacy } = await import('./migrate/index.ts');
         const active = saved.account?.username ?? null;
         const owner = migrationOwner === undefined ? active : migrationOwner;
         const target = owner === active ? (prior && saved) : profiles.get(owner);
-        const migrationPersist: Persist = {
+        const migrationPersist: typeof persist = {
           ...persist,
           get: name => name === 'credentials' || legacySessionKeys.has(name) ? networkPersist.get(name) : persist.get(name),
           async set(name, value) {
@@ -876,7 +901,7 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
       authRecords = network?.records?.();
       const upgrading = authRecords && !(prior?.version === 2 && prior.auth) && (prior || authRecords.session.owner || authRecords.credentials);
       if (migrated || upgrading || unverifiedLegacySession) await writer.transaction(archive, () => true, () => {});
-      else writer.restore(prior, archive());
+      else writer.restore(loaded, archive());
       if (upgrading) {
         const old = (await host.store.list()).filter(name => name === 'credentials' || legacySessionKeys.has(name));
         await Promise.all(old.map(name => persist.delete(name)));
@@ -884,21 +909,32 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
       legacyRecords.clear();
       await customNotices?.init?.();
       if (saved.account && !saved.explicitCohort) saved = { ...saved, prefs: { ...saved.prefs, cohort: inferredCohort(saved.account.studentId ?? saved.account.username) } };
+      while (pendingReset || pendingStateChange) {
+        const notice = pendingReset;
+        pendingReset = undefined;
+        pendingStateChange = false;
+        if (notice) await resetStorage(notice);
+        else await writer.refresh(true);
+      }
       restoreView();
       patch({ ready: true, session: network?.session() ?? initialSession(), savedAccounts: network?.savedAccounts() ?? [] });
-      host.on(event => {
-        if (event.type === 'network') patch({ network: { ...store.get().network, online: event.online } });
-        if (event.type === 'resume') {
-          void resume().catch(() => {});
-        }
-        if (event.type === 'pause') {
-          void writer.flush().catch(() => {});
-          void customNotices?.flush?.().catch(() => {});
-        }
-      });
       if (typeof window !== 'undefined') window.addEventListener('focus', () => { void resume().catch(() => {}); });
       automaticPublish();
     })();
+  }
+
+  function resetStorage(notice: NonNullable<AppState['storageReset']>) {
+    cancelLogin('direct');
+    cancelLogin('webvpn');
+    network?.fence?.();
+    invalidate();
+    return writer.reset().then(() => {
+      legacySessionHandled = true;
+      storageReset = notice;
+      patch({ storageReset });
+      automaticPublish(true);
+      return writer.save();
+    });
   }
 
   async function resume() {
@@ -1151,6 +1187,15 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
       day: (date, building) => live(modules.rooms && (() => modules.rooms!.day(date, building))),
     },
     notices: {
+      async dismissStorageReset() {
+        const notice = store.get().storageReset;
+        await init();
+        if (!notice) return;
+        await writer.transaction(() => ({ ...archive(), storageReset: undefined }), () => sameReset(notice, storageReset), () => {
+          storageReset = undefined;
+          patch({ storageReset });
+        });
+      },
       refresh: opts => noticeAction(async () => { if (!demo) await noticesModule().refresh(opts); }),
       search(q) {
         const keyword = q.trim().toLowerCase();
@@ -1272,5 +1317,33 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
     } },
     syncDiagnostics: () => ({ http: { ...syncDiagnosticsValue.http }, emap: { ...syncDiagnosticsValue.emap } }),
   };
+  host.on(event => {
+    if (event.type === 'storeChanged') {
+      if (event.names.includes(STATE_KEY)) {
+        if (store.get().ready) {
+          void writer.refresh(true).then(changed => { if (changed) automaticPublish(true); }).catch(() => {});
+        } else pendingStateChange = true;
+      }
+      if (event.names.includes(ROOM_META_KEY)) void modules.rooms?.reloadMeta?.().catch(() => {});
+    }
+    if (event.type === 'storageReset') {
+      const notice = { reason: event.reason, at: now() };
+      if (!store.get().ready) pendingReset = notice;
+      else {
+        const task = resetStorage(notice).finally(() => { if (resetting === task) resetting = undefined; });
+        resetting = task;
+        void task.catch(() => {});
+      }
+    }
+    if (!store.get().ready) return;
+    if (event.type === 'network') patch({ network: { ...store.get().network, online: event.online } });
+    if (event.type === 'resume') void resume().catch(() => {});
+    if (event.type === 'pause') {
+      void writer.flush().catch(() => {});
+      void customNotices?.flush?.().catch(() => {});
+    }
+  });
   return app;
 }
+
+const sameReset = (a: AppState['storageReset'], b: AppState['storageReset']) => a?.at === b?.at && a?.reason === b?.reason;

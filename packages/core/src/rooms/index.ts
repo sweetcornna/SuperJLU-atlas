@@ -11,7 +11,7 @@ import { roomMatches } from './search.ts';
 const APP = 'kxjas';
 const root = '/jwapp/sys/kxjas/';
 const pageSize = 200;
-const metaKey = 'rooms_meta';
+export const ROOM_META_KEY = 'rooms_meta';
 const favoritesKey = 'room_favorites';
 const campuses = ['前卫', '南岭', '新民', '朝阳', '南湖', '和平'].map((name, i) => ({ id: `0${i + 1}`, name }));
 const campusFields = ['XXXQDM', 'XQDM', 'XXXQ', 'SZXQ'];
@@ -179,11 +179,12 @@ function dictionary(rows: Row[]): { id: string; name: string; campusId: string }
 export function createRoomsModule(ctx: Context) {
   let cached: CachedMeta | null = null;
   let pending: Promise<CachedMeta> | undefined;
+  let stored: Promise<CachedMeta | null> | undefined;
   const days = new Map<string, { until: number; value: Promise<RoomDay[]> }>();
 
   async function loadMeta(): Promise<CachedMeta> {
     const { client, clock, persist } = ctx;
-    const old = cached ?? await persist.get<CachedMeta>(metaKey);
+    const old = cached ?? await (stored ?? persist.get<CachedMeta>(ROOM_META_KEY));
     if (validMeta(old) && old.route === client.route && clock.now().getTime() - old.at < ROOM_META_TTL_MS) return old;
     const raw = await client.emap(APP, 'modules/kxjscx.do').catch((error: unknown) => {
       if (!(error instanceof NetworkError) || ![400, 404, 405, 415].includes(error.status ?? 0)) throw error;
@@ -241,13 +242,18 @@ export function createRoomsModule(ctx: Context) {
     }
     const result: CachedMeta = { at: clock.now().getTime(), route: client.route, protocol,
       data: { campuses: knownCampuses, buildings: [...buildings.values()], types: types.map(({ id, name }) => ({ id, name })), fields: protocol.search } };
-    await persist.set(metaKey, result);
+    await persist.set(ROOM_META_KEY, result);
     return result;
   }
 
   function metadata() {
     if (cached?.route === ctx.client.route && ctx.clock.now().getTime() - cached.at < ROOM_META_TTL_MS) return Promise.resolve(cached);
-    return pending ??= loadMeta().then(value => (cached = value)).finally(() => { pending = undefined; });
+    if (pending) return pending;
+    const task = loadMeta().then(value => {
+      if (pending === task) cached = value;
+      return value;
+    }).finally(() => { if (pending === task) pending = undefined; });
+    return pending = task;
   }
 
   async function list(q: RoomQuery, building: string, info: CachedMeta): Promise<Room[]> {
@@ -331,11 +337,22 @@ export function createRoomsModule(ctx: Context) {
   };
 
   return Object.assign(module, {
+    async reloadMeta() {
+      cached = null;
+      pending = undefined;
+      days.clear();
+      const reading = ctx.persist.get<CachedMeta>(ROOM_META_KEY);
+      stored = reading;
+      try {
+        const result = await reading;
+        if (stored === reading && !pending && validMeta(result)) cached = result;
+      } finally { if (stored === reading) stored = undefined; }
+    },
     async clearMeta() {
       try { await pending; } finally {
         cached = null;
         days.clear();
-        await ctx.persist.delete(metaKey);
+        await ctx.persist.delete(ROOM_META_KEY);
       }
     },
     async favorites() { return await ctx.persist.get<string[]>(favoritesKey) ?? []; },

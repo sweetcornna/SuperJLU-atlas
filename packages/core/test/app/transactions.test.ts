@@ -4,10 +4,11 @@ import * as fc from 'fast-check';
 import { createSuperJLU } from '../../src/index.ts';
 import type { SavedState, StateArchive } from '../../src/state.ts';
 import { blankSaved } from '../../src/state.ts';
+import { gpaPaths } from '../../src/jwxt/official.ts';
 import type { CoreApp } from '../../src/app.ts';
 import type { AppState } from '../../src/api.ts';
 import { createFixtureServer } from '../net/flow-fixtures.ts';
-import { makeHost, makeSchool } from './fake.ts';
+import { makeCasHost, makeHost, makeSchool } from './fake.ts';
 
 const now = () => new Date('2026-09-06T23:30:00Z');
 const account = (app: CoreApp) => app.state.get().account?.username ?? '';
@@ -766,4 +767,287 @@ test('Android R3A-6：宿主返回成功但没有换档时，写后核验报告�
   const reopened = createSuperJLU(host, { now });
   await reopened.init();
   assert.equal(reopened.state.get().prefs.theme, 'dark');
+});
+
+test('FX-R5 / R3W-1 / R3A-1 / Apple P3-11：双实例和三实例从同一修订号提交，冲突后逐项重放', async t => {
+  const runs = 24;
+  let conflicts = 0;
+  const roundTimes: number[] = [];
+  for (const count of [2, 3]) {
+    await fc.assert(fc.asyncProperty(fc.array(fc.shuffledSubarray(['overlay', 'subscription', 'setting'], { minLength: count, maxLength: count }),
+      { minLength: 3, maxLength: 7 }), async rounds => {
+      const { host, attempts } = makeCasHost();
+      const apps = Array.from({ length: count }, () => createSuperJLU({ ...host }, { now }));
+      await Promise.all(apps.map(app => app.init()));
+      const compare = host.store.compareAndSet!;
+      const overlays: string[] = [], subscriptions: string[] = [];
+      let reminder = 0;
+      for (const [round, operations] of rounds.entries()) {
+        const arrived: (() => void)[] = [];
+        const original = attempts.length;
+        host.store.compareAndSet = async (name, expected, value) => {
+          if (arrived.length < count) {
+            await new Promise<void>(resolve => { arrived.push(resolve); if (arrived.length === count) arrived.forEach(done => done()); });
+          }
+          return compare(name, expected, value);
+        };
+        const started = performance.now();
+        await Promise.all(apps.map((app, i) => ({
+          overlay: () => {
+            const name = `课程 ${round}:${i}`;
+            overlays.push(name);
+            return app.schedule.overlay({ op: 'add', slot: { ...slot, name } });
+          }, subscription: async () => {
+            const keyword = `通知 ${round}:${i}`;
+            subscriptions.push(keyword);
+            await app.notices.subscribe(keyword);
+          }, setting: () => app.settings.set('classReminderMinutes', reminder = round + 1),
+        })[operations[i] as 'overlay' | 'subscription' | 'setting']()));
+        roundTimes.push(performance.now() - started);
+        const writes = attempts.slice(original);
+        assert.equal(writes.length >= count * 2 - 1, true);
+        assert.equal(new Set(writes.slice(0, count).map(write => write.expected)).size, 1);
+        conflicts += writes.filter(write => write.written === null).length;
+        const restored = createSuperJLU(host, { now });
+        await restored.init();
+        assert.deepEqual(restored.state.get().slots.map(item => item.name).sort(), [...overlays].sort());
+        assert.deepEqual(restored.state.get().subscriptions.map(item => item.keyword).sort(), [...subscriptions].sort());
+        assert.equal(restored.state.get().prefs.classReminderMinutes, reminder || null);
+      }
+    }), { seed: 20261208, numRuns: runs });
+  }
+  roundTimes.sort((a, b) => a - b);
+  t.diagnostic(`${runs * 2} 组并发模型，${roundTimes.length} 轮，${conflicts} 次原子写入冲突，每轮耗时中位数 ${roundTimes[Math.floor(roundTimes.length / 2)]!.toFixed(2)} ms`);
+});
+
+test('FX-R5：持续冲突结束于保存错误，GPA 缓存也使用条件写入', async t => {
+  const { host, attempts, values } = makeCasHost();
+  const app = createSuperJLU(host, { now, client: makeSchool().client });
+  assert.equal((await app.sync.module('officialGpa')).status, 'ok');
+  assert.ok(attempts.some(write => write.name === 'gpa_endpoint' && write.written !== null));
+  const before = values.get('core_state');
+  const expected: number[] = [];
+  host.store.compareAndSet = async (name, rev) => {
+    assert.equal(name, 'core_state');
+    expected.push(rev);
+    await host.store.set(name, before);
+    return null;
+  };
+  const started = performance.now();
+  await assert.rejects(app.settings.set('theme', 'dark'), { code: 'io' });
+  assert.ok(expected.length > 1);
+  assert.deepEqual(expected, expected.map((_, i) => expected[0]! + i));
+  assert.equal(app.state.get().persistence.state, 'error');
+  assert.deepEqual(values.get('core_state'), before);
+  t.diagnostic(`${expected.length} 次竞争写入后报错，含批处理等待 ${(performance.now() - started).toFixed(2)} ms`);
+});
+
+test('FX-R5：收到外部档案变更时立即刷新订阅和设置，已经发起的成绩同步正常提交', async () => {
+  const { host, emit } = makeCasHost();
+  const school = makeSchool();
+  const app = createSuperJLU(host, { now, client: school.client });
+  const other = createSuperJLU({ ...host, on: makeHost().host.on }, { now });
+  await app.init();
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const emap = school.client.emap;
+  school.client.emap = async (...args) => {
+    if (args[1].endsWith('/xscjcx.do')) { entered.resolve(); await release.promise; }
+    return emap(...args);
+  };
+  const syncing = app.sync.module('grades');
+  await entered.promise;
+  try {
+    await other.notices.subscribe('外部订阅');
+    await other.settings.set('theme', 'dark');
+    let notified = false;
+    const stop = app.state.subscribe(() => { notified = true; });
+    emit({ type: 'storeChanged', names: ['gpa_endpoint'] });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(notified, false);
+    emit({ type: 'storeChanged', names: ['core_state'] });
+    await new Promise(resolve => setImmediate(resolve));
+    stop();
+    assert.ok(notified);
+    assert.equal(app.state.get().sync.grades.status, 'running');
+    assert.equal(app.state.get().prefs.theme, 'dark');
+    assert.equal(app.state.get().subscriptions[0]?.keyword, '外部订阅');
+  } finally { release.resolve(); }
+  assert.equal((await syncing).status, 'ok');
+  await other.init();
+  assert.equal(other.state.get().grades[0]?.name, '数学');
+  assert.equal(other.state.get().subscriptions[0]?.keyword, '外部订阅');
+});
+
+test('FX-R5 / core-B18：同一账号的外部会话检查不会打断已经发出的教务请求', async () => {
+  const { host, emit } = makeCasHost();
+  const school = createFixtureServer(true, ['A', 'B']);
+  school.requireSecondFactor = false;
+  Object.assign(host, { http: school.host.http, image: school.host.image });
+  const app = createSuperJLU(host, { now });
+  const other = createSuperJLU({ ...host, on: makeHost().host.on }, { now });
+  assert.equal((await app.auth.start('A', 'good', true)).step, 'success');
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const request = host.http.request;
+  host.http.request = async req => {
+    if (req.url.endsWith('/xscjcx.do')) { entered.resolve(); await release.promise; }
+    return request(req);
+  };
+  const syncing = app.sync.module('grades');
+  await entered.promise;
+  try {
+    assert.ok((await other.sessions!.check('cas')).checkedAt);
+    emit({ type: 'storeChanged', names: ['core_state'] });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(app.state.get().sync.grades.status, 'running');
+  } finally { release.resolve(); }
+  const result = await syncing;
+  assert.equal(result.status, 'ok', JSON.stringify(result));
+  assert.equal(app.state.get().grades[0]?.name, 'A:school');
+});
+
+test('FX-R5 / core-B18：不同实例同时保存 CAS 和 VPN 检查时间', async () => {
+  const { host, attempts } = makeCasHost();
+  const school = createFixtureServer(true, ['A']);
+  school.requireSecondFactor = false;
+  Object.assign(host, { http: school.host.http, image: school.host.image });
+  const app = createSuperJLU(host, { now });
+  const other = createSuperJLU({ ...host, on: makeHost().host.on }, { now });
+  assert.equal((await app.vpn.start('A', 'good', true)).step, 'success');
+  await other.init();
+  const compare = host.store.compareAndSet!;
+  const waiting: (() => void)[] = [];
+  host.store.compareAndSet = async (...args) => {
+    if (waiting.length < 2) await new Promise<void>(resolve => { waiting.push(resolve); if (waiting.length === 2) waiting.forEach(done => done()); });
+    return compare(...args);
+  };
+  await Promise.all([app.sessions!.check('cas'), other.sessions!.check('vpn')]);
+  assert.ok(attempts.some(write => write.written === null));
+  const reopened = createSuperJLU(host, { now });
+  await reopened.init();
+  for (const site of ['cas', 'vpn']) assert.ok(reopened.sessions!.list().find(entry => entry.id === site)?.checkedAt);
+});
+
+test('FX-R5：初始化读档期间收到的外部写入会在首屏前重读', async () => {
+  const { host, emit, values } = makeCasHost();
+  const app = createSuperJLU(host, { now });
+  const get = host.store.getVersioned!;
+  host.store.getVersioned = async key => {
+    const loaded = await get(key);
+    host.store.getVersioned = get;
+    const active = blankSaved();
+    active.prefs.theme = 'dark';
+    await host.store.set(key, { version: 2, active, inactive: [] });
+    emit({ type: 'storeChanged', names: [key] });
+    return loaded;
+  };
+  await app.init();
+  assert.ok(values.has('core_state'));
+  assert.equal(app.state.get().prefs.theme, 'dark');
+});
+
+test('FX-R5：迁入旧版绩点路径时保留其他实例刚发现的路径', async () => {
+  const { host, values } = makeCasHost();
+  const compare = host.store.compareAndSet!;
+  const get = host.store.get;
+  const discovered = gpaPaths[1]!;
+  host.legacy = {
+    async list() { return ['data/gpa_endpoint.txt']; },
+    async read() { return Buffer.from(gpaPaths[0]!).toString('base64'); },
+  };
+  host.store.set = async (name, value) => {
+    assert.notEqual(name, 'gpa_endpoint', '共享缓存必须通过 CAS 写入');
+    values.set(name, value);
+  };
+  host.store.get = async name => {
+    if (name === 'gpa_endpoint') assert.fail('从同一修订号判断路径是否存在');
+    return get(name);
+  };
+  host.store.compareAndSet = async (name, rev, value) => {
+    if (name === 'gpa_endpoint') assert.equal(await compare(name, rev, discovered), rev + 1);
+    return compare(name, rev, value);
+  };
+  await createSuperJLU(host, { now }).init();
+  assert.equal(values.get('gpa_endpoint'), discovered);
+});
+
+test('FX-R5：教室元数据变更刷新内存缓存', async () => {
+  const { host, emit } = makeCasHost();
+  const meta = (name: string) => ({ at: now().getTime(), route: 'direct',
+    protocol: { fields: [], dicts: {}, action: 'modules/kxjscx/cxkxjs.do' },
+    data: { campuses: [{ id: '01', name }], buildings: [], types: [] } });
+  await host.store.set('rooms_meta', meta('旧校区'));
+  const app = createSuperJLU(host, { now });
+  assert.equal((await app.rooms.meta()).campuses[0]?.name, '旧校区');
+  await host.store.set('rooms_meta', meta('新校区'));
+  emit({ type: 'storeChanged', names: ['rooms_meta'] });
+  assert.equal((await app.rooms.meta()).campuses[0]?.name, '新校区');
+});
+
+test('FX-R5 / Apple P1-1：启动读档期间收到存储重置，提示保留到用户确认并重启', async () => {
+  const { host, emit } = makeCasHost();
+  for (const name of ['get', 'getVersioned'] as const) {
+    const get = host.store[name]!;
+    host.store[name] = async key => {
+      host.store[name] = get;
+      emit({ type: 'storageReset', reason: 'key-missing' });
+      return get(key);
+    };
+  }
+  const app = createSuperJLU(host, { now });
+  await app.init();
+  assert.deepEqual(app.state.get().storageReset, { reason: 'key-missing', at: '2026-09-07T07:30:00' });
+  await app.settings.set('theme', 'dark');
+  const reopened = createSuperJLU(host, { now });
+  await reopened.init();
+  assert.deepEqual(reopened.state.get().storageReset, app.state.get().storageReset);
+  await reopened.notices.dismissStorageReset!();
+  await app.init();
+  assert.equal(app.state.get().storageReset, undefined);
+  assert.equal(app.state.get().prefs.theme, 'dark');
+  const confirmed = createSuperJLU(host, { now });
+  await confirmed.init();
+  assert.equal(confirmed.state.get().storageReset, undefined);
+});
+
+test('FX-R5：运行中存储重置会丢弃尚未落盘的旧档案改动', async () => {
+  const { host, emit, values } = makeCasHost();
+  values.set('core_state', { ...blankSaved(), account: { username: 'old' } });
+  const app = createSuperJLU(host, { now });
+  await app.init();
+  const pending = Promise.withResolvers<void>();
+  app.state.subscribe(state => { if (state.prefs.theme === 'dark') pending.resolve(); });
+  const editing = app.settings.set('theme', 'dark');
+  await pending.promise;
+  await host.store.delete('core_state');
+  emit({ type: 'storageReset', reason: 'corrupt' });
+  await editing.catch(() => {});
+  await app.init();
+  const reopened = createSuperJLU(host, { now });
+  await reopened.init();
+  assert.equal(reopened.state.get().account, null);
+  assert.equal(reopened.state.get().prefs.theme, 'system');
+  assert.equal(reopened.state.get().storageReset?.reason, 'corrupt');
+});
+
+test('FX-R5：存储在条件写入途中重置时，旧保存操作收到错误', async () => {
+  const { host, emit } = makeCasHost();
+  const app = createSuperJLU(host, { now });
+  await app.settings.set('theme', 'light');
+  const compare = host.store.compareAndSet!;
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  host.store.compareAndSet = async (...args) => {
+    host.store.compareAndSet = compare;
+    entered.resolve();
+    await release.promise;
+    return compare(...args);
+  };
+  const editing = assert.rejects(app.settings.set('theme', 'dark'), { code: 'io' });
+  await entered.promise;
+  await host.store.delete('core_state');
+  emit({ type: 'storageReset', reason: 'corrupt' });
+  release.resolve();
+  await editing;
+  await app.init();
+  assert.equal(app.state.get().prefs.theme, 'system');
+  assert.equal(app.state.get().storageReset?.reason, 'corrupt');
 });

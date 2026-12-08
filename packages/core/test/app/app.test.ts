@@ -79,6 +79,7 @@ test('R3A-5 / R3W-4 / Apple P2-4：快照和提醒覆盖整学期，应用停课
   const widget = record.widgets.at(-1)!;
   assert.equal(widget.generatedAt, '2026-09-07T07:30:00');
   assert.equal(widget.termBoundary, '2027-01-25');
+  assert.equal(widget.coveredThrough, '2027-01-24');
   assert.equal(widget.sessions.length, 16);
   assert.deepEqual(widget.sessions.slice(0, 2).map(item => [item.title, item.start]), [['自习', '2026-09-07T10:00:00'], ['数学', '2026-09-14T08:00:00']]);
   assert.equal(widget.sessions.at(-1)?.start, '2026-12-21T08:00:00');
@@ -470,10 +471,25 @@ test('ui-P3：重复请求相同课表只发布一次，25 门课快照留出整
   assert.equal(record.widgets.length, 1);
   assert.equal(record.notifications.length, 1);
   assert.equal(record.widgets[0]?.sessions.length, 500);
+  assert.equal(record.widgets[0]?.coveredThrough, '2027-01-24');
   assert.equal(record.notifications[0]?.length, 500);
   const bytes = Buffer.byteLength(JSON.stringify(record.widgets[0]));
   assert.ok(bytes <= 256 * 1024);
   t.diagnostic(`快照 ${bytes} B，初始化和首次发布 ${elapsed.toFixed(2)} ms`);
+});
+
+test('FX-R5 / R3A-5 / R3W-4：小组件区分未知学期和整周无课', async () => {
+  const { host, record } = makeHost();
+  const school = makeSchool();
+  school.responses.cxxszhxqkb = [];
+  const app = createSuperJLU(host, { now: () => new Date('2026-09-06T16:30:00Z'), client: school.client });
+  await app.init();
+  await app.widgets.publish();
+  assert.equal(record.widgets.at(-1)?.coveredThrough, null);
+  await app.sync.all();
+  await app.widgets.publish();
+  assert.equal(record.widgets.at(-1)?.coveredThrough, '2027-01-24');
+  assert.deepEqual(record.widgets.at(-1)?.sessions, []);
 });
 
 test('core-B34：整体改期在个人接口为空时更新课表、提醒和日历', async () => {

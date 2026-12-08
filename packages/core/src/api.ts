@@ -134,6 +134,7 @@ export interface AppState {
   sync: Record<ModuleId, ModuleStatus>;
   update: { latest: string; url: string; notes: string } | null;
   legacyLoginNeedsConfirmation?: boolean; // 旧版离线资料已导入，会话需要重新登录
+  storageReset?: { reason: 'key-missing' | 'corrupt'; at: string }; // 本地存储已重置，等待用户确认
   classReminderCoveredThrough?: string | null; // 宿主实际登记的最晚提醒日期 YYYY-MM-DD
   persistence?: { state: 'saved' | 'pending' | 'error'; message?: string }; // v1.1：本地写盘状态，error 时 UI 提示"未保存"，pause 会重试
 }
@@ -200,6 +201,7 @@ export interface SuperJLU {
     catalog?(): { id: NoticeChannel; name: string; group: string }[];
     watch?(channel?: NoticeChannel): Promise<NoticeMatch[]>;
     matches?(since?: string): Promise<NoticeMatch[]>;
+    dismissStorageReset?(): Promise<void>;
     channels(): { id: NoticeSource; name: string; group: string }[];
   };
   plan?: { courses(query?: PlanCourseQuery): PlanCourseView[] };
