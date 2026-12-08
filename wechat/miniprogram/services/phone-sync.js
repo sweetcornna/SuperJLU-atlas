@@ -31,7 +31,16 @@ function exam(v){
 }
 function calendar(v){record(v);if(!Object.keys(v).length)return {};const monday=date(v.first_monday);if(monday&&weekdayOf(monday)!==1)fail('校历第一周起始日不是周一');return {term:text(v.term,40),start_date:date(v.start_date),first_monday:monday,total_weeks:int(v.total_weeks,0,60),teaching_weeks:int(v.teaching_weeks,0,60)};}
 function periods(v){record(v);const out={};if(Object.keys(v).length>20)fail('节次过多');for(const key of Object.keys(v)){if(!/^(?:[1-9]|1\d|20)$/.test(key))fail('节次序号无效');const pair=list(v[key],2);if(pair.length!==2||pair.some(x=>typeof x!=='string'||!/^([01]\d|2[0-3]):[0-5]\d$/.test(x)))fail('节次时间无效');out[key]=pair.slice();}return out;}
-function completion(v){if(v===null||v===undefined)return null;record(v);return {plan:text(v.plan),required:num(v.required,0,1000,true),earned:num(v.earned,0,1000,true),groups:list(v.groups,200).map(g=>{record(g);const required=num(g.required,0,1000,true),earned=num(g.earned,0,1000,true);return {name:text(g.name),required,earned,passed:g.passed===true,missing:required!==null&&earned!==null?Math.max(0,required-earned):null};})};}
+function completion(v){
+  if(v===null||v===undefined)return null;
+  record(v);
+  return {plan:text(v.plan),required:num(v.required,0,1000,true),earned:num(v.earned,0,1000,true),groups:list(v.groups,200).map(g=>{
+    record(g);
+    const required=num(g.required,0,1000,true),earned=num(g.earned,0,1000,true);
+    return {name:text(g.name),required,earned,inProgress:num(g.inProgress??0,0,1000),passed:g.passed===true,
+      missing:required!==null&&earned!==null?Math.max(0,required-earned):null};
+  })};
+}
 function plan(v){if(v===null||v===undefined)return null;record(v);return {courses:list(v.courses).map(c=>{record(c);if(!['已修','未通过','在修','未修'].includes(c.status))fail('培养方案修读状态无效');return {name:text(c.name),code:text(c.code,80),credit:num(c.credit,0,100,true),group:text(c.group),nature:text(c.nature,80),term:text(c.term,40),score:text(c.score,40),status:c.status};})};}
 const prefix='SUPERJLU-PHONE-1\n';
 function captureTime(value,now=Date.now()){

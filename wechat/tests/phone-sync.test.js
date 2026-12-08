@@ -6,7 +6,7 @@ const {calculate,selection}=require('../miniprogram/utils/grades');
 const {examList}=require('../miniprogram/utils/academic');
 const {createGradeRules}=require('../miniprogram/vendor/core');
 const bookmark=require('../miniprogram/data/phone-bookmark');
-const {matrix,examples,groupRows}=require('../../packages/core/test/jwxt/plan-matrix.cjs');
+const {matrix,examples,groupRows,statusMatrix}=require('../../packages/core/test/jwxt/plan-matrix.cjs');
 const origin='https://iedu.jlu.edu.cn';
 function fixture(){const t=new Date().toISOString();return {version:1,origin,capturedAt:t,data:{courses:[{name:'测试课程',teacher:'测试教师',location:'教一101',weekday:1,start:1,end:2,weeks:[1,2]}],grades:[],exams:[],calendar:{},periods:{},completion:null,updated:t,module_updated:{courses:t},failures:[]}};}
 const encode=p=>'SUPERJLU-PHONE-1\n'+JSON.stringify(p);
@@ -46,43 +46,50 @@ test('Safari bookmark refuses other origins and never exports a rejected school 
 test('a failed optional browser module is explicitly empty while successful courses remain importable',async()=>{
  const h=browserHarness({denyGrades:true});await h.run();const result=parse(h.all.find(e=>e.tag==='textarea').value);assert.equal(result.snapshot.courses.length,1);assert.equal(result.snapshot.grades.length,0);assert.ok(result.snapshot.failures.includes('grades'));
 });
-test('R14-1 / R15-2 / R15-4：随包书签读取与导入后，培养方案筛选和课组学分一致',async t=>{
+test('R16-2 / R16-4：随包书签读取与导入后，培养方案筛选和课组学分一致',async t=>{
  const {calls}=await boot('real');
- for(const entry of [...examples,...matrix])await t.test(entry.title,async()=>{
+ for(const entry of [...examples,...matrix,...statusMatrix])await t.test(entry.title,async()=>{
   const h=browserHarness({schoolRows:{xscjcx:entry.grades,cxscfakzkc:entry.plan,cxscfakz:groupRows,cxxszhxqkb:entry.slots??[]}});
   await h.run();
   const sync=page('browser-sync');
   wx.getClipboardData=o=>o.success({data:h.all.find(e=>e.tag==='textarea').value});
   sync.paste();
+  assert.ok(sync.data.preview,sync.data.error);
   sync.agree(event({},['local']));
   sync.apply();
   await calls.findLast(c=>c[0]==='modal')[1].success({confirm:true});
   const plan=page('plan');
   await plan.onShow();
   assert.deepEqual(plan.data.courses.map(c=>[c.code,c.status,c.score]),entry.expected);
-  for(const status of ['已修','未修']){
+  for(const status of plan.data.filters.slice(1)){
    plan.filter(event({filter:status}));
    assert.deepEqual(plan.data.courses.map(c=>c.code),entry.expected.filter(([,value])=>value===status).map(([code])=>code));
   }
   const earned=entry.expected.filter(([,status])=>status==='已修').length*2,other=entry.otherEarned??0;
-  assert.deepEqual(plan.data.groups.map(g=>[g.name,g.earned]),[['专业必修',earned-other],['公共必修',other]]);
+  const inProgress=entry.expected.filter(([,status])=>status==='在修').length*2;
+  const groups=plan.data.groups.map(g=>[g.name,g.earned,g.inProgress]);
+  assert.deepEqual(groups,[['专业必修',earned-other,inProgress],['公共必修',other,0]]);
  });
 });
-test('R15-1：回放同一份方案和课组，微信导入后与 App 各级已获学分一致',async()=>{
+test('R16-3：学业完成接口只给平铺课组，微信导入后与 App 父子课组学分一致',async()=>{
  const {createSuperJLU}=await import('../../packages/core/src/index.ts');
  const {makeHost,makeSchool}=await import('../../packages/core/test/app/fake.ts');
  const {host}=makeHost(),{client,responses}=makeSchool();
  const replay=require('../../tests/fixtures/replay/replay.json');
  const recorded=Object.assign({},...Object.values(replay).map(({datas})=>datas));
  const parents=recorded.kzcx.rows;
+ const flat=parents.map(({KZH,KZM,YQXF,WCXF})=>KZH==='G2'
+  ? {KZH,KZM:'学业完成接口的劳动教育',YQXF,WCXF:1}
+  : {KZH,KZM,YQXF,WCXF}).reverse();
  const schoolRows={grpyfacx:recorded.cxscfa.rows,cxxsscfa:recorded.cxscfa.rows,
-  kzcx:parents,cxscfakz:parents,cxscfakzkc:recorded.cxscfakzkc.rows,xscjcx:[]};
+  kzcx:parents,cxscfakz:flat,cxscfakzkc:recorded.cxscfakzkc.rows,xscjcx:[]};
  Object.assign(responses,schoolRows);
  const app=createSuperJLU(host,{client});
  const synced=await app.sync.all();
  assert.deepEqual([synced.plan.status,synced.completion.status],['ok','ok']);
- const allGroups=groups=>groups.flatMap(g=>[[g.name,g.earned],...allGroups(g.children)]);
- const expected=[['通识教育',5],['思政类课程',5],['劳动教育',0],['专业核心',4],['核心-必修',4]];
+ const credits=g=>[g.name,g.earned,g.inProgress];
+ const allGroups=groups=>groups.flatMap(g=>[credits(g),...allGroups(g.children)]);
+ const expected=[['通识教育',5,2],['思政类课程',5,0],['劳动教育',1,2],['专业核心',4,0],['核心-必修',4,0]];
  const appGroups=allGroups(app.state.get().completion.groups).filter(([name])=>name!=='其他课程');
  assert.deepEqual(appGroups,expected);
 
@@ -97,7 +104,12 @@ test('R15-1：回放同一份方案和课组，微信导入后与 App 各级已�
  await calls.findLast(c=>c[0]==='modal')[1].success({confirm:true});
  const plan=page('plan');
  await plan.onShow();
- assert.deepEqual(plan.data.groups.map(g=>[g.name,g.earned]),appGroups);
+ assert.deepEqual(plan.data.groups.map(credits),appGroups);
+ const treeRequests=h.requests.filter(r=>r.url.endsWith('/kzcx.do'));
+ assert.equal(treeRequests.length,1);
+ assert.equal(treeRequests[0].url,origin+'/jwapp/sys/xsfacx/modules/pyfacxepg/kzcx.do');
+ assert.deepEqual(JSON.parse(new URLSearchParams(treeRequests[0].options.body).get('querySetting')),
+  [{name:'PYFADM',value:recorded.cxscfa.rows[0].PYFADM,linkOpt:'AND',builder:'equal'}]);
 });
 
 test('R16-1：书签有单科绩点、没有分数时可预览并导入整份数据',async()=>{

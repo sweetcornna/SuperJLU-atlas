@@ -16,13 +16,12 @@ export interface CompletionData {
   plan: string; totalRequired: number; totalEarned: number; groups: PlanNode[]; fetchedAt: string;
 }
 
-function planFlagStatus(row: Row): PlanCourse['flagStatus'] {
-  for (const [field, negative] of [['SFTG', '未通过'], ['SFWC', '未修'], ['SFXD', '未修']] as const) {
+function planFlagStatus(row: Row) {
+  for (const field of ['SFTG', 'SFWC', 'SFXD']) {
     const flag = fields(row, field);
     if (/^(1|true)$/i.test(flag)) return '已修';
-    if (/^(0|否|false)$/i.test(flag)) return negative;
     const status = displayedPlanStatus(flag);
-    if (status) return status;
+    if (status && status !== '未修') return status;
   }
 }
 
@@ -36,14 +35,14 @@ export function normalizePlan(rows: Row[]): PlanCourse[] {
     const key = JSON.stringify([code || name, groupCode || group]);
     if (known.has(key)) return [];
     known.add(key);
+    const status = first(row, 'XDZTDM_DISPLAY', 'XDZT_DISPLAY', 'XDZT', 'XDZTDM') || fields(row, 'WCZT', 'TGZT');
     return [{ code, name, groupCode, credit: finite(fields(row, 'XF', 'KCXF')) ?? 0,
       hours: fields(row, 'XS', 'ZXS', 'KCZXS'), nature: fields(row, 'KCXZDM', 'KCXZ'), category: fields(row, 'KCLBDM', 'KCLB'),
       term: fields(row, 'XNXQDM', 'XNXQ', 'JYXDXQ', 'XDXQ', 'JYXDXNXQ', 'KKXQ'), examType: fields(row, 'KSLXDM', 'KSLX'),
       dept: fields(row, 'KKDWDM', 'KKYXDM', 'KKDW'), group, score: fields(row, 'ZCJ', 'CJ', 'XSZCJMC', 'ZZCJ', 'ZSCJ'),
       selected: fields(row, 'SFXK'), substituteFrom: first(row, 'RDKCH') || fields(row, 'RDKCH'),
       substituteTo: first(row, 'TDKCH') || fields(row, 'TDKCH'),
-      statusRaw: first(row, 'XDZTDM_DISPLAY', 'XDZT_DISPLAY', 'XDZT', 'XDZTDM') ||
-        fields(row, 'WCZT', 'TGZT'), flagStatus: planFlagStatus(row) }];
+      statusRaw: displayedPlanStatus(status) ?? planFlagStatus(row) ?? status }];
   });
 }
 

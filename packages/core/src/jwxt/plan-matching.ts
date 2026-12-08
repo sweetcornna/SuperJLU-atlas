@@ -3,7 +3,7 @@ import { parseScore } from '../grades/index.ts';
 import type { PlanCourse } from './plan.ts';
 
 type PlanGrade = Pick<Grade, 'code' | 'name' | 'scoreText' | 'term'>;
-type SelectedCourse = Pick<PlanGrade, 'name' | 'code'>;
+type SelectedCourse = Pick<PlanGrade, 'name' | 'code'> & { classId?: string };
 
 export function displayedPlanStatus(raw: string) {
   if (/在修|修读中/.test(raw)) return '在修';
@@ -13,9 +13,14 @@ export function displayedPlanStatus(raw: string) {
 }
 
 function courseStatus(course: PlanCourse, score: string, scheduled: boolean): string {
-  const status = displayedPlanStatus(course.statusRaw) ?? course.flagStatus;
+  const status = displayedPlanStatus(course.statusRaw);
   if (status) return status;
-  if (score) return /^(通过|合格)$/.test(score) || (parseScore(score) ?? 0) >= 60 ? '已修' : '未通过';
+  // 旧缓存的否定标记曾与明确的状态文字共用 flagStatus。
+  if (course.flagStatus === '已修' || course.flagStatus === '在修') return course.flagStatus;
+  if (/^(通过|合格|pass)$/i.test(score)) return '已修';
+  if (displayedPlanStatus(score) === '未通过' || /^fail$/i.test(score)) return '未通过';
+  const numeric = parseScore(score);
+  if (numeric !== null) return numeric >= 60 ? '已修' : '未通过';
   return /^(1|是|true)$/i.test(course.selected) || scheduled ? '在修' : '未修';
 }
 
@@ -43,21 +48,25 @@ export function resolvePlanCourses(courses: PlanCourse[], grades: PlanGrade[], s
     matches[index] ??= take(byCode.get(course.substituteFrom)) ?? take(byCode.get(course.substituteTo));
   }
   const selectedCodes = new Set<string>();
-  const selectedByName = new Map<string, string | null>();
-  for (const { code, name } of slots) {
+  const selectedByName = new Map<string, SelectedCourse | null>();
+  for (const slot of slots) {
+    const { code, name, classId } = slot;
     if (code) selectedCodes.add(code);
     const prior = selectedByName.get(name);
-    // 同一课程号的多个上课时段仍是一门课；无法区分的同名条目不给方案补号。
-    selectedByName.set(name, prior === undefined || code && code === prior ? code ?? '' : null);
+    if (prior === undefined) selectedByName.set(name, slot);
+    else if (prior) {
+      const sameCourse = code && prior.code ? code === prior.code : !!classId && classId === prior.classId;
+      selectedByName.set(name, sameCourse ? (prior.code ? prior : slot) : null);
+    }
   }
   return courses.map((course, index) => {
     const sameName = course.name && !repeated.has(course.name) ? byName.get(course.name) : undefined;
     // 课名在方案与成绩两侧都唯一时才按课名补齐（课程号随培养方案修订变化时与 v1 一致）；同名多门不借用。
     const grade = matches[index] ?? (sameName ? take(sameName) : undefined);
     const score = course.score || grade?.scoreText || '';
-    const slotCode = selectedByName.get(course.name);
+    const slot = selectedByName.get(course.name);
     const scheduled = selectedCodes.has(course.code) || !!course.name && !repeated.has(course.name) &&
-      typeof slotCode === 'string' && (!course.code || !slotCode);
+      !!slot && (!course.code || !slot.code);
     return { course, score, term: course.term || grade?.term || '', status: courseStatus(course, score, scheduled) };
   });
 }

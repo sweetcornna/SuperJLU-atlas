@@ -40,8 +40,8 @@ for (const [title, plan, slots, expected] of [
   ['方案标记已选且课表无对应时段', [course('ENG201', { SFXK: '1' })], [], [['ENG201', '在修', '']]],
 ]) matrix.push({ title: 'R15-2 · ' + title, plan, slots, grades: [], expected });
 for (const [field, flag, status, v1Compatible] of [
-  ['SFTG', '1', '已修', true], ['SFTG', '否', '未通过'], ['SFTG', '0', '未通过'],
-  ['SFWC', '是', '已修'], ['SFWC', '0', '未修'], ['SFXD', '1', '已修'], ['SFXD', '否', '未修'],
+  ['SFTG', '1', '已修', true], ['SFTG', '否', '在修'], ['SFTG', '0', '在修'],
+  ['SFWC', '是', '已修'], ['SFWC', '0', '在修'], ['SFXD', '1', '已修'], ['SFXD', '否', '在修'],
   ['XDZTDM', '1', '在修'], ['XDZTDM', '0', '在修'],
 ]) matrix.push({ title: `R15-4 · ${field}=${flag} · 无成绩、方案已选`,
   plan: [course('ENG201', { [field]: flag, SFXK: '1' })], grades: [], expected: [['ENG201', status, '']], v1Compatible });
@@ -91,5 +91,76 @@ const examples = [
     grades: [grade('ENG201', 45)],
     expected: [['ENG201', '已修', '45']],
   },
+  {
+    title: 'R16-2 · 教务明确写未通过时保留状态',
+    plan: [course('ENG201', { SFTG_DISPLAY: '未通过', SFXK: '1' })],
+    grades: [],
+    expected: [['ENG201', '未通过', '']],
+  },
+  {
+    title: 'R16-2 · 否定标记和未出分文字仍按选课判定',
+    plan: [course('ENG201', { SFWC: false, CJ: '未出分', SFXK: '1' })],
+    grades: [],
+    expected: [['ENG201', '在修', '未出分']],
+  },
+  {
+    title: 'R16-2 · 是否完成的否定显示文字仍按选课判定',
+    plan: [course('ENG201', { SFWC: 0, SFWC_DISPLAY: '未完成', SFXK: 1 })],
+    grades: [],
+    expected: [['ENG201', '在修', '']],
+    v1Compatible: true,
+  },
+  {
+    title: 'R16-2 · 否定通过标记不覆盖肯定完成标记',
+    plan: [course('ENG201', { SFTG: 0, SFWC: 1 })],
+    grades: [],
+    expected: [['ENG201', '已修', '']],
+  },
+  {
+    title: 'R16-2 · 未选的课程只有否定标记时仍为未修',
+    plan: [course('ENG201', { SFXD_DISPLAY: '否' })],
+    grades: [],
+    expected: [['ENG201', '未修', '']],
+    v1Compatible: true,
+  },
 ];
-module.exports = { matrix, examples, groupRows };
+
+const statusMatrix = [];
+const sharedClass = slot('', { JXBID: 'CLASS-A' });
+const gradeCases = [
+  ['无成绩', [], ''],
+  ['及格', [grade('ENG201', 85)], '85'],
+  ['不及格', [grade('ENG201', 55)], '55'],
+  ['只有绩点', [{ ...grade('ENG201', ''), XFJD: 3.3 }], ''],
+];
+const enrollmentCases = [
+  ['SFXK=1', { SFXK: 1 }, [], true],
+  ['课表课程号命中', {}, [slot('ENG201')], true],
+  ['同教学班两个时段', {}, [sharedClass, { ...sharedClass, SKXQ: 2 }], true],
+  ['同名不同教学班', {}, [sharedClass, { ...sharedClass, SKXQ: 2, JXBID: 'CLASS-B' }], false],
+  ['无选课依据', {}, [], false],
+];
+const byGrade = [null, '已修', '未通过', null];
+for (const [label, fields, statuses] of [
+  ['无状态', {}, byGrade],
+  ['XDZT 已修', { XDZT_DISPLAY: '已修' }, Array(4).fill('已修')],
+  ['XDZT 未修', { XDZT_DISPLAY: '未修' }, Array(4).fill('未修')],
+  ['XDZT 在修', { XDZT_DISPLAY: '在修' }, Array(4).fill('在修')],
+  ['SFTG=1', { SFTG: 1 }, Array(4).fill('已修')],
+  ['SFTG=0', { SFTG: 0 }, byGrade],
+  ['SFWC=0', { SFWC: 0 }, byGrade],
+]) {
+  for (const [index, [gradeLabel, grades, score]] of gradeCases.entries()) {
+    for (const [enrollment, selection, slots, selected] of enrollmentCases) {
+      const status = statuses[index] ?? (selected ? '在修' : '未修');
+      statusMatrix.push({
+        title: `R16 · ${label} × ${gradeLabel} × ${enrollment}`,
+        plan: [course('ENG201', { ...fields, ...selection })],
+        grades, slots,
+        expected: [['ENG201', status, score]],
+        v1Compatible: enrollment !== '同名不同教学班' && (label !== 'XDZT 未修' || (!selected && !score)),
+      });
+    }
+  }
+}
+module.exports = { matrix, examples, groupRows, statusMatrix };
