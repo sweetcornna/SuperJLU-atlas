@@ -85,7 +85,7 @@ if (ui) {
       p(`| ${ds} / ${en} | ${rng(e.interactiveMs)} | ${rng(e.domContentLoadedMs)} | ${rng(e.switchMs, 1)} | ${rng(e.switchLayoutMs, 2)} | ${rng(e.switchSettledMs, 1)} | ${rng(e.firstVisitMs, 1)} |`);
     }
     const tabs = ['kb', 'cj', 'xy', 'js', 'ks', 'oa', 'sz'];
-    p('', '各 tab 稳态切换（点击→JS+样式布局完成，中位 ms；双 rAF 读数被帧率量化，见上表）：', '', '| 数据集 / 引擎 | ' + tabs.join(' | ') + ' |', '|---|' + tabs.map(() => '---').join('|') + '|');
+    p('', '说明：headless 下 rAF 按 60 Hz 触发，双 rAF 读数下限约 2 帧（33 ms）；"含数据加载"在没有 fetch 时等于 4 帧（约 67 ms）；WebKit 的 performance.now 精度为 1 ms。', '', '各 tab 稳态切换（点击→JS+样式布局完成，中位 ms；双 rAF 读数被帧率量化，见上表）：', '', '| 数据集 / 引擎 | ' + tabs.join(' | ') + ' |', '|---|' + tabs.map(() => '---').join('|') + '|');
     for (const [ds, d] of Object.entries(ui.datasets)) for (const [en, e] of Object.entries(d.engines)) if (!e.error) p(`| ${ds} / ${en} | ` + tabs.map(t => med(e.byTab[t]?.steadyLayoutMs, 2)).join(' | ') + ' |');
     const errs = Object.entries(ui.datasets).flatMap(([ds, d]) => Object.entries(d.engines).flatMap(([en, e]) => (e.pageErrors ?? []).map(x => `${ds}/${en}: ${x}`)));
     const blocked = Object.entries(ui.datasets).flatMap(([, d]) => Object.values(d.engines).flatMap(e => e.blocked ?? []));
