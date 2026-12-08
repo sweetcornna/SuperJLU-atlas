@@ -10,9 +10,10 @@ import { CAS_BASE, CAS_ORIGIN, CAS_SERVICE, IEDU_ORIGIN, HTML_ACCEPT, PORTAL, ca
 import type { Transport } from '../net/transport.ts';
 import { isVpnHost, VPN_SERVICE } from '../vpn/route.ts';
 import { confirmVpn } from '../vpn/session.ts';
-import { Credentials, normalizeUsername } from './credentials.ts';
+import { normalizeUsername } from './credentials.ts';
 import { classifyLoginHtml, friendlyCasError, loginFormAction, readLoginPage, schoolFault } from './html.ts';
 import type { LoginPage } from './html.ts';
+import type { Credential, Credentials } from './credentials.ts';
 import type { Sessions } from './sessions.ts';
 
 interface Pending { lt: string; execution: string; eventId: string; }
@@ -21,6 +22,7 @@ interface Attempt {
   username: string;
   password: string;
   remember: boolean;
+  epoch: number;
   pending?: Pending;
   imageCode?: string;
   busy?: { step: LoginStep['step']; result: Promise<LoginStep> };
@@ -34,6 +36,8 @@ interface FlowOptions {
   route: Route;
   now: () => number;
   onStep?: (step: LoginStep) => void;
+  accept(jar: CookieJar, username: string, ready: boolean, valid: () => boolean, remember?: Credential): Promise<boolean>;
+  retainCas(jar: CookieJar, username: string, remember?: Credential): void;
 }
 
 const IDLE: LoginStep = { step: 'idle' };
@@ -109,7 +113,8 @@ export class LoginFlow {
     return step;
   }
 
-  cancel(): void {
+  cancel(username?: string): void {
+    if (username !== undefined && this.#attempt?.username !== username) return;
     this.#attempt = undefined;
     this.#publish(IDLE);
   }
@@ -120,7 +125,7 @@ export class LoginFlow {
         if (this.#attempt !== attempt) return IDLE;
         this.#publish(step);
         const result = await operation();
-        if (this.#attempt !== attempt) return IDLE;
+        if (this.#attempt !== attempt) return result.step === 'success' ? result : IDLE;
         if (result.step === 'success' || (result.step === 'error' && (clearOnError || !attempt.pending))) this.#attempt = undefined;
         return this.#publish(result);
       } catch (error) {
@@ -149,7 +154,7 @@ export class LoginFlow {
       this.#attempt = undefined;
       return Promise.resolve(this.#publish(rejected('wrong-password', '请填写统一身份认证账号（邮箱前缀）和密码')));
     }
-    const attempt: Attempt = { jar: this.#options.sessions.newJar(), username, password, remember };
+    const attempt: Attempt = { jar: this.#options.sessions.newJar(), username, password, remember, epoch: this.#options.sessions.epoch };
     this.#attempt = attempt;
     return this.#run(attempt, { step: 'submitting' }, () => this.#start(attempt), true);
   }
@@ -277,7 +282,7 @@ export class LoginFlow {
     const { transport, route, sessions } = this.#options;
     const { jar, pending, imageCode } = attempt;
     const loginUrl = casLoginUrl(this.#service);
-    const epoch = sessions.epoch;
+    const epoch = attempt.epoch;
     let issued = false;
     let reply: Response;
     try {
@@ -297,7 +302,9 @@ export class LoginFlow {
       if (!issued || !(error instanceof NetworkError)) throw error;
       attempt.pending = undefined;
       const available = sessions.hasCas(jar);
-      if (available && this.#attempt === attempt && epoch === sessions.epoch) await sessions.saveCas(jar, attempt.username);
+      if (available && this.#attempt === attempt && epoch === sessions.epoch) {
+        this.#options.retainCas(jar, attempt.username, attempt.remember ? { username: attempt.username, password: attempt.password } : undefined);
+      }
       const hint = available ? '可通过应用内 WebVPN 继续，无需重发验证码。' : '';
       throw new NetworkError(available ? 'need-vpn' : error.kind,
         '二次认证已返回跳转，但后续连接失败；尚未完成登录。' + error.message + hint, error.status);
@@ -314,14 +321,14 @@ export class LoginFlow {
 
   async #finish(attempt: Attempt, reply: Response): Promise<LoginStep> {
     if (this.#attempt !== attempt) return IDLE;
-    const { transport, sessions, route, credentials } = this.#options;
+    const { transport, sessions, route, accept } = this.#options;
+    const epoch = attempt.epoch;
     if (route === 'webvpn') await confirmVpn(transport, attempt.jar, reply);
     const ready = await prepareJwxt(transport, attempt.jar, route);
     if (this.#attempt !== attempt) return IDLE;
-    await sessions.acceptLogin(route, attempt.jar, attempt.username, route === 'direct' || ready);
-    if (this.#attempt === attempt && attempt.remember) {
-      await credentials.remember({ username: attempt.username, password: attempt.password });
-    }
-    return { step: 'success', username: attempt.username };
+    const committed = await accept(attempt.jar, attempt.username, route === 'direct' || ready,
+      () => this.#attempt === attempt && epoch === sessions.epoch,
+      attempt.remember ? { username: attempt.username, password: attempt.password } : undefined);
+    return committed ? { step: 'success', username: attempt.username } : IDLE;
   }
 }

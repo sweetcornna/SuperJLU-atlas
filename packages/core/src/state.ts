@@ -2,6 +2,9 @@ import type { AppState, Calendar, Exam, Grade, ModuleId, ModuleStatus, OfficialG
 import type { HostBridge } from './host.ts';
 import type { Persist } from './internal.ts';
 import type { CompletionData, PlanData } from './jwxt/plan.ts';
+import type { CredentialRecord } from './auth/credentials.ts';
+import type { SessionRecord } from './auth/sessions.ts';
+import type { NoticeCache } from './notices/index.ts';
 import type { MigrationReport } from './migrate/index.ts';
 import type { TimetableAdjustment, TimetableSlot } from './timetable/index.ts';
 import { defaultPeriods } from './timetable/index.ts';
@@ -24,6 +27,8 @@ export interface SavedState {
   prefs: Prefs;
   explicitCohort: boolean;
   migration?: MigrationReport;
+  edited?: string[];
+  noticeMeta?: Omit<NoticeCache, 'items' | 'subscriptions'>;
   term: string;
   termStart?: string | null; // Old single-account snapshots.
   termStarts: Record<string, string | null>;
@@ -59,14 +64,16 @@ export function blankState(): AppState {
     notices: [], subscriptions: [], sync: initialStatuses(), update: null,
   };
 }
+export type CoreState = AppState & { persistence: { state: 'saved' | 'pending' | 'error'; message?: string } };
+
 export function createState() {
-  let value = blankState();
-  const listeners = new Set<(next: AppState, previous: AppState) => void>();
-  const store: Store<AppState> = {
+  let value: CoreState = { ...blankState(), persistence: { state: 'saved' } };
+  const listeners = new Set<(next: CoreState, previous: CoreState) => void>();
+  const store: Store<CoreState> = {
     get: () => value,
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
   };
-  return { store, patch(partial: Partial<AppState>) {
+  return { store, patch(partial: Partial<CoreState>) {
     const previous = value;
     value = { ...previous, ...partial };
     for (const listener of listeners) listener(value, previous);
@@ -91,6 +98,9 @@ export interface StateArchive {
   active: SavedState;
   inactive: [string | null, SavedState][];
   migrationOwner?: string | null;
+  auth?: { session: SessionRecord; credentials: CredentialRecord | null };
+  legacySessionHandled?: boolean;
+  forgotten?: string[];
 }
 
 export function normalizeSaved(record: SavedState, at: string): SavedState {
@@ -100,41 +110,93 @@ export function normalizeSaved(record: SavedState, at: string): SavedState {
     sync: restoreStatuses(record.sync, at) };
 }
 
-export function createStateWriter(persist: Persist, read: () => StateArchive) {
-  let pending: { promise: Promise<void>; resolve: () => void; reject: (error: unknown) => void } | undefined;
+const activeWrites = new WeakMap<HostBridge['store'], Promise<unknown>>();
+export const waitForStateWrites = (storage: HostBridge['store']) => activeWrites.get(storage);
+
+export function createStateWriter(storage: HostBridge['store'], read: () => StateArchive,
+  report: (status: CoreState['persistence']) => void) {
+  let waiting: { promise: Promise<void>; resolve: () => void; reject: (error: unknown) => void } | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let revision = 0, persisted = 0;
-  let backlog: Promise<void> = Promise.resolve();
+  let committed: unknown;
+  let needsRepair = false;
+  let queue = Promise.resolve();
+
+  function enqueue<T>(task: () => Promise<T>): Promise<T> {
+    const result = queue.then(task);
+    queue = result.then(() => {}, () => {});
+    activeWrites.set(storage, queue);
+    return result;
+  }
 
   function flush(): Promise<void> {
     if (timer !== undefined) clearTimeout(timer);
     timer = undefined;
-    const waiting = pending;
-    pending = undefined;
-    const sequence = revision;
-    if (sequence <= persisted) return backlog;
-    const snapshot = read();
-    const write = backlog.then(async () => {
-      if (sequence <= persisted) return;
-      await persist.set(STATE_KEY, snapshot);
-      persisted = sequence;
+    const pending = waiting;
+    waiting = undefined;
+    const write = enqueue(async () => {
+      const sequence = revision;
+      if (sequence <= persisted && !needsRepair) return;
+      const snapshot = read();
+      try {
+        await storage.set(STATE_KEY, snapshot);
+        committed = snapshot;
+        needsRepair = false;
+        persisted = sequence;
+        if (revision === sequence) report({ state: 'saved' });
+      } catch (error) {
+        report({ state: 'error', message: '改动尚未保存，将在应用暂停时重试' });
+        throw error;
+      }
     });
-    backlog = write.catch(() => {});
-    if (waiting) void write.then(waiting.resolve, waiting.reject);
+    if (pending) void write.then(pending.resolve, pending.reject);
     return write;
   }
 
-  function save(): Promise<void> {
+  function stage() {
     revision++;
-    if (!pending) {
+    report({ state: 'pending' });
+  }
+
+  function save(): Promise<void> {
+    stage();
+    if (!waiting) {
       let resolve!: () => void, reject!: (error: unknown) => void;
       const promise = new Promise<void>((done, fail) => { resolve = done; reject = fail; });
-      pending = { promise, resolve, reject };
-      const writePending = () => { if (pending?.promise === promise) void flush().catch(() => {}); };
+      waiting = { promise, resolve, reject };
+      const writePending = () => { if (waiting?.promise === promise) void flush().catch(() => {}); };
       if (typeof setTimeout === 'function') timer = setTimeout(writePending, 16);
       else void Promise.resolve().then(writePending);
     }
-    return pending.promise;
+    return waiting.promise;
   }
-  return { save, flush };
+
+  function transaction(build: () => StateArchive, valid: () => boolean, activate: () => void): Promise<boolean> {
+    return enqueue(async () => {
+      if (!valid()) return false;
+      const sequence = revision;
+      const snapshot = build();
+      await storage.set(STATE_KEY, snapshot);
+      if (!valid()) {
+        try {
+          if (committed === null || committed === undefined) await storage.delete(STATE_KEY);
+          else await storage.set(STATE_KEY, committed);
+        } catch (error) {
+          needsRepair = true;
+          report({ state: 'error', message: '取消登录后的存储恢复失败，将在应用暂停时重试' });
+          throw error;
+        }
+        return false;
+      }
+      committed = snapshot;
+      needsRepair = false;
+      persisted = sequence;
+      activate();
+      if (revision === sequence) report({ state: 'saved' });
+      else void save().catch(() => {});
+      return true;
+    });
+  }
+
+  return { stage, save, flush, transaction, restore(snapshot: unknown) { committed = snapshot; } };
 }
