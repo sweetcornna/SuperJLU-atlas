@@ -24,6 +24,8 @@ let current: { close(v?: 'success'): void; result: Promise<'success' | undefined
 const flowOf = (r: LoginRoute) => (r === 'direct' ? ctx.app.auth : ctx.app.vpn);
 const stepOf = (r: LoginRoute): LoginStep => (r === 'direct' ? state.value.login : state.value.vpnLogin);
 const settled = (s: LoginStep) => s.step === 'idle' || s.step === 'success';
+/** 契约 v1.1：cancel() 可能返回 Promise（等待取消落盘）；界面不等待它，但不能留下未处理的拒绝。 */
+const cancelFlow = (r: LoginRoute) => { try { void Promise.resolve(flowOf(r).cancel()).catch(() => {}); } catch { /* 取消失败不影响关闭 */ } };
 
 /** 打开登录；已经打开时返回同一个结果。resolve 'success' 或 undefined（取消）。 */
 export function openLogin(o: LoginOptions = {}): Promise<'success' | undefined> {
@@ -34,7 +36,7 @@ export function openLogin(o: LoginOptions = {}): Promise<'success' | undefined> 
   void h.result.then(v => {
     current = null;
     if (v === 'success') return;
-    for (const r of used) if (!settled(stepOf(r))) flowOf(r).cancel();
+    for (const r of used) if (!settled(stepOf(r))) cancelFlow(r);
   });
   return h.result;
 }
@@ -97,7 +99,7 @@ function LoginForm({ opts, close, onRoute }: { opts: LoginOptions; close(v?: 'su
     setMine(true); setSentAt(null); setCode(''); phase.current = 'form';
     onRoute(r);
     const other: LoginRoute = r === 'direct' ? 'webvpn' : 'direct';
-    if (!settled(stepOf(other))) flowOf(other).cancel();
+    if (!settled(stepOf(other))) cancelFlow(other);
     void flowOf(r).start(u, password, remember).catch(e => toast(classify(e).text, { kind: 'error' }));
   }
   async function send() {
@@ -115,11 +117,11 @@ function LoginForm({ opts, close, onRoute }: { opts: LoginOptions; close(v?: 'su
   }
   function switchRoute(r: LoginRoute) {
     if (r === route) return;
-    if (mine && !settled(stepOf(route))) flowOf(route).cancel();
+    if (mine && !settled(stepOf(route))) cancelFlow(route);
     setRoute(r); setMine(false); phase.current = 'form';
   }
   function useVpn() { setRoute('webvpn'); start('webvpn'); }
-  function restart() { if (!settled(stepOf(route))) flowOf(route).cancel(); setMine(false); phase.current = 'form'; }
+  function restart() { if (!settled(stepOf(route))) cancelFlow(route); setMine(false); phase.current = 'form'; }
   async function forget(u: string) {
     if (!(await confirmDialog({ title: '删除已保存的账号？', message: `删除 ${u} 及其保存的密码。之后登录需要重新输入密码。`, confirm: '删除', danger: true }))) return;
     try { await ctx.app.auth.forgetAccount(u); if (normalizeUsername(username) === u) setUsername(''); toast('已删除账号 ' + u); } catch (e) { toast(classify(e).text, { kind: 'error' }); }

@@ -202,6 +202,30 @@ test('状态：离线横幅随宿主 network 事件出现/消失；登录过期�
   await clean(diag, ctx);
 });
 
+test('Android：「小组件与后台设置」经 open.url(superjlu://android-settings) 打开原生页，宿主不支持时回退主框导航；通知权限被拒不保存提醒', async () => {
+  const { page, ctx, diag } = await open(browser, srv.url, { platform: 'android' }, VIEW.pixel);
+  await more(page);
+  assert.equal(await page.getByRole('button', { name: /^小组件 / }).count(), 0, 'Android 用原生设置页代替说明页');
+  await page.getByRole('button', { name: /小组件与后台设置/ }).click();
+  await page.waitForFunction(() => window.__mockHost.calls.some(c => c.op === 'open.url'));
+  assert.deepEqual((await calls(page, 'open.url')).map(a => a[0]), ['superjlu://android-settings']);
+  // 旧版 Android 宿主：open.url 拒绝非 http(s) → 主框导航到 /android-settings（原生 WebAssets 拦截）
+  await page.route('**/android-settings', r => r.fulfill({ status: 200, contentType: 'text/html', body: '<title>android-settings</title>' }));
+  await page.evaluate(() => { window.__mockHost.open.url = async () => { throw Object.assign(new Error('外链必须是 HTTP 或 HTTPS'), { code: 'denied' }); }; });
+  await Promise.all([page.waitForURL(/\/android-settings$/), page.getByRole('button', { name: /小组件与后台设置/ }).click()]);
+  await ctx.close();
+  assert.deepEqual(diag.errors, []);
+  const p = await open(browser, srv.url, { platform: 'android', seed: 'empty' }, VIEW.pixel);
+  await more(p.page);
+  await p.page.evaluate(() => { window.__mockHost.notify.permission = async () => 'denied'; });
+  const before = await p.page.locator('#more-reminder').innerText();
+  await p.page.locator('#more-reminder').click();
+  await p.page.getByRole('menuitemradio', { name: '提前 5 分钟' }).or(p.page.getByRole('menuitem', { name: '提前 5 分钟' })).click();
+  await p.page.locator('.toast', { hasText: '没有通知权限' }).waitFor();
+  assert.equal(await p.page.locator('#more-reminder').innerText(), before, '未授权时不保存');
+  await clean(p.diag, p.ctx);
+});
+
 test('WebKit：更多页设置与关于', async t => {
   if (!(await canLaunch('webkit'))) { t.skip('webkit 未安装'); return; }
   const wk = await launch('webkit');

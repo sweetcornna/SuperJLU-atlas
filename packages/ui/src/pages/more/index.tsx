@@ -25,6 +25,13 @@ const openLogin = (o?: { reason?: 'expired' }) => import('../login/index.tsx').t
 const ROUTE_OPTS = [{ value: 'direct' as const, label: '校园网直连' }, { value: 'webvpn' as const, label: '校外 WebVPN' }];
 const setPref = <K extends keyof Prefs>(k: K, v: Prefs[K]) => ctx.app.settings.set(k, v).catch(fail);
 
+/** Android 原生「小组件与后台设置」页（添加小组件、国产 ROM 自启动/后台引导）。约定见 bridge/PROTOCOL.md §5.1。 */
+export const ANDROID_SETTINGS_URL = 'superjlu://android-settings';
+async function openAndroidSettings() {
+  try { await ctx.host.open.url(ANDROID_SETTINGS_URL); }
+  catch { location.assign('/android-settings'); } // 尚未实现上面这条 open.url 的 Android 宿主：主框导航到 /android-settings，由 WebAssets 拦截
+}
+
 // ---------- 账号 ----------
 function AccountCard() {
   const st = state.value;
@@ -250,11 +257,14 @@ function MorePage(_: PageProps) {
   }, [pending]);
   const mobile = navMode.value === 'tabs';
   const guide = widgetGuide(i.platform, i.capabilities);
+  const androidSettings = i.platform === 'android' && (hasCap('widgets') || hasCap('background-sync'));
+  const unsaved = st.persistence?.state === 'error';
   const expired = !st.demo && !!st.account && st.session.jwxt === 'expired';
   return (
     <div class="page more">
       <PageHeader title="更多" />
       {expired && <Banner kind="warn" title="登录已过期" action={{ label: '重新登录', run: () => void openLogin({ reason: 'expired' }) }}>重新登录后才能同步和使用校园服务一键登录。</Banner>}
+      {unsaved && <Banner kind="warn" title="本机数据没有保存成功">{st.persistence?.message || '最近的修改暂时没写入本机存储，应用会自动重试；请先不要清除应用数据。'}</Banner>}
       {!st.network.online && <Banner kind="offline" title="当前离线">校园服务、检测连接和检查更新需要联网；其余设置照常可用。</Banner>}
       <AccountCard />
       {mobile && (
@@ -278,8 +288,10 @@ function MorePage(_: PageProps) {
             <Switch id="more-lock" label="锁屏显示下一节课" checked={st.prefs.lockscreenNextClass} onChange={v => void setPref('lockscreenNextClass', v)} />
           </div>
         )}
-        {guide && <ListRow icon="schedule" title={i.platform === 'windows' || i.platform === 'linux' ? '托盘与常驻入口' : '小组件'} subtitle={guide.title} chevron onClick={() => push({ name: 'widgets' })} />}
-        {!hasCap('schedule-notifications') && !guide && <div class="row-pad note">这个平台暂不支持上课提醒和小组件。</div>}
+        {androidSettings
+          ? <ListRow icon="sliders" title="小组件与后台设置" subtitle="添加桌面小组件；允许自启动与后台运行，提醒才能准时" chevron onClick={() => void openAndroidSettings()} />
+          : guide && <ListRow icon="schedule" title={i.platform === 'windows' || i.platform === 'linux' ? '托盘与常驻入口' : '小组件'} subtitle={guide.title} chevron onClick={() => push({ name: 'widgets' })} />}
+        {!hasCap('schedule-notifications') && !guide && !androidSettings && <div class="row-pad note">这个平台暂不支持上课提醒和小组件。</div>}
       </ListGroup>
       <ListGroup header="外观" footer="跟随系统时，会随系统的浅色/深色自动切换。">
         <div class="row row-pad">

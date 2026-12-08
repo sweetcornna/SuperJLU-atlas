@@ -86,7 +86,7 @@ export function createMockHost(params: URLSearchParams = new URLSearchParams(loc
         return { width: bmp.width, height: bmp.height, pixels: btoa(s) };
       },
     },
-    open: { async url(u) { rec('open.url', u); if (!/^https?:/.test(u)) throw new HostCallError('denied', '只允许 http(s) 链接'); window.open(u, '_blank', 'noopener,noreferrer'); } },
+    open: { async url(u) { rec('open.url', u); if (/^superjlu:\/\/android-settings$/.test(u)) return; /* 应用内原生页（PROTOCOL.md §5.1）：只记录 */ if (!/^https?:/.test(u)) throw new HostCallError('denied', '只允许 http(s) 链接'); window.open(u, '_blank', 'noopener,noreferrer'); } },
     file: {
       async save(f) {
         rec('file.save', f.name, f.mime);
