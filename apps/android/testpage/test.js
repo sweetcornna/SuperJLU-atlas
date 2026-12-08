@@ -100,6 +100,18 @@ test('image.decodeGray', async () => {
   const value = await call('image.decodeGray', canvas.toDataURL().split(',')[1]);
   expect(value.width === 1 && value.height === 1 && atob(value.pixels).charCodeAt(0) === 76);
 });
+test('image.decodeGray rgb-lt-50 at each channel boundary', async () => {
+  const canvas = document.createElement('canvas');
+  canvas.width = 5;
+  canvas.height = 1;
+  const ctx = canvas.getContext('2d');
+  ['#313131', '#323131', '#313231', '#313132', '#0000ff'].forEach((color, x) => {
+    ctx.fillStyle = color;
+    ctx.fillRect(x, 0, 1, 1);
+  });
+  const value = await call('image.decodeGray', canvas.toDataURL().split(',')[1], {mask: 'rgb-lt-50'});
+  expect(value.width === 5 && value.height === 1 && [...atob(value.pixels)].map(c => c.charCodeAt(0)).join() === '0,255,255,255,255');
+});
 test('clipboard.write/read/clear and expiry', async () => {
   await call('clipboard.write', '仅测试', {sensitive: true, expireSeconds: 0.25});
   expect(await call('clipboard.read') === '仅测试');
@@ -128,6 +140,13 @@ test('http.request concurrent + overall timeout', async () => {
   const fast = await request('/echo');
   expect(fast.status === 200);
   expect(await slow === 'timeout');
+});
+test('http.request rejects oversized decoded bodies and accepts the boundary', async () => {
+  for (const path of ['/limit', '/gzip-limit']) {
+    await denied('http.request', 'io', {method: 'GET', url: endpoint + path, headers: [], timeoutMs: 3000, maxBytes: 4095});
+    expect(atob((await request(path, {maxBytes: 4096})).body) === 'a'.repeat(4096));
+  }
+  await denied('http.request', 'io', {method: 'GET', url: endpoint + '/default-limit', headers: [], timeoutMs: 3000});
 });
 test('on network/resume/deepLink + unsupported methods', async () => {
   expect(listeners.some(e => e.type === 'network') && listeners.some(e => e.type === 'resume'));
