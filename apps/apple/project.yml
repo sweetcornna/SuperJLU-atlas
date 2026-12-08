@@ -161,7 +161,7 @@ targets:
     postBuildScripts:
       - name: 构建迁移测试所需的正式核心
         script: |
-          export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+          if ! node -e 'process.exit(+process.versions.node.split(".")[0] >= 26 ? 0 : 1)' >/dev/null 2>&1; then export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"; fi
           node "$SRCROOT/../../scripts/build-apple/core.mjs" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/core.iife.js"
         basedOnDependencyAnalysis: false
     settings:
