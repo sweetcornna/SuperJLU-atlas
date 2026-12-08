@@ -20,4 +20,12 @@ public final class ShellApp extends Application {
         store = new HostStore(this);
         Reminders.createChannels(this);
     }
+
+    void pruneQuarantines() {
+        try {
+            store.pruneQuarantines();
+        } catch (Exception error) {
+            android.util.Log.e("SuperJLUStore", "Could not prune storage archives", error);
+        }
+    }
 }

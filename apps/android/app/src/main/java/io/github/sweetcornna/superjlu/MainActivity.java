@@ -87,6 +87,7 @@ public final class MainActivity extends Activity {
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         app = (ShellApp) getApplication();
+        app.state.execute(app::pruneQuarantines);
         dark = systemWasDark = systemDark();
         system = new SystemOperations(this);
         system.restore(saved);

@@ -37,6 +37,8 @@ import javax.crypto.spec.SecretKeySpec;
 final class HostStore {
     private static final String ALIAS = "jlu-toolkit-storage";
     private static final int KEY_READ_ATTEMPTS = 4;
+    private static final String QUARANTINE_PREFIX = "quarantine-";
+    private static final long QUARANTINE_RETENTION_MS = 30 * 24 * 60 * 60_000L;
     private static final Pattern NAME = Pattern.compile("[a-z0-9_-]{1,64}");
     private static final Pattern RECORD_FILE = Pattern.compile("([a-z0-9_-]{1,64})\\.enc(?:\\.bak)?");
     private static final Object PROCESS_LOCK = new Object();
@@ -199,13 +201,19 @@ final class HostStore {
     }
 
     private <T> T locked(Work<T> operation) throws Exception {
+        return withLock(() -> {
+            loadKey();
+            return operation.run();
+        });
+    }
+
+    private <T> T withLock(Work<T> operation) throws Exception {
         synchronized (PROCESS_LOCK) {
             mkdir(controlDir);
             // Every process locks the same stable inode, including while the archive is moved.
             try (var stream = new FileOutputStream(new File(controlDir, "storage.lock"), true);
                  var lock = stream.getChannel().lock()) {
                 finishQuarantine();
-                loadKey();
                 return operation.run();
             }
         }
@@ -290,7 +298,7 @@ final class HostStore {
     private void quarantine(String reason) throws Exception {
         master = null;
         loadedWrap = null;
-        String directory = "quarantine-" + UUID.randomUUID();
+        String directory = QUARANTINE_PREFIX + UUID.randomUUID();
         write(moving, encode(WireJson.object("reason", reason, "directory", directory)));
         finishQuarantine();
     }
@@ -305,6 +313,48 @@ final class HostStore {
         if (privateDir.exists()) rename(privateDir, new File(archive, "host"));
         rename(moving, pending);
         StoreEvents.send(context, null, null);
+    }
+
+    void pruneQuarantines() throws Exception {
+        cleanQuarantines(System.currentTimeMillis() - QUARANTINE_RETENTION_MS);
+    }
+
+    void clearQuarantines() throws Exception {
+        cleanQuarantines(Long.MAX_VALUE);
+    }
+
+    private void cleanQuarantines(long cutoff) throws Exception {
+        withLock(() -> {
+            removeQuarantines(cutoff);
+            return null;
+        });
+    }
+
+    private void removeQuarantines(long cutoff) throws IOException {
+        File[] archives = controlDir.listFiles((dir, name) -> name.startsWith(QUARANTINE_PREFIX));
+        if (archives == null) throw new IOException("无法读取隔离目录");
+        for (File archive : archives) {
+            if (archive.lastModified() <= cutoff) removeTree(archive);
+        }
+    }
+
+    void resetLocal() throws Exception {
+        withLock(() -> {
+            removeQuarantines(Long.MAX_VALUE);
+            removeTree(publicDir);
+            removeTree(privateDir);
+            master = null;
+            loadedWrap = null;
+            return null;
+        });
+    }
+
+    private static void removeTree(File file) throws IOException {
+        File[] children = file.listFiles();
+        if (children != null) {
+            for (File child : children) removeTree(child);
+        }
+        unlink(file);
     }
 
     private byte[] nonce() {
