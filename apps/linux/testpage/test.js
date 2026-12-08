@@ -277,6 +277,21 @@ await test('v1.3 · coveredThrough distinguishes an expired snapshot from an emp
     await host.widget.publish(snapshot);
   }
 });
+await test('R5L-8 · null and missing coverage show an update prompt', async () => {
+  const { coveredThrough, ...base } = snapshot;
+  const empty = { ...base, termStart: '2026-01-01', sessions: [] };
+  const tooltip = async () => decodeURIComponent(escape(atob((await request('/tray')).body)));
+  try {
+    for (const unknown of [empty, { ...empty, coveredThrough: null }]) {
+      await host.widget.publish(unknown);
+      equal((await tooltip()).includes('打开 SuperJLU 更新课表'), true);
+    }
+    await host.widget.publish({ ...snapshot, coveredThrough: null });
+    equal((await tooltip()).includes('示例课表'), true);
+  } finally {
+    await host.widget.publish(snapshot);
+  }
+});
 await test('L8 · a tray arriving after startup emits resume and refreshes info', async () => {
   await request('/tray-restart');
   for (let i = 0; i < 30 && (await host.info()).capabilities.includes('tray'); i++) await pause(30);

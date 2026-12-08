@@ -586,10 +586,6 @@ static void update_tray(Desktop *desktop, gint64 now)
     desktop->tray_change = 0;
     const char *covered = node_string(member(desktop->snapshot, "coveredThrough"));
     gint64 expires = wall_clock_coverage_end(covered);
-    if (expires && expires <= now) {
-        tray_publish(desktop->tray, "打开 SuperJLU 更新课表");
-        return;
-    }
     g_autoptr(GTimeZone) zone = g_time_zone_new_identifier("Asia/Shanghai");
     JsonArray *sessions = node_array(member(desktop->snapshot, "sessions"));
     for (guint i = 0; sessions && i < json_array_get_length(sessions); i++) {
@@ -613,9 +609,14 @@ static void update_tray(Desktop *desktop, gint64 now)
              g_date_time_get_day_of_year(local_now) != g_date_time_get_day_of_year(local_start)) ?
             g_date_time_format(local_start, "%m-%d ") : NULL;
         g_autofree char *summary = g_strconcat(label, " · ", day ? day : "", title,
-            place && *place ? " · " : "", place ? place : "", NULL);
+            place && *place ? " · " : "", place ? place : "",
+            expires <= now ? "\n打开 SuperJLU 更新课表" : "", NULL);
         tray_publish(desktop->tray, summary);
         desktop->tray_change = current ? g_date_time_to_unix_usec(ends) : begins_at;
+        return;
+    }
+    if (desktop->snapshot && expires <= now) {
+        tray_publish(desktop->tray, "打开 SuperJLU 更新课表");
         return;
     }
     const char *empty_key = node_string(member(desktop->snapshot, "termStart")) ? "noClassToday" : "empty";
@@ -625,7 +626,7 @@ static void update_tray(Desktop *desktop, gint64 now)
 
 static gint64 refresh_at(Desktop *desktop, gint64 now)
 {
-    return wall_clock_refresh(now, node_string(member(desktop->snapshot, "generatedAt")),
+    return wall_clock_refresh(now,
         node_string(member(desktop->snapshot, "termBoundary")),
         node_string(member(desktop->snapshot, "coveredThrough")));
 }
