@@ -1,13 +1,14 @@
 import { SessionExpiredError } from '../internal.ts';
-import type { ModuleId, ModuleStatus, NoticeItem, Room, SuperJLU } from '../api.ts';
+import type { ModuleId, ModuleStatus, NoticeItem, RoomSort, SuperJLU } from '../api.ts';
 import { CliError, int, oneOf, parseArgs, value } from './args.ts';
 import type { Definitions, Options } from './args.ts';
 import { login, loginOptions, needsLogin } from './account.ts';
 import type { CliIo } from './account.ts';
 import { attendance } from '../timetable/attendance.ts';
+import { searchRooms } from '../rooms/search.ts';
 import { selectPlanCourses } from '../jwxt/plan.ts';
 import { examRows } from '../jwxt/exams-view.ts';
-import { currentDate, dateMs, dayOf, gpa, noticeRows, range, showList, sourceId, terminalText } from './views.ts';
+import { currentDate, dateMs, gpa, noticeRows, range, showList, sourceId, terminalText } from './views.ts';
 
 type Output = { data: unknown; display: string; code?: number; raw?: boolean };
 type Context = { app: SuperJLU; options: Options; words: string[]; io: CliIo; emit(output: Output): void };
@@ -64,12 +65,13 @@ async function sync({ app, options, io }: Context) {
 }
 
 async function rooms({ app, options }: Context) {
-  const lists = ['list-campuses', 'list-buildings', 'list-types'].filter(name => options[name]);
+  const lists = ['list-campuses', 'list-buildings', 'list-types', 'list-fields'].filter(name => options[name]);
   const campusId = value(options, 'campus');
   if (lists.length > 1) throw new CliError('每次只选择一种教室代码列表。');
   if (lists.length) {
     if (options['list-buildings'] && !campusId) throw new CliError('--list-buildings 需要 --campus。');
-    const { campuses, buildings, types } = await app.rooms.meta();
+    const { campuses, buildings, types, fields } = await app.rooms.meta();
+    if (options['list-fields']) return out(fields ?? [], showList(fields ?? [], field => `${field.name}  ${field.label}`));
     const rows = options['list-campuses'] ? campuses : options['list-types'] ? types : buildings.filter(b => b.campusId === campusId);
     return out(rows, showList(rows, item => `${item.id}  ${item.name}`));
   }
@@ -80,34 +82,25 @@ async function rooms({ app, options }: Context) {
   const buildingIds = value(options, 'building').split(',').map(x => x.trim()).filter(Boolean);
   const byWeek = options.weeks !== undefined || options.weekday !== undefined;
   if (byWeek && (options.date || !options.weeks || !options.weekday)) throw new CliError('--date 与 --weeks 加 --weekday 任选一种。');
-  let dates = [value(options, 'date', currentDate())];
-  if (byWeek) {
-    const [start, end] = range(value(options, 'weeks'), '教学周', 1, 53);
-    const weekday = int(value(options, 'weekday'), '星期', 1, 7);
-    dates = Array.from({ length: end! - start! + 1 }, (_, i) => dayOf(app, start! + i, weekday));
-  } else {
-    dateMs(dates[0]!);
-  }
-  const type = value(options, 'type');
+  const date = byWeek ? undefined : value(options, 'date', currentDate());
+  if (date) dateMs(date);
+  const roomType = value(options, 'type');
   const order = value(options, 'sort', 'name');
-  const field = oneOf(order.replace(/^-/, ''), ['name', 'building', 'seats'], '排序字段');
-  const direction = order.startsWith('-') ? -1 : 1;
-  const typeName = type ? (await app.rooms.meta()).types.find(item => item.id === type)?.name : undefined;
-  const results: { date: string; items: Room[] }[] = [];
-  for (const date of dates) {
-    const found = await app.rooms.query({ date, periods, campusId,
-      buildingIds: buildingIds.length ? buildingIds : undefined, minSeats, excludeSpecial: Boolean(options['exclude-special']) });
-    const items = found.filter(room => (!type || room.type === type || room.type === typeName)
-      && (maxSeats === undefined || maxSeats === 0 || (room.seats !== null && room.seats <= maxSeats)));
-    items.sort((a, b) => {
-      if (field !== 'seats') return direction * a[field].localeCompare(b[field], 'zh-CN');
-      if (a.seats === null || b.seats === null) return Number(a.seats === null) - Number(b.seats === null);
-      return direction * (a.seats - b.seats);
-    });
-    results.push({ date, items });
-  }
-  return out({ periods, results }, showList(results, ({ date, items }) =>
-    `${date}\n${showList(items, room => `${room.building}  ${room.name}  ${room.seats ?? '未知'} 座  ${room.type}`, '没有符合条件的空教室。')}`));
+  oneOf(order.replace(/^-/, ''), ['name', 'building', 'seats', 'exam_seats'], '排序字段');
+  const [minExamSeats, maxExamSeats] = options['exam-seats'] ? range(value(options, 'exam-seats'), '考试座位数', 0, undefined, true) : [];
+  const fields = options.field as string[] | undefined;
+  const extra = fields && Object.fromEntries(fields.map(input => {
+    const match = /^([A-Z][A-Z0-9_]*)=(.+)$/.exec(input);
+    if (!match) throw new CliError('--field 格式应为 字段=值。');
+    return [match[1]!, match[2]!];
+  }));
+  const query = { date, periods, campusId, buildingIds: buildingIds.length ? buildingIds : undefined, minSeats,
+    excludeSpecial: Boolean(options['exclude-special']), sort: order as RoomSort,
+    ...(byWeek && { weeks: value(options, 'weeks'), weekday: int(value(options, 'weekday'), '星期', 1, 7) }),
+    ...(maxSeats !== undefined && { maxSeats }), ...(roomType && { roomType }),
+    ...(minExamSeats !== undefined && { minExamSeats }), ...(maxExamSeats !== undefined && { maxExamSeats }), ...(extra && { extra }) };
+  const result = await (app.rooms.search?.(query) ?? searchRooms(app.rooms, app.state.get().calendar?.termStart ?? null, query));
+  return out(result, showList(result.items, room => `${room.building}  ${room.name}  ${room.seats ?? '未知'} 座  ${room.type}`, '没有符合条件的空教室。'));
 }
 
 async function oa({ app, options, words, emit }: Context) {
@@ -272,10 +265,10 @@ const commandDefinitions: Record<string, Command> = {
     },
   },
   rooms: {
-    synopsis: '[--list-campuses | --list-buildings | --list-types] [--campus 代码] [--date 日期 | --weeks 周范围 --weekday 星期] [--periods 节次] [--building 楼栋] [--type 类型] [--seats 范围] [--sort 字段]',
+    synopsis: '[--list-campuses | --list-buildings | --list-types | --list-fields] [--campus 代码] [--date 日期 | --weeks 周范围 --weekday 星期] [--periods 节次] [--building 楼栋] [--type 类型] [--seats 范围] [--exam-seats 范围] [--field 字段=值] [--sort 字段]',
     help: '查询空教室，或查看校区、楼栋和类型代码。',
-    options: { 'list-campuses': flag, 'list-buildings': flag, 'list-types': flag, campus: arg, date: arg, periods: arg,
-      building: arg, type: arg, seats: arg, weeks: arg, weekday: arg, sort: arg, 'exclude-special': flag }, run: rooms,
+    options: { 'list-campuses': flag, 'list-buildings': flag, 'list-types': flag, 'list-fields': flag, campus: arg, date: arg, periods: arg,
+      building: arg, type: arg, seats: arg, 'exam-seats': arg, field: 'list', weeks: arg, weekday: arg, sort: arg, 'exclude-special': flag }, run: rooms,
   },
   plan: {
     synopsis: '[--refresh] [--status 状态] [--term 学期] [--group 课组] [--nature 性质或类别]', help: '查看培养方案与课程修读情况。',

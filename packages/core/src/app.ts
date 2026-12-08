@@ -17,6 +17,7 @@ import type { NetworkChange, NetworkCommit } from './net/index.ts';
 import { normalizeUsername } from './auth/credentials.ts';
 import { emptySession } from './auth/sessions.ts';
 import { createNoticesModule } from './notices/index.ts';
+import { searchRooms } from './rooms/search.ts';
 import { createRoomsModule } from './rooms/index.ts';
 import { createAcademicModule } from './academic/index.ts';
 import type { AcademicSession } from './academic/index.ts';
@@ -967,6 +968,7 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
       },
     },
     rooms: {
+      search: async query => { await init(); return searchRooms(app.rooms, store.get().calendar?.termStart ?? null, query); },
       meta: () => live(modules.rooms && (() => modules.rooms!.meta())),
       query: query => live(modules.rooms && (() => modules.rooms!.query(query))),
       day: (date, building) => live(modules.rooms && (() => modules.rooms!.day(date, building))),

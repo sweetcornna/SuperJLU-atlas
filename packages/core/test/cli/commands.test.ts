@@ -170,7 +170,7 @@ test('空教室代码、周次、座位、类型与排序', async () => {
   assert.deepEqual(result.results.map(r => r.date), ['2026-09-09', '2026-09-16']);
   assert.equal(result.results[0].items[0].seats, 90);
   assert.deepEqual(calls.find(call => call.method === 'rooms.query')?.args, [{
-    date: '2026-09-09', periods: [1, 2], campusId: '01', buildingIds: ['b1'], minSeats: 80, excludeSpecial: false,
+    date: '2026-09-09', periods: [1, 2], campusId: '01', buildingIds: ['b1'], minSeats: 80, excludeSpecial: false, maxSeats: 100, roomType: 't1',
   }]);
   assert.equal((await json(app, ['rooms', '--campus', '01', '--periods', '3-1'], 2)).error.code, 2);
 });
@@ -252,4 +252,17 @@ test('R3-24：培养方案按性质和类别筛选并保留课程明细', async 
   assert.deepEqual(cliResult.items.map(c => [c.name, c.hours, c.examType, c.substituteFrom]), [['微积分', '48', '笔试', 'M0']]);
   const mcp = await toolsFor(app).get('plan_courses').run({ nature: '通识' });
   assert.deepEqual(mcp.items.map(c => c.name), ['微积分']);
+});
+
+test('R3-10：多周空教室支持逗号并返回各周共同空闲的教室', async () => {
+  const { app } = fakeSuperJLU();
+  app.rooms.query = async ({ date }) => ['A', date === '2026-08-31' ? 'B' : 'C']
+    .map(id => ({ id, name: id, building: '一教', campusId: '01', seats: 90, type: '' }));
+  const result = await json(app, ['rooms', '--campus', '01', '--weeks', '1,3', '--weekday', '1']);
+  assert.deepEqual(result.items.map(r => r.id), ['A']);
+  assert.deepEqual(result.results.map(x => x.items.length), [2, 2]);
+  const { toolsFor, executeTool } = await import('../../src/mcp/tools.ts');
+  const tool = toolsFor(app).get('free_rooms');
+  const resultMcp = await executeTool(tool, { campus: '01', weeks: '1,3', weekday: 1 });
+  assert.deepEqual(resultMcp.structuredContent.items.map(r => r.id), ['A']);
 });

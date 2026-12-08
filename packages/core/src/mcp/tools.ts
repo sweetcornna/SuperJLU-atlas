@@ -1,10 +1,11 @@
-import type { GpaRuleId, NoticeItem, SuperJLU } from '../api.ts';
-import { checkArguments, choice, flag, integer, required, shape, string, strings, ToolError } from './schema.ts';
+import type { GpaRuleId, NoticeItem, RoomSort, SuperJLU } from '../api.ts';
+import { checkArguments, choice, flag, integer, required, shape, string, stringMap, strings, ToolError } from './schema.ts';
 import type { Fields, Tool } from './schema.ts';
 import { attendance } from '../timetable/attendance.ts';
+import { searchRooms } from '../rooms/search.ts';
 import { selectPlanCourses } from '../jwxt/plan.ts';
 import { examRows } from '../jwxt/exams-view.ts';
-import { array, bool, completion, dateForWeek, dateValue, either, groupsOf, int, nil, num, page, pageOf, paging, past, periodRange, shanghaiDate, sliceText, str } from './views.ts';
+import { array, bool, completion, dateValue, either, groupsOf, int, nil, num, page, pageOf, paging, past, periodRange, shanghaiDate, sliceText, str } from './views.ts';
 
 const text = (a: Fields, name: string, fallback = '') => (a[name] as string | undefined) ?? fallback;
 const number = (a: Fields, name: string, fallback = 0) => (a[name] as number | undefined) ?? fallback;
@@ -158,31 +159,30 @@ export function toolsFor(app: SuperJLU): Map<string, Tool> {
   add('list_room_types', '列出教室类型代码。 List room types.', paging, pageOf(campusSchema),
     async a => page((await app.rooms.meta()).types, a), true);
   add('free_rooms', '按校区、日期和节次查询空教室，使用已保存的教务会话。 Find available rooms.',
-    { campus, ...today, week, weekday, periods: string('节次范围，默认 1-2', '3-4', 5),
+    { campus, ...today, week, weeks: string('教学周列表或范围', '1-3,5'), weekday, periods: string('节次范围，默认 1-2', '3-4', 5),
       building: string('楼栋代码，多个用逗号分隔', 'b1'), room_type: string('教室类型代码或名称', '普通'),
       seat_min: integer('最少普通座位数', 40, 0, Number.MAX_SAFE_INTEGER),
-      seat_max: integer('最多普通座位数', 120, 0, Number.MAX_SAFE_INTEGER), exclude_special: flag('排除专用教室'), ...paging },
+      seat_max: integer('最多普通座位数', 120, 0, Number.MAX_SAFE_INTEGER),
+      exam_seat_min: integer('最少考试座位数', 40, 0, Number.MAX_SAFE_INTEGER),
+      exam_seat_max: integer('最多考试座位数', 120, 0, Number.MAX_SAFE_INTEGER),
+      extra: stringMap('元数据筛选字段'), sort: choice('排序字段', 'name', 'building', 'seats', 'exam_seats', '-name', '-building', '-seats', '-exam_seats'),
+      exclude_special: flag('排除专用教室'), ...paging },
     pageOf(shape({ id: str, name: str, building: str, campusId: str, seats: either(num, nil), type: str,
-      freeUntilPeriod: either(int, nil) }, ['freeUntilPeriod']), { date: str }), async a => {
-      const byWeek = a.week !== undefined || a.weekday !== undefined;
-      if (byWeek && (a.date !== undefined || a.week === undefined || a.weekday === undefined)) {
-        throw new ToolError('请提供日期，或同时提供 week 和 weekday。');
-      }
-      const date = byWeek ? dateForWeek(app, number(a, 'week'), number(a, 'weekday')) : text(a, 'date', shanghaiDate());
-      dateValue(date);
-      const periods = periodRange(text(a, 'periods', '1-2'));
+      freeUntilPeriod: either(int, nil), examSeats: either(int, nil) }, ['freeUntilPeriod', 'examSeats']),
+    { date: either(str, nil), dates: array(str) }), async a => {
+      if (a.week !== undefined && a.weeks !== undefined) throw new ToolError('week 和 weeks 任选一个。');
+      const weeks = a.weeks as string | undefined ?? (a.week === undefined ? undefined : String(a.week));
+      if (a.date !== undefined && weeks !== undefined) throw new ToolError('日期和教学周任选一个。');
+      const date = weeks === undefined ? text(a, 'date', shanghaiDate()) : undefined;
       const buildingIds = text(a, 'building').split(',').map(s => s.trim()).filter(Boolean);
-      const minSeats = a.seat_min as number | undefined, maxSeats = a.seat_max as number | undefined;
-      if (minSeats !== undefined && maxSeats !== undefined && maxSeats < minSeats) throw new ToolError('最多座位数须大于或等于最少座位数。');
-      const roomType = text(a, 'room_type');
-      const [found, meta] = await Promise.all([
-        app.rooms.query({ date, periods, campusId: text(a, 'campus'),
-          buildingIds: buildingIds.length ? buildingIds : undefined, minSeats, excludeSpecial: a.exclude_special as boolean | undefined }),
-        roomType ? app.rooms.meta() : undefined,
-      ]);
-      const typeName = meta?.types.find(t => t.id === roomType)?.name;
-      return { date, ...page(found.filter(r => (!roomType || r.type === roomType || r.type === typeName) &&
-        (maxSeats === undefined || maxSeats === 0 || (r.seats !== null && r.seats <= maxSeats))), a) };
+      const query = { date, weeks, weekday: a.weekday as number | undefined, periods: periodRange(text(a, 'periods', '1-2')),
+        campusId: text(a, 'campus'), buildingIds: buildingIds.length ? buildingIds : undefined,
+        minSeats: a.seat_min as number | undefined, maxSeats: a.seat_max as number | undefined,
+        minExamSeats: a.exam_seat_min as number | undefined, maxExamSeats: a.exam_seat_max as number | undefined,
+        roomType: text(a, 'room_type') || undefined, extra: a.extra as Record<string, string> | undefined, sort: a.sort as RoomSort | undefined,
+        excludeSpecial: a.exclude_special as boolean | undefined };
+      const result = await (app.rooms.search?.(query) ?? searchRooms(app.rooms, app.state.get().calendar?.termStart ?? null, query));
+      return { date: result.results.length === 1 ? result.results[0]!.date : null, dates: result.results.map(row => row.date), ...page(result.items, a) };
     }, true);
   const searchArgs = { keyword, ...paging };
   add('search_notices', '搜索已缓存的 OA 和学院通知。 Search cached notices.',

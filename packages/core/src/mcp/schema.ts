@@ -22,6 +22,11 @@ export function string(description: string, example: string, maxLength = 256) {
       && (value.length <= maxLength || [...value].length <= maxLength));
 }
 
+export function stringMap(description: string) {
+  return property({ type: 'object', additionalProperties: { type: 'string' }, description },
+    value => object(value) && Object.entries(value).every(([key, field]) => /^[A-Z][A-Z0-9_]*$/.test(key) && typeof field === 'string'));
+}
+
 export function integer(description: string, example: number, minimum: number, maximum: number) {
   return property({ type: 'integer', minimum, maximum, description, examples: [example] },
     value => typeof value === 'number' && Number.isInteger(value) && value >= minimum && value <= maximum);

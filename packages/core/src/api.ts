@@ -66,9 +66,12 @@ export interface PlanCourseQuery { status?: string; term?: string; nature?: stri
 export interface CompletionGroup { code: string; name: string; required: number; earned: number; inProgress: number; courses: Omit<PlanCourseView, 'group' | 'groupCode'>[]; children: CompletionGroup[]; }
 export interface Completion { plan: string; totalRequired: number; totalEarned: number; groups: CompletionGroup[]; fetchedAt: string; }
 
-export interface RoomMeta { campuses: { id: string; name: string }[]; buildings: { id: string; name: string; campusId: string }[]; types: { id: string; name: string }[]; }
-export interface RoomQuery { date: string; periods: [number, number]; campusId: string; buildingIds?: string[]; minSeats?: number; excludeSpecial?: boolean; }
-export interface Room { id: string; name: string; building: string; campusId: string; seats: number | null; type: string; freeUntilPeriod?: number | null; }
+export interface RoomMeta { campuses: { id: string; name: string }[]; buildings: { id: string; name: string; campusId: string }[]; types: { id: string; name: string }[]; fields?: { name: string; label: string }[]; }
+export interface RoomQuery { date: string; periods: [number, number]; campusId: string; buildingIds?: string[]; minSeats?: number; excludeSpecial?: boolean; maxSeats?: number; minExamSeats?: number; maxExamSeats?: number; roomType?: string; extra?: Record<string, string>; }
+export type RoomSort = 'name' | 'building' | 'seats' | 'exam_seats' | '-name' | '-building' | '-seats' | '-exam_seats';
+export type RoomSearch = Omit<RoomQuery, 'date'> & { date?: string; weeks?: string; weekday?: number; sort?: RoomSort };
+export interface RoomSearchResult { periods: [number, number]; items: Room[]; results: { date: string; items: Room[] }[]; }
+export interface Room { id: string; name: string; building: string; campusId: string; seats: number | null; examSeats?: number | null; type: string; freeUntilPeriod?: number | null; }
 export interface RoomDay { roomId: string; busy: number[]; }
 
 export type NoticeSource = 'oa' | `college:${string}`;
@@ -156,7 +159,7 @@ export interface SuperJLU {
     saveScheme(s: { name: string; base: BuiltinSchemeId | null; selected: string[] }): Promise<Scheme>; deleteScheme(id: string): Promise<void>;
     importFile(name: string, base64: string): Promise<{ count: number; notes: string[] }>; useSource(s: 'school' | 'import'): Promise<void>;
   };
-  rooms: { meta(): Promise<RoomMeta>; query(q: RoomQuery): Promise<Room[]>; day(date: string, buildingId: string): Promise<RoomDay[]>; };
+  rooms: { meta(): Promise<RoomMeta>; query(q: RoomQuery): Promise<Room[]>; search?(q: RoomSearch): Promise<RoomSearchResult>; day(date: string, buildingId: string): Promise<RoomDay[]>; };
   notices: {
     refresh(opts?: { more?: boolean }): Promise<void>; search(q: string): NoticeItem[];
     detail(id: string): Promise<NoticeDetail>; image(id: string): Promise<{ mime: string; data: string }>;
