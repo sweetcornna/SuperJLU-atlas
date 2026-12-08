@@ -15,8 +15,6 @@ if(ATLAS_ALLOWLIST)
 elseif(NOT EXISTS "${allowlist}")
     set(allowlist "${CMAKE_CURRENT_SOURCE_DIR}/cmake/allowlist.json")
 endif()
-set(ATLAS_UI_DIST "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/ui/dist" CACHE PATH "Built Atlas UI")
-set(ATLAS_CORE_IIFE "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/core/dist/core.iife.js" CACHE FILEPATH "Built Atlas core")
 
 if(NOT MSVC)
     message(FATAL_ERROR "Build with MSVC and the Windows SDK")

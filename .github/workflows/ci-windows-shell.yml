@@ -12,6 +12,10 @@ jobs:
         shell: pwsh
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26'
+          cache: npm
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -20,7 +24,7 @@ jobs:
       - name: Build smoke executable
         id: build
         run: |
-          cmake -S apps/windows -B build/windows-debug-bridge -A x64 -DATLAS_DEBUG_BRIDGE=ON "-DATLAS_CORE_IIFE=$PWD/apps/windows/tests/core-fixture.js"
+          cmake -S apps/windows -B build/windows-debug-bridge -A x64 -DATLAS_DEBUG_BRIDGE=ON
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cmake --build build/windows-debug-bridge --config Release --parallel
       - name: Test native bridge and Python compatibility
@@ -28,9 +32,12 @@ jobs:
           ctest --test-dir build/windows-debug-bridge -C Release --output-on-failure
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python apps/windows/tests/interop.py build/windows-debug-bridge/Release/atlas-native-tests.exe build/windows-debug-bridge/generated/interop
-      - name: Run WebView2 test page and stdio smoke test
+      - name: Run WebView2 bridge and official core CLI/MCP
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: python apps/windows/tests/smoke.py build/windows-debug-bridge/Release/superjlu.exe build/windows-evidence
+      - name: Sign in and synchronize against the school simulator
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: node apps/windows/tests/acceptance.mjs build/windows-debug-bridge/Release/superjlu.exe build/windows-evidence
       - name: Upload Windows test page and logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -41,6 +48,8 @@ jobs:
             build/windows-evidence/**/testpage.png
             build/windows-evidence/**/self-test.json
             build/windows-evidence/**/error.txt
+            build/windows-evidence/real-schedule.png
+            build/windows-evidence/simulator.json
           if-no-files-found: warn
 
   package:
@@ -52,6 +61,10 @@ jobs:
         shell: pwsh
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26'
+          cache: npm
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -64,7 +77,25 @@ jobs:
           apps/windows/packaging/package.ps1 -Exe build/windows-release/Release/superjlu.exe -Output build/windows-package
       - name: Measure release startup and test single instance
         run: python apps/windows/tests/release-smoke.py build/windows-package/superjlu.exe
+      - name: Prepare the old shell and official v1.3.4 for comparison
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          git fetch --depth=1 origin 2dad70cba83d2290987e622bd6ad9e4f5de4261e
+          git worktree add --detach .claude/worktrees/windows-before FETCH_HEAD
+          cmake -S .claude/worktrees/windows-before/apps/windows -B build/windows-before -A x64 -DBUILD_TESTING=OFF
+          cmake --build build/windows-before --config Release --parallel
+          Invoke-WebRequest 'https://github.com/Aohpup/SuperJLU/releases/download/v1.3.4/SuperJLU.exe' -OutFile build/SuperJLU-v1.exe
+          $hash = (Get-FileHash -Algorithm SHA256 build/SuperJLU-v1.exe).Hash
+          if ($hash -ne 'a72dfdda42994e616d5da792c28ece549123991ab7fa0078e57462ea180599f9') {
+            throw 'Official v1.3.4 executable checksum mismatch'
+          }
+          python -m pip install psutil websocket-client
+          New-NetFirewallRule -DisplayName 'SuperJLU v1 benchmark loopback only' -Program (Resolve-Path build/SuperJLU-v1.exe).Path -Direction Outbound -Action Block -RemoteAddress '1.0.0.0-126.255.255.255','128.0.0.0-223.255.255.255','2000::/3','fc00::/7','fe80::/10' | Out-Null
+      - name: Compare cold starts, memory and tray modes on the same runner
+        run: |
+          python apps/windows/tests/benchmark.py build/SuperJLU-v1.exe build/windows-before/Release/superjlu.exe build/windows-package/superjlu.exe build/windows-package/benchmark.json
       - name: Upload Windows portable executable and MSIX
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: superjlu-atlas-windows-x64

@@ -2,7 +2,7 @@ param(
     [Parameter(Mandatory)][string]$Exe,
     [Parameter(Mandatory)][string]$Output,
     [ValidateSet('x64', 'x86', 'arm64')][string]$Architecture = 'x64',
-    [string]$Identity = 'SuperJLU.Atlas.Placeholder',
+    [string]$Identity = 'SuperJLU.Atlas',
     [string]$Publisher = 'CN=SuperJLU Atlas Development',
     [string]$Version = '2.0.0.0',
     [string]$SignPath = $env:SignPath
@@ -35,26 +35,24 @@ try {
 
     Add-Type -AssemblyName System.Drawing
     $assets = (New-Item -ItemType Directory -Path (Join-Path $stage 'Assets')).FullName
-    # Placeholder Store icons. Swap these for frontend assets at package time.
-    foreach ($entry in @{StoreLogo = 50; Square44 = 44; Square150 = 150}.GetEnumerator()) {
-        $size = [int]$entry.Value
-        $bitmap = [Drawing.Bitmap]::new($size, $size)
-        $canvas = [Drawing.Graphics]::FromImage($bitmap)
-        $font = [Drawing.Font]::new('Segoe UI', [single]($size * .41), [Drawing.FontStyle]::Bold,
-                                    [Drawing.GraphicsUnit]::Pixel)
-        $format = [Drawing.StringFormat]::new()
-        try {
-            $canvas.Clear([Drawing.Color]::FromArgb(250, 249, 245))
-            $format.Alignment = $format.LineAlignment = [Drawing.StringAlignment]::Center
-            $rect = [Drawing.RectangleF]::new(0, 0, $size, $size)
-            $canvas.DrawString('SJ', $font, [Drawing.Brushes]::DarkRed, $rect, $format)
-            $bitmap.Save((Join-Path $assets ($entry.Key + '.png')), [Drawing.Imaging.ImageFormat]::Png)
-        } finally {
-            $format.Dispose()
-            $font.Dispose()
-            $canvas.Dispose()
-            $bitmap.Dispose()
+    $imagePath = Join-Path $PSScriptRoot '../../../assets/brand/superjlu-mark.png'
+    $mark = [Drawing.Image]::FromFile((Resolve-Path $imagePath).Path)
+    try {
+        foreach ($entry in @{StoreLogo = 50; Square44 = 44; Square150 = 150}.GetEnumerator()) {
+            $size = [int]$entry.Value
+            $bitmap = [Drawing.Bitmap]::new($size, $size)
+            $canvas = [Drawing.Graphics]::FromImage($bitmap)
+            try {
+                $canvas.InterpolationMode = [Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+                $canvas.DrawImage($mark, 0, 0, $size, $size)
+                $bitmap.Save((Join-Path $assets ($entry.Key + '.png')), [Drawing.Imaging.ImageFormat]::Png)
+            } finally {
+                $canvas.Dispose()
+                $bitmap.Dispose()
+            }
         }
+    } finally {
+        $mark.Dispose()
     }
     $kit = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
     $makeappx = Get-ChildItem -Path (Join-Path $kit '*\x64\makeappx.exe') |

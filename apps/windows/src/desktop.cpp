@@ -4,15 +4,32 @@
 #include <shlwapi.h>
 #include <wincodec.h>
 #include <winhttp.h>
+#include <appmodel.h>
+#include <winrt/Windows.Data.Xml.Dom.h>
+#include <winrt/Windows.UI.Notifications.h>
+#include <sj_theme.h>
+#include "widget-strings.generated.h"
 
 #include "desktop.h"
 
 #include <algorithm>
 #include <array>
 #include <cwchar>
+#include <deque>
 
 namespace atlas {
 namespace {
+using winrt::Windows::Data::Xml::Dom::XmlDocument;
+using namespace winrt::Windows::UI::Notifications;
+constexpr auto startup_key = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+constexpr auto startup_value = L"SuperJLU Atlas";
+
+bool portable_startup_enabled() {
+    DWORD size = 0;
+    return RegGetValueW(HKEY_CURRENT_USER, startup_key, startup_value, RRF_RT_REG_SZ,
+                        nullptr, nullptr, &size) == ERROR_SUCCESS;
+}
+
 class Clipboard {
 public:
     explicit Clipboard(HWND owner) {
@@ -123,6 +140,11 @@ void copy_label(wchar_t (&out)[N], std::wstring_view value) {
 }
 }  // namespace
 
+bool packaged_app() {
+    UINT32 length = 0;
+    return GetCurrentPackageFullName(&length, nullptr) == ERROR_INSUFFICIENT_BUFFER;
+}
+
 bool system_dark() {
     DWORD light = 1;
     DWORD size = sizeof(light);
@@ -144,7 +166,7 @@ JsonObject app_info(bool headless, bool debug) {
     BOOL animations = TRUE;
     SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animations, 0);
     const auto capabilities = headless ? array({str(L"legacy-import")}) :
-        array({str(L"tray"), str(L"notifications"), str(L"schedule-notifications"),
+        array({str(L"tray"), str(L"widgets"), str(L"notifications"), str(L"schedule-notifications"),
                str(L"file-save"), str(L"file-pick"), str(L"legacy-import")});
     return object({{L"platform", str(headless ? L"headless" : L"windows")}, {L"osVersion", str(os)},
                    {L"appVersion", str(ATLAS_VERSION)}, {L"build", str(ATLAS_BUILD)},
@@ -173,7 +195,7 @@ void open_url(std::wstring_view input) {
     check_win(ShellExecuteExW(&action), L"io", L"打开系统浏览器失败");
 }
 
-JsonObject decode_gray(std::wstring_view encoded) {
+JsonObject decode_gray(std::wstring_view encoded, bool rgb_mask) {
     const auto bytes = unbase64(encoded);
     winrt::com_ptr<IStream> stream;
     stream.attach(SHCreateMemStream(bytes.data(), static_cast<UINT>(bytes.size())));
@@ -189,14 +211,22 @@ JsonObject decode_gray(std::wstring_view encoded) {
     winrt::check_hresult(decoder->GetFrame(0, frame.put()));
     winrt::com_ptr<IWICFormatConverter> converter;
     winrt::check_hresult(factory->CreateFormatConverter(converter.put()));
-    winrt::check_hresult(converter->Initialize(frame.get(), GUID_WICPixelFormat8bppGray,
+    winrt::check_hresult(converter->Initialize(frame.get(), rgb_mask ? GUID_WICPixelFormat32bppBGRA : GUID_WICPixelFormat8bppGray,
                          WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom));
     UINT width = 0, height = 0;
     winrt::check_hresult(converter->GetSize(&width, &height));
+    const UINT channels = rgb_mask ? 4 : 1;
     const auto count = static_cast<uint64_t>(width) * height;
-    require(count <= UINT_MAX, L"io", L"灰度图超出 Windows 图片接口可处理的大小");
-    Bytes pixels(static_cast<size_t>(count));
-    winrt::check_hresult(converter->CopyPixels(nullptr, width, static_cast<UINT>(count), pixels.data()));
+    require(count <= UINT_MAX / channels, L"io", L"灰度图超出 Windows 图片接口可处理的大小");
+    Bytes pixels(static_cast<size_t>(count) * channels);
+    winrt::check_hresult(converter->CopyPixels(nullptr, width * channels, static_cast<UINT>(pixels.size()), pixels.data()));
+    if (rgb_mask) {
+        for (size_t index = 0; index < count; ++index) {
+            const auto* bgra = pixels.data() + index * 4;
+            pixels[index] = bgra[0] < 50 && bgra[1] < 50 && bgra[2] < 50 ? 0 : 255;
+        }
+        pixels.resize(static_cast<size_t>(count));
+    }
     return object({{L"width", num(width)}, {L"height", num(height)}, {L"pixels", str(base64(pixels))}});
 }
 
@@ -356,11 +386,8 @@ uint64_t notification_time(std::wstring_view value) {
         time.wMilliseconds = static_cast<WORD>(fraction * (length == 3 ? 1 : length == 2 ? 10 : 100));
     }
     const auto suffix = value.substr(end);
-    if (suffix.empty()) {
-        SYSTEMTIME utc{};
-        check_win(TzSpecificLocalTimeToSystemTime(nullptr, &time, &utc), L"denied", L"本地日期时间无效");
-        return as_ticks(utc);
-    }
+    // The shared core emits local Shanghai times without a suffix.
+    if (suffix.empty()) return as_ticks(time) - 480 * minute;
     if (suffix == L"Z") return as_ticks(time);
     require(suffix.size() == 6 && (suffix[0] == L'+' || suffix[0] == L'-') && suffix[3] == L':',
             L"denied", L"日期时区无效");
@@ -382,7 +409,7 @@ std::wstring shanghai_now() {
     return iso;
 }
 
-Tray::Tray(HWND window) : window_(window) {}
+Tray::Tray(HWND window, bool packaged) : window_(window), packaged_(packaged) {}
 
 Tray::~Tray() {
     auto data = tray_data(window_);
@@ -393,7 +420,7 @@ void Tray::add() {
     auto data = tray_data(window_);
     data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
     data.uCallbackMessage = tray_message;
-    data.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+    data.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1));
     copy_label(data.szTip, L"SuperJLU Atlas");
     added_ = Shell_NotifyIconW(NIM_ADD, &data);
     if (added_) {
@@ -416,6 +443,7 @@ void Tray::publish(const JsonObject& snapshot) {
         course.GetNamedString(L"title");
         course.GetNamedString(L"place");
     }
+    has_schedule_ = snapshot.GetNamedValue(L"termStart", nil()).ValueType() == JsonValueType::String;
     sessions_ = sessions;
     refresh();
 }
@@ -433,24 +461,65 @@ void Tray::refresh() {
     for (const auto& item : sessions_) {
         const auto course = item.GetObject();
         const auto start = std::wstring(course.GetNamedString(L"start"));
-        const auto local_start = start.size() == 16 ? start + L":00" : start.substr(0, 19);
-        if (local_start >= now) {
-            tip(L"下一节 " + start.substr(11, 5) + L" " + std::wstring(course.GetNamedString(L"title")));
-            return;
-        }
+        const auto end = std::wstring(course.GetNamedString(L"end"));
+        if (end.substr(0, 19) <= now) continue;
+        const auto label = start.substr(0, 19) <= now ? labels::now : labels::next;
+        tip(std::wstring(label) + L" " + start.substr(11, 5) + L" " +
+            std::wstring(course.GetNamedString(L"title")));
+        return;
     }
-    tip(L"SuperJLU Atlas");
+    tip(has_schedule_ ? labels::noClassToday : labels::empty);
+}
+
+bool Tray::notification_allowed() const {
+    return packaged_ ? ToastNotificationManager::CreateToastNotifier().Setting() == NotificationSetting::Enabled
+                     : added_;
 }
 
 void Tray::show(const JsonObject& item) {
+    const auto link = item.GetNamedString(L"deepLink", L"");
+    if (packaged_) {
+        XmlDocument xml;
+        xml.LoadXml(L"<toast><visual><binding template=\"ToastGeneric\"><text/><text/></binding></visual></toast>");
+        const auto root = xml.DocumentElement();
+        root.SetAttribute(L"activationType", L"protocol");
+        root.SetAttribute(L"launch", std::wstring_view(link).starts_with(L"superjlu://") ?
+            link : winrt::hstring(L"superjlu://tab/schedule"));
+        const auto texts = root.GetElementsByTagName(L"text");
+        texts.Item(0).InnerText(item.GetNamedString(L"title"));
+        texts.Item(1).InnerText(item.GetNamedString(L"body"));
+        ToastNotificationManager::CreateToastNotifier().Show(ToastNotification(xml));
+        return;
+    }
     auto data = tray_data(window_);
     data.uFlags = NIF_INFO;
     data.dwInfoFlags = NIIF_INFO;
     copy_label(data.szInfoTitle, item.GetNamedString(L"title"));
     copy_label(data.szInfo, item.GetNamedString(L"body"));
-    const auto link = item.GetNamedString(L"deepLink", L"");
     check_win(added_ && Shell_NotifyIconW(NIM_MODIFY, &data), L"io", L"显示 Windows 通知失败");
     deep_link_ = std::wstring_view(link).starts_with(L"superjlu://") ? std::wstring(link) : L"";
+}
+
+void Tray::toggle_startup() {
+    if (packaged_) {
+        ShellExecuteW(window_, L"open", L"ms-settings:startupapps", nullptr, nullptr, SW_SHOWNORMAL);
+        return;
+    }
+    HKEY key{};
+    const auto status = RegOpenKeyExW(HKEY_CURRENT_USER, startup_key, 0, KEY_SET_VALUE, &key);
+    winrt::check_hresult(HRESULT_FROM_WIN32(status));
+    const std::unique_ptr<std::remove_pointer_t<HKEY>, decltype(&RegCloseKey)> close(key, RegCloseKey);
+    if (portable_startup_enabled()) {
+        winrt::check_hresult(HRESULT_FROM_WIN32(RegDeleteValueW(key, startup_value)));
+        return;
+    }
+    std::wstring executable(32768, L'\0');
+    const auto length = GetModuleFileNameW(nullptr, executable.data(), static_cast<DWORD>(executable.size()));
+    check_win(length > 0 && length < executable.size(), L"io", L"读取程序路径失败");
+    executable.resize(length);
+    const auto command = L"\"" + executable + L"\" --tray";
+    winrt::check_hresult(HRESULT_FROM_WIN32(RegSetValueExW(key, startup_value, 0, REG_SZ,
+        reinterpret_cast<const BYTE*>(command.c_str()), static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t)))));
 }
 
 std::wstring Tray::take_link() {

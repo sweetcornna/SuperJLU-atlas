@@ -23,55 +23,31 @@ else()
     set(webview2_arch x86)
 endif()
 
-if(EXISTS "${ATLAS_UI_DIST}/index.html")
-    set(ui "${ATLAS_UI_DIST}")
-else()
-    set(ui "${CMAKE_CURRENT_SOURCE_DIR}/placeholder")
-endif()
-if(NOT EXISTS "${ATLAS_CORE_IIFE}")
-    set(ATLAS_CORE_IIFE "${CMAKE_CURRENT_SOURCE_DIR}/headless/core-placeholder.js")
-endif()
+find_program(ATLAS_NODE node REQUIRED)
+set(root "${CMAKE_CURRENT_SOURCE_DIR}/../..")
+file(GLOB_RECURSE shared_sources CONFIGURE_DEPENDS LIST_DIRECTORIES false
+    "${root}/packages/core/src/*" "${root}/packages/core/scripts/*"
+    "${root}/packages/ui/src/*" "${root}/packages/ui/scripts/*"
+    "${root}/packages/design/generated/*" "${root}/packages/design/scripts/*"
+    "${root}/packages/design/icons/*"
+    "${root}/scripts/build-windows/*.mjs" "${root}/scripts/build-windows/*.ts"
+    "headless/*" "testpage/*")
+set(asset_dir "${generated}/assets-${ATLAS_DEBUG_BRIDGE}")
+set(asset_outputs "${asset_dir}/resources.rc" "${asset_dir}/assets.generated.h"
+    "${asset_dir}/widget-strings.generated.h")
+add_custom_command(OUTPUT ${asset_outputs}
+    COMMAND "${ATLAS_NODE}" "${root}/scripts/build-windows/assets.mjs" "${asset_dir}" "${ATLAS_DEBUG_BRIDGE}"
+    WORKING_DIRECTORY "${root}"
+    DEPENDS ${shared_sources} "${root}/package-lock.json" "${root}/assets/brand/superjlu.ico"
+        "${root}/packages/core/package.json" "${root}/packages/ui/package.json" "${root}/packages/design/tokens.json"
+        "res/superjlu.manifest"
+    VERBATIM)
+add_custom_target(atlas-assets DEPENDS ${asset_outputs})
 
-file(GLOB_RECURSE ui_files CONFIGURE_DEPENDS LIST_DIRECTORIES false "${ui}/*")
-file(GLOB_RECURSE headless_files CONFIGURE_DEPENDS LIST_DIRECTORIES false "${CMAKE_CURRENT_SOURCE_DIR}/headless/*")
-list(REMOVE_ITEM headless_files "${CMAKE_CURRENT_SOURCE_DIR}/headless/core-placeholder.js")
-set(resource_id 100)
-set(asset_items "")
-set(asset_dependencies "")
-set(manifest "${CMAKE_CURRENT_SOURCE_DIR}/res/superjlu.manifest")
-set(rc_items "1 24 \"${manifest}\"\n")
-
-macro(embed file route)
-    math(EXPR resource_id "${resource_id} + 1")
-    string(APPEND rc_items "${resource_id} RCDATA \"${file}\"\n")
-    string(APPEND asset_items "    {L\"${route}\", ${resource_id}},\n")
-    list(APPEND asset_dependencies "${file}")
-endmacro()
-
-foreach(file IN LISTS ui_files)
-    file(RELATIVE_PATH route "${ui}" "${file}")
-    embed("${file}" "/${route}")
-endforeach()
-foreach(file IN LISTS headless_files)
-    file(RELATIVE_PATH route "${CMAKE_CURRENT_SOURCE_DIR}/headless" "${file}")
-    embed("${file}" "/__atlas/headless/${route}")
-endforeach()
-embed("${ATLAS_CORE_IIFE}" "/__atlas/headless/core.iife.js")
-if(ATLAS_DEBUG_BRIDGE)
-    file(GLOB test_files CONFIGURE_DEPENDS LIST_DIRECTORIES false "${CMAKE_CURRENT_SOURCE_DIR}/testpage/*")
-    foreach(file IN LISTS test_files)
-        get_filename_component(route "${file}" NAME)
-        embed("${file}" "/__atlas/test/${route}")
-    endforeach()
-endif()
-
-file(CONFIGURE OUTPUT "${generated}/resources.rc" CONTENT "@rc_items@" @ONLY)
-file(CONFIGURE OUTPUT "${generated}/assets.generated.h" CONTENT
-    "inline constexpr Asset assets[] = {\n@asset_items@};\n" @ONLY)
-set_property(SOURCE "${generated}/resources.rc" APPEND PROPERTY OBJECT_DEPENDS "${manifest};${asset_dependencies}")
-
-add_executable(superjlu WIN32 src/main.cpp src/desktop.cpp src/assets.cpp "${generated}/resources.rc")
-target_include_directories(superjlu PRIVATE "${generated}" "${webview2_dir}/build/native/include")
+add_executable(superjlu WIN32 src/main.cpp src/desktop.cpp src/assets.cpp ${asset_outputs})
+add_dependencies(superjlu atlas-assets)
+target_include_directories(superjlu PRIVATE "${asset_dir}" "${root}/packages/design/generated/c"
+    "${webview2_dir}/build/native/include")
 target_compile_definitions(superjlu PRIVATE
     "ATLAS_VERSION=L\"${ATLAS_VERSION}\"" "ATLAS_BUILD=L\"${ATLAS_BUILD}\""
     "ATLAS_DEBUG_BRIDGE=$<BOOL:${ATLAS_DEBUG_BRIDGE}>")

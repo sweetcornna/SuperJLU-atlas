@@ -3,6 +3,7 @@ import base64
 import ctypes
 from ctypes import wintypes
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import gzip
 import json
 from pathlib import Path
 import subprocess
@@ -45,6 +46,14 @@ class Fake(BaseHTTPRequestHandler):
             self.send_header("Location", "/target")
             self.send_header("Set-Cookie", "two=2; Path=/")
             self.finish_body()
+        elif self.path == "/gzip":
+            self.send_response(200)
+            self.send_header("Content-Encoding", "gzip")
+            self.finish_body(gzip.compress(b"a" * 65536))
+        elif self.path == "/gzip-over-default":
+            self.send_response(200)
+            self.send_header("Content-Encoding", "gzip")
+            self.finish_body(gzip.compress(b"a" * (24 * 1024 * 1024 + 1)))
         elif self.path == "/parallel":
             try:
                 self.parallel.wait(timeout=3)
@@ -137,20 +146,21 @@ finally:
         if backend.get_password(service, "storage-key") is not None:
             backend.delete_password(service, "storage-key")
 
-cli = subprocess.run([exe, "test", "two words", "课表"], input="输入\n", text=True, encoding="utf-8",
-                     capture_output=True, timeout=30)
-assert cli.returncode == 7 and cli.stderr == "fixture prompt: ", (cli.returncode, cli.stdout, cli.stderr)
-assert json.loads(cli.stdout) == {"argv": ["test", "two words", "课表"], "input": "输入"}
-print("Hidden WebView2 CLI argv, prompt, stdout/stderr, and exit code passed")
+cli = subprocess.run([exe, "--help"], text=True, encoding="utf-8", capture_output=True, timeout=30)
+assert cli.returncode == 0 and not cli.stderr and "sync" in cli.stdout and "课表" in cli.stdout, cli
+print("Production IIFE CLI help, UTF-8 and exit code passed")
 
 commands = '\r\n'.join([
+    '{"jsonrpc":"2.0","id":8,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"windows-ci","version":"1"}}}',
     '{"jsonrpc":"2.0","method":"notifications/initialized"}',
-    '{"jsonrpc":"2.0","id":8,"method":"test","params":{"text":"课表"}}',
+    '{"jsonrpc":"2.0","id":9,"method":"tools/list"}',
     '{broken',
 ])
 mcp = subprocess.run([exe, "mcp"], input=commands, text=True, encoding="utf-8",
                      capture_output=True, timeout=30)
 assert mcp.returncode == 0 and not mcp.stderr, (mcp.returncode, mcp.stdout, mcp.stderr)
 replies = {obj["id"]: obj for obj in map(json.loads, mcp.stdout.splitlines())}
-assert replies[8]["result"] == {"text": "课表"} and replies[None]["error"]["code"] == -32700
-print("Hidden WebView2 MCP input, notification, UTF-8, parse error and EOF passed")
+assert replies[8]["result"]["serverInfo"]["name"] == "SuperJLU Atlas", replies
+assert any(tool["name"] == "courses_today" for tool in replies[9]["result"]["tools"]), replies
+assert replies[None]["error"]["code"] == -32700, replies
+print("Production IIFE MCP initialization, tool list, parse error and EOF passed")
