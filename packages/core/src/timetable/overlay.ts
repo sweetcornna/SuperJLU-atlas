@@ -1,3 +1,4 @@
+import { flatMap, fromEntries } from '../compat.ts';
 import type { CourseSlot, OverlayOp } from '../api.ts';
 import { carryOccurrences, isCourseColor, slotFrom } from './index.ts';
 import type { TimetableSlot } from './index.ts';
@@ -151,7 +152,7 @@ function readOps(ops: unknown[], term?: string): LegacyOp[] {
 
 export function cleanSavedOverlay(input: unknown): OverlayDoc {
   const terms = isObject(input) && isObject(input.terms) ? Object.entries(input.terms) : [];
-  return { version: 2, terms: Object.fromEntries(terms.flatMap(([term, ops]) =>
+  return { version: 2, terms: fromEntries(flatMap(terms, ([term, ops]) =>
     term.length <= 64 && Array.isArray(ops) ? [[term, readOps(ops)]] : [])) };
 }
 
@@ -179,7 +180,7 @@ export function readOverlay(json: string, term: string): OverlayDoc {
     const key = stringField(id || term, '学期', 64);
     terms.set(key, [...(terms.get(key) ?? []), ...readOps(ops, key)]);
   }
-  return { version: 2, terms: Object.fromEntries(terms) };
+  return { version: 2, terms: fromEntries(terms) };
 }
 
 export function applyOverlay(base: TimetableSlot[], ops: LegacyOp[]) {
@@ -203,7 +204,7 @@ export function applyOverlay(base: TimetableSlot[], ops: LegacyOp[]) {
       const subset = operation.weeks?.length ? uniqueWeeks(operation.weeks.map(Number)) : null;
       let hits = 0;
       let changed = false;
-      const next = slots.flatMap(slot => {
+      const next = flatMap(slots, slot => {
         const identity = matchesTarget(slot, operation);
         const selected = identity ? slot.weeks.filter(week => !subset || subset.includes(week)) : [];
         if (!selected.length) return [slot];
@@ -241,7 +242,7 @@ export function changeOverlay(ops: LegacyOp[], slots: TimetableSlot[], action: E
     const item = ops.find(operation => operation.id === action.id);
     if (!item) throw new Error('找不到这条课表修改');
     const updated = action.op === 'remove' ? null : resolveEdit(item, action.op, slots);
-    return ops.flatMap(operation => operation !== item ? [operation] : updated ? [updated] : []);
+    return flatMap(ops, operation => operation !== item ? [operation] : updated ? [updated] : []);
   }
   const slot = slots.find(item => item.id === action.id);
   if (!slot) throw new Error('找不到要修改的课程，请刷新后重试');
@@ -249,7 +250,7 @@ export function changeOverlay(ops: LegacyOp[], slots: TimetableSlot[], action: E
   if (addition?.op === 'add') {
     const course = action.op === 'edit' ? checked({ ...addition.course, ...toLegacy({ ...slot, ...action.patch }) }, addition.course) :
       { ...addition.course, weeks: action.weeks ? slot.weeks.filter(week => !action.weeks!.includes(week)) : [] };
-    return ops.flatMap(operation => operation !== addition ? [operation] : course.weeks.length ? [decodeOp({ ...addition, course })] : []);
+    return flatMap(ops, operation => operation !== addition ? [operation] : course.weeks.length ? [decodeOp({ ...addition, course })] : []);
   }
   const base = { weeks: slot.weeks, location: slot.place, teacher: slot.teacher };
   const target = { id, target: keyFor(slot), jxbid: slot.classId, base, weeks: null };
@@ -264,7 +265,7 @@ export function changeOverlay(ops: LegacyOp[], slots: TimetableSlot[], action: E
     return [...ops, decodeOp({ ...target, op: 'hide' }),
       decodeOp({ id: `${id}a`, op: 'add', course, origins: carryOccurrences(slot, course.weeks) })];
   }
-  const set = Object.fromEntries(Object.entries(course).filter(([key, value]) => key !== 'weeks' && prior[key as keyof LegacyCourse] !== value));
+  const set = fromEntries(Object.entries(course).filter(([key, value]) => key !== 'weeks' && prior[key as keyof LegacyCourse] !== value));
   if (!Object.keys(set).length) throw new Error('没有要修改的内容');
   return [...ops, decodeOp({ ...target, op: 'edit', set })];
 }
@@ -287,7 +288,7 @@ function resolveEdit(item: LegacyOp, action: 'ack' | 'detach', slots: TimetableS
   const match = targetPattern.exec(item.target)!;
   const original = { name: item.target.slice(0, match.index), weekday: Number(match[1]) as CourseSlot['weekday'],
     start: Number(match[2]), end: Number(match[3]), ...item.base };
-  const course = checked({ ...original, ...Object.fromEntries(Object.entries(item.set).filter(([, v]) => v !== undefined)),
+  const course = checked({ ...original, ...fromEntries(Object.entries(item.set).filter(([, v]) => v !== undefined)),
     weeks: item.weeks ?? original.weeks }, original);
   return decodeOp({ op: 'add', id: item.id, course,
     origins: carryOccurrences(fromLegacy(original, item.id), course.weeks) });

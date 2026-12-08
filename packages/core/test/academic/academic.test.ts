@@ -199,3 +199,33 @@ test('R3-9：教务已重算，学业数据刷新失败单独报告', async t =>
   assert.equal(job.state, 'error');
   assert.match(job.message ?? '', /已重新计算.*刷新失败/);
 });
+
+test('core-B31：确认请求沿用原客户端，确认失败只保留一次提交', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const summaries: string[] = [];
+  const session = { owner: 's1', cookie: 'fixture-session' };
+  let writes = 0;
+  let confirm = false;
+  const client = fakeClient({
+    async emap<T>() {
+      summaries.push(session.owner + '/' + session.cookie);
+      if (confirm) throw new Error('确认响应中断');
+      return { rows: [{ XH: session.owner, PYFADM: 'p1', CZSJ: 'T1' }] } as T;
+    },
+    async request(_, url) {
+      if (url.endsWith('/bysc.do')) { writes++; return response('{"code":0}', url); }
+      confirm = true;
+      return response('{"rows":[{"ZS":"1","YWCS":"1"}]}', url);
+    },
+  });
+  const academic = createAcademicModule({ client, clock: { now: () => new Date() } });
+  const { jobId } = await academic.recalculate(true);
+  await new Promise(resolve => setImmediate(resolve));
+  t.mock.timers.tick(2_000);
+  await new Promise(resolve => setImmediate(resolve));
+  const result = await academic.job(jobId);
+  assert.deepEqual(summaries, ['s1/fixture-session', 's1/fixture-session']);
+  assert.equal(writes, 1);
+  assert.equal(result.state, 'error');
+  assert.match(result.message ?? '', /尚未确认/);
+});

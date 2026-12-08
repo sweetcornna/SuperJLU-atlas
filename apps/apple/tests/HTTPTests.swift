@@ -153,12 +153,21 @@ final class LocalHTTP: @unchecked Sendable {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { [self] data, _, end, error in
             let bytes = accumulated + (data ?? Data())
             let text = String(decoding: bytes, as: UTF8.self)
+            if bytes.first == 22 { // TLS client hello sent to this plain fixture.
+                connection.send(content: Data("HTTP/1.1 400 Bad Request\r\n\r\n".utf8),
+                                completion: .contentProcessed { _ in connection.cancel() })
+                return
+            }
             guard text.contains("\r\n\r\n") else {
                 if end || error != nil { connection.cancel() }
                 else { self.receive(connection, accumulated: bytes) }
                 return
             }
             self.hits += 1
+            if text.hasPrefix("GET /silent ") {
+                connection.receive(minimumIncompleteLength: 1, maximumLength: 1) { _, _, _, _ in connection.cancel() }
+                return
+            }
             let raw: String
             if text.hasPrefix("GET /gzip ") {
                 let body = Data(base64Encoded: "H4sIAAAAAAAAE3N0pBAAAG6u9/xBAAAA")!
@@ -177,3 +186,69 @@ final class LocalHTTP: @unchecked Sendable {
         }
     }
 }
+
+extension HTTPTests {
+    func testEncodedHostCharactersAreRejectedBeforeNetworking() {
+        for escape in ["%00", "%2f", "%23", "%2e", "%25"] {
+            let request: [String: Any] = ["url": "https://cas\(escape).jlu.edu.cn", "method": "GET",
+                                           "headers": [[String]](), "timeoutMs": 1]
+            XCTAssertThrowsError(try WireRequest(request)) { XCTAssertEqual(($0 as? HostFailure)?.code, "denied") }
+        }
+    }
+
+    func testResponseMetadataLimitIncludesInterimHeadersAndTrailers() throws {
+        for prefix in ["HTTP/1.1 200 OK\r\nX: ", "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nX: ",
+                       String(repeating: "HTTP/1.1 103 Hints\r\n\r\n", count: 1200) + "HTTP/1.1 200 OK\r\nX: "] {
+            var response = WireResponse(head: false)
+            try response.feed(Data(prefix.utf8))
+            XCTAssertThrowsError(try (0..<80).forEach { _ in
+                try response.feed(Data(repeating: 65, count: 1024))
+            }) { XCTAssertEqual(($0 as? HostFailure)?.message, "HTTP response metadata exceeds 64 KiB") }
+        }
+    }
+
+    func testTransportClassifiesTimeoutRefusalAndTLS() async throws {
+        let server = try await LocalHTTP.start()
+        defer { server.stop() }
+        func expect(_ code: String, url: String, port: UInt16, timeout: Int) async {
+            let start = ContinuousClock.now
+            do {
+                _ = try await HTTP(loopbackPort: Int(port)).request([
+                    "method": "GET", "url": url, "headers": [[String]](), "timeoutMs": timeout
+                ])
+                XCTFail("Expected \(code)")
+            } catch let error as HostFailure {
+                XCTAssertEqual(error.code, code, error.message)
+                if code == "tls" { XCTAssertLessThan(start.duration(to: .now), .seconds(2)) }
+            } catch { XCTFail("\(error)") }
+        }
+        await expect("timeout", url: "http://127.0.0.1:\(server.port)/silent", port: server.port, timeout: 150)
+        await expect("tls", url: "https://127.0.0.1:\(server.port)/", port: server.port, timeout: 5000)
+        let unused = try await LocalHTTP.start()
+        let port = unused.port
+        unused.stop()
+        await expect("network", url: "http://127.0.0.1:\(port)/", port: port, timeout: 3000)
+    }
+}
+
+#if os(macOS)
+extension HTTPTests {
+    func testTLSCertificateVerificationFailsImmediately() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        let configured = environment["SUPERJLU_TEST_TLS_PORT"] ?? environment["TEST_RUNNER_SUPERJLU_TEST_TLS_PORT"]
+        guard let port = configured.flatMap(Int.init) else { throw XCTSkip("Start the self-signed loopback TLS fixture") }
+        let start = ContinuousClock.now
+        do {
+            _ = try await HTTP(loopbackPort: port).request([
+                "method": "GET", "url": "https://127.0.0.1:\(port)/", "headers": [[String]](), "timeoutMs": 5000
+            ])
+            XCTFail("The self-signed fixture must fail trust evaluation")
+        } catch let error as HostFailure {
+            XCTAssertEqual(error.code, "tls")
+            XCTAssertTrue(error.message.contains("certificate"), error.message)
+            XCTAssertLessThan(start.duration(to: .now), .seconds(2))
+            print("Loopback certificate rejected in \(start.duration(to: .now))")
+        }
+    }
+}
+#endif

@@ -25,7 +25,17 @@ def verify(bundle, team):
     identifier = team + "." + info["CFBundleIdentifier"]
     shared_group = team + ".io.github.sweetcornna.superjlu.shared"
 
-    require(signed.get("keychain-access-groups") == [shared_group], "钥匙串访问组与签名团队不符")
+    groups = [shared_group] if bundle.suffix == ".appex" else [identifier, shared_group]
+    require(signed.get("keychain-access-groups") == groups, "钥匙串访问组与签名目标不符")
+    require(info.get("SuperJLUWidgetKeychainGroup") == shared_group, "快照访问组配置与签名不符")
+    if bundle.suffix == ".app":
+        require(info.get("SuperJLUPrivateKeychainGroup") == identifier, "主密钥访问组配置与签名不符")
+    manifest = read_plist("xcrun", "plutil", "-convert", "xml1", "-o", "-", bundle / "PrivacyInfo.xcprivacy")
+    require(manifest.get("NSPrivacyTracking") is False and manifest.get("NSPrivacyCollectedDataTypes") == [],
+            "隐私清单与本地处理策略不符")
+    require({"NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategorySystemBootTime",
+             "NSPrivacyAccessedAPITypeReasons": ["35F9.1"]} in manifest.get("NSPrivacyAccessedAPITypes", []),
+            "隐私清单缺少本地计时用途")
     require("com.apple.security.application-groups" not in signed, "签名仍含 App Group")
     require(signed.get("application-identifier") == allowed.get("application-identifier") == identifier,
             "签名、包 ID 和描述文件不匹配")

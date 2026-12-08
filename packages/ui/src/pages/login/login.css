@@ -1,0 +1,26 @@
+.login{display:flex;flex-direction:column;gap:var(--sp-4)}
+.login-form{display:flex;flex-direction:column;gap:var(--sp-3)}
+.login-mode-hint{margin-top:calc(-1 * var(--sp-1))}
+.login .seg{width:100%}
+.login-accounts{display:flex;flex-direction:column;gap:var(--sp-1-5)}
+.login-pw{position:relative}
+.login-pw .field-input{padding-right:calc(var(--hit) + var(--sp-1))}
+.login-pw .ibtn{position:absolute;right:2px;bottom:calc((var(--hit) - var(--hit)) / 2 + 1px)}
+html[data-form=desktop] .login-pw .ibtn{bottom:1px;width:32px;height:32px}
+.login-remember{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-3);min-height:var(--hit)}
+.login-passed{display:flex;align-items:center;gap:var(--sp-2);padding:var(--sp-2) var(--sp-3);border-radius:var(--r-md);background:var(--ok-soft);color:var(--ok);font-size:var(--fs-callout);font-weight:500}
+.login-progress{display:flex;flex-direction:column;gap:var(--sp-2);color:var(--ink2);font-size:var(--fs-callout)}
+.login-progress .progress{color:var(--accent-fill)}
+.login-code .field-input{font:500 22px/1 var(--font-mono);letter-spacing:.4em;text-align:center}
+html[data-form=desktop] .login-code .field-input{font-size:20px;min-height:44px}
+.login-captcha{display:flex;flex-direction:column;gap:var(--sp-3)}
+.login-captcha-img{display:flex;align-items:center;gap:var(--sp-3);flex-wrap:wrap}
+.login-captcha-img img,.login-captcha-img .skeleton{display:block;width:132px;height:50px;border-radius:var(--r-sm);border:var(--bw-hairline) solid var(--line-strong);background:#fff;object-fit:contain}
+#login-captcha{font:500 22px/1 var(--font-mono);letter-spacing:.4em;text-align:center}
+#login-captcha::placeholder{font:400 var(--fs-body)/1 var(--font-sans);letter-spacing:normal}
+.login-resend{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-2);flex-wrap:wrap}
+.login-actions{display:flex;flex-direction:column-reverse;gap:var(--sp-2)}
+html[data-form=desktop] .login-actions{flex-direction:row;justify-content:flex-end}
+html[data-form=desktop] .login-actions .btn{min-width:96px}
+.login .banner{margin:0}
+.login-foot{display:flex;flex-direction:column;gap:var(--sp-1)}

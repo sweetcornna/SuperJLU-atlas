@@ -42,7 +42,7 @@ test('登录：密码错误、离线、需要 VPN 各自给出可读错误', asy
   assert.equal(a.state.get().account, null);
 });
 
-test('登录：图形验证码识别失败重试一次 → 发码 → 错码 → 正确码成功并触发同步', async () => {
+test('登录：图形验证码识别失败重试一次 → 发码 → 错码 → 正确码成功；与真实核心一致，同步由界面显式调用', async () => {
   const { a } = await app('empty');
   assert.equal((await a.auth.start('captcha-user', 'pw', true)).step, 'need-second-factor');
   const s1 = await a.auth.sendCode();
@@ -55,8 +55,9 @@ test('登录：图形验证码识别失败重试一次 → 发码 → 错码 →
   const ok = await a.auth.verify('246810');
   assert.deepEqual(ok, { step: 'success', username: 'captcha-user' });
   assert.equal(a.state.get().account?.username, 'captcha-user');
-  await new Promise(r => setTimeout(r, 20));
-  assert.ok(a.state.get().slots.length > 0, '登录成功后自动同步出课表');
+  assert.equal(a.state.get().slots.length, 0, '核心不会在登录成功后自动同步');
+  await a.sync.all();
+  assert.ok(a.state.get().slots.length > 0, '界面调用 sync.all 后出现课表');
 });
 
 test('第 8 周：计算机网络周五调到周六、体育周三停课；关闭自动应用后按原始安排', async () => {

@@ -1,3 +1,4 @@
+import { fromEntries } from '../compat.ts';
 import type { CaptchaChallenge, LoginStep, UserError } from '../api.ts';
 import type { HostBridge, HostError } from '../host.ts';
 import { NetworkError, ParseError, SessionExpiredError } from '../internal.ts';
@@ -180,7 +181,7 @@ export class LoginFlow {
     const form = {
       rsa: strEnc(username + password + lt), ul: username.length, pl: password.length,
       sl: 0, lt, execution: page.fields.get('execution') || 'e1s1', _eventId: 'submit',
-      ...Object.fromEntries(page.remember),
+      ...fromEntries(page.remember),
     };
     if (!attempt.remember) attempt.password = '';
     const reply = await transport.request(jar, 'direct', 'POST', loginFormAction(page, loginUrl), {

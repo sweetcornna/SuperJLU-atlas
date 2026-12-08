@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { upgradeSchoolUrl } from '../../src/allowlist.ts';
+import type { NoticeCache } from '../../src/notices/index.ts';
 import { createNoticesModule } from '../../src/notices/index.ts';
 import { createNetwork } from '../../src/net/index.ts';
 import { createSuperJLU } from '../../src/app.ts';
 import { blankSaved, STATE_KEY } from '../../src/state.ts';
 import { cleanHtml } from '../../src/notices/article.ts';
-import { parseCollegeList } from '../../src/notices/college.ts';
+import { collegeChannels, parseCollegeList } from '../../src/notices/college.ts';
 
 import { OA_BASE, parseOaTime } from '../../src/notices/oa.ts';
 import { makeHost } from '../app/fake.ts';
@@ -393,4 +395,161 @@ test('R3-11：长医院通知 URL 的 MCP 列表 ID 可直接读取正文', asyn
   assert.ok(id.length <= 100);
   const detail = await executeTool(tools.get('notice_detail'), { id });
   assert.equal(detail.structuredContent.text, '正文可读');
+});
+
+test('core-B42：首次取回正文后匹配正文独有的关键词并保存结果', async () => {
+  const persist = memory();
+  const ctx = { persist, host: emptyHost, clock: { now }, client: fakeClient({ async request(_, url) {
+    return response(url.includes('getInformation') ? '<div class="content_font">正文独有词</div>' : anchors(5, '普通标题'), url);
+  } }) };
+  const module = createNoticesModule(ctx);
+  const rule = await module.subscribe('正文独有词');
+  await module.refresh();
+  assert.deepEqual(module.search('')[0]?.matched, []);
+  const detail = await module.detail('5');
+  assert.equal(detail.text, '正文独有词');
+  assert.deepEqual(detail.matched, [rule.id]);
+  const reopened = createNoticesModule(ctx);
+  await reopened.init();
+  assert.deepEqual(reopened.search('')[0]?.matched, [rule.id]);
+});
+
+test('core-B41：超过 2000 条后重开，旧通知置顶时不再次命中', async () => {
+  const persist = memory();
+  let first = anchors(2001, '奖学金');
+  const ctx = { persist, host: makeHost().host, clock: { now },
+    client: fakeClient({ async request(_, url) { return response(first, url); } }) };
+  await persist.set('notices', { items: [], subscriptions: [], details: {}, pins_verified: {}, oaChannelById: {},
+    nextSubscription: 1, seen: { oa: Array.from({ length: 2000 }, (_, i) => String(2000 - i)) } });
+  const watchers = createNoticesModule(ctx);
+  await watchers.subscribe('奖学金');
+  assert.deepEqual((await watchers.watch()).map(item => item.id), ['2001']);
+  first = anchors(1, '[置顶] 奖学金');
+  const reopened = createNoticesModule(ctx);
+  assert.deepEqual(await reopened.watch(), []);
+  assert.deepEqual((await reopened.matches()).map(item => item.id), ['2001']);
+});
+
+test('core-B43：同日期同栏目的通知 ID 用数值倒序，无日期放最后', async () => {
+  const persist = memory();
+  const source = 'college:csw-xytz';
+  const items = [9, 10, 11].map(id => ({ id: 'csw-xytz:' + id, source, title: '公告', dept: '', pinned: false, read: false,
+    matched: [], url: 'https://csw.jlu.edu.cn/info/1130/' + id + '.htm', publishedAt: id < 11 ? '2026-09-07' : null }));
+  await persist.set('notices', { items, subscriptions: [], details: {}, pins_verified: {}, oaChannelById: {}, nextSubscription: 1 });
+  const mod = createNoticesModule({ persist, host: emptyHost, clock: { now }, client: fakeClient({}) });
+  await mod.init();
+  assert.deepEqual(mod.search('').map(item => item.id), ['csw-xytz:10', 'csw-xytz:9', 'csw-xytz:11']);
+});
+
+test('ui-P4：OA 图片大小上限送达宿主，拒绝超过 2 MB 的正文', async () => {
+  const client = fakeClient({ async request(_, url, options) {
+    if (url.includes('jldxList')) return response(anchors(1, '图片'), url);
+    if (url.includes('getInformation')) return response('<div class=content_font><img src="/defaultroot/upload/a.png"></div>', url);
+    assert.equal((options as { maxBytes?: number }).maxBytes, 2_000_000);
+    const oversized = new Uint8Array(2_000_001);
+    oversized.set([137, 80, 78, 71, 13, 10, 26, 10]);
+    return { ...response('', url), bytes: () => oversized };
+  } });
+  const mod = createNoticesModule({ persist: memory(), client, host: emptyHost, clock: { now } });
+  await mod.refresh();
+  const detail = await mod.detail('1');
+  await assert.rejects(mod.image(detail.images[0]!.id), /图片超过/);
+});
+
+test('core-B37：列表写入阻塞期间读取通知附件，重开后列表和附件都完整', async () => {
+  const persist = memory();
+  let id = 1;
+  const ctx = { persist, host: emptyHost, clock: { now }, client: fakeClient({ async request(_, url) {
+    return response(url.includes('getInformation') ? '<div class="content_font">正文 <a href="/defaultroot/rd/download/attachdownload.jsp?res=2">材料</a></div>'
+      : anchors(id, '公告' + id), url);
+  } }) };
+  const module = createNoticesModule(ctx);
+  await module.refresh();
+  id = 2;
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const set = persist.set;
+  let active = 0;
+  persist.set = async (key, value) => {
+    assert.equal(++active, 1);
+    entered.resolve();
+    await release.promise;
+    await set(key, value);
+    active--;
+  };
+  const refresh = module.refresh();
+  await entered.promise;
+  const detail = module.detail('1');
+  const before = await persist.get<NoticeCache>('notices');
+  assert.deepEqual(before?.items.map(item => item.id), ['1']);
+  release.resolve();
+  const [_, article] = await Promise.all([refresh, detail]);
+  assert.equal(article.attachments[0]?.name, '材料');
+  const reopened = createNoticesModule({ ...ctx, client: fakeClient({}) });
+  await reopened.init();
+  assert.equal(reopened.search('').length, 2);
+  assert.equal((await reopened.detail('1')).attachments[0]?.name, '材料');
+});
+
+test('core-B38：跨页重复的 OA ID 只做线性次数的身份查找', async t => {
+  const size = 120;
+  const client = fakeClient({ async request(_, url) {
+    const page = Number(new URL(url).searchParams.get('startPage'));
+    return response(Array.from({ length: size }, (_, i) => anchors(10_000 + i + (page - 1) * 60, '公告')).join('') + '共 5 页', url);
+  } });
+  const mod = createNoticesModule({ persist: memory(), host: emptyHost, clock: { now }, client });
+  const has = Map.prototype.has;
+  let lookups = 0;
+  t.mock.method(Map.prototype, 'has', function (this: Map<unknown, unknown>, key: unknown) {
+    if (typeof key === 'string' && /^10\d{3}$/.test(key)) lookups++;
+    return has.call(this, key);
+  });
+  await mod.refresh();
+  assert.equal(mod.search('').length, 360);
+  assert.ok(lookups >= size * 5 && lookups <= size * 10, `实际身份查找 ${lookups} 次`);
+});
+
+test('core-B44：学院列表和目录共享抓取地址、解析器与外链标记', async () => {
+  const requests: string[] = [];
+  const host = fakeHost(async req => {
+    requests.push(req.url);
+    return { url: req.url, status: 200, headers: [], body: '' };
+  });
+  const mod = createNoticesModule({ persist: memory(), host, clock: { now }, client: fakeClient({}) });
+  const channels = mod.channels().filter(item => item.id !== 'oa');
+  assert.equal(channels.length, collegeChannels.size);
+  for (const item of channels) {
+    const catalog = collegeChannels.get(item.id)!;
+    assert.ok(catalog.url);
+    assert.ok(['boda', 'content', 'divli', 'eyou', 'link'].includes(catalog.parser));
+    const index = requests.length;
+    assert.deepEqual(await mod.list({ channel: item.id, refresh: true }), []);
+    if (catalog.parser === 'link') assert.equal(requests.length, index);
+    else assert.equal(requests[index], upgradeSchoolUrl(new URL(catalog.url)).href);
+  }
+});
+
+test('ui-P4：一篇详情同时读取五张图片时最多三个请求在途', async () => {
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  let active = 0, count = 0, peak = 0;
+  const client = fakeClient({ async request(_, url) {
+    if (url.includes('jldxList')) return response(anchors(1, '多图'), url);
+    if (url.includes('getInformation')) return response('<div class="content_font">' +
+      Array.from({ length: 5 }, (_, i) => '<img src="/defaultroot/upload/' + i + '.png">').join('') + '</div>', url);
+    peak = Math.max(peak, ++active);
+    if (++count === 3) entered.resolve();
+    await release.promise;
+    active--;
+    return { ...response('', url), bytes: () => Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10) };
+  } });
+  const mod = createNoticesModule({ persist: memory(), client, host: emptyHost, clock: { now } });
+  await mod.refresh();
+  const detail = await mod.detail('1');
+  assert.equal(detail.images.length, 5);
+  const images = Promise.all(detail.images.map(image => mod.image(image.id)));
+  await entered.promise;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(count, 3);
+  release.resolve();
+  assert.equal((await images).length, 5);
+  assert.equal(peak, 3);
 });

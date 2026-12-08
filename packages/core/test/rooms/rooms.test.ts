@@ -193,3 +193,26 @@ test('R3-10：多周范围解析展开、去重并排序', async () => {
       .filter(week => ranges.some(([a, b]) => week >= a && week <= b)));
   }));
 });
+
+test('ui-B15：未过期但不完整的元数据要重新取得', async () => {
+  const { mod, ctx, count } = setup();
+  await ctx.persist.set('rooms_meta', { route: 'direct', at: +ctx.clock.now() });
+  assert.deepEqual((await mod.meta()).buildings, [{ id: 'B1', name: '某楼', campusId: '01' }]);
+  assert.equal(count(), 1);
+});
+
+test('core-B29：第 1 页 200 条、第 2 页 1 条，后续页仍按 200 条请求', async () => {
+  const { ctx, mod } = setup();
+  const emap = ctx.client.emap;
+  const forms: Record<string, string | number>[] = [];
+  ctx.client.emap = async <T>(app: string, path: string, form: Record<string, string | number> = {}) => {
+    if (!path.endsWith('/cxkxjs.do')) return emap<T>(app, path, form);
+    forms.push(form);
+    const offset = (Number(form.pageNumber) - 1) * 200;
+    const rows = Array.from({ length: offset ? 1 : 200 }, (_, i) => ({ JASDM: 'r' + (offset + i), JASMC: '教室' + (offset + i) }));
+    return { datas: { cxkxjs: { rows, totalSize: 201 } } } as T;
+  };
+  const rows = await mod.query({ date: '2026-10-20', campusId: '01', periods: [3, 4] });
+  assert.equal(rows.length, 201);
+  assert.deepEqual(forms.map(form => [Number(form.pageNumber), Number(form.pageSize)]), [[1, 200], [2, 200]]);
+});

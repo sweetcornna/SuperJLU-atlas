@@ -1,3 +1,4 @@
+import { matchAll } from '../compat.ts';
 import { CAS_ORIGIN } from '../net/sites.ts';
 import { parseUrl } from '../net/url.ts';
 import { ParseError } from '../internal.ts';
@@ -23,7 +24,7 @@ function entities(value: string): string {
 
 function attributes(tag: string): Map<string, string> {
   const result = new Map<string, string>();
-  for (const [, name, quoted, single, plain] of tag.matchAll(/([^\s=/'"<>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+)))?/g)) {
+  for (const [, name, quoted, single, plain] of matchAll(tag, /([^\s=/'"<>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+)))?/g)) {
     const key = name!.toLowerCase();
     if (!result.has(key)) result.set(key, entities(quoted ?? single ?? plain ?? ''));
   }
@@ -46,7 +47,7 @@ export function readLoginPage(html: string): LoginPage {
   let priority = 0;
   let message = '';
   const lower = html.toLowerCase();
-  for (const match of html.matchAll(TAG)) {
+  for (const match of matchAll(html, TAG)) {
     const [, tag, params] = match;
     const attrs = attributes(params!);
     const id = attrs.get('id')?.toLowerCase();

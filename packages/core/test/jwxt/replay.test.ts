@@ -148,3 +148,24 @@ test('R3-4：缺少课组编号时按唯一名称归入基础课组', async () =
   const plan = await createJwxtBatch(client, persist, fixedClock).fetch.plan();
   assert.deepEqual(renderCompletion(null, plan, [], [])?.groups.map(g => [g.name, g.earned]), [['基础课组', 3]]);
 });
+
+test('core-B1：考试主端点使用 requestParamStr，旧端点使用平铺学期参数', async () => {
+  const prefix = '/jwapp/sys/studentWdksapApp/';
+  const main = prefix + 'WdksapController/cxxsksap.do';
+  const legacy = prefix + 'modules/wdksap/wdksap.do';
+  const term = '2026-2027-1';
+  const f = fake();
+  for (const fallback of [false, true]) {
+    f.calls.length = 0;
+    Object.assign(f.replies, {
+      [legacy]: { datas: { wdksap: { rows: [{ KCM: '旧版考试' }] } } },
+      ...(fallback ? {} : { [main]: { datas: { cxxsksap: { rows: [{ KCM: '新版考试' }] } } } }),
+    });
+    if (fallback) delete f.replies[main];
+    const exams = await createJwxtBatch(f.client, f.persist, fixedClock, { requestedTerm: term }).fetch.exams();
+    assert.deepEqual(exams.map(exam => exam.name), [fallback ? '旧版考试' : '新版考试']);
+    assert.deepEqual(f.calls.map(call => call.path), fallback ? [main, legacy] : [main]);
+    assert.equal(JSON.parse(String(f.calls[0]?.form.requestParamStr)).XNXQDM, term);
+    if (fallback) assert.deepEqual(f.calls[1]?.form, { XNXQDM: term, '*order': '-KSRQ,-KSSJMS' });
+  }
+});

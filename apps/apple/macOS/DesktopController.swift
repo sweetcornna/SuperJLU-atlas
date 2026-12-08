@@ -8,11 +8,11 @@ final class DesktopController: NSObject, HostUI, NSWindowDelegate {
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 980, height: 690),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
     private let launchCover = NSView()
-    private let notifications = Notifications(test: BridgeTestMode.active)
+    private lazy var notifications = Notifications(store: shell.bridge.store, test: BridgeTestMode.active)
     private lazy var status = StatusMenu(target: self)
     private var appearanceObservation: NSKeyValueObservation?
-    private var pasteboardExpiry: Timer?
-    private lazy var pasteboard = BridgeTestMode.active ? NSPasteboard.withUniqueName() : .general
+    private lazy var clipboard = DesktopClipboard(BridgeTestMode.active ? NSPasteboard.withUniqueName() : .general)
+    private let startupError = NSTextField(wrappingLabelWithString: "")
 
     var capabilities: [String] { ["tray", "menu-bar", "notifications", "schedule-notifications", "file-save", "file-pick"] }
 
@@ -59,6 +59,21 @@ final class DesktopController: NSObject, HostUI, NSWindowDelegate {
                 child.leadingAnchor.constraint(equalTo: content.leadingAnchor), child.trailingAnchor.constraint(equalTo: content.trailingAnchor)
             ])
         }
+        startupError.alignment = .center
+        startupError.drawsBackground = true
+        startupError.backgroundColor = .windowBackgroundColor
+        startupError.isHidden = true
+        startupError.translatesAutoresizingMaskIntoConstraints = false
+        window.contentView!.addSubview(startupError)
+        NSLayoutConstraint.activate([
+            startupError.centerYAnchor.constraint(equalTo: window.contentView!.centerYAnchor),
+            startupError.leadingAnchor.constraint(equalTo: window.contentView!.leadingAnchor, constant: 20),
+            startupError.trailingAnchor.constraint(equalTo: window.contentView!.trailingAnchor, constant: -20)
+        ])
+        shell.failureChanged = { [weak self] message in
+            self?.startupError.stringValue = message ?? ""
+            self?.startupError.isHidden = message == nil
+        }
         shell.placeholderChanged = { [weak self] active in self?.launchCover.isHidden = !active }
         appearanceObservation = NSApp.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
             Task { @MainActor [weak self] in
@@ -70,6 +85,7 @@ final class DesktopController: NSObject, HostUI, NSWindowDelegate {
         let distributed = DistributedNotificationCenter.default()
         distributed.addObserver(self, selector: #selector(activate), name: .init(appID + ".activate"), object: nil)
         distributed.addObserver(self, selector: #selector(refreshStatus), name: snapshotChangedNotification, object: nil)
+        DesktopClockEvents.observe(self, action: #selector(refreshAfterSystemChange))
     }
 
     private func applyLaunchColor() {
@@ -120,13 +136,13 @@ final class DesktopController: NSObject, HostUI, NSWindowDelegate {
             guard await panel.beginSheetModal(for: window) == .OK, let url = panel.url else { return null }
             return try filter.read(url)
         case "clipboard.write":
-            try writeClipboard(args.require(0), options: args.optional(1) ?? [:])
-        case "clipboard.read": return pasteboard.string(forType: .string) ?? ""
-        case "clipboard.clear":
-            pasteboardExpiry?.invalidate()
-            pasteboard.clearContents()
+            let options: [String: Any] = args.optional(1) ?? [:]
+            try clipboard.write(args.require(0), sensitive: options["sensitive"] as? Bool == true,
+                                seconds: options["expireSeconds"] as? Double ?? 60)
+        case "clipboard.read": return clipboard.board.string(forType: .string) ?? ""
+        case "clipboard.clear": clipboard.clear()
         case "notify.permission": return try await notifications.permission(request: args.optional(0) ?? false)
-        case "notify.schedule": try await notifications.schedule(args.require(0))
+        case "notify.schedule": return try await notifications.schedule(args.require(0))
         case "notify.show": try await notifications.show(Notice(args.require(0)))
         case "ui.setChrome":
             let values: [String: Any] = try args.require(0)
@@ -136,35 +152,20 @@ final class DesktopController: NSObject, HostUI, NSWindowDelegate {
             window.appearance = NSAppearance(named: scheme == "dark" ? .darkAqua : .aqua)
             window.backgroundColor = NSColor(srgbRed: r, green: g, blue: b, alpha: 1)
         case "ui.setBadge":
-            let count: Int = try args.require(0)
-            NSApp.dockTile.badgeLabel = count > 0 ? String(count) : nil
+            // The schedule owns the Dock badge on macOS.
+            let _: Int = try args.require(0)
         case "ui.ready": shell.ready()
+        case "ui.failed": shell.failed(args.optional(0) ?? "SuperJLU 启动失败")
         default: throw HostFailure.unsupported(op)
         }
         return null
     }
 
-    private func writeClipboard(_ text: String, options: [String: Any]) throws {
-        let board = pasteboard
-        let item = NSPasteboardItem()
-        item.setString(text, forType: .string)
-        let sensitive = options["sensitive"] as? Bool == true
-        if sensitive {
-            item.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
-            item.setData(Data(), forType: .init("org.nspasteboard.TransientType"))
-        }
-        pasteboardExpiry?.invalidate()
-        board.clearContents()
-        guard board.writeObjects([item]) else { throw HostFailure("io", "Could not write clipboard") }
-        if sensitive {
-            let change = board.changeCount
-            pasteboardExpiry = Timer.scheduledTimer(withTimeInterval: options["expireSeconds"] as? Double ?? 60,
-                                                    repeats: false) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    if let board = self?.pasteboard, board.changeCount == change { board.clearContents() }
-                }
-            }
-        }
+    func clearSensitiveClipboard() { clipboard.clearSensitive() }
+
+    @objc func refreshAfterSystemChange() {
+        status.refresh()
+        Task { try await notifications.resumeSchedule() }
     }
 
     @objc func menuCommand(_ item: NSMenuItem) {
@@ -216,6 +217,6 @@ final class DesktopController: NSObject, HostUI, NSWindowDelegate {
         windows.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         NSApp.windowsMenu = windows
         NSApp.mainMenu = bar
-        status.refresh()
+        refreshAfterSystemChange()
     }
 }

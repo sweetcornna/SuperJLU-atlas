@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createNetwork } from '../../src/net/index.ts';
+import { openVpn } from '../../src/vpn/session.ts';
+import { NetworkError } from '../../src/internal.ts';
+import { CookieJar, Transport } from '../../src/net/index.ts';
 import { VPN_SERVICE } from '../../src/vpn/route.ts';
 import { createFixtureServer } from '../net/flow-fixtures.ts';
 
@@ -39,4 +42,20 @@ test('an accepted OTP can continue via VPN after a failed direct ticket callback
   assert.equal(net.client.route, 'webvpn');
   assert.equal(fake.otpSubmissions, 1);
   assert.equal(fake.sends, 2);
+});
+
+
+test('core-B23：WebVPN 门户 HTTP 503 保留状态码并报告服务端故障', async () => {
+  const fake = createFixtureServer();
+  const request = fake.host.http.request;
+  fake.host.http.request = async req => new URL(req.url).hostname === 'vpn.jlu.edu.cn'
+    ? { status: 503, body: '', headers: [], url: req.url }
+    : request(req);
+  const net = createNetwork(fake.host, fake.persist);
+  fake.requireSecondFactor = false;
+  assert.equal((await net.auth.start('student', 'good', false)).step, 'success');
+  const jar = new CookieJar();
+  jar.import(fake.storage.get('session').cas);
+  await assert.rejects(openVpn(new Transport(fake.host), jar), (error: unknown) =>
+    error instanceof NetworkError && error.status === 503 && /HTTP 503/.test(error.message));
 });

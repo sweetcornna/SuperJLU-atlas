@@ -1,16 +1,16 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import type { CoreDependencies } from '../../src/app.ts';
-import { SessionExpiredError } from '../../src/internal.ts';
+import { NetworkError, SessionExpiredError } from '../../src/internal.ts';
 import type { Site } from '../../src/internal.ts';
 import { createSuperJLU } from '../../src/index.ts';
 import { makeGrades, restoreSchemes } from '../../src/grades/index.ts';
-import { normalizePlan } from '../../src/jwxt/plan.ts';
+import { normalizePlan, renderCompletion } from '../../src/jwxt/plan.ts';
 import { slotFrom } from '../../src/timetable/index.ts';
 import { blankSaved } from '../../src/state.ts';
 import { makeHost, makeSchool } from './fake.ts';
 
-test('ui-B5/B7/B8/B20：离线启动、同步合并、独立偏好更新与加密存储恢复', async () => {
+test('ui-B5 / ui-B7 / ui-B8 / ui-B20：离线启动、同步合并、独立偏好更新与加密存储恢复', async () => {
   const { host, record } = makeHost();
   const school = makeSchool();
   const opts = { now: () => new Date('2026-09-07T00:00:00Z'), client: school.client };
@@ -60,12 +60,13 @@ test('演示使用独立数据，空白格加课、抹除、撤销及导出走�
   assert.equal(core.schedule.day('2026-09-13').length, 0);
   await core.schedule.overlay({ op: 'undo' });
   assert.equal(core.schedule.day('2026-09-13').length, 1);
+  await core.widgets.publish();
   assert.ok(record.widgets.at(-1)?.sessions.some((session: { title: string }) => session.title === '空白格新课'));
   await core.demo.exit();
   assert.equal(core.state.get().slots.length, 0);
 });
 
-test('14 天 Widget 快照和上课提醒都按北京时间应用停课与个人修改', async () => {
+test('R3A-5 / R3W-4 / Apple P2-4：快照和提醒覆盖整学期，应用停课与个人修改', async () => {
   const { host, record } = makeHost();
   const school = makeSchool();
   school.responses.xsdkkc = [{ KCM: '数学', JXBID: 'class01', SKXQ: 1, KSJC: 1, JSJC: 2, SKZC: '1000' }];
@@ -77,8 +78,12 @@ test('14 天 Widget 快照和上课提醒都按北京时间应用停课与个人
   await core.widgets.publish();
   const widget = record.widgets.at(-1)!;
   assert.equal(widget.generatedAt, '2026-09-07T07:30:00');
-  assert.deepEqual(widget.sessions.map(item => [item.title, item.start]), [['自习', '2026-09-07T10:00:00'], ['数学', '2026-09-14T08:00:00']]);
-  assert.deepEqual(record.notifications.at(-1)?.map(item => [item.title, item.at]), [['自习', '2026-09-07T09:45:00'], ['数学', '2026-09-14T07:45:00']]);
+  assert.equal(widget.termBoundary, '2027-01-25');
+  assert.equal(widget.sessions.length, 16);
+  assert.deepEqual(widget.sessions.slice(0, 2).map(item => [item.title, item.start]), [['自习', '2026-09-07T10:00:00'], ['数学', '2026-09-14T08:00:00']]);
+  assert.equal(widget.sessions.at(-1)?.start, '2026-12-21T08:00:00');
+  assert.equal(record.notifications.at(-1)?.length, 16);
+  assert.equal(record.notifications.at(-1)?.at(-1)?.at, '2026-12-21T07:45:00');
   await core.settings.set('classReminderMinutes', null);
   await core.widgets.publish();
   assert.deepEqual(record.notifications.at(-1), []);
@@ -445,4 +450,153 @@ test('R3-6：全量同步时新课表暂缺，校历和考试仍入学期档案'
   await restarted.sync.module('schedule');
   assert.equal(restarted.state.get().calendar?.termStart, '2027-03-01');
   assert.equal(restarted.state.get().exams[0]?.name, '新学期考试');
+});
+
+test('ui-P3：重复请求相同课表只发布一次，25 门课快照留出整学期预算', async t => {
+  const { host, record, values } = makeHost();
+  const weeks = Array.from({ length: 20 }, (_, index) => index + 1);
+  const schoolSlots = Array.from({ length: 25 }, (_, i) => slotFrom({
+    ...personalSlot, name: '课程' + i, teacher: '任课教师', place: '第三教学楼 203', source: 'school',
+    weekday: (i % 5 + 1) as 1 | 2 | 3 | 4 | 5, periods: [i % 10 + 1, i % 10 + 1], weeks,
+  }));
+  values.set('core_state', { ...blankSaved(), term: 'T', termStart: '2026-09-07',
+    prefs: { ...blankSaved().prefs, classReminderMinutes: 15 }, schoolSlots });
+  const app = createSuperJLU(host, { now: () => new Date('2026-09-06T23:00:00Z') });
+  const started = performance.now();
+  await app.init();
+  await app.widgets.publish();
+  const elapsed = performance.now() - started;
+  await app.widgets.publish();
+  assert.equal(record.widgets.length, 1);
+  assert.equal(record.notifications.length, 1);
+  assert.equal(record.widgets[0]?.sessions.length, 500);
+  assert.equal(record.notifications[0]?.length, 500);
+  const bytes = Buffer.byteLength(JSON.stringify(record.widgets[0]));
+  assert.ok(bytes <= 256 * 1024);
+  t.diagnostic(`快照 ${bytes} B，初始化和首次发布 ${elapsed.toFixed(2)} ms`);
+});
+
+test('core-B34：整体改期在个人接口为空时更新课表、提醒和日历', async () => {
+  const { host, record } = makeHost();
+  const school = makeSchool();
+  school.responses.cxztdkjl = [{ SKXQ: 1, SKZC: '1000', XSKXQ: 2, XSKZC: '1000' }, { UNKNOWN: '其它部署' }];
+  const app = createSuperJLU(host, { now: () => new Date('2026-09-06T23:00:00Z'), client: school.client });
+  await app.sync.all();
+  await app.settings.set('classReminderMinutes', 15);
+  await app.widgets.publish();
+  assert.deepEqual(app.schedule.day('2026-09-07'), []);
+  assert.deepEqual(app.schedule.day('2026-09-08').map(session => session.name), ['数学']);
+  assert.match(app.schedule.exportIcs(), /DTSTART;TZID=Asia\/Shanghai:20260908T080000/);
+  assert.equal(record.notifications.at(-1)?.[0]?.at, '2026-09-08T07:45:00');
+});
+
+test('core-B35：学期查询超时只回用已知学期，真实会话过期仍按过期处理', async () => {
+  const { host } = makeHost();
+  const school = makeSchool();
+  const app = createSuperJLU(host, { client: school.client });
+  assert.equal((await app.sync.all()).schedule.status, 'ok');
+  const emap = school.client.emap;
+  let failed: Error = new NetworkError('timeout', '学期查询超时');
+  school.client.emap = async (...args) => {
+    if (args[1].endsWith('/dqxnxq.do')) throw failed;
+    return emap(...args);
+  };
+  school.responses.cxxszhxqkb![0]!.KCM = '缓存学期的新课表';
+  const result = await app.sync.all();
+  assert.equal(result.schedule.status, 'stale');
+  assert.match(result.schedule.error?.message ?? '', /学期.*未确认/);
+  assert.equal(app.state.get().slots[0]?.name, '缓存学期的新课表');
+  failed = new SessionExpiredError('jwxt');
+  assert.equal((await app.sync.all()).schedule.status, 'error');
+  assert.equal(app.state.get().session.jwxt, 'expired');
+});
+
+test('core-B28：培养方案状态优先采用明确文字，裸代码不算作完成', () => {
+  const courses = normalizePlan([
+    { KCM: '重修', XDZT: '未通过' }, { KCM: '不明编码', XDZT: '1' },
+    { KCM: '已修课程', XDZT: '已修' }, { KCM: '已选', XDZT: '1', SFXK: '1' },
+  ]);
+  const view = renderCompletion(null, { courses, nodes: [], fetchedAt: '' }, [], []);
+  assert.deepEqual(view?.groups[0]?.courses.map(course => course.status), ['未通过', '未修', '已修', '在修']);
+});
+
+test('Linux L8：恢复时重新读取宿主能力，迟到的通知服务能登记计划', async () => {
+  const { host, record, emit, values } = makeHost();
+  const info = host.info;
+  let notifications = false;
+  host.info = async () => ({ ...await info(), capabilities: notifications ? ['widgets', 'schedule-notifications'] : ['widgets'] });
+  let scheduled = Promise.withResolvers<void>();
+  const schedule = host.notify.schedule;
+  host.notify.schedule = async value => { await schedule(value); scheduled.resolve(); };
+  values.set('core_state', { ...blankSaved(), term: 'T', termStart: '2026-09-07',
+    prefs: { ...blankSaved().prefs, classReminderMinutes: 5 },
+    schoolSlots: [slotFrom({ ...personalSlot, name: '数学', source: 'school' })] });
+  const app = createSuperJLU(host, { now: () => new Date('2026-09-06T23:00:00Z') });
+  await app.init();
+  await app.widgets.publish();
+  assert.equal(record.notifications.length, 0);
+  notifications = true;
+  emit({ type: 'resume' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(record.notifications.length, 1);
+  await scheduled.promise;
+  assert.equal(record.notifications[0]?.[0]?.title, '数学');
+});
+
+test('core-B4 / core-B6：正常第 13 节完整导出，缺时刻按课名提示，UID 稳定且互异', async () => {
+  const { host, values } = makeHost();
+  const period = { n: 13, start: '22:00', end: '22:40' };
+  const makeSlot = (name: string, n: number, weekday: 1 | 2 = 1) =>
+    slotFrom({ ...personalSlot, name, weekday, periods: [n, n], source: 'school' });
+  values.set('core_state', { ...blankSaved(), term: 'T', termStart: '2026-09-07', periods: [period],
+    schoolSlots: [makeSlot('晚课', 13), makeSlot('缺时刻', 15)] });
+  const app = createSuperJLU(host);
+  await app.init();
+  const skipped: string[] = [];
+  const exportUids = () => [...app.schedule.exportIcs({ onSkipped: session => skipped.push(session.name) }).matchAll(/^UID:(.+)$/gm)]
+    .map(match => match[1]);
+  const first = exportUids(), second = exportUids();
+  assert.equal(first.length, 1);
+  assert.equal(second.length, 1);
+  assert.equal(second[0], first[0]);
+  assert.deepEqual(skipped, ['缺时刻', '缺时刻']);
+  assert.match(app.schedule.exportIcs(), /SUMMARY:晚课/);
+  await app.schedule.overlay({ op: 'add', slot: { ...personalSlot, name: '第二门', weekday: 2, periods: [13, 13] } });
+  const combined = exportUids();
+  assert.equal(combined.length, 2);
+  assert.equal(new Set(combined).size, 2);
+});
+
+test('ui-B7：恢复学校开学日期时同时保存另一项偏好', async () => {
+  const { host } = makeHost();
+  const school = makeSchool();
+  const app = createSuperJLU(host, { client: school.client });
+  await app.sync.all();
+  await app.schedule.setTermStart('2026-09-14');
+  await Promise.all([app.schedule.setTermStart(null), app.settings.set('applyAdjustments', false)]);
+  const reopened = createSuperJLU(host);
+  await reopened.init();
+  assert.deepEqual([reopened.state.get().calendar?.termStart, reopened.state.get().prefs.applyAdjustments], ['2026-09-07', false]);
+});
+
+test('ui-P1 / ui-P5：重复读视图使用内存，大档案的小设置记录写盘开销', async t => {
+  const { host, values } = makeHost();
+  const grades = makeGrades(Array.from({ length: 500 }, (_, i) => ({
+    name: '课程' + i, credit: 2, scoreText: '90', term: '2026-2027-1',
+  })));
+  const plan = { courses: normalizePlan(Array.from({ length: 400 }, (_, i) => ({ KCM: '培养方案' + i, XF: 2 }))), nodes: [], fetchedAt: '' };
+  values.set('core_state', { ...blankSaved(), schoolGrades: grades, plan });
+  const app = createSuperJLU(host);
+  await app.init();
+  let reads = 0, bytes = 0;
+  const get = host.store.get, set = host.store.set;
+  host.store.get = async key => { if (key === 'core_state') reads++; return get(key); };
+  host.store.set = async (key, value) => { if (key === 'core_state') bytes += Buffer.byteLength(JSON.stringify(value)); await set(key, value); };
+  for (let i = 0; i < 12; i++) assert.equal(app.state.get().grades.length, 500);
+  assert.equal(reads, 0);
+  const started = performance.now();
+  await app.settings.set('theme', 'dark');
+  assert.equal(app.state.get().prefs.theme, 'dark');
+  assert.ok(bytes > 0);
+  t.diagnostic(`修改主题，业务档案写入 ${bytes} B，读取 ${reads} 次，含批处理等待 ${(performance.now() - started).toFixed(2)} ms`);
 });

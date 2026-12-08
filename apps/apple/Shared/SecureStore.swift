@@ -43,6 +43,31 @@ extension Keychain {
 actor DiskStore {
     let root: URL
     let keys: Keychain
+    #if os(iOS)
+    private var prepared = false
+    private var didReset = false
+
+    func takeReset() -> Bool {
+        defer { didReset = false }
+        return didReset
+    }
+
+    private func prepare() throws {
+        guard !prepared else { return }
+        try privateDirectory(root)
+        var directory = root
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try directory.setResourceValues(values)
+        try keys.migrateFromSharedGroup()
+        if try !listRecords().isEmpty, try keys.read() == nil {
+            let quarantine = root.appendingPathComponent("quarantine-" + UUID().uuidString)
+            try FileManager.default.moveItem(at: root.appendingPathComponent("store"), to: quarantine)
+            didReset = true
+        }
+        prepared = true
+    }
+    #endif
 
     init(root: URL, keys: Keychain) {
         self.root = root
@@ -50,6 +75,9 @@ actor DiskStore {
     }
 
     func get(_ name: String, encrypted: Bool) throws -> Any {
+        #if os(iOS)
+        try prepare()
+        #endif
         let url = try file(name, encrypted)
         guard let data = try readIfPresent(url) else { return null }
         if !encrypted { return try decodedJSON(data) }
@@ -57,6 +85,9 @@ actor DiskStore {
     }
 
     func set(_ name: String, _ value: Any, encrypted: Bool) throws {
+        #if os(iOS)
+        try prepare()
+        #endif
         let url = try file(name, encrypted)
         let data = try encodedJSON(value)
         let record = try encrypted ? JLUT1.seal(data, name: name, key: keys.storageKey(create: true)) : data
@@ -65,11 +96,21 @@ actor DiskStore {
     }
 
     func delete(_ name: String) throws {
+        #if os(iOS)
+        try prepare()
+        #endif
         do { try FileManager.default.removeItem(at: file(name, true)) }
         catch let error as CocoaError where error.code == .fileNoSuchFile {}
     }
 
     func list() throws -> [String] {
+        #if os(iOS)
+        try prepare()
+        #endif
+        return try listRecords()
+    }
+
+    private func listRecords() throws -> [String] {
         let files: [URL]
         do {
             files = try FileManager.default.contentsOfDirectory(at: root.appendingPathComponent("store"),

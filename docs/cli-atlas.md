@@ -117,3 +117,25 @@ Cursor 可将相同的 `mcpServers` 配置放到项目的 `.cursor/mcp.json`，�
 列表型工具通常默认返回 20 条，每页最多 50 条。用响应里的 `nextOffset` 作为下一次调用的 `offset`，到 `null` 为止。长条目会缩小当页条数。通知正文每段最多 4,000 个 UTF-16 代码单元，用 `nextTextOffset` 继续读。服务进程每 60 秒计数窗口接受 120 次工具调用。空教室工具接受 `weeks` 与 `weekday`，多周返回交集。 `oa_new_matches` 的 `since` 以北京时间的命中时间为准。
 
 MCP 支持 `2026-07-28` 的 `server/discover` 和逐请求版本声明，也接受旧客户端的 `initialize`。客户端取消查询后服务停止发送该请求的结果，已发出的校园请求由核心结束。所有协议版本均有 JSON 文本结果。MCP 自 `2025-06-18` 起也会收到 `structuredContent`。[MCP 版本规范](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning)
+
+## 共享档案和学期覆盖
+
+GUI 和命令行在变更前读取加密档案的修订号，把变更应用到最新档案。写入后回读校验。GUI 返回前台、窗口获得焦点或开始下一项异步操作时会重新读取档案，变化会通知界面的订阅者。同步读取当前界面状态直接使用内存。
+
+当前宿主存储接口提供独立的读写操作。两个独立进程若同时读到同一个修订号，仍可能先后写入并分别通过各自的校验。要保证这种交错下的保存顺序，原生宿主需要提供跨进程的原子条件写入。当前偏好修改仍会传输完整加密档案。
+
+小组件与提醒计划覆盖剩余学期。快照的学期边界是最后一周结束后的第一天，使用北京时间。快照按未压缩 JSON 的 UTF-8 字节计，预算为 256 KiB。超过预算时先省去可选的教师名。仍超预算时，保留上次可发布的快照，提醒计划独立提交。提醒页使用宿主回报的实际登记日期。设备休眠、进程退出后的提醒恢复和跨学期刷新由原生宿主负责。
+
+教务当前学期查询暂时失败时，已保存的有效学期可继续刷新，状态标为学期未确认。整体调课端点沿用旧版探测参数。旧版留存样例为空。本轮用合成响应验证了完整的前后星期和对应周次，以及有原始课程和新课次的记录。其余结构待录制样本确认。订阅会匹配已取得的正文，后台查询只使用列表和已缓存的正文。
+
+## 微信共享核心兼容目标
+
+最低微信基础库为 **2.21.3**，用于加密读取和保存小程序档案。iOS 的编译兼容基线选为 **iOS 12 JavaScriptCore**，Android 选为 **Chrome 67 同代 V8 的语言特性**。微信基础库版本和设备上的 JavaScript 引擎分别核对，设备基线须在真机上验收。
+
+CJS 以 ES2017 生成，并在构建中扫描超出目标的正则、语法和已知较新 API。所需辅助函数随产物编译。应用整体目标仍以设备验收为准。可在仓库根目录复核离线包：
+
+```sh
+node packages/core/scripts/check-wechat.mjs wechat/miniprogram/vendor/core.js wechat/miniprogram/vendor/offline.js
+```
+
+[微信小程序运行环境](https://developers.weixin.qq.com/miniprogram/dev/framework/runtime/env.html) · [微信存储接口定义](https://raw.githubusercontent.com/wechat-miniprogram/api-typings/master/types/wx/lib.wx.api.d.ts#L11915) · [腾讯云小程序运行环境](https://main.qcloudimg.com/raw/document/product/pdf/1593_91178_cn.pdf#page=137)

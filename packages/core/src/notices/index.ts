@@ -1,3 +1,4 @@
+import { flatMap, settleAll } from '../compat.ts';
 import type { NoticeChannel, NoticeDetail, NoticeItem, NoticeMatch, NoticeQuery, NoticeSource, Subscription, SuperJLU } from '../api.ts';
 import type { HostBridge } from '../host.ts';
 import { NetworkError, ParseError, SessionExpiredError } from '../internal.ts';
@@ -20,6 +21,7 @@ interface Context {
   simulatorBase?: string;
   requireCurrent?: () => void;
   readCache?: () => Promise<NoticeCache | null>;
+  subscriptionId?: () => string;
   writeCache?: (cache: NoticeCache, refresh: boolean) => Promise<void>;
 }
 
@@ -62,8 +64,10 @@ const articleKey = (item: NoticeItem) => restoreCollegeIdentity(item).id;
 function noticeOrder(a: NoticeItem, b: NoticeItem) {
   const byDate = Number(b.pinned) - Number(a.pinned) || descending(a.publishedAt ?? '', b.publishedAt ?? '');
   if (byDate) return byDate;
-  if (/^\d+$/.test(a.id) && /^\d+$/.test(b.id)) {
-    const aa = a.id.replace(/^0+/, ''), bb = b.id.replace(/^0+/, '');
+  const numericId = /^(.*:)?(\d+)$/;
+  const an = numericId.exec(a.id), bn = numericId.exec(b.id);
+  if (a.source === b.source && an && bn && an[1] === bn[1]) {
+    const aa = an[2]!.replace(/^0+/, ''), bb = bn[2]!.replace(/^0+/, '');
     return bb.length - aa.length || descending(aa, bb) || descending(a.id, b.id);
   }
   return descending(a.id, b.id);
@@ -81,7 +85,7 @@ function requireOk(status: number) {
 }
 
 function checkedOaAttachments(entries: Attachment[]): Attachment[] {
-  return mergeAttachments(entries.flatMap(entry => {
+  return mergeAttachments(flatMap(entries, entry => {
     const url = safeOaAttachment(entry.url);
     return url ? [{ ...entry, url }] : [];
   }));
@@ -106,6 +110,8 @@ export function createNoticesModule(ctx: Context) {
   let watchingChannel: NoticeChannel | undefined;
   let refreshTask: { more: boolean; result: Promise<void> } | undefined;
   const pendingDetails = new Map<string, Promise<CachedArticle>>();
+  const imageWorkers = [Promise.resolve(), Promise.resolve(), Promise.resolve()];
+  let imageRequest = 0;
 
   function init(): Promise<void> {
     return load ??= (ctx.readCache?.() ?? ctx.persist.get<NoticeCache>(cacheKey)).then(saved => {
@@ -150,7 +156,7 @@ export function createNoticesModule(ctx: Context) {
       }
     };
     validate(start);
-    const options: TransportOptions = { site: 'oa', headers: referer, onRedirect: validate };
+    const options: TransportOptions = { site: 'oa', headers: referer, onRedirect: validate, ...(image && { maxBytes: COLLEGE_MAX_BYTES }) };
     const response = await ctx.client.request('GET', start.href, options);
     validate(new URL(response.url));
     requireOk(response.status);
@@ -173,10 +179,15 @@ export function createNoticesModule(ctx: Context) {
     return r;
   }
 
-  function ruleHits(rule: Subscription, item: NoticeItem, channel: NoticeChannel) {
+  function ruleHits(rule: Subscription, item: NoticeItem, channel: NoticeChannel, body: string) {
     if (rule.channel && channel !== rule.channel || rule.sources !== 'all' && !rule.sources.includes(item.source) ||
         rule.depts?.length && !rule.depts.some(dept => item.dept.includes(dept))) return [];
-    return (rule.keywords ?? [rule.keyword]).filter(word => noticeMatchesText(item, word));
+    return (rule.keywords ?? [rule.keyword]).filter(word => noticeMatchesText(item, word) || body.includes(word));
+  }
+
+  function matchedRules(item: NoticeItem, channel: NoticeChannel, body = '') {
+    return cache.subscriptions.filter(rule => (!rule.channel || inChannel(item, rule.channel)) &&
+      ruleHits(rule, item, rule.channel ?? channel, body).length).map(rule => rule.id);
   }
 
   async function refreshOa(more: boolean, channel = OA_CHANNEL, pages = 5, keyword = '', explicit = false) {
@@ -251,8 +262,7 @@ export function createNoticesModule(ctx: Context) {
       old.set(item.id, { ...item, id, read: previous?.read ?? false, pinned: item.pinned || (!verified && !!previous?.pinned) });
     }
     const items = [...old.values()].map(item => inChannel(item, channel) ? { ...item,
-      matched: cache.subscriptions.filter(rule => ruleHits(rule, item, rule.channel ?? channel).length &&
-        (!rule.channel || inChannel(item, rule.channel))).map(rule => rule.id),
+      matched: matchedRules(item, channel, cache.details[articleKey(item)]?.text),
     } : item);
     cache = { ...cache, items: items.sort(noticeOrder) };
     const addedIds = new Set(added.map(item => item.id));
@@ -271,7 +281,7 @@ export function createNoticesModule(ctx: Context) {
   async function refreshAll(more: boolean) {
     await init();
     const sources = [...new Set(ctx.noticeChannels?.() ?? ['oa' as const])];
-    const result = await Promise.allSettled(sources.map(source => refreshChannel(source, more)));
+    const result = await settleAll(sources.map(source => refreshChannel(source, more)));
     await save(true);
     const error = result.find(r => r.status === 'rejected');
     if (error?.status === 'rejected') throw error.reason;
@@ -312,7 +322,7 @@ export function createNoticesModule(ctx: Context) {
 
   async function runWatch(channel?: NoticeChannel) {
     await init();
-    const subscribed = cache.subscriptions.flatMap(rule => rule.channel ? [rule.channel] : rule.sources === 'all' ?
+    const subscribed = flatMap(cache.subscriptions, rule => rule.channel ? [rule.channel] : rule.sources === 'all' ?
       ctx.noticeChannels?.() ?? ['oa'] as const : rule.sources);
     const targets = [...new Set(channel ? [channel] : subscribed.length ? subscribed : ['oa' as const])];
     const hits: NoticeMatch[] = [];
@@ -324,11 +334,14 @@ export function createNoticesModule(ctx: Context) {
         const earlier = cache.seen?.[target];
         const known = new Set(earlier);
         const fresh = items.filter(item => !known.has(item.id));
-        cache = { ...cache, seen: { ...cache.seen, [target]: [...fresh.map(item => item.id), ...known].slice(0, 2000) } };
+        cache = { ...cache, seen: { ...cache.seen, [target]: [...fresh.map(item => item.id), ...known] } };
         if (!earlier) continue;
-        for (const item of fresh) for (const rule of cache.subscriptions) {
-          const words = ruleHits(rule, item, target);
-          if (words.length) hits.push({ ...item, ruleId: rule.id, keywordsHit: words, matchedAt: shanghaiTime(ctx.clock.now()) });
+        for (const item of fresh) {
+          const body = cache.details[articleKey(item)]?.text ?? '';
+          for (const rule of cache.subscriptions) {
+            const words = ruleHits(rule, item, target, body);
+            if (words.length) hits.push({ ...item, ruleId: rule.id, keywordsHit: words, matchedAt: shanghaiTime(ctx.clock.now()) });
+          }
         }
       }
     } finally {
@@ -336,7 +349,7 @@ export function createNoticesModule(ctx: Context) {
         cache = { ...cache, matches: [...hits, ...cache.matches ?? []].slice(0, 300) };
         await save();
         ctx.requireCurrent?.();
-        await Promise.allSettled(hits.map(item => ctx.host.notify.show({ id: 'notice:' + item.ruleId + ':' + item.id,
+        await settleAll(hits.map(item => ctx.host.notify.show({ id: 'notice:' + item.ruleId + ':' + item.id,
           title: '新通知：' + item.keywordsHit.join(' / '), body: item.title, threadId: 'notices', deepLink: 'superjlu://tab/notices' })));
       }
     }
@@ -362,6 +375,9 @@ export function createNoticesModule(ctx: Context) {
       attachments: item.source === 'oa' ? checkedOaAttachments(attachments) : attachments,
       ...(item.source === 'oa' ? { oaVersion: OA_DETAIL_VERSION } : {}) };
     cache = { ...cache, details: { ...cache.details, [key]: detail } };
+    cache.items = cache.items.map(current => current.id !== item.id ? current : { ...current,
+      matched: matchedRules(current, current.source, detail.text),
+    });
     await save();
     return detail;
   }
@@ -395,8 +411,14 @@ export function createNoticesModule(ctx: Context) {
     const index = id.slice(hash + 1);
     const url = item && hash >= 0 && /^\d+$/.test(index) ? cache.details[articleKey(item)]?.images[Number(index)] : undefined;
     if (!url) throw new ParseError('notice.image', '未知的通知图片');
-    const bytes = safeOaUrl(url) ? (await oaGet(url, true)).bytes() : decodeBase64((await readCollege(url, 15_000)).body);
-    return { mime: imageMime(bytes), data: encodeBase64(bytes) };
+    const worker = imageRequest++ % imageWorkers.length;
+    const pending = imageWorkers[worker]!.then(async () => {
+      const bytes = safeOaUrl(url) ? (await oaGet(url, true)).bytes() : decodeBase64((await readCollege(url, 15_000)).body);
+      if (bytes.length > COLLEGE_MAX_BYTES) throw new ParseError('notice.image', '通知图片超过 2 MB');
+      return { mime: imageMime(bytes), data: encodeBase64(bytes) };
+    });
+    imageWorkers[worker] = pending.then(() => {}, () => {});
+    return pending;
   }
 
   const module: SuperJLU['notices'] = {
@@ -429,7 +451,7 @@ export function createNoticesModule(ctx: Context) {
       if (existing) return existing;
       let next = cache.nextSubscription;
       while (cache.subscriptions.some(item => item.id === String(next))) next++;
-      const s: Subscription = { id: String(next), keyword, sources, createdAt: shanghaiTime(ctx.clock.now()),
+      const s: Subscription = { id: ctx.subscriptionId?.() ?? String(next), keyword, sources, createdAt: shanghaiTime(ctx.clock.now()),
         ...(options?.keywords && { keywords }), ...(depts.length && { depts }), ...(options?.channel && { channel: options.channel }) };
       cache = { ...cache, nextSubscription: next + 1, subscriptions: [...cache.subscriptions, s] };
       await save();
@@ -463,7 +485,7 @@ export function createNoticesModule(ctx: Context) {
           publishedAt: cachedOaTime(row.time ?? '', legacy.channels_updated?.[channel] ?? legacy.updated),
           pinned: Boolean(row.top && legacy.pins_verified?.[channel]), read: false, matched: [], url });
         const html = cleanHtml(row.html ?? '', url || OA_BASE);
-        const attachments = (row.attachments ?? []).flatMap(a => {
+        const attachments = flatMap((row.attachments ?? []), a => {
           const valid = legacyAttachment(a, OA_BASE);
           return valid ? [valid] : [];
         });

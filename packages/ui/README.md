@@ -68,8 +68,9 @@ test/v1/              v1 对照复现（不在默认 npm test 里）
 
 ```tsx
 import { Button, IconButton, Card, ListGroup, ListRow, Segmented, Switch, TextField, SearchField,
-  EmptyState, Skeleton, Banner, Badge, Progress, Spinner, PageHeader, SafeHtml,
+  EmptyState, Skeleton, Banner, Badge, Progress, Spinner, PageHeader,
   openSheet, confirmDialog, openMenu } from '../../components/index.ts';
+import { SafeHtml } from '../../components/SafeHtml.tsx'; // 不经出口：经出口会把它拉进首屏共享块
 import { toast } from '../../app/toast.ts';
 
 <PageHeader title="成绩" subtitle="2026-2027 学年第一学期" actions={<IconButton icon="sync" label="同步成绩" onClick={sync} />} />

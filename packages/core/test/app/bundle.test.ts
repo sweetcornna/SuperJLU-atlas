@@ -33,7 +33,12 @@ test('REV3-6：Linux 与 Windows 启动脚本读取正式 IIFE 工厂', async ()
   const bundle = file('dist/core.iife.js');
   const linuxReady = Promise.withResolvers<void>();
   const info = await makeHost().host.info();
-  const dispatch = ({ op }: { op: string }) => op === 'info' ? info : op === 'legacy.list' ? [] : null;
+  const values = new Map<unknown, unknown>();
+  const dispatch = ({ op, args }: { op: string; args: unknown[] }) => {
+    if (op === 'store.set') values.set(args[0], args[1]);
+    if (op === 'store.get') return values.get(args[0]) ?? null;
+    return op === 'info' ? info : op === 'legacy.list' || op === 'store.list' ? [] : null;
+  };
   const linux = createContext({
     __nativeRequest(request: string, reply: (response: string) => void) {
       const message = JSON.parse(request);
@@ -178,4 +183,24 @@ test('R2-7：兼容 URLSearchParams 的有序条目和重复键与原生一致',
     assert.deepEqual([...params], entries);
     assert.equal(params.toString(), encoded);
   }), { seed: 20261208, numRuns: 300 });
+});
+
+test('微信 CJS：关闭较新的 JavaScript API 后仍能初始化和计算绩点', async () => {
+  const { host } = makeHost();
+  const context = createContext({ module: { exports: {} }, host });
+  runInContext(`
+    globalThis.globalThis = undefined;
+    Array.prototype.flat = Array.prototype.flatMap = undefined;
+    String.prototype.matchAll = String.prototype.replaceAll = undefined;
+    Object.fromEntries = Promise.allSettled = undefined;
+  `, context);
+  runInContext(file('dist/core.cjs.js'), context);
+  const [ready, score, grade] = await runInContext(`(async () => {
+    const core = module.exports.createSuperJLU(host);
+    await core.init();
+    await core.demo.enter();
+    const [grade] = module.exports.makeGrades([{ name: '数学', scoreText: '９０分', credit: 2, term: 'T' }]);
+    return [core.state.get().ready, grade.score, module.exports.createGradeRules().pointOf(grade, 'jlu-2016')];
+  })()`, context);
+  assert.deepEqual([ready, score, grade], [true, 90, 4]);
 });

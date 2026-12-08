@@ -207,8 +207,9 @@ export class Transport {
       const cookie = jar.header(routed);
       if (cookie) headers.push(['Cookie', cookie]);
       const wireUrl = wire.href.split('#', 1)[0]!;
-      const raw = await this.#hop({ method, url: wireUrl, headers, body, timeoutMs: 0 }, current, wire, opts, deadline);
-      enforceBodyLimit(raw, opts.maxBytes ?? MAX_RESPONSE_BYTES);
+      const maxBytes = opts.maxBytes ?? MAX_RESPONSE_BYTES;
+      const raw = await this.#hop({ method, url: wireUrl, headers, body, timeoutMs: 0, maxBytes }, current, wire, opts, deadline);
+      enforceBodyLimit(raw, maxBytes);
       const fallback = globalThis.TextDecoder ? undefined : await responseFallback(raw.headers.find(([name]) => name.toLowerCase() === 'content-type')?.[1]);
       const response = decodeResponse(raw, current.href, fallback);
       for (const line of response.headers.get('set-cookie') ?? []) jar.set(line, routed);

@@ -74,6 +74,20 @@ Android 与 WebView2 也可以走消息通道发 `{ event: HostEvent }`。
   UI 侧已保证 SafeHtml 框内没有可导航的 href（链接改为 `data-href` + 框外「文中链接」按钮），这一条是纵深防御。
 - 不要打开 WKWebView 的 `allowsBackForwardNavigationGestures`：iOS 左边缘右滑返回由 UI 实现（单页应用没有浏览历史）。
 
+### 5.1 `open.url` 的应用内地址（`superjlu://…`）
+
+`open.url` 默认只接受 http(s)（交给系统浏览器 / 应用内浏览器）。下列 `superjlu://` 地址表示**打开宿主自己的原生页面**，
+宿主实现后回 `{ ok:true }`；没有该页面的宿主一律回 `{ ok:false, error:{ code:'denied' | 'unsupported' } }`，不要交给系统浏览器。
+
+| 地址 | 平台 | 作用 | UI 入口与显示条件 |
+|---|---|---|---|
+| `superjlu://android-settings` | Android | 打开原生「小组件与后台设置」页（`BackgroundSettings.show`：添加桌面小组件、引导国产 ROM 打开自启动/后台运行/电池优化白名单） | 「更多 → 提醒与小组件 → 小组件与后台设置」；`platform === 'android'` 且声明了 `widgets` 或 `background-sync` |
+
+兼容：Android 宿主在实现这条 `open.url` 之前，UI 收到拒绝后回退为主框导航到应用来源下的 `/android-settings`
+（`WebAssets.shouldOverrideUrlLoading` 已拦截该路径并打开同一原生页）。实现后这条回退不再触发，可随时删掉；
+`scripts/build-android/more.tsx` 的「更多」覆盖页也不再需要（上课提醒与该入口已由 `pages/more` 原生提供）。
+上课提醒：UI 选择非「关」的分钟数前先调 `notify.permission(true)`，非 `granted` 时不保存并提示去系统设置开启通知。
+
 ## 6. 命令名（`{type:'command', name}`，菜单栏 / 托盘 / 全局快捷键）
 
 | name | 作用 |

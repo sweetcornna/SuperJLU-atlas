@@ -1,3 +1,4 @@
+import { flatMap } from '../compat.ts';
 import type { Room, RoomDay, RoomMeta, RoomQuery, SuperJLU } from '../api.ts';
 import { NetworkError, ParseError } from '../internal.ts';
 import type { Clock, Persist, SchoolClient } from '../internal.ts';
@@ -40,6 +41,14 @@ interface CachedMeta {
   route: SchoolClient['route'];
   protocol: Protocol;
   data: RoomMeta;
+}
+
+function validMeta(value: CachedMeta | null): value is CachedMeta {
+  const protocol = asRow(value?.protocol), data = asRow(value?.data);
+  const names = (list: unknown, building = false) => Array.isArray(list) && list.every(item =>
+    typeof item?.id === 'string' && typeof item.name === 'string' && (!building || typeof item.campusId === 'string'));
+  return !!protocol && !!data && Array.isArray(protocol.fields) && protocol.fields.every(field => typeof field === 'string') &&
+    typeof protocol.action === 'string' && !!asRow(protocol.dicts) && names(data.campuses) && names(data.buildings, true) && names(data.types);
 }
 
 export function parseRoomProtocol(data: unknown): Protocol {
@@ -160,7 +169,7 @@ export function parseRoom(row: Row, campus: string): Room | null {
 }
 
 function dictionary(rows: Row[]): { id: string; name: string; campusId: string }[] {
-  return rows.flatMap(row => {
+  return flatMap(rows, row => {
     const id = fieldString(row, 'id', 'DM', 'code');
     const name = fieldString(row, 'name', 'MC', 'text') || id;
     return id ? [{ id, name, campusId: fieldString(row, ...campusFields, 'pId', 'parentId', 'campusId') }] : [];
@@ -175,7 +184,7 @@ export function createRoomsModule(ctx: Context) {
   async function loadMeta(): Promise<CachedMeta> {
     const { client, clock, persist } = ctx;
     const old = cached ?? await persist.get<CachedMeta>(metaKey);
-    if (old?.route === client.route && clock.now().getTime() - old.at < ROOM_META_TTL_MS) return old;
+    if (validMeta(old) && old.route === client.route && clock.now().getTime() - old.at < ROOM_META_TTL_MS) return old;
     const raw = await client.emap(APP, 'modules/kxjscx.do').catch((error: unknown) => {
       if (!(error instanceof NetworkError) || ![400, 404, 405, 415].includes(error.status ?? 0)) throw error;
       return client.emap(APP, roomMetaGet);
@@ -284,7 +293,7 @@ export function createRoomsModule(ctx: Context) {
       const info = await metadata();
       const buildings = q.buildingIds?.length ? [...new Set(q.buildingIds)] : [''];
       const batches = await Promise.all(buildings.map(id => list(q, id, info)));
-      return [...new Map(batches.flat().map(room => [room.id, room])).values()];
+      return [...new Map(flatMap(batches, batch => batch).map(room => [room.id, room])).values()];
     },
     async day(date, buildingId) {
       if (!validDate(date)) throw new ParseError('rooms.day', '请选择有效日期');

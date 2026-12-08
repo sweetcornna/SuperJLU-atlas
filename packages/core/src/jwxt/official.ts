@@ -1,3 +1,4 @@
+import { flatMap, fromEntries } from '../compat.ts';
 import type { Grade, OfficialGpa } from '../api.ts';
 import type { Persist } from '../internal.ts';
 import { NetworkError, ParseError, SessionExpiredError } from '../internal.ts';
@@ -24,7 +25,7 @@ export type EmapCall = (app: string, path: string, form?: Record<string, string 
 
 export function parseOfficial(row: Row, captions: ReadonlyMap<string, string> = new Map()): OfficialGpa['items'] {
   const keys = new Set([...labels.keys(), ...Object.keys(row)]);
-  return [...keys].flatMap(key => {
+  return flatMap([...keys], key => {
     if (!Object.hasOwnProperty.call(row, key) || skip.has(key) || key.endsWith('_DISPLAY') || !/^[A-Z][A-Z0-9_]{1,30}$/.test(key)) return [];
     const value = s(row[key + '_DISPLAY']) || s(row[key]);
     return value ? [{ key, label: captions.get(key) || labels.get(key) || key, value }] : [];
@@ -43,7 +44,7 @@ function resultRows(value: unknown, broader: boolean): Row[] {
     const result = Object.values(datas).map(rowList).find(rows => rows.length);
     if (result?.length) return result;
   }
-  return broader ? [value, ...[value.data, value.result, value.rows].flatMap(rowList)] : [];
+  return broader ? [value, ...flatMap([value.data, value.result, value.rows], rowList)] : [];
 }
 function readCaptions(data: unknown): Map<string, string> {
   const captions = new Map<string, string>();
@@ -97,7 +98,7 @@ export async function fetchOfficial(call: EmapCall, persist: Persist, now: () =>
     for (const endpoint of ['cxxspjjdxx', 'cxsfwfcsj', 'cxcjcxsfkf', 'cxzxfaxfjd']) {
       const path = root + 'modules/cjcx/' + endpoint + '.do';
       const alternatives = endpoint === 'cxzxfaxfjd' ?
-        [Object.fromEntries(Array.from({ length: 6 }, (_, i) => ['XH' + (i + 1), xh])), { XH: xh }] :
+        [fromEntries(Array.from({ length: 6 }, (_, i) => ['XH' + (i + 1), xh])), { XH: xh }] :
         [{ XH: xh }, ...(term ? [{ XH: xh, XNXQDM: term }] : [])];
       for (const form of alternatives) {
         const data = await tryEmap(call, path, form as Record<string, string>);

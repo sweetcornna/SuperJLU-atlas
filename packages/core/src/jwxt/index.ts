@@ -1,13 +1,13 @@
 import type { Calendar, Exam, Grade, ModuleId, OfficialGpa, Period } from '../api.ts';
 import type { Clock, Persist, SchoolClient } from '../internal.ts';
-import { ParseError } from '../internal.ts';
+import { NetworkError, ParseError } from '../internal.ts';
 import type { TimetableAdjustment, TimetableSlot } from '../timetable/index.ts';
 import { localISO } from '../timetable/time.ts';
 import { fetchOfficial, unavailable } from './official.ts';
 import type { EmapCall } from './official.ts';
 import { normalizePlan, parseCompletion, planNodes } from './plan.ts';
 import type { CompletionData, PlanData } from './plan.ts';
-import { examStatus, isRow, parseAdjustment, parseCalendar, parseCourse, parseExam, parseGrades, parsePeriods, s } from './rows.ts';
+import { examStatus, isRow, parseAdjustment, parseCampusAdjustment, parseCalendar, parseCourse, parseExam, parseGrades, parsePeriods, s } from './rows.ts';
 import type { Row } from './rows.ts';
 
 const path = (app: string, suffix: string) => '/jwapp/sys/' + app + '/' + suffix + '.do';
@@ -37,8 +37,10 @@ export interface JwxtResult {
   adjustments: { term: string; items: TimetableAdjustment[] };
 }
 export type JwxtModule = keyof JwxtResult;
+export type TermSelection = { value: string; unconfirmed?: true };
+const validTerm = (value: string) => /^\d{4}-\d{4}-[123]$/.test(value);
 
-export function createJwxtBatch(client: SchoolClient, persist: Persist, clock: Clock, cached: { term?: string; requestedTerm?: string; grades?: Grade[]; studentId?: string; shareTerm?: (fetch: () => Promise<string>) => Promise<string> } = {}) {
+export function createJwxtBatch(client: SchoolClient, persist: Persist, clock: Clock, cached: { term?: string; requestedTerm?: string; grades?: Grade[]; studentId?: string; shareTerm?: (fetch: () => Promise<TermSelection>) => Promise<TermSelection> } = {}) {
   const calls: Partial<Record<ModuleId, number>> = {};
   const now = () => localISO(clock.now());
   const callFor = (owner: ModuleId): EmapCall => (app, endpoint, form) => {
@@ -54,14 +56,22 @@ export function createJwxtBatch(client: SchoolClient, persist: Persist, clock: C
     }
   }
   const empty: Block = { rows: [], total: 0 };
-  let termRequest: Promise<string> | undefined;
-  function term(owner: ModuleId): Promise<string> {
-    if (cached.requestedTerm) return Promise.resolve(cached.requestedTerm);
-    const read = async () => {
-      const list = await optional(load(owner, 'wdkb', 'modules/jshkcb/dqxnxq', 'dqxnxq'), empty);
-      const value = s(list.rows[0]?.DM) || cached.term;
-      if (!value) throw new ParseError('calendar', '教务未返回当前学期');
-      return value;
+  let termRequest: Promise<TermSelection> | undefined;
+  function term(owner: ModuleId): Promise<TermSelection> {
+    if (cached.requestedTerm) return Promise.resolve({ value: cached.requestedTerm });
+    const read = async (): Promise<TermSelection> => {
+      const value = cached.term ?? '';
+      const backup = validTerm(value) ? { value, unconfirmed: true as const } : undefined;
+      try {
+        const list = await optional(load(owner, 'wdkb', 'modules/jshkcb/dqxnxq', 'dqxnxq'), empty);
+        const reported = s(list.rows[0]?.DM);
+        if (validTerm(reported)) return { value: reported };
+        if (backup) return backup;
+        throw new ParseError('calendar', '教务未返回当前学期');
+      } catch (error) {
+        if (backup && error instanceof NetworkError && ['timeout', 'offline', 'dns', 'tls'].includes(error.kind)) return backup;
+        throw error;
+      }
     };
     return termRequest ??= cached.shareTerm ? cached.shareTerm(read) : read();
   }
@@ -122,13 +132,13 @@ export function createJwxtBatch(client: SchoolClient, persist: Persist, clock: C
 
   const fetch: { [K in JwxtModule]: () => Promise<JwxtResult[K]> } = {
     async schedule() {
-      const xnxq = await term('schedule');
+      const { value: xnxq } = await term('schedule');
       const data = await load('schedule', 'wdkb', 'modules/xskcb/cxxszhxqkb', 'cxxszhxqkb', { XNXQDM: xnxq });
       return { term: xnxq, slots: data.rows.map(parseCourse).filter(present) };
     },
     grades,
     async exams() {
-      const xnxq = await term('exams');
+      const { value: xnxq } = await term('exams');
       const params = { XNXQDM: xnxq, '*order': '-KSRQ,-KSSJMS' };
       const owner = 'exams', app = 'studentWdksapApp';
       const data = await optional(load(owner, app, 'WdksapController/cxxsksap', 'cxxsksap', { requestParamStr: JSON.stringify(params) }), null) ??
@@ -137,7 +147,7 @@ export function createJwxtBatch(client: SchoolClient, persist: Persist, clock: C
       return data.rows.map(parseExam).filter(present).map(exam => ({ ...exam, status: examStatus(exam, at) }));
     },
     async calendar() {
-      const value = await term('calendar');
+      const { value } = await term('calendar');
       const split = value.lastIndexOf('-');
       const response = await load('calendar', 'wdkb', 'modules/xskcb/cxxljc', 'cxxljc', { XN: value.slice(0, split), XQ: value.slice(split + 1) });
       const calendar = parseCalendar(response.rows[0] ?? {}, value);
@@ -181,9 +191,12 @@ export function createJwxtBatch(client: SchoolClient, persist: Persist, clock: C
       return plan;
     },
     async adjustments() {
-      const value = await term('adjustments');
-      const data = await load('adjustments', 'wdkb', 'modules/xskcb/xsdkkc', 'xsdkkc', { XNXQDM: value, '*order': '-SQSJ' });
-      return { term: value, items: data.rows.map(parseAdjustment).filter(present) };
+      const { value } = await term('adjustments');
+      const [personal, campus] = await Promise.all([
+        load('adjustments', 'wdkb', 'modules/xskcb/xsdkkc', 'xsdkkc', { XNXQDM: value, '*order': '-SQSJ' }),
+        optional(load('adjustments', 'wdkb', 'modules/jshkcb/cxztdkjl', 'cxztdkjl', { XNXQDM: value }), empty),
+      ]);
+      return { term: value, items: [...personal.rows.map(parseAdjustment), ...campus.rows.map(parseCampusAdjustment)].filter(present) };
     },
   };
   return { fetch, term, calls, student: () => student };

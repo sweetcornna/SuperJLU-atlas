@@ -2,9 +2,9 @@
 
 ## 前端接入
 
-iOS 与 macOS 从 `superjlu-app://bundle/index.html` 加载包内界面。Xcode 构建阶段从仓库根依次执行 `npm ci`、`npm run build -w @superjlu/core`，再用 UI 的真实核心构建配置生成 Apple 专用 dist。Apple 构建移除浏览器模拟宿主，保留前端原有的代码分包和同源资源。macOS 包另带 CLI 所用的 `core.iife.js`，iOS 只带 WebView 使用的核心。自定义 scheme 由 WKURLSchemeHandler 提供，支持 ES 模块、动态导入和 WebCrypto。响应 CSP 只允许同源脚本，宿主拦截主框、子框及新窗口的外部导航，把 HTTP(S) 交给系统浏览器。iOS 的 WebKit 侧滑历史保持关闭。通知正文使用无脚本的沙箱 iframe。WebView 不依赖本机 HTTP 服务。关于 scheme 的安全上下文判定，见 [WebKit SecurityOrigin](https://github.com/WebKit/WebKit/blob/main/Source/WebCore/page/SecurityOrigin.cpp)。
+iOS 与 macOS 从 `superjlu-app://bundle/index.html` 加载包内界面。Xcode 使用 Node 26 和仓库根已安装的依赖，直接从源码构建 Apple 专用资源。构建输出位于 Xcode 的目标目录。Apple 构建移除浏览器模拟宿主，保留前端原有的代码分包和同源资源。macOS 包另带 CLI 所用的 `core.iife.js`，iOS 只带 WebView 使用的核心。自定义 scheme 由 WKURLSchemeHandler 提供，支持 ES 模块、动态导入和 WebCrypto。响应 CSP 只允许同源脚本，宿主拦截主框、子框及新窗口的外部导航，把 HTTP(S) 交给系统浏览器。iOS 的 WebKit 侧滑历史保持关闭。通知正文使用无脚本的沙箱 iframe。WebView 不依赖本机 HTTP 服务。关于 scheme 的安全上下文判定，见 [WebKit SecurityOrigin](https://github.com/WebKit/WebKit/blob/main/Source/WebCore/page/SecurityOrigin.cpp)。
 
-WKScriptMessageHandlerWithReply 在 page world 暴露 `window.webkit.messageHandlers.superjlu`。发送对象，等待同一次 `postMessage` 返回的 Promise。桥只接受内置界面主 frame 的调用。
+WKScriptMessageHandlerWithReply 在 page world 暴露 `window.webkit.messageHandlers.superjlu`。发送对象，等待同一次 `postMessage` 返回的 Promise。桥检查消息处理器所属的 frame 和当前包内来源。宿主只允许主框导航至包内页面，子框只允许 `about:srcdoc` 或 `about:blank`。通知子框依靠无脚本的沙箱隔离，正文图片仍可使用 `blob:`。
 
 ```js
 const bridge = window.webkit.messageHandlers.superjlu
@@ -16,42 +16,46 @@ if (!ok) throw Object.assign(new Error(error.message), { code: error.code })
 
 请求 ID 使用数字或字符串。操作名采用 `host.ts` 的点分名称。参数按声明位置放在数组中，方法没有参数时传 `[]`。二进制统一用标准 base64。成功返回 `{id, ok: true, result}`。没有返回值时 `result` 是 `null`。失败返回 `{id, ok: false, error: {code, message}}`。
 
-`on(listener)` 在前端通过 `window.addEventListener('superjlu:host-event', callback)` 实现，`event.detail` 是 `HostEvent`。解绑使用同一个 callback。Apple 原生发送 `resume`、`pause`、`network`、`colorScheme`、`deepLink` 和 `command`。首次 `ui.ready` 前，事件由宿主暂存。安全区的初始值在 `info().safeArea`，后续变化通过 `superjlu:safe-area` DOM 事件发送，`detail` 是同样的四边数值。页面也可使用 `viewport-fit=cover` 和 CSS `env(safe-area-inset-*)`。
+`on(listener)` 在前端通过 `window.addEventListener('superjlu:host-event', callback)` 实现，`event.detail` 是 `HostEvent`。解绑使用同一个 callback。Apple 原生发送 `resume`、`pause`、`network`、`colorScheme`、`deepLink` 和 `command`。每次页面发出 `ui.ready` 后，宿主派发该页面启动期间暂存的事件。WebContent 终止时，宿主重新载入包内首页。页面可发 `ui.failed`（参数为可选的中文错误文本）显示启动错误并撤下遮罩。主页面载入后 8 秒仍未就绪时也撤下遮罩，有页面内容则直接显示，无内容则显示本机启动错误。安全区的初始值在 `info().safeArea`，后续变化通过 `superjlu:safe-area` DOM 事件发送，`detail` 是同样的四边数值。页面也可使用 `viewport-fit=cover` 和 CSS `env(safe-area-inset-*)`。
 
 | 操作 | iOS | macOS |
 | --- | --- | --- |
 | `info` | 平台 `ios`，含实际系统主题、安全区、动效设置与能力 | 平台 `macos`，其余字段相同 |
-| `http.request` | 临时 URLSession 字节流。保留同名响应头顺序，限制解压后体积 | 同左 |
-| `store.get/set/delete/list` | 共享钥匙串访问组保存主密钥，加密文件在 App 私有目录 | 登录钥匙串保存主密钥，App 与 CLI 共享加密目录 |
+| `http.request` | Network.framework 字节流。保留同名响应头顺序，限制解压后体积 | 同左 |
+| `store.get/set/delete/list` | App 私有钥匙串组保存主密钥，密文目录排除出备份 | 登录钥匙串保存主密钥，App 与 CLI 共享加密目录 |
 | `prefs.get/set` | 明文 JSON，键名同加密存储 | 同左 |
-| `legacy.list/read` | `unsupported` | `~/.config/jlu-toolkit` 或 `$XDG_CONFIG_HOME/jlu-toolkit`。相对路径、只读。普通文件返回原始字节，`.enc` 返回解密后字节，统一 base64。文件缺失返回 `null` |
+| `legacy.list/read` | `unsupported` | 按 v1 约定探测旧目录，在后台读取相对路径。普通文件返回原始字节，`.enc` 返回解密后字节，统一 base64。文件缺失返回 `null` |
 | `image.decodeGray` | 输出 8 位灰度。验证码模式按原始 RGB 三个通道是否均小于 50 生成掩码 | 同左 |
 | `open.url` | 系统默认浏览器。HTTP(S) 带 `preferInApp` 时用 Safari 视图 | 系统默认处理程序 |
 | `file.save/pick` | 系统分享表单或文稿选择器 | 系统保存或打开面板 |
-| `clipboard.write/read/clear` | 敏感写入用 `localOnly` 和到期时间 | 敏感文本带 ConcealedType / TransientType 标记，进程用写入序号校验后清除过期项 |
-| `notify.permission/schedule/show` | 加密保存完整计划，按系统可用名额登记最早的课程提醒，前台及后台任务续排 | UserNotifications 整体替换课程提醒 |
+| `clipboard.write/read/clear` | 敏感写入用 `localOnly` 和到期时间 | 敏感文本带 ConcealedType / TransientType 标记，到期或退出时按写入序号清除敏感内容 |
+| `notify.permission/schedule/show` | 加密保存完整计划，按系统可用名额登记最早的课程提醒，前台及后台任务续排 | 加密保存完整计划并续排 |
 | `widget.publish` | 校验 v2，更新共享钥匙串中的快照，再通知 WidgetKit 刷新 | 写入应用数据目录，向菜单栏发送快照变更通知 |
 | `ui.setChrome` | 背景用 `#RRGGBB`，`statusBar` 表示状态栏文字颜色 | 更新窗口外观与底色 |
 | `ui.haptic` | UIKit 触感 | `unsupported` |
-| `ui.setBadge` | UserNotifications 系统角标权限 | Dock 角标 |
+| `ui.setBadge` | UserNotifications 系统角标权限 | Dock 课表角标由菜单栏快照更新 |
 | `ui.ready` | 显示 WebView，记录首次就绪时间 | 同左 |
 | `back.handled` | `unsupported` | `unsupported` |
 
 `file.save` 的返回值是 `saved`、`shared` 或 `cancelled`。文件选择器取消时返回 `null`。
 
-macOS 导航栏快捷键 ⌘1 至 ⌘7 分别发出 `open-tab:schedule`、`open-tab:grades`、`open-tab:exams`、`open-tab:academic`、`open-tab:rooms`、`open-tab:notices`、`open-tab:more`。⌘R 发出 `sync`，⌘, 发出 `settings`。窗口位置和大小由 AppKit 保存。Dock 徽标显示今天尚未结束的课数。菜单常驻，关闭主窗口后仍可打开。同一用户再次启动时，进程锁让已有进程激活主窗口。
+macOS 导航栏快捷键 ⌘1 至 ⌘7 分别发出 `open-tab:schedule`、`open-tab:grades`、`open-tab:exams`、`open-tab:academic`、`open-tab:rooms`、`open-tab:notices`、`open-tab:more`。⌘R 发出 `sync`，⌘, 发出 `settings`。窗口位置和大小由 AppKit 保存。Dock 徽标显示有效快照中今天尚未结束的课数。菜单栏在唤醒、时钟变更及日期变更时重算。菜单常驻，关闭主窗口后仍可打开。同一用户再次启动时，进程锁让已有进程激活主窗口。
 
 ## HTTP、存储和课表快照
 
-临时 URLSession 禁用 Cookie、URL 缓存与凭据缓存，重定向委托返回 `nil`。实际请求用 URLSession 的 stream task 发 HTTP/1.1，HTTPS 走系统 TLS 和证书验证。宿主解析响应头行，保留顺序、同名项与 Cookie 的逗号，头名转为小写。每次请求使用独立流，重定向决策和 Cookie 由核心处理。宿主默认请求 gzip 或 deflate，用系统 zlib 流式解压，移除相应的编码和压缩长度响应头。解压数据达到请求的 `maxBytes` 后继续读取即返回 `io`，缺省上限为 24 MiB。包内的白名单与核心 `HOST_ALLOWLIST` 对齐，核心合并后可在仓库根运行 `node apps/apple/scripts/generate-allowlist.mjs` 刷新。Debug 在显式设置 `SUPERJLU_SCHOOL_SIMULATOR=http://127.0.0.1:<port>` 后将地址交给核心的 `simulatorBase`，宿主只向该回环端口发出请求。调试档案和钥匙串按端口与常规档案隔开。Release 在编译时移除环境变量和页面入口。响应头字典与流接口见 [HTTPURLResponse.allHeaderFields](https://developer.apple.com/documentation/foundation/httpurlresponse/allheaderfields) 和 [URLSessionStreamTask](https://developer.apple.com/documentation/foundation/urlsessionstreamtask)。
+宿主用 Network.framework 的 TCP 字节流发送 HTTP/1.1，HTTPS 使用系统证书验证，最低 TLS 1.2。字节流不使用 Cookie 或缓存，不自动跟随重定向。宿主保留同名响应头顺序，头名转小写，响应头和 trailers 的累计上限为 64 KiB，按增量扫描。gzip 和 deflate 使用系统 zlib 流式解压，并移除原编码和压缩长度响应头。解压后超过 `maxBytes` 返回 `io`，缺省上限 24 MiB。DNS 和连接失败返回 `network`，总时限返回 `timeout`，TLS 握手或证书错误返回 `tls`。构建时用 `node apps/apple/scripts/generate-allowlist.mjs` 从核心生成白名单。Debug 设置 `SUPERJLU_SCHOOL_SIMULATOR=http://127.0.0.1:<port>` 后，核心和宿主使用该回环端口并按端口隔离档案。Release 编译时移除该入口。 [Apple Network.framework 文档](https://developer.apple.com/documentation/network/nwconnection)
 
 `JLUT1` 文件依次为 5 字节标识、12 字节 nonce、密文、16 字节认证标签。AES-256-GCM 的 AAD 是 UTF-8 `jlu-toolkit:<name>`。Atlas 使用服务 `io.github.sweetcornna.superjlu` 和账户 `storage-key`。macOS 旧版从 `jlu-toolkit/storage-key` 读取 Python keyring 保存的 base64 主密钥，`.enc` 的 AAD 名称取文件名去掉扩展名。旧版钥匙串可能弹出 macOS 授权。应用的 v2 登录钥匙串访问控制信任 App 主程序和其内置 CLI。
 
-iOS App 和 Widget 都将 `$(AppIdentifierPrefix)io.github.sweetcornna.superjlu.shared` 声明为首个钥匙串访问组。系统将两个通用密码条目写入这个默认组，账户分别是 `storage-key` 和 `widget-snapshot`，保护级别都是 `AfterFirstUnlockThisDeviceOnly`。App Store 描述文件的团队通配权限覆盖该组。签名流程可省去 App Group 的注册。覆盖安装采用旧 App Group 的开发包时，旧主密钥对新版不可见。 [Apple 钥匙串共享说明](https://developer.apple.com/documentation/security/sharing-access-to-keychain-items-among-a-collection-of-apps)
+iOS 使用 `AfterFirstUnlockThisDeviceOnly`。App 使用私有访问组保存 `storage-key`，首次加载时把旧版本的主密钥从共享组迁入私有组。Widget 只有共享访问组的权限，用于读取 `widget-snapshot`。档案目录排除出备份。已有密文而钥匙串确认没有主密钥时，宿主将旧 `store` 目录整体移至同一档案内的 `quarantine-<UUID>`，以空状态启动，并通过原生提示告知用户重新登录。宿主也发送 `{type: 'storageReset', reason: 'missingKey', message: '本机数据无法解密，已重置，请重新登录'}`，供前端接入。 [Apple 钥匙串共享说明](https://developer.apple.com/documentation/security/sharing-access-to-keychain-items-among-a-collection-of-apps)
 
-快照必须是 v2 和上海时区。大于 32 KiB 的 JSON 使用 LZFSE 压缩，宿主记录原始和存储字节数。写入成功后调用 `WidgetCenter.shared.reloadAllTimelines()`。Widget 读取失败或遇到未知版本时显示占位。没有时区后缀的时间按上海解析。WidgetKit 的三个桌面尺寸和三个锁屏样式使用生成的 Swift 令牌。时间线包含课程起止、上海午夜和已知的下次开学日。新快照写入时 WidgetKit 重新载入，macOS 菜单也重算当前节次、今日列表和 Dock 徽标。快照只覆盖核心给出的 14 天数据。
+快照必须是 v2 和上海时区。大于 32 KiB 的 JSON 使用 LZFSE。没有时区后缀的时间按上海解析。快照会在上海午夜、课程起止和有效期截止时切换显示。旧快照按生成日起 14 天覆盖。新快照可提供 `coveredThrough`（包含该上海日期的整天，或排他的 ISO 时间点）。如果另有 `termBoundary`，按两个截止时间中较早者过期。过期后小组件和菜单栏提示“打开 SuperJLU 更新课表”，Dock 角标清空。WidgetKit 在钥匙串首次解锁前暂不可读时请求 15 分钟后刷新；新快照发布也会触发刷新。
 
-iOS 将完整提醒计划存入加密 KV，在应用恢复前台时读取。App 启动时注册 `BGAppRefreshTask`，超额提醒等待系统有空位后补齐。后台任务只读本地计划，系统决定唤醒时间。日志 `coverage_end` 记录本批最后一条提醒的时间。当前的 `notify.schedule(): Promise<void>` 没有回传覆盖日期的字段。 [Apple 后台任务文档](https://developer.apple.com/documentation/uikit/using-background-tasks-to-update-your-app)
+两端将完整提醒计划保存在加密 KV，并登记最早的 64 条可用名额。iOS 进入前台及 BGAppRefresh 唤醒时续排，macOS 定时续排并在唤醒或时钟变动时重算。`notify.schedule` 返回 `{coveredThrough, scheduled, remaining}`，覆盖时间为最后一条已登记提醒的上海本地时间。 [Apple 后台任务文档](https://developer.apple.com/documentation/uikit/using-background-tasks-to-update-your-app)
+
+macOS 旧版导入优先读取当前进程的 `$XDG_CONFIG_HOME/jlu-toolkit`，Finder 启动时探测 `~/.config/jlu-toolkit` 和 `~/Library/Application Support/jlu-toolkit`。Finder 启动的进程通常没有终端 shell 的变量。自定义目录可在 `~/.config/jlu-toolkit` 使用指向实际目录的符号链接，宿主只解析目录根的链接。目录探测、文件读取和钥匙串授权在后台串行执行，同一进程只读取一次旧密钥。
+
+iOS App、Widget 和 macOS App 各自打包隐私清单。三者用系统单调时间测量本机操作耗时，声明 `35F9.1`。文件访问仅检查类型、路径和备份属性，源码没有读取文件时间戳、可用磁盘空间或直接调用 UserDefaults。清单声明无追踪及开发者数据收集。凭据只在本机持久化，登录请求直接发给学校认证系统。 [Apple Required Reason API 说明](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitype)
 
 ## CLI 与 MCP
 
@@ -63,13 +67,13 @@ ln -s /Applications/SuperJLU.app/Contents/Helpers/superjlu ~/.local/bin/superjlu
 ~/.local/bin/superjlu today
 ```
 
-JavaScriptCore 加载 `Contents/Resources/core.iife.js`。工厂使用 `globalThis.SuperJLUCore.createSuperJLU`。宿主同时注入全局 `HostBridge`，并将它作为工厂参数。初始化后普通命令交给 `core.cli.run(argv, io)`。支持 stdout、stderr、提示和命令退出码。密码提示由终端关闭回显。
+macOS App、CLI 和 MCP 在整个进程生命周期内使用同一个档案锁。运行 CLI 或 MCP 之前需退出正在使用同一档案的 App 或命令。JavaScriptCore 加载 `Contents/Resources/core.iife.js`。工厂使用 `globalThis.SuperJLUCore.createSuperJLU`。宿主同时注入全局 `HostBridge`，并将它作为工厂参数。初始化后普通命令交给 `core.cli.run(argv, io)`。支持 stdout、stderr、提示和命令退出码。密码提示由终端关闭回显。
 
 以 `argv: ["mcp"]` 启动命令时，每行输入一个 UTF-8 JSON-RPC 消息。每条响应各占 stdout 一行，诊断走 stderr，通知可无响应。协议方法由核心 `mcp.handle` 处理。无窗口模式支持 HTTP、加密和偏好、旧版导入、灰度以及快照写入。界面、通知、剪贴板、文件选择等窗口相关操作返回 `unsupported`。单建 `superjlu` target 用于开发，运行时使用 App 包内的副本以找到核心。
 
 ## 构建与验证
 
-Xcode 本地开发可复制 `apps/apple/Config/Signing.example.xcconfig` 到同目录的 `Signing.local.xcconfig` 并设置团队 ID。这个本地配置被 Git 忽略。
+在仓库根先用 Node 26 执行一次 `npm ci`。Xcode 本地开发可复制 `apps/apple/Config/Signing.example.xcconfig` 到同目录的 `Signing.local.xcconfig` 并设置团队 ID。这个本地配置被 Git 忽略。
 
 ```sh
 xcodegen generate --spec apps/apple/project.yml
@@ -107,13 +111,14 @@ Apple Xcode 阶段已包含正式资源构建。主 Agent 可在 `.github/workfl
         with:
           node-version: '26'
           cache: npm
+- run: npm ci
 ```
 
 主发布脚本如需校验各自打包的 App，可在 `scripts/release/build-macos.sh` 的 `ditto` 后加 `bash apps/apple/scripts/verify-release-assets.sh "$app"`，在 `scripts/release/build-ios.sh` 的归档检查后加 `bash apps/apple/scripts/verify-release-assets.sh "$archive/Products/Applications/SuperJLU.app"`。Apple 自有发布脚本已调用该检查。
 
 ### 发布脚本
 
-两个脚本读取 `ASC_KEY_PATH`、`ASC_KEY_ID`、`ASC_ISSUER_ID` 和 `APPLE_TEAM_ID`，使用 XcodeGen 生成项目。CI 先将对应的签名身份导入钥匙串。macOS 靠团队 ID 选择 Developer ID Application 证书。iOS 编译时使用 Xcode 自动签名，导出后检查 App 和 Widget 的签名及 App Store 描述文件。指定 `APPLE_UPLOAD=1` 可让 Xcode 将归档上传至 App Store Connect，默认值 `0` 导出到本地。Mac DMG 提交公证后装订票据，再检查 Gatekeeper 和代码签名。 [Apple 公证说明](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
+两个脚本读取 `ASC_KEY_PATH`、`ASC_KEY_ID`、`ASC_ISSUER_ID` 和 `APPLE_TEAM_ID`，使用 XcodeGen 生成项目。CI 先将对应的签名身份导入钥匙串。macOS 靠团队 ID 选择 Developer ID Application 证书。iOS 编译时使用 Xcode 自动签名，导出后检查 App 和 Widget 的签名及 App Store 描述文件，并用 `xcrun plutil` 校验 IPA 内两份隐私清单。指定 `APPLE_UPLOAD=1` 可让 Xcode 将归档上传至 App Store Connect，默认值 `0` 导出到本地。Mac DMG 提交公证后装订票据，再检查 Gatekeeper 和代码签名。 [Apple 公证说明](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
 
 ```sh
 export ASC_KEY_PATH ASC_KEY_ID ASC_ISSUER_ID APPLE_TEAM_ID
