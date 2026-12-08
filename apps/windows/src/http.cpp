@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <memory>
+#include <iostream>
 
 namespace atlas {
 namespace {
@@ -108,6 +109,31 @@ JsonArray response_headers(HINTERNET request) {
     check_http(WinHttpQueryHeaders(request, WINHTTP_QUERY_RAW_HEADERS_CRLF, WINHTTP_HEADER_NAME_BY_INDEX,
                                   raw.data(), &size, WINHTTP_NO_HEADER_INDEX), L"查询 HTTP 响应头失败");
     raw.resize(size / sizeof(wchar_t));
+    if (raw.find(L"a=1; Path=/") != raw.npos) {
+        std::cerr << "CRLF: " << winrt::to_string(raw) << '\n';
+        DWORD narrow_size = 0;
+        WinHttpQueryHeaders(request, WINHTTP_QUERY_RAW_HEADERS_CRLF | WINHTTP_QUERY_FLAG_WIRE_ENCODING,
+                           nullptr, nullptr, &narrow_size, nullptr);
+        std::string narrow(narrow_size, '\0');
+        if (WinHttpQueryHeaders(request, WINHTTP_QUERY_RAW_HEADERS_CRLF | WINHTTP_QUERY_FLAG_WIRE_ENCODING,
+                                nullptr, narrow.data(), &narrow_size, nullptr)) {
+            std::cerr << "Wire CRLF: " << narrow.c_str() << '\n';
+        }
+        DWORD ex_size = 0, count = 0;
+        PWINHTTP_EXTENDED_HEADER fields = nullptr;
+        auto ex = WinHttpQueryHeadersEx(request, WINHTTP_QUERY_EX_ALL_HEADERS | WINHTTP_QUERY_FLAG_WIRE_ENCODING,
+                                        0, 0, nullptr, nullptr, nullptr, &ex_size, &fields, &count);
+        if (ex == ERROR_INSUFFICIENT_BUFFER) {
+            Bytes buf(ex_size);
+            ex = WinHttpQueryHeadersEx(request, WINHTTP_QUERY_EX_ALL_HEADERS | WINHTTP_QUERY_FLAG_WIRE_ENCODING,
+                                      0, 0, nullptr, nullptr, buf.data(), &ex_size, &fields, &count);
+            if (ex == ERROR_SUCCESS) {
+                for (DWORD i = 0; i < count; ++i)
+                    std::cerr << "Ex: " << fields[i].pszName << ": " << fields[i].pszValue << '\n';
+            }
+        }
+        std::cerr << "Ex status: " << ex << '\n';
+    }
     const auto status_line = raw.find(L"\r\n");
     JsonArray headers;
     if (status_line == raw.npos) return headers;

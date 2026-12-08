@@ -20,6 +20,7 @@ jobs:
       - name: Install test tools
         run: python -m pip install cryptography keyring==25.7.0
       - name: Build smoke executable
+        id: build
         run: |
           cmake -S apps/windows -B build/windows-debug-bridge -A x64 -DATLAS_DEBUG_BRIDGE=ON "-DATLAS_CORE_IIFE=$PWD/apps/windows/tests/core-fixture.js"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -30,6 +31,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python apps/windows/tests/interop.py build/windows-debug-bridge/Release/atlas-native-tests.exe build/windows-debug-bridge/generated/interop
       - name: Run WebView2 test page and stdio smoke test
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: python apps/windows/tests/smoke.py build/windows-debug-bridge/Release/superjlu.exe build/windows-evidence
       - name: Upload Windows test page and logs
         if: always()
