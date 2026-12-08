@@ -195,8 +195,8 @@ int headless_run(Host *host, int argc, char **argv)
     g_autofree char *serialized = json_to_string(array, FALSE);
     g_autoptr(JSCValue) args = jsc_value_new_from_json(context, serialized);
     jsc_context_set_value(context, "__argv", args);
-    if (!eval_resource(context, ASSETS "/transport.js") || !eval_resource(context, ASSETS "/headless.js") ||
-        !eval_resource(context, ASSETS "/core.iife.js"))
+    if (!eval_resource(context, ASSETS "/timers.js") || !eval_resource(context, ASSETS "/transport.js") ||
+        !eval_resource(context, ASSETS "/headless.js") || !eval_resource(context, ASSETS "/core.iife.js"))
         return 1;
     g_autoptr(JSCValue) start = jsc_context_get_value(context, "__start");
     g_autoptr(JSCValue) flag = jsc_value_new_boolean(context, mcp);
