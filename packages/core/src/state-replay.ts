@@ -80,6 +80,8 @@ export function replayArchive(base: StateArchive, local: StateArchive, latest: S
   return { ...latest, active, inactive: [...next],
     migrationOwner: local.migrationOwner === base.migrationOwner ? latest.migrationOwner : local.migrationOwner,
     auth: local.auth === base.auth ? latest.auth : local.auth,
+    credentialRevisions: latest.credentialRevisions,
+    legacyMigrationBlocked: local.legacyMigrationBlocked || latest.legacyMigrationBlocked,
     legacySessionHandled: local.legacySessionHandled || latest.legacySessionHandled,
     forgotten: [...new Set([...latest.forgotten ?? [], ...local.forgotten ?? []])],
     storageReset: equal(local.storageReset, base.storageReset) ? latest.storageReset : local.storageReset,

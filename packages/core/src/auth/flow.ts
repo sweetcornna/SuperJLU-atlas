@@ -23,6 +23,7 @@ interface Attempt {
   password: string;
   remember: boolean;
   epoch: number;
+  credentialRevision?: string;
   pending?: Pending;
   imageCode?: string;
   manualCaptcha?: boolean;
@@ -38,8 +39,9 @@ interface FlowOptions {
   route: Route;
   now: () => number;
   onStep?: (step: LoginStep) => void;
-  accept(jar: CookieJar, username: string, ready: boolean, valid: () => boolean, remember?: Credential): Promise<boolean>;
-  retainCas(jar: CookieJar, username: string, remember?: Credential): void;
+  credentialRevision(username: string): string | undefined;
+  accept(jar: CookieJar, username: string, ready: boolean, valid: () => boolean, revision?: string, remember?: Credential): Promise<boolean>;
+  retainCas(jar: CookieJar, username: string, revision?: string, remember?: Credential): void;
 }
 
 const IDLE: LoginStep = { step: 'idle' };
@@ -128,7 +130,7 @@ export class LoginFlow {
         this.#publish(step);
         const result = await operation();
         if (this.#attempt !== attempt) return result.step === 'success' ? result : IDLE;
-        if (result.step === 'success' || (result.step === 'error' && (clearOnError || !attempt.pending))) this.#attempt = undefined;
+        if (result.step === 'success' || result.step === 'idle' || (result.step === 'error' && (clearOnError || !attempt.pending))) this.#attempt = undefined;
         return this.#publish(result);
       } catch (error) {
         if (this.#attempt !== attempt) return IDLE;
@@ -156,7 +158,8 @@ export class LoginFlow {
       this.#attempt = undefined;
       return Promise.resolve(this.#publish(rejected('wrong-password', '请填写统一身份认证账号（邮箱前缀）和密码')));
     }
-    const attempt: Attempt = { jar: this.#options.sessions.newJar(), username, password, remember, epoch: this.#options.sessions.epoch };
+    const attempt: Attempt = { jar: this.#options.sessions.newJar(), username, password, remember, epoch: this.#options.sessions.epoch,
+      credentialRevision: this.#options.credentialRevision(username) };
     this.#attempt = attempt;
     return this.#run(attempt, { step: 'submitting' }, () => this.#start(attempt), true);
   }
@@ -338,7 +341,8 @@ export class LoginFlow {
       attempt.pending = undefined;
       const available = sessions.hasCas(jar);
       if (available && this.#attempt === attempt && epoch === sessions.epoch) {
-        this.#options.retainCas(jar, attempt.username, attempt.remember ? { username: attempt.username, password: attempt.password } : undefined);
+        this.#options.retainCas(jar, attempt.username, attempt.credentialRevision,
+          attempt.remember ? { username: attempt.username, password: attempt.password } : undefined);
       }
       const hint = available ? '可通过应用内 WebVPN 继续，无需重发验证码。' : '';
       throw new NetworkError(available ? 'need-vpn' : error.kind,
@@ -363,6 +367,7 @@ export class LoginFlow {
     if (this.#attempt !== attempt) return IDLE;
     const committed = await accept(attempt.jar, attempt.username, route === 'direct' || ready,
       () => this.#attempt === attempt && epoch === sessions.epoch,
+      attempt.credentialRevision,
       attempt.remember ? { username: attempt.username, password: attempt.password } : undefined);
     return committed ? { step: 'success', username: attempt.username } : IDLE;
   }

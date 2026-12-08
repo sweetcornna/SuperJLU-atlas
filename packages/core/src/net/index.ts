@@ -22,6 +22,7 @@ export interface NetworkChange {
   session?: SessionRecord;
   credentials?: CredentialRecord | null;
   forgotten?: string;
+  credentialRevision?: string;
 }
 export type NetworkCommit = (change: NetworkChange, valid: () => boolean, activate: () => void) => Promise<boolean>;
 
@@ -30,6 +31,7 @@ export interface NetworkOptions {
   simulatorBase?: string;
   onStep?: (route: Route, step: LoginStep) => void;
   commit?: NetworkCommit;
+  credentialRevision?: (username: string) => string | undefined;
 }
 
 /** Shared integration point for the app and headless hosts. restore() only reads Persist. */
@@ -66,17 +68,18 @@ export function createNetwork(host: Pick<HostBridge, 'http' | 'info' | 'image'>,
   const sessions = new Sessions(persist, nowMs, (session, valid, activate) => commit({ action: 'refresh', session }, valid, activate));
   const credentials = new Credentials(persist);
   const client = new NetworkClient(transport, sessions);
-  let continuation: { jar: CookieJar; username: string; remember?: Credential } | undefined;
+  const credentialRevision = options.credentialRevision ?? (() => undefined);
+  let continuation: { jar: CookieJar; username: string; revision?: string; remember?: Credential } | undefined;
   let connecting: Promise<boolean> | undefined;
   let direct: LoginFlow;
   let webvpn: LoginFlow;
 
-  function accept(route: Route, jar: CookieJar, username: string, ready: boolean, valid: () => boolean, remember?: Credential) {
+  function accept(route: Route, jar: CookieJar, username: string, ready: boolean, valid: () => boolean, revision?: string, remember?: Credential) {
     return mutate(async () => {
       if (!valid()) return false;
       const session = sessions.login(route, jar, username, ready);
       const updated = remember && credentials.next(remember);
-      return commit({ action: 'login', session, credentials: updated }, valid, () => {
+      return commit({ action: 'login', session, credentials: updated, credentialRevision: revision }, valid, () => {
         sessions.install(session);
         if (updated !== undefined) credentials.install(updated);
         continuation = undefined;
@@ -87,8 +90,9 @@ export function createNetwork(host: Pick<HostBridge, 'http' | 'info' | 'image'>,
   const flow = (route: Route) => new LoginFlow({
     image: host.image, transport, sessions, credentials, route, now: nowMs,
     onStep: step => options.onStep?.(route, step),
-    accept: (jar, username, ready, valid, remember) => accept(route, jar, username, ready, valid, remember),
-    retainCas: (jar, username, remember) => { continuation = { jar, username, remember }; },
+    credentialRevision,
+    accept: (jar, username, ready, valid, revision, remember) => accept(route, jar, username, ready, valid, revision, remember),
+    retainCas: (jar, username, revision, remember) => { continuation = { jar, username, revision, remember }; },
   });
   direct = flow('direct');
   webvpn = flow('webvpn');
@@ -181,12 +185,16 @@ export function createNetwork(host: Pick<HostBridge, 'http' | 'info' | 'image'>,
     if (!username || !sessions.hasCas(jar)) {
       return Promise.reject(new SessionExpiredError('cas', '统一认证会话不可用，请在「更多 → 登录」选择「校外 WebVPN」后登录。'));
     }
+    const revision = pending ? pending.revision : credentialRevision(username);
     const valid = (): boolean => connecting === operation && continuation === pending && sessions.epoch === epoch;
     const operation: Promise<boolean> = (async () => {
       await openVpn(transport, jar);
       if (!valid()) return false;
       const ready = await prepareJwxt(transport, jar, 'webvpn');
-      return valid() && await accept('webvpn', jar, username, ready, valid, pending?.remember);
+      if (!valid()) return false;
+      const accepted = await accept('webvpn', jar, username, ready, valid, revision, pending?.remember);
+      if (!accepted && continuation === pending) continuation = undefined;
+      return accepted;
     })().finally(() => { if (connecting === operation) connecting = undefined; });
     connecting = operation;
     return operation;

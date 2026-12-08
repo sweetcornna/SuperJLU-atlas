@@ -1051,3 +1051,76 @@ test('FX-R5：存储在条件写入途中重置时，旧保存操作收到错误
   assert.equal(app.state.get().prefs.theme, 'system');
   assert.equal(app.state.get().storageReset?.reason, 'corrupt');
 });
+
+test('R4-1：重置与首启补迁交错后旧账号和密码不会回写', async () => {
+  await fc.assert(fc.asyncProperty(fc.boolean(), async pauseRead => {
+    const { host, emit, values } = makeCasHost();
+    const active = { ...blankSaved(), account: { username: 'student' },
+      migration: { complete: false, at: now().toISOString(), imported: [], skipped: [], issues: [] } };
+    await host.store.set('core_state', { version: 2, active, inactive: [] });
+    const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+    host.legacy = {
+      async list() {
+        if (!pauseRead) { entered.resolve(); await release.promise; }
+        return ['credentials.json', 'data/calendar.json'];
+      },
+      async read(path) {
+        if (pauseRead && path === 'data/calendar.json') { entered.resolve(); await release.promise; }
+        return Buffer.from(path.endsWith('calendar.json') ? '{"term":"2026-2027-1","first_monday":"2026-09-07"}'
+          : '{"username":"student","password":"fixture-password"}').toString('base64');
+      },
+    };
+    const app = createSuperJLU(host, { now });
+    const starting = app.init();
+    await entered.promise;
+    await host.store.delete('core_state');
+    emit({ type: 'storageReset', reason: 'corrupt' });
+    release.resolve();
+    await starting;
+    assert.equal(app.state.get().account, null);
+    assert.deepEqual(app.state.get().savedAccounts, []);
+    assert.equal(app.state.get().storageReset?.reason, 'corrupt');
+    assert.doesNotMatch(JSON.stringify(values.get('core_state')), /student|fixture-password/);
+    const reopened = createSuperJLU(host, { now });
+    await reopened.init();
+    assert.deepEqual(reopened.state.get().savedAccounts, []);
+  }), { numRuns: 6 });
+});
+
+test('R4-2：忘记与迟到验证交错，通知有无都不恢复密码', async () => {
+  await fc.assert(fc.asyncProperty(fc.boolean(), async observed => {
+    const { host, values, emit } = makeCasHost();
+    const remote = createFixtureServer();
+    remote.requireSecondFactor = false;
+    remote.sendResult = 'success';
+    Object.assign(host, { http: remote.host.http, image: remote.host.image });
+    const a = createSuperJLU(host, { now }), b = createSuperJLU(host, { now });
+    assert.equal((await a.auth.start('student', 'good', true)).step, 'success');
+    remote.requireSecondFactor = true;
+    assert.equal((await b.auth.start('student', '', true)).step, 'need-second-factor');
+    assert.equal((await b.auth.sendCode()).step, 'code-sent');
+    const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+    const request = host.http.request;
+    host.http.request = async req => {
+      if (req.body && new URLSearchParams(Buffer.from(req.body, 'base64').toString()).has('WxCode')) {
+        entered.resolve();
+        await release.promise;
+      }
+      return request(req);
+    };
+    const verifying = b.auth.verify('123456');
+    await entered.promise;
+    await a.auth.forgetAccount('student');
+    if (observed) {
+      emit({ type: 'storeChanged', names: ['core_state'] });
+      await b.init();
+      assert.deepEqual(b.state.get().savedAccounts, []);
+    }
+    release.resolve();
+    assert.equal((await verifying).step, 'idle');
+    assert.equal((values.get('core_state') as StateArchive).auth?.credentials, null);
+    remote.requireSecondFactor = false;
+    assert.equal((await b.auth.start('student', 'good', true)).step, 'success');
+    assert.deepEqual(b.state.get().savedAccounts, ['student']);
+  }), { numRuns: 6 });
+});

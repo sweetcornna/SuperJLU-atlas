@@ -74,6 +74,7 @@ export type NoticesAssembly = SuperJLU['notices'] & {
 export interface CoreDependencies {
   createNetwork?(host: HostBridge, persist: Persist, options: {
     now: () => Date; simulatorBase?: string; onStep(route: Route, step: LoginStep): void; commit: NetworkCommit;
+    credentialRevision(username: string): string | undefined;
   }): NetworkAssembly;
   createNoticesModule?(context: ModuleContext): NoticesAssembly;
   createRoomsModule?(context: ModuleContext): SuperJLU['rooms'] & { reloadMeta?(): Promise<void> };
@@ -160,13 +161,17 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
   let profiles = new Map<string | null, SavedState>();
   let migrationOwner: string | null | undefined;
   let authRecords: StateArchive['auth'];
+  let credentialRevisions: StateArchive['credentialRevisions'];
+  const credentialRevision = (username: string) =>
+    Object.hasOwnProperty.call(credentialRevisions ?? {}, username) ? credentialRevisions![username] : undefined;
+  let legacyMigrationBlocked = false;
   let legacySessionHandled = false;
   let forgotten: string[] = [];
   let storageReset: AppState['storageReset'];
   const legacyRecords = new Map<string, unknown>();
   const legacySessionKeys = new Set(['session', 'session-cas', 'session-vpn', 'session-pay', 'session-ilearn', 'session-xsxk', 'session-lib']);
   const archive = (): StateArchive => ({ version: 2, active: saved, inactive: [...profiles], migrationOwner,
-    auth: authRecords, legacySessionHandled, forgotten, storageReset });
+    auth: authRecords, credentialRevisions, legacyMigrationBlocked, legacySessionHandled, forgotten, storageReset });
   const writer = createStateWriter(host.store, hasCas, archive, persistence => {
     const previous = store.get().persistence;
     if (previous.state !== persistence.state || previous.message !== persistence.message) patch({ persistence });
@@ -177,12 +182,13 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
       if (legacyRecords.has(name)) return legacyRecords.get(name) as T;
       if (name === 'credentials' && authRecords) return authRecords.credentials as T;
       if (authRecords) return name === 'session' ? authRecords.session as T : null;
+      if ((legacyMigrationBlocked || pendingReset || resetting) && (name === 'credentials' || legacySessionKeys.has(name))) return null;
       if (legacySessionHandled && legacySessionKeys.has(name)) return null;
       return persist.get<T>(name);
     },
   };
   const network = dependencies.createNetwork?.(host, networkPersist, {
-    now: clock.now, simulatorBase: options.simulatorBase, commit: commitNetwork,
+    now: clock.now, simulatorBase: options.simulatorBase, commit: commitNetwork, credentialRevision,
     onStep(route, step) { if (!demo) patch(route === 'direct' ? { login: step } : { vpnLogin: step }); },
   });
   const client = options.client ?? network?.client ?? {
@@ -241,6 +247,8 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
     saved = next.active;
     profiles = new Map(next.inactive);
     authRecords = next.auth;
+    credentialRevisions = next.credentialRevisions;
+    legacyMigrationBlocked = next.legacyMigrationBlocked ?? false;
     migrationOwner = next.migrationOwner;
     legacySessionHandled = next.legacySessionHandled ?? false;
     forgotten = next.forgotten ?? [];
@@ -729,13 +737,16 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
     const generation = epoch;
     const priorCredentials = authRecords?.credentials;
     const priorSession = authRecords?.session;
+    const forgottenRevision = change.forgotten && stateWriterId();
+    const owner = change.session?.owner;
+    const credentialsCurrent = () => change.action !== 'login' || !owner || credentialRevision(owner) === change.credentialRevision;
     const replay = change.action === 'refresh' && change.session && await hasCas()
       ? (await import('./state-replay.ts')).replaySession : undefined;
     const records = () => ({
       session: replay ? replay(priorSession, change.session!, authRecords?.session)
         : change.session ?? authRecords?.session ?? emptySession(saved.prefs.route),
       credentials: change.credentials === undefined ? authRecords?.credentials ?? null :
-        replayCredentials(priorCredentials, change.credentials, authRecords?.credentials),
+        replayCredentials(priorCredentials, change.credentials, authRecords?.credentials, change.forgotten),
     });
     const next = () => {
       const selected = change.action === 'login' || change.action === 'logout'
@@ -743,15 +754,18 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
       const active = change.action === 'route' ? { ...selected.record, prefs: { ...selected.record.prefs, route: change.session!.route },
         sync: restoreStatuses(selected.record.sync, now()), edited: [...new Set([...selected.record.edited ?? [], 'route'])] } : selected.record;
       return { ...archive(), active, inactive: [...selected.profiles], auth: records(),
+        credentialRevisions: forgottenRevision ? { ...credentialRevisions, [change.forgotten!]: forgottenRevision } : credentialRevisions,
         legacySessionHandled: legacySessionHandled || change.action === 'logout' || change.action === 'login',
         forgotten: change.forgotten ? [...new Set([...forgotten, change.forgotten])] : forgotten };
     };
     // A retry can install a newer session for the same account. Its changed fields
     // are merged above. An account or route change still ends the operation.
-    return writer.transaction(next, (atomicRebase = false) => (valid() || atomicRebase && !!replay && priorSession !== authRecords?.session) &&
+    return writer.transaction(next, (atomicRebase = false) => credentialsCurrent() &&
+      (valid() || atomicRebase && !!replay && priorSession !== authRecords?.session) &&
       (change.action === 'login' || change.action === 'logout' || change.action === 'forget' || generation === epoch), result => {
       activate();
       authRecords = result.auth;
+      credentialRevisions = result.credentialRevisions;
       if (authRecords) {
         network?.installCredentials?.(authRecords.credentials);
         if (replay && JSON.stringify(change.session) !== JSON.stringify(authRecords.session)) network?.installSession?.(authRecords.session);
@@ -824,89 +838,105 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
     };
   };
 
+  const startupReset = new Error('本地存储已重置，旧版补迁结果已过期');
+  function requireStartup() { if (pendingReset) throw startupReset; }
+  async function restoreInitial() {
+    if (!await hasCas()) await waitForStateWrites();
+    const loaded = await writer.load();
+    requireStartup();
+    const prior = loaded.value;
+    if (prior) {
+      saved = normalizeSaved(prior.version === 2 ? prior.active : prior, now());
+      if (prior.version === 2) {
+        for (const [username, record] of prior.inactive) {
+          if ((record.account?.username ?? null) === username) profiles.set(username, normalizeSaved(record, now()));
+        }
+        migrationOwner = prior.migrationOwner;
+        authRecords = prior.auth;
+        credentialRevisions = prior.credentialRevisions;
+        legacyMigrationBlocked = prior.legacyMigrationBlocked ?? false;
+        legacySessionHandled = prior.legacySessionHandled ?? false;
+        forgotten = prior.forgotten ?? [];
+        storageReset = prior.storageReset;
+      }
+    }
+    writer.restore(loaded, archive());
+    const unverifiedLegacySession = !legacySessionHandled && authRecords?.session.owner &&
+      saved.migration?.imported.some(path => /^session\.(?:enc|json)$/.test(path));
+    if (unverifiedLegacySession && authRecords && saved.migration) {
+      authRecords = { ...authRecords, session: emptySession(saved.prefs.route) };
+      saved = { ...saved, account: null, migration: { ...saved.migration, requiresLogin: true } };
+      migrationOwner = null;
+      legacySessionHandled = true;
+    }
+    let migrated = false;
+    const startupPersist = createPersist(host.store, hasCas, requireStartup);
+    if (host.legacy && !legacyMigrationBlocked) {
+      const { migrateLegacy } = await import('./migrate/index.ts');
+      requireStartup();
+      const active = saved.account?.username ?? null;
+      const owner = migrationOwner === undefined ? active : migrationOwner;
+      const target = owner === active ? (prior && saved) : profiles.get(owner);
+      const migrationPersist: typeof persist = {
+        ...startupPersist,
+        get: name => name === 'credentials' || legacySessionKeys.has(name) ? networkPersist.get(name) : persist.get(name),
+        async set(name, value) {
+          requireStartup();
+          if (name === 'credentials' || legacySessionKeys.has(name)) legacyRecords.set(name, value);
+          else await startupPersist.set(name, value);
+        },
+      };
+      const current = target && owner !== active ? {
+        ...target,
+        prefs: { ...target.prefs, route: saved.prefs.route, theme: saved.prefs.theme, roomFavorites: saved.prefs.roomFavorites,
+          noticeChannels: saved.prefs.noticeChannels, applyAdjustments: saved.prefs.applyAdjustments },
+        edited: [...new Set([...target.edited ?? [], ...saved.edited ?? []])],
+      } : target;
+      let oa: LegacyOaFile | undefined;
+      await migrateLegacy(host.legacy, migrationPersist, now(), current, async data => { oa = data; }, async state => {
+        requireStartup();
+        if (oa) {
+          const imported = createNoticesModule({ ...ctx, readCache: async () => null,
+            async writeCache({ items, subscriptions: _, ...noticeMeta }) {
+              const notices = new Map(state.notices.map(item => [item.id, item]));
+              for (const item of items) notices.set(item.id, { ...item, read: notices.get(item.id)?.read ?? item.read });
+              state.notices = [...notices.values()];
+              state.noticeMeta = { ...state.noticeMeta, ...noticeMeta };
+            },
+          });
+          await imported.importLegacyOa(oa);
+        }
+        requireStartup();
+        migrated = true;
+        migrationOwner = state.account?.username ?? owner;
+        if (owner === active) saved = normalizeSaved(state, now());
+        else {
+          profiles.delete(owner);
+          profiles.set(migrationOwner, normalizeSaved(state, now()));
+        }
+      }, { sessionHandled: legacySessionHandled, forgotten });
+    }
+
+    await network?.restore(saved.prefs.route, saved.account?.username ?? (legacySessionHandled ? null : undefined));
+    requireStartup();
+    const owner = network?.username();
+    if (owner && !saved.account) saved = { ...saved, account: { username: owner, studentId: accountId(owner) } };
+    authRecords = network?.records?.();
+    const upgrading = authRecords && !(prior?.version === 2 && prior.auth) && (prior || authRecords.session.owner || authRecords.credentials);
+    if (migrated || upgrading || unverifiedLegacySession) await writer.transaction(archive, () => !pendingReset, () => {});
+    else writer.restore(loaded, archive());
+    if (upgrading) {
+      const old = (await host.store.list()).filter(name => name === 'credentials' || legacySessionKeys.has(name));
+      await Promise.all(old.map(name => startupPersist.delete(name)));
+    }
+    legacyRecords.clear();
+  }
+
   function init(): Promise<void> {
     if (store.get().ready) return resetting ?? writer.refresh().then(() => {});
     return initial ??= (async () => {
-      if (!await hasCas()) await waitForStateWrites();
-      const loaded = await writer.load();
-      const prior = loaded.value;
-      if (prior) {
-        saved = normalizeSaved(prior.version === 2 ? prior.active : prior, now());
-        if (prior.version === 2) {
-          for (const [username, record] of prior.inactive) {
-            if ((record.account?.username ?? null) === username) profiles.set(username, normalizeSaved(record, now()));
-          }
-          migrationOwner = prior.migrationOwner;
-          authRecords = prior.auth;
-          legacySessionHandled = prior.legacySessionHandled ?? false;
-          forgotten = prior.forgotten ?? [];
-          storageReset = prior.storageReset;
-        }
-      }
-      writer.restore(loaded, archive());
-      const unverifiedLegacySession = !legacySessionHandled && authRecords?.session.owner &&
-        saved.migration?.imported.some(path => /^session\.(?:enc|json)$/.test(path));
-      if (unverifiedLegacySession && authRecords && saved.migration) {
-        authRecords = { ...authRecords, session: emptySession(saved.prefs.route) };
-        saved = { ...saved, account: null, migration: { ...saved.migration, requiresLogin: true } };
-        migrationOwner = null;
-        legacySessionHandled = true;
-      }
-      let migrated = false;
-      if (host.legacy && !pendingReset) {
-        const { migrateLegacy } = await import('./migrate/index.ts');
-        const active = saved.account?.username ?? null;
-        const owner = migrationOwner === undefined ? active : migrationOwner;
-        const target = owner === active ? (prior && saved) : profiles.get(owner);
-        const migrationPersist: typeof persist = {
-          ...persist,
-          get: name => name === 'credentials' || legacySessionKeys.has(name) ? networkPersist.get(name) : persist.get(name),
-          async set(name, value) {
-            if (name === 'credentials' || legacySessionKeys.has(name)) legacyRecords.set(name, value);
-            else await persist.set(name, value);
-          },
-        };
-        const current = target && owner !== active ? {
-          ...target,
-          prefs: { ...target.prefs, route: saved.prefs.route, theme: saved.prefs.theme, roomFavorites: saved.prefs.roomFavorites,
-            noticeChannels: saved.prefs.noticeChannels, applyAdjustments: saved.prefs.applyAdjustments },
-          edited: [...new Set([...target.edited ?? [], ...saved.edited ?? []])],
-        } : target;
-        let oa: LegacyOaFile | undefined;
-        await migrateLegacy(host.legacy, migrationPersist, now(), current, async data => { oa = data; }, async state => {
-          if (oa) {
-            const imported = createNoticesModule({ ...ctx, readCache: async () => null,
-              async writeCache({ items, subscriptions: _, ...noticeMeta }) {
-                const notices = new Map(state.notices.map(item => [item.id, item]));
-                for (const item of items) notices.set(item.id, { ...item, read: notices.get(item.id)?.read ?? item.read });
-                state.notices = [...notices.values()];
-                state.noticeMeta = { ...state.noticeMeta, ...noticeMeta };
-              },
-            });
-            await imported.importLegacyOa(oa);
-          }
-          migrated = true;
-          migrationOwner = state.account?.username ?? owner;
-          if (owner === active) saved = normalizeSaved(state, now());
-          else {
-            profiles.delete(owner);
-            profiles.set(migrationOwner, normalizeSaved(state, now()));
-          }
-        }, { sessionHandled: legacySessionHandled, forgotten });
-      }
-
-      await network?.restore(saved.prefs.route, saved.account?.username ?? (legacySessionHandled ? null : undefined));
-      const owner = network?.username();
-      if (owner && !saved.account) saved = { ...saved, account: { username: owner, studentId: accountId(owner) } };
-      authRecords = network?.records?.();
-      const upgrading = authRecords && !(prior?.version === 2 && prior.auth) && (prior || authRecords.session.owner || authRecords.credentials);
-      if (migrated || upgrading || unverifiedLegacySession) await writer.transaction(archive, () => true, () => {});
-      else writer.restore(loaded, archive());
-      if (upgrading) {
-        const old = (await host.store.list()).filter(name => name === 'credentials' || legacySessionKeys.has(name));
-        await Promise.all(old.map(name => persist.delete(name)));
-      }
-      legacyRecords.clear();
+      try { await restoreInitial(); }
+      catch (error) { if (error !== startupReset) throw error; }
       await customNotices?.init?.();
       if (saved.account && !saved.explicitCohort) saved = { ...saved, prefs: { ...saved.prefs, cohort: inferredCohort(saved.account.studentId ?? saved.account.username) } };
       while (pendingReset || pendingStateChange) {
@@ -927,11 +957,17 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
     cancelLogin('direct');
     cancelLogin('webvpn');
     network?.fence?.();
+    legacyRecords.clear();
     invalidate();
-    return writer.reset().then(() => {
+    return writer.reset().then(async () => {
+      legacyMigrationBlocked = true;
       legacySessionHandled = true;
+      if (!authRecords) {
+        await network?.restore(saved.prefs.route, saved.account?.username ?? null);
+        authRecords = network?.records?.();
+      }
       storageReset = notice;
-      patch({ storageReset });
+      patch({ storageReset, ...networkState() });
       automaticPublish(true);
       return writer.save();
     });
@@ -1328,7 +1364,10 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
     }
     if (event.type === 'storageReset') {
       const notice = { reason: event.reason, at: now() };
-      if (!store.get().ready) pendingReset = notice;
+      if (!store.get().ready) {
+        pendingReset = notice;
+        writer.discard();
+      }
       else {
         const task = resetStorage(notice).finally(() => { if (resetting === task) resetting = undefined; });
         resetting = task;

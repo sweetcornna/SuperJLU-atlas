@@ -101,17 +101,24 @@ async function retryCas<T>(attempt: () => Promise<T | null>): Promise<T> {
   throw new StorageConflict();
 }
 
-export function createPersist(storage: HostBridge['store'], hasCas: HasCas): Persist & {
+export function createPersist(storage: HostBridge['store'], hasCas: HasCas, requireCurrent = () => {}): Persist & {
   setIfMissing(name: string, value: unknown): Promise<void>;
 } {
   async function replace(name: string, value: unknown, mode: 'replace' | 'remove' | 'missing' = 'replace') {
-    if (!await hasCas()) {
+    const atomic = await hasCas();
+    requireCurrent();
+    if (!atomic) {
       if (mode === 'remove') await storage.delete(name);
-      else if (mode !== 'missing' || await storage.get(name) === null) await storage.set(name, value);
+      else if (mode !== 'missing' || await storage.get(name) === null) {
+        requireCurrent();
+        await storage.set(name, value);
+      }
       return;
     }
     await retryCas(async () => {
+      requireCurrent();
       const { value: latest, rev } = await storage.getVersioned!(name);
+      requireCurrent();
       if (mode === 'missing' && latest !== null) return rev;
       return storage.compareAndSet!(name, rev, value);
     });
@@ -139,6 +146,8 @@ export interface StateArchive {
   inactive: [string | null, SavedState][];
   migrationOwner?: string | null;
   auth?: { session: SessionRecord; credentials: CredentialRecord | null };
+  credentialRevisions?: Record<string, string>;
+  legacyMigrationBlocked?: boolean;
   legacySessionHandled?: boolean;
   forgotten?: string[];
   storageReset?: AppState['storageReset'];
@@ -159,12 +168,14 @@ type DiskRead = { value: DiskState; rev?: number };
 const equal = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
 const resetWriteError = { code: 'io', message: '本地存储已重置，旧改动未保存' } as const;
 
-export function replayCredentials(base: CredentialRecord | null | undefined, local: CredentialRecord | null, latest: CredentialRecord | null | undefined) {
+export function replayCredentials(base: CredentialRecord | null | undefined, local: CredentialRecord | null,
+  latest: CredentialRecord | null | undefined, forgotten?: string) {
   const before = new Map(base?.accounts?.map(item => [item.username, item.password]));
   const changed = new Map(local?.accounts?.map(item => [item.username, item.password]));
   const accounts = new Map(latest?.accounts?.map(item => [item.username, item.password]));
   for (const username of before.keys()) if (!changed.has(username)) accounts.delete(username);
   for (const [username, password] of changed) if (before.get(username) !== password) accounts.set(username, password);
+  if (forgotten !== undefined) accounts.delete(forgotten);
   const primary = local?.username !== base?.username ? local?.username : latest?.username;
   const ordered = [...accounts].map(([username, password]) => ({ username, password }));
   const index = ordered.findIndex(item => item.username === primary);
@@ -332,16 +343,20 @@ export function createStateWriter(storage: HostBridge['store'], hasCas: HasCas, 
     });
   }
 
-  return { stage, save, flush, transaction, load,
+  function discard() {
+    generation++;
+    persisted = revision;
+    if (timer !== undefined) clearTimeout(timer);
+    timer = undefined;
+    waiting?.reject(resetWriteError);
+    waiting = undefined;
+  }
+
+  return { stage, save, flush, transaction, load, discard,
     refresh: (external = false) => external ? enqueue(observe) : writing ? Promise.resolve(false) : observe(),
     restore(snapshot: DiskRead, normalized: StateArchive) { committed = snapshot; baseline = normalized; },
     reset() {
-      generation++;
-      persisted = revision;
-      if (timer !== undefined) clearTimeout(timer);
-      timer = undefined;
-      waiting?.reject(resetWriteError);
-      waiting = undefined;
+      discard();
       return enqueue(async () => {
         committed = await load();
         baseline = asArchive(committed.value);
