@@ -8,21 +8,23 @@ Android WebView 的 UA 包含 `SuperJLU-Android`。入口页加载完时，宿�
 
 启动器、通知、小组件和 `superjlu://` 深链都进入同一个 Activity。系统通过 `onNewIntent` 把新深链交给现有页面。冷启动时，宿主保留最近的深链、前后台、网络和主题事件，在 `ui.ready` 时发送。返回键交给前端的 `back.handled`。安全区按 dp 通过 `info` 和 `superjlu:safe-area` 传给页面，键盘占用空间由窗口处理。
 
-前端渲染出启动失败页后可发送 `{id, op: "ui.failed", args: []}`。宿主在当前帧提交后撤掉遮罩。若建页后五秒仍未收到可显示的帧，宿主直接撤掉遮罩。`reportFullyDrawn()` 仅随成功的 `ui.ready` 路径记录。WebView 渲染进程退出后，宿主关闭原端口及其活动请求，创建新页面并重新发送当前深链、前后台、网络和主题状态。
+前端渲染出启动失败页后发送 `{id, op: "ui.failed", args: [code, reason?]}`。宿主在当前帧提交后撤掉遮罩，日志只记录契约约定的失败阶段与短原因。点击「重新启动」会重载同一入口，关闭旧端口，重新显示启动遮罩并等待新页面的 `ui.ready` 或 `ui.failed`。若建页后五秒仍未收到可显示的帧，宿主直接撤掉遮罩。`reportFullyDrawn()` 仅随成功的 `ui.ready` 路径记录。WebView 渲染进程退出后，宿主关闭原端口及其活动请求，创建新页面并重新发送当前深链、前后台、网络和主题状态。
 
-静态资源从 APK 在本地 HTTPS 来源提供。宿主拦截主框和子框的外部导航，HTTP(S) 外链交给通用浏览器。系统尚未设置默认浏览器时，若有多个候选项，宿主只列出通用浏览器。资源拦截也拒绝外部请求。主文档只加载自带脚本，通知正文由前端放进 sandbox iframe。参见 [WebViewClient 文档](https://developer.android.com/reference/android/webkit/WebViewClient)。
+静态资源从 APK 在本地 HTTPS 来源提供。宿主拦截主框和子框的外部导航，HTTP(S) 外链交给通用浏览器。系统尚未设置默认浏览器时，若有多个候选项，宿主只列出通用浏览器。资源拦截也拒绝外部请求。主文档只加载自带脚本，子框策略为 `frame-src 'self'`，通知正文由前端放进 sandbox iframe 的 `srcdoc`。参见 [WebViewClient 文档](https://developer.android.com/reference/android/webkit/WebViewClient)。
 
 ## 宿主能力
 
 - HTTP 使用系统 TLS 和单跳 HttpURLConnection。宿主禁用 Cookie 存储、缓存和自动重定向。按索引保留重复响应头及其相对顺序。缺省支持 gzip、deflate，解压流达到 `maxBytes` 后再收到一个字节即报 `io`，缺省 24 MiB。解码后的响应移除原压缩编码和长度头。整体超时或消息端口关闭时，宿主取消活动连接。白名单与网络安全 XML 从核心生成。
 - `image.decodeGray` 缺省返回灰度。传 `{mask: 'rgb-lt-50'}` 时，三个通道均小于 50 的像素为 0，其余为 255。
-- `store.*` 以 JLUT1 加密落盘。AndroidKeyStore 的 AES-256 密钥以 JLUK1 包裹随机主密钥。数据分别存于 `files/store` 和 `files/host`。加密文件及包裹密钥使用同目录临时文件，写入同步后用原子重命名提交。提交或删除失败会返回 `io`。非敏感偏好走 `prefs.*`。
+- `store.*` 声明 `store-cas`。进程内锁与 `no_backup/storage.lock` 文件锁覆盖读取、比较、写入和密钥切换。公开记录的 JLUT2 文件用同一个 GCM 标签验证修订号、删除标记和密文，写入同步后以原子重命名提交。已有 JLUT1 公开记录初始修订号为 1。未创建的记录是 0。删除保留加密的修订记录，重建时接着计数。私有小组件与提醒记录继续读取和写入 JLUT1。
+- AndroidKeyStore 的 AES-256 密钥以 JLUK1 包裹随机主密钥。JLUK1 无法解包时，宿主把 `files/store` 和 `files/host` 迁移到 `no_backup/quarantine-…`，以空档案继续启动。公开密文的校验失败走相同隔离流程。两种原因分别在 `ui.ready` 后通过 `storageReset` 送出 `key-missing` 或 `corrupt`。私有快照自身损坏仍沿用组件的独立处理路径。发布包设置 `allowBackup=false`，云备份和设备迁移均排除整个文件目录。
+- 公开记录提交成功后，应用内跨进程广播把变更记录名交给其他 WebView。宿主按消息端口区分写入者和接收者，在 `ui.ready` 前合并变更。非敏感偏好走 `prefs.*`。
 - 文件操作使用系统文档选择器。导出内容暂存在应用的私有缓存，Activity 重建后仍能写到选中的文档。若选择文件时页面重建，宿主会提示用户再次发起同一种导入，并可确认继续使用刚选中的文件。文件保存无系统处理器时打开系统分享。剪贴板有效期只清除本应用此次写入的内容，失焦时到期的条目在下次获焦时清除。
 - Android 的能力表包含小组件、通知、定时提醒、文件读写、分享和触感。旧版目录读取、托盘及后台教务同步属于其他宿主的能力。
 
 ## 小组件与提醒
 
-三种 RemoteViews 读取同一加密快照。浅深色、字号、间距和圆角使用 `packages/design/generated/android`。核心的快照文案与主题来自 `widget-strings.json` 和 `widget-theme.json`。今日组件显示当天完整课表，本周组件显示本周未结束课程，下一节组件用系统 Chronometer 显示倒计时。日期按 Asia/Shanghai 计算。系统如果推迟刷新，下一节组件可能暂时保留刚结束的课程。旧快照可省略 `termBoundary`。存在这个字段时，宿主在上海时间对应日期零点后清空旧课表展示，并通过小组件、已授权的系统通知及前台提示显示「打开 SuperJLU 更新课表」。宿主从加密快照读取失败时清空旧显示，提醒队列独立恢复。
+三种 RemoteViews 读取同一加密快照。浅深色、字号、间距和圆角使用 `packages/design/generated/android`。核心的快照文案与主题来自 `widget-strings.json` 和 `widget-theme.json`。今日组件显示当天完整课表，本周组件显示本周未结束课程，下一节组件用系统 Chronometer 显示倒计时。日期按 Asia/Shanghai 计算。系统如果推迟刷新，下一节组件可能暂时保留刚结束的课程。快照有效期截止于 `coveredThrough` 次日零点或 `termBoundary` 当日零点，以先到者为准。旧快照可省略这两个字段。到期后，小组件、已授权的系统通知及前台提示显示「打开 SuperJLU 更新课表」。宿主从加密快照读取失败时清空旧显示，提醒队列独立恢复。
 
 课程边界用 `RTC_WAKEUP` 和 `setAndAllowWhileIdle`。系统小组件更新周期为 30 分钟，另有午夜任务。回到应用、开机、改时间、切换时区和更新应用时重新登记。强行停止应用后，需重新打开应用恢复调度。
 
@@ -143,3 +145,35 @@ Android 15 的 `emulator-5554` 上，跨任务复用、9 个设备回归用例�
 | App Standby | 设置 `app_standby_enabled=1` 后，`mAppIdleEnabled` 仍为 `false`。临时资源覆盖也未使系统服务启用 App Standby。设置为 `rare` 后回读仍为 5，本镜像无法验证该桶。 |
 
 Android 补齐台账 REV1-10、REV2-9 的宿主部分。R3 已验证原生 Android 的恢复路径，国产 ROM 的自启动和后台限制还需对应真机确认。截图、签名 APK 和原始测量日志保存在任务指定的 scratchpad。
+
+## INT4-ANDROID 验收
+
+在 Android 15 的 `emulator-5554` 上使用本地 `packages/sim`。界面输入账号密码，自动识别图形码，再输入模拟器发出的微信码。每轮登录后十个模块均为 `ok`，学校模拟器收到了 38 个请求。WebView 控制台错误及外部请求均为 0。通过导航打开课表、成绩、考试、学业、教室、通知和更多。浅色及深色截图存于任务 scratchpad 的 `shots/`。
+
+```sh
+node packages/sim/src/cli.ts --no-https --http-port 18779 --rtt 30
+node apps/android/tests/acceptance.mjs "$ANDROID_ACCEPTANCE_DIR"
+adb -s emulator-5554 shell am instrument -w -e case v13-store-cas-multiprocess \
+  io.github.sweetcornna.superjlu.test/io.github.sweetcornna.superjlu.HostRegression
+```
+
+| 项目 | 回归用例 | 观察 |
+| --- | --- | --- |
+| 修订号和进程间写入 | `v13-store-cas`、`v13-store-cas-multiprocess`、`revisionsAndTombstonesRoundTripAndRejectTampering` | 主进程和独立测试进程共有 80 次成功递增，最终值 80、修订号 81。最终一轮记录了 26 次冲突。 |
+| 变更通知 | `v13-store-changed`、`v13-store-cas-multiprocess` | 启动时保留两个记录名，当前端口不接收自身变更。第二进程提交的独有记录通过事件到达页面。 |
+| 存储恢复 | `v13-storage-reset`、`v13-storage-reset-corrupt` | 不可解包的 JLUK1 与损坏的公开密文进入隔离目录，空档案可以写入。真实页面收到 `corrupt`。 |
+| 启动失败与重载（R3A-3） | `v13-ui-failed-reload`、`R3A-3-timeout` | 真实启动失败页在超时前显示，点击「重新启动」重新握手并进入首屏。 |
+| 子框（R3A-12） | `v13-csp`、桥自测的 `R3A-12 only the entry main frame receives the host port` | 保留 `srcdoc`，主文档禁止 blob 子框。 |
+| 小组件覆盖日期 | `coveredThroughIsInclusiveInShanghai` | 上海时间最后覆盖日的 23:59:59 有效，次日零时提示更新。 |
+
+| 指标 | 五次中位数 | 口径 |
+| --- | ---: | --- |
+| 冷启动 | 570 ms | 离线 R8 构建，强停后从进程启动到宿主收到 `ui.ready`。 |
+| 登录 | 2,061 ms | Debug 界面提交账号密码到关闭登录表单。含图形码自动识别、读取模拟微信码及填写。 |
+| 全量同步 | 616 ms | Debug 登录后的自动同步，从首个模块开始到十个模块均为 `ok`。模拟直连 RTT 30 ms。 |
+| 七页往返 | 2,144 ms | Debug 界面按顺序访问再折返。含考试、学业经「更多」进入，以及自动化往返和渲染等待。 |
+| 小组件刷新 | 25.663 ms | Debug 下连续刷新四个已固定组件，包括读取加密快照、提交 RemoteViews 和重排闹钟。 |
+| 稳态 PSS | 109,871 KiB | 离线 R8 前台课表，`dumpsys meminfo` 的主进程和对应 WebView 渲染进程的 PSS 之和。 |
+| 正式签名 APK | 361,822 字节 | 五次对齐、签名所得的大小和 SHA-256 相同。 |
+
+R8 设备测量沿用模拟器现有安装的调试签名。正式 APK 单独用正式证书签名并验证 v2、v3。正式 APK 的 SHA-256 为 `1fc4970d4bd5418a39deb8f8d180bbe5efdbd7f9f62b107885357f37edfac518`。证书 SHA-256 与上文一致。发布 APK 的二进制清单与数据提取规则均已检查。Android 15 三键模式下，系统浅色与应用手动深色并用时，系统导航条仍显示浅色。
