@@ -13,7 +13,8 @@ JS → 原生   { id: number, op: string, args: unknown[] }
 
 - `op` = HostBridge 上的方法路径：`info`、`http.request`、`store.get|set|delete|list`、`prefs.get|set`、`legacy.list|read`、
   `image.decodeGray`、`open.url`、`file.save|pick`、`clipboard.write|read|clear`、`notify.permission|schedule|show`、
-  `widget.publish`、`ui.setChrome|haptic|setBadge|ready`、`back.handled`。
+  `widget.publish`、`ui.setChrome|haptic|setBadge|ready|failed`、`back.handled`。
+  其中 `ui.failed` 已在契约 v1.3 写入 host.ts（`HostBridge.ui.failed?`，可选；见 §5「启动失败」）。
 - `args` 是位置参数，末尾的 `undefined` 会被去掉（`prefs.get('theme')` → `args: ['theme']`）。
 - 平台不支持的 op 回 `{ ok:false, error:{ code:'unsupported' } }`，并且不要在 `AppInfo.capabilities` 里声明对应能力。
 - 未知 `error.code` 在 JS 侧归为 `internal`；无法解析的消息直接丢弃（`decodeInbound` 对任意输入不抛异常，有模糊测试）。
@@ -42,11 +43,16 @@ window.dispatchEvent(new CustomEvent('superjlu:safe-area', { detail: { top, righ
 原生用 `evaluateJavaScript` / `callAsyncJavaScript` / `webkit_web_view_evaluate_javascript` / `ExecuteScript` 执行即可（这些 API 不受页面 CSP 限制）。
 Android 与 WebView2 也可以走消息通道发 `{ event: HostEvent }`。
 
-- **在 `ui.ready` 之前产生的事件请缓冲**，ready 后按序派发（同类 `network`/`colorScheme`/`pause`/`resume` 只保留最后一个）；冷启动的 `deepLink` 必须保留。
+- **在 `ui.ready` 之前产生的事件请缓冲**，ready 后按序派发（同类 `network`/`colorScheme`/`pause`/`resume` 只保留最后一个）；冷启动的 `deepLink` 与 `storageReset` 必须保留。
 - `back`（Android 返回键）：JS 处理后调用 `back.handled(true|false)`。`false` 表示 UI 已在根页面，原生自行退到后台/退出。
   JS 的处理顺序：关闭最上层浮层（sheet/对话框/菜单）→ 当前 tab 的栈出栈 → 非课表 tab 回到课表 → 未处理。
 - `command`：见 §6。
 - `deepLink`：`superjlu://tab/<id>`、`superjlu://schedule/week/<n>`、`superjlu://schedule/today`，其余忽略。
+- `storageReset`（契约 v1.3）：`{ type: 'storageReset', reason: 'key-missing' | 'corrupt' }`。宿主在启动时发现主密钥缺失（换机、从备份恢复）或密文损坏、已隔离旧密文并以空存储启动时发**一次**（缓冲到 `ui.ready` 之后）。
+  核心收到后清空本地档案并置 `AppState.storageReset = { reason, at }`（持久化，等用户确认）；UI 据此显示一次性错误提示「本机数据无法解密，已重置，请重新登录」（带「重新登录」按钮，15 秒，不会被随后的普通提示顶掉），显示满 15 秒或点了「重新登录」后调用 `notices.dismissStorageReset()`；同一次运行里只提示一次。
+  `reason` 只能是这两个值（不是 `missingKey` 之类），其他值整条事件被 JS 丢弃，核心也就收不到。UI 已经负责提示，宿主不要再弹自己的原生提示，否则用户会看到两次。
+- `storeChanged`（契约 v1.3）：`{ type: 'storeChanged', names: string[] }`，JS 侧桥接按原样转给核心（UI 本身不处理）；`names` 必须是字符串数组。
+- 不认识的 `type` 或字段形状不对的事件会被 JS 丢弃（`bridge/rpc.ts` 的 `isHostEvent`），契约新增事件时要同步那里的名单。
 
 ## 4. Tab / 路由 id（稳定，原生菜单与快捷键可用）
 
@@ -58,6 +64,14 @@ Android 与 WebView2 也可以走消息通道发 `{ event: HostEvent }`。
   `.js` 必须以 `text/javascript` MIME 返回（ES 模块）。
 - CSP 由 `index.html` 的 meta 声明；原生若再加响应头 CSP，不得比它宽。
 - 原生在 `ui.ready` 前显示与 `tokens.json` `color.<scheme>.bg` 同色的背景占位；UI 首帧后调用 `ui.ready`，之后用 `ui.setChrome` 同步主题色。
+- **启动失败**：宿主握手（`info`）、核心块加载、核心 `init()`（只读本机存储，例如解密失败）或首帧渲染任一步失败时，UI 画出错误页
+  （重新启动 / 导出诊断信息 / 重置本地数据，后者二次确认后清空 `store.list()` 里的全部条目），**不会**再调用 `ui.ready`，
+  而是在错误页画好后（两帧之后）调用 `ui.failed(code, reason?)`：`{ op: 'ui.failed', args: [code] }` 或 `args: [code, reason]`。
+  原生收到后**同样撤下启动占位**并照常回复 `{ ok: true }`（不支持的旧外壳回 `unsupported`，UI 忽略）。
+  - `code`（失败阶段，固定取值）：`host` 宿主握手失败 · `core-load` 核心块下载/执行失败 · `init` 核心初始化失败 · `render` 首帧渲染失败。
+  - `reason`（可省）：错误自带的短代码（`UserError` / `HostError` 的 `code`，匹配 `^[a-z][a-z0-9-]{0,31}$`），只用于原生日志；不含个人数据。
+  - 「重新启动」= 页面 `location.reload()`：原生在页面重新加载后要重新走一遍端口移交（Android）/ 事件缓冲，并再次等待 `ui.ready` 或 `ui.failed`。
+  - 在 `info` 之前就失败（例如桥本身不可用）时 UI 无法通知原生；原生应为启动占位设超时兜底（建议 15 s 后撤下并显示原生错误提示）。
 - **导航策略（必需）**：WebView 只允许加载应用自身来源；主框或任何子框（含 `<SafeHtml>` 的 srcdoc iframe）要导航到别处时一律拦截——
   http(s) 交给 `open.url` 的同一逻辑（系统浏览器 / 应用内浏览器），其它 scheme 直接丢弃。
   Apple：`WKNavigationDelegate.decidePolicyFor`（`navigationAction.targetFrame` 非主框也要判）；Windows：`NavigationStarting` + `FrameNavigationStarting`；

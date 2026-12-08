@@ -7,7 +7,7 @@ import { options, writeHtml, DIST } from './build.mjs';
 const port = +(process.argv.find(a => a.startsWith('--port='))?.slice(7) ?? 5173);
 const core = process.argv.find(a => a.startsWith('--core='))?.slice(7) ?? 'fake';
 writeHtml();
-const ctx = await context({ ...options({ dev: true, core }), logLevel: 'info' });
+const ctx = await context({ ...options({ dev: true, core, mock: true }), logLevel: 'info' });
 await ctx.watch();
 const { hosts, port: p } = await ctx.serve({ servedir: DIST, host: '127.0.0.1', port });
 console.log(`SuperJLU UI 开发服务：http://${hosts[0]}:${p}/  （core=${core}，Ctrl+C 退出）`);

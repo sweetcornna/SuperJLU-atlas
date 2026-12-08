@@ -280,7 +280,7 @@ export function createPagesB(c: Ctx) {
     function accept() {
       const st = state.get(), vpnRoute = key === 'vpnLogin';
       set({
-        account: { username: user, studentId: '21240101', name: '张三' },
+        account: { username: user, studentId: '2024010101', name: '张三' },
         savedAccounts: remember ? [...new Set([...st.savedAccounts, user])] : st.savedAccounts,
         session: { jwxt: 'ok', vpn: vpnRoute ? 'ok' : st.session.vpn, checkedAt: c.nowIso() },
         prefs: { ...st.prefs, route: vpnRoute ? 'webvpn' : 'direct' },

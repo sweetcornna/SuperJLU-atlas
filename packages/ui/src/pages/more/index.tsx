@@ -294,13 +294,11 @@ function MorePage(_: PageProps) {
   const mobile = navMode.value === 'tabs';
   const guide = widgetGuide(i.platform, i.capabilities);
   const androidSettings = i.platform === 'android' && (hasCap('widgets') || hasCap('background-sync'));
-  const unsaved = st.persistence?.state === 'error';
   const expired = !st.demo && !!st.account && st.session.jwxt === 'expired';
   return (
     <div class="page more">
       <PageHeader title="更多" />
       {expired && <Banner kind="warn" title="登录已过期" action={{ label: '重新登录', run: () => void openLogin({ reason: 'expired' }) }}>重新登录后才能同步和使用校园服务一键登录。</Banner>}
-      {unsaved && <Banner kind="warn" title="本机数据没有保存成功">{st.persistence?.message || '最近的修改暂时没写入本机存储，应用会自动重试；请先不要清除应用数据。'}</Banner>}
       {!st.network.online && <Banner kind="offline" title="当前离线">校园服务、检测连接和检查更新需要联网；其余设置照常可用。</Banner>}
       <AccountCard />
       {mobile && (

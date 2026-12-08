@@ -14,7 +14,9 @@ export const VIEW = {
 
 export async function launch(kind = 'chromium') {
   const type = kind === 'webkit' ? webkit : chromium;
-  try { return await type.launch(); } catch (e) {
+  // SJ_CHROMIUM_CHANNEL=chrome：用系统 Google Chrome 跑（CI 没装 Playwright 内核时 ubuntu runner 走的就是它），本机可复现 CI 的内核差异
+  const channel = kind === 'chromium' ? process.env.SJ_CHROMIUM_CHANNEL : undefined;
+  try { return await type.launch(channel ? { channel } : {}); } catch (e) {
     if (kind === 'chromium' && /Executable doesn't exist|install/i.test(String(e))) return chromium.launch({ channel: 'chrome' });
     throw e;
   }
@@ -37,6 +39,9 @@ export async function open(browser, base, opts = {}, ctxOpts = VIEW.desktop) {
   page.on('console', m => { if (m.type() === 'error') diag.errors.push(m.text()); });
   page.on('pageerror', e => diag.errors.push('pageerror: ' + e.message));
   page.on('request', r => { const u = r.url(); if (!u.startsWith(base) && !/^(data|blob|about):/.test(u)) diag.external.push(u); });
+  // fake：FakeApp 的场景开关（globalThis.__SJ_FAKE__，见 src/fake/index.ts）；clock：用 Playwright 假时钟从这个时刻起走（url 里不要再带 now）
+  if (opts.fake) await page.addInitScript(k => { globalThis.__SJ_FAKE__ = k; }, opts.fake);
+  if (opts.clock) await page.clock.install({ time: new Date(opts.clock) });
   await page.addInitScript(() => {
     window.__csp = [];
     document.addEventListener('securitypolicyviolation', e => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI), true);

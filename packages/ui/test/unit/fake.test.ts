@@ -139,3 +139,30 @@ test('空数据与缺开学日期的种子', async () => {
   await n.a.schedule.setTermStart('2026-09-07');
   assert.equal(n.a.schedule.currentWeek(), 8);
 });
+
+test('契约 v1.3 storageReset：FakeApp 与核心一致——收到宿主事件清空档案并置 AppState.storageReset（经宿主持久化），dismissStorageReset 清掉', async () => {
+  const h = stubHost();
+  const listeners: ((e: unknown) => void)[] = [];
+  const prefs = new Map<string, unknown>();
+  Object.assign(h.host, {
+    on: (l: (e: unknown) => void) => { listeners.push(l); return () => {}; },
+    prefs: { get: async (k: string) => prefs.get(k) ?? null, set: async (k: string, v: unknown) => { prefs.set(k, v); } },
+  });
+  const a = createSuperJLU(h.host, { now: () => NOW, seed: 'student', latency: 0 });
+  await a.init();
+  assert.ok(a.state.get().account && a.state.get().grades.length);
+  for (const l of listeners) l({ type: 'storageReset', reason: 'key-missing' });
+  const s = a.state.get();
+  assert.equal(s.storageReset?.reason, 'key-missing');
+  assert.equal(s.account, null);
+  assert.deepEqual([s.grades.length, s.slots.length, s.savedAccounts.length], [0, 0, 0]);
+  await new Promise(r => setTimeout(r, 0));
+  assert.deepEqual(prefs.get('fake_storage_reset'), s.storageReset);
+  // 没确认就重启：提示还在
+  const b = createSuperJLU(h.host, { now: () => NOW, seed: 'empty', latency: 0 });
+  await b.init();
+  assert.deepEqual(b.state.get().storageReset, s.storageReset);
+  await b.notices.dismissStorageReset!();
+  assert.equal(b.state.get().storageReset, undefined);
+  assert.equal(prefs.get('fake_storage_reset'), null);
+});

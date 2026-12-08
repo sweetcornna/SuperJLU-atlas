@@ -18,6 +18,67 @@ export function safeLink(href: string | null | undefined): string | null {
   try { const u = new URL(href); return u.protocol === 'https:' || u.protocol === 'http:' ? u.href : null; } catch { return null; }
 }
 
+/** 解析前改名的属性前缀：改名后的属性在清洗时一律删除。 */
+export const NEUTRAL_PREFIX = 'data-sj-';
+const RAWTEXT = /^(?:script|style|textarea|title|xmp|iframe|noembed|noframes|noscript)$/;
+const isSpace = (c: string) => c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f';
+/**
+ * 解析前把标签里的 on* 与 style 属性改名为 data-sj-*。原因：在父页上下文里解析（即使是惰性的 <template>），
+ * Chrome 稳定版会按父页 CSP 对内联事件属性上报 script-src-attr 违规，WebKit 会对 style="" 上报 style-src-attr
+ * 违规——不执行，但会产生违规报告与控制台错误。改名只影响上报，安全性仍由解析后的属性白名单保证（漏改的 on* 照样删除）。
+ * 单遍线性扫描（无回溯正则，输入来自学校服务器，不能有 ReDoS）；跳过注释与原始文本元素的内容。
+ */
+export function neutralizeAttrs(html: string): string {
+  let out = '', i = 0;
+  const n = html.length;
+  while (i < n) {
+    const lt = html.indexOf('<', i);
+    if (lt < 0) { out += html.slice(i); break; }
+    out += html.slice(i, lt);
+    i = lt;
+    if (html.startsWith('<!--', i)) { const e = html.indexOf('-->', i + 4); const end = e < 0 ? n : e + 3; out += html.slice(i, end); i = end; continue; }
+    const c = html.charCodeAt(i + 1);
+    if (!((c >= 65 && c <= 90) || (c >= 97 && c <= 122))) { out += '<'; i++; continue; }
+    // 标签名
+    let j = i + 1;
+    while (j < n && !isSpace(html[j]!) && html[j] !== '/' && html[j] !== '>') j++;
+    const tag = html.slice(i + 1, j).toLowerCase();
+    out += html.slice(i, j);
+    // 属性
+    while (j < n && html[j] !== '>') {
+      if (isSpace(html[j]!) || html[j] === '/') { out += html[j]; j++; continue; }
+      let k = j + (html[j] === '=' ? 1 : 0);
+      while (k < n && !isSpace(html[k]!) && html[k] !== '/' && html[k] !== '>' && html[k] !== '=') k++;
+      const name = html.slice(j, k), low = name.toLowerCase();
+      out += low.startsWith('on') || low === 'style' ? NEUTRAL_PREFIX + name : name;
+      j = k;
+      let s = j;
+      while (s < n && isSpace(html[s]!)) s++;
+      if (html[s] !== '=') continue;
+      s++;
+      while (s < n && isSpace(html[s]!)) s++;
+      const q = html[s];
+      let e = s;
+      if (q === '"' || q === "'") { e = html.indexOf(q, s + 1); e = e < 0 ? n : e + 1; }
+      else while (e < n && !isSpace(html[e]!) && html[e] !== '>') e++;
+      out += html.slice(j, e);
+      j = e;
+    }
+    if (j < n) { out += '>'; j++; }
+    i = j;
+    if (tag === 'plaintext') { out += html.slice(i); break; }
+    if (RAWTEXT.test(tag)) {
+      // 原始文本：内容不是标签，原样保留到对应的结束标签
+      let close = i;
+      for (;;) { close = html.indexOf('</', close); if (close < 0 || html.slice(close + 2, close + 2 + tag.length).toLowerCase() === tag) break; close += 2; }
+      const end = close < 0 ? n : close;
+      out += html.slice(i, end);
+      i = end;
+    }
+  }
+  return out;
+}
+
 /** 清洗时直接移除的元素（连同内容）。 */
 export const DROP_TAGS = ['script', 'style', 'link', 'meta', 'base', 'iframe', 'frame', 'frameset', 'object', 'embed', 'form', 'input', 'button', 'textarea', 'select', 'template', 'svg', 'math', 'noscript', 'video', 'audio', 'source', 'track', 'canvas', 'portal', 'area', 'map', 'applet', 'param', 'image'];
 

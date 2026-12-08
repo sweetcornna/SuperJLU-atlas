@@ -40,7 +40,9 @@ const TEXT_PAIRS = [
   ['bad', 'bg'], ['bad', 'surface'], ['bad', 'badSoft'], ['info', 'bg'], ['info', 'surface'], ['info', 'infoSoft'],
   ['cancelledInk', 'cancelledBg'],
 ];
-const UI_PAIRS = [['focus', 'bg'], ['focus', 'surface'], ['nowLine', 'surface'], ['accentFill', 'surface']];
+const UI_PAIRS = [['focus', 'bg'], ['focus', 'surface'], ['nowLine', 'surface'], ['accentFill', 'surface'],
+  // 控件边界（输入框描边、次要按钮描边、开关关闭态轨道）：WCAG 1.4.11，四种底色上都 ≥ 3
+  ['control', 'bg'], ['control', 'bgSunken'], ['control', 'surface'], ['control', 'surfaceRaised']];
 
 for (const mode of ['light', 'dark']) {
   const c = tokens.color[mode];

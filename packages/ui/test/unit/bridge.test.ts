@@ -67,6 +67,24 @@ test('事件：合法事件分发给所有监听者，取消订阅生效；非�
   assert.ok(!isHostEvent({ type: 'deepLink' }));
 });
 
+test('契约 v1.3 事件：storageReset / storeChanged 经真实通道（deliver）送达监听者；字段不对的丢弃', () => {
+  const host = createRpcHost({ send: () => {} });
+  const got: unknown[] = [];
+  host.on(e => got.push(e));
+  host.deliver({ event: { type: 'storageReset', reason: 'key-missing' } });
+  host.deliver(JSON.stringify({ event: { type: 'storageReset', reason: 'corrupt' } }));
+  host.deliver({ event: { type: 'storageReset', reason: 'wiped' } });
+  host.deliver({ event: { type: 'storageReset' } });
+  host.deliver({ event: { type: 'storeChanged', names: ['profile', 'grades'] } });
+  host.deliver({ event: { type: 'storeChanged', names: 'profile' } });
+  host.deliver({ event: { type: 'storeChanged', names: [1] } });
+  assert.deepEqual(got, [
+    { type: 'storageReset', reason: 'key-missing' },
+    { type: 'storageReset', reason: 'corrupt' },
+    { type: 'storeChanged', names: ['profile', 'grades'] },
+  ]);
+});
+
 test('decodeInbound 模糊测试：任意输入不抛异常', () => {
   const r = rng(99);
   const atoms = [null, undefined, 0, 1, -1, 'x', '', true, false, [], {}, { id: 1 }, { ok: true }, { event: null }, '{"id":', '{"id":1,"ok":false,"error":"s"}'];

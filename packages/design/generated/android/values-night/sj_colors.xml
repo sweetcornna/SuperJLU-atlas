@@ -7,6 +7,7 @@
     <color name="sj_surface_raised">#363430</color>
     <color name="sj_line">#3D3B37</color>
     <color name="sj_line_strong">#524F49</color>
+    <color name="sj_control">#837E75</color>
     <color name="sj_ink">#F2EFE8</color>
     <color name="sj_ink2">#C4BFB4</color>
     <color name="sj_ink3">#A39E94</color>

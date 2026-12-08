@@ -39,7 +39,8 @@ export function decodeInbound(raw: unknown): { reply: Reply } | { event: HostEve
   return { reply: { id: o.id, ok: false, error: { code, message: typeof e.message === 'string' ? e.message : String(e.message ?? code) } } };
 }
 
-const EVENT_TYPES = new Set(['resume', 'pause', 'network', 'colorScheme', 'deepLink', 'command', 'back']);
+// v1.3 新增 storeChanged / storageReset：不在名单里的事件会被丢掉，所以契约每加一种事件都要同步这里（bridge.test.ts 覆盖）
+const EVENT_TYPES = new Set(['resume', 'pause', 'network', 'colorScheme', 'deepLink', 'command', 'back', 'storeChanged', 'storageReset']);
 export function isHostEvent(e: unknown): e is HostEvent {
   if (!e || typeof e !== 'object') return false;
   const t = (e as { type?: unknown }).type;
@@ -49,6 +50,8 @@ export function isHostEvent(e: unknown): e is HostEvent {
   if (t === 'colorScheme') return o.value === 'light' || o.value === 'dark';
   if (t === 'deepLink') return typeof o.url === 'string';
   if (t === 'command') return typeof o.name === 'string';
+  if (t === 'storeChanged') return Array.isArray(o.names) && o.names.every(n => typeof n === 'string');
+  if (t === 'storageReset') return o.reason === 'key-missing' || o.reason === 'corrupt';
   return true;
 }
 
@@ -59,7 +62,14 @@ export function timeoutFor(op: string, args: unknown[]): number {
   return 30_000;
 }
 
+/**
+ * host.ts 之外的扩展（PROTOCOL.md §5「启动失败」；已在 FE2 回复里提契约变更请求）：
+ * 启动失败、错误页画好后调用，原生据此撤下启动遮罩。code = 失败阶段，reason = 错误自带的短代码（可省）。
+ */
+export type UiFailedExt = { failed: NonNullable<HostBridge['ui']['failed']> }; // 契约 v1.3 已写入 host.ts（可选方法）；RpcHost / MockHost 上总是有
+
 export interface RpcHost extends HostBridge {
+  ui: HostBridge['ui'] & UiFailedExt;
   /** 平台适配器收到原生消息时调用（回复或事件）。 */
   deliver(raw: unknown): void;
   /** 直接派发一个宿主事件（CustomEvent 通道用）。 */
@@ -125,7 +135,7 @@ export function createRpcHost(transport: Transport, opts: { setTimeout?: typeof 
     clipboard: { write: c('clipboard.write') as HostBridge['clipboard']['write'], read: c('clipboard.read') as () => Promise<string>, clear: c('clipboard.clear') as () => Promise<void> },
     notify: { permission: c('notify.permission') as HostBridge['notify']['permission'], schedule: c('notify.schedule') as HostBridge['notify']['schedule'], show: c('notify.show') as HostBridge['notify']['show'] },
     widget: { publish: c('widget.publish') as HostBridge['widget']['publish'] },
-    ui: { setChrome: c('ui.setChrome') as HostBridge['ui']['setChrome'], haptic: c('ui.haptic') as NonNullable<HostBridge['ui']['haptic']>, setBadge: c('ui.setBadge') as NonNullable<HostBridge['ui']['setBadge']>, ready: c('ui.ready') as () => Promise<void> },
+    ui: { setChrome: c('ui.setChrome') as HostBridge['ui']['setChrome'], haptic: c('ui.haptic') as NonNullable<HostBridge['ui']['haptic']>, setBadge: c('ui.setBadge') as NonNullable<HostBridge['ui']['setBadge']>, ready: c('ui.ready') as () => Promise<void>, failed: c('ui.failed') as UiFailedExt['failed'] },
     on(l) { listeners.add(l); return () => { listeners.delete(l); }; },
     back: { handled(v: boolean) { call('back.handled', v).catch(() => {}); } },
     deliver, emit,

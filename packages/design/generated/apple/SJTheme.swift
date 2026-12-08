@@ -57,6 +57,7 @@ public enum SJColor {
     public static let surfaceRaised = SJDynamic(light: SJRGBA(0xFFFFFF), dark: SJRGBA(0x363430))
     public static let line = SJDynamic(light: SJRGBA(0xE2DDD2), dark: SJRGBA(0x3D3B37))
     public static let lineStrong = SJDynamic(light: SJRGBA(0xCDC7BA), dark: SJRGBA(0x524F49))
+    public static let control = SJDynamic(light: SJRGBA(0x8A8478), dark: SJRGBA(0x837E75))
     public static let ink = SJDynamic(light: SJRGBA(0x1F1D1A), dark: SJRGBA(0xF2EFE8))
     public static let ink2 = SJDynamic(light: SJRGBA(0x57534B), dark: SJRGBA(0xC4BFB4))
     public static let ink3 = SJDynamic(light: SJRGBA(0x6B675F), dark: SJRGBA(0xA39E94))
