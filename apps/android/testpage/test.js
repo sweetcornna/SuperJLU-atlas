@@ -56,6 +56,22 @@ test('info + secure context', async () => {
     .every(c => info.capabilities.includes(c)));
   expect(info.safeArea.top >= 0 && ['light', 'dark'].includes(info.colorScheme));
 });
+test('sandboxed HTML stays on the local page', async () => {
+  const frame = document.createElement('iframe');
+  frame.setAttribute('sandbox', 'allow-same-origin');
+  const url = URL.createObjectURL(new Blob(['<p>本地通知示例</p>'], {type: 'text/html'}));
+  const loaded = new Promise(resolve => frame.addEventListener('load', resolve, {once: true}));
+  frame.src = url;
+  frame.hidden = true;
+  document.body.append(frame);
+  await loaded;
+  try {
+    expect(frame.contentDocument.body.textContent === '本地通知示例');
+  } finally {
+    frame.remove();
+    URL.revokeObjectURL(url);
+  }
+});
 test('ui.ready + ui.setChrome + ui.haptic', async () => {
   await call('ui.ready');
   await call('ui.setChrome', {colorScheme: 'light', background: '#FAF9F5', statusBar: 'dark'});

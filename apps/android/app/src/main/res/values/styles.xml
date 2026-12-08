@@ -1,11 +1,11 @@
 <resources>
-    <style name="AppBase" parent="android:style/Theme.Material.Light.NoActionBar">
+    <style name="AppPlatformTheme" parent="android:style/Theme.Material.Light.NoActionBar" />
+    <style name="AppBase" parent="AppPlatformTheme">
         <item name="android:windowBackground">@color/splash_surface</item>
         <item name="android:colorAccent">#AD583C</item>
         <item name="android:statusBarColor">@color/splash_surface</item>
         <item name="android:navigationBarColor">@color/splash_surface</item>
         <item name="android:windowLightStatusBar">@bool/splash_light</item>
-        <item name="android:windowLightNavigationBar">@bool/splash_light</item>
     </style>
     <style name="AppTheme" parent="AppBase" />
 </resources>

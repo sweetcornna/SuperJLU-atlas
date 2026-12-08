@@ -31,11 +31,12 @@ final class WebAssets extends WebViewClient {
     }
 
     @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-        return request.isForMainFrame() || !local(request.getUrl());
+        return request.isForMainFrame() || !(local(request.getUrl()) || inlineFrame(request.getUrl()));
     }
 
     @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
         Uri uri = request.getUrl();
+        if (!request.isForMainFrame() && inlineFrame(uri)) return null;
         if (!local(uri) || !"GET".equals(request.getMethod())) return error(403, "Forbidden");
         String path = uri.getPath();
         if (path == null || path.contains("..") || path.contains("\\") || !path.startsWith("/")) {
@@ -65,6 +66,11 @@ final class WebAssets extends WebViewClient {
 
     @Override public void onPageFinished(WebView view, String url) {
         if (entry.equals(url)) connect.run();
+    }
+
+    private static boolean inlineFrame(Uri uri) {
+        String scheme = uri.getScheme();
+        return "data".equals(scheme) || "blob".equals(scheme) || "about".equals(scheme);
     }
 
     private static boolean local(Uri uri) {

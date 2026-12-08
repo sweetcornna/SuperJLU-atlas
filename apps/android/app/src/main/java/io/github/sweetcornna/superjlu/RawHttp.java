@@ -5,11 +5,13 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLPeerUnverifiedException;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
 import java.util.Locale;
 
 final class RawHttp {
@@ -83,7 +85,11 @@ final class RawHttp {
         } catch (SocketTimeoutException timeoutError) {
             throw new HostFailure("timeout", "HTTP 请求超时");
         } catch (SSLException tls) {
-            throw new HostFailure("tls", "TLS 连接失败");
+            boolean certificate = tls instanceof SSLPeerUnverifiedException
+                    || tls.getCause() instanceof java.security.cert.CertificateException;
+            throw new HostFailure("tls", certificate ? "TLS 证书校验失败" : "TLS 连接失败");
+        } catch (UnknownHostException dns) {
+            throw new HostFailure("network", "域名解析失败");
         } catch (IOException error) {
             throw new HostFailure("network", "HTTP 连接失败");
         } finally {

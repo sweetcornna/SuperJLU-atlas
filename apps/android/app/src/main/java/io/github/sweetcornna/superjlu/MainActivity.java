@@ -40,6 +40,7 @@ public final class MainActivity extends Activity {
     private FrameLayout root;
     private View splash;
     private boolean dark;
+    private boolean systemWasDark;
     private boolean resumed;
     private boolean backPending;
     private boolean uiReady;
@@ -62,7 +63,7 @@ public final class MainActivity extends Activity {
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         app = (ShellApp) getApplication();
-        dark = systemDark();
+        dark = systemWasDark = systemDark();
         web = new WebView(this);
         system = new SystemOperations(this);
         bridge = new HostProtocol(this, system);
@@ -215,6 +216,8 @@ public final class MainActivity extends Activity {
     @Override public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         boolean useDark = systemDark();
+        if (useDark == systemWasDark) return;
+        systemWasDark = useDark;
         paint(useDark, useDark ? WARM_DARK : WARM_WHITE, useDark);
         event(WireJson.object("type", "colorScheme", "value", useDark ? "dark" : "light"));
     }
@@ -266,6 +269,8 @@ public final class MainActivity extends Activity {
         if (port != null) port.postMessage(new WebMessage(WireJson.object("event", value).toString()));
     }
 
+    // API 33 and later use the OnBackInvokedCallback registered above.
+    @android.annotation.SuppressLint("GestureBackNavigation")
     @SuppressWarnings("deprecation")
     @Override public void onBackPressed() {
         sendBack();
@@ -286,9 +291,8 @@ public final class MainActivity extends Activity {
         if (!handled) performDefaultBack();
     }
 
-    @SuppressWarnings("deprecation")
     private void performDefaultBack() {
-        super.onBackPressed();
+        if (!isTaskRoot() || !moveTaskToBack(false)) finishAfterTransition();
     }
 
     void notifyPermission(boolean request, HostProtocol.Reply reply) throws HostFailure {
