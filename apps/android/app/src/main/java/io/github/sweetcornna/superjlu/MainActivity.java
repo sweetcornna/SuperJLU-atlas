@@ -209,6 +209,7 @@ public final class MainActivity extends Activity {
                 splash.setVisibility(View.GONE);
                 web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
                 reportFullyDrawn();
+                resumeSchedules();
             }
         });
     }
@@ -226,6 +227,10 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         event(WireJson.object("type", "resume"));
+        if (uiReady) resumeSchedules();
+    }
+
+    private void resumeSchedules() {
         app.state.execute(() -> {
             try {
                 Widgets.refresh(app);

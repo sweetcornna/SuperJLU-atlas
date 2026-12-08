@@ -73,6 +73,7 @@ test('sandboxed HTML stays on the local page', async () => {
   }
 });
 test('ui.ready + ui.setChrome + ui.haptic', async () => {
+  expect(listeners.length === 0, 'Host events arrived before ui.ready');
   await call('ui.ready');
   await call('ui.setChrome', {colorScheme: 'light', background: '#FAF9F5', statusBar: 'dark'});
   await call('ui.haptic', 'selection');

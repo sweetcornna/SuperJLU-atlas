@@ -32,7 +32,8 @@ final class RawHttp {
         if (!req.optBoolean("tlsFallback", true) && "https".equals(url.getProtocol())) {
             throw new HostFailure("unsupported", "Android HTTP 仅提供系统 TLS");
         }
-        var connection = (HttpURLConnection) url.openConnection();
+        var connection = (HttpURLConnection) (BuildConfig.DEBUG && loopbackPort != 0
+                ? url.openConnection(java.net.Proxy.NO_PROXY) : url.openConnection());
         try {
             connection.setInstanceFollowRedirects(false);
             connection.setUseCaches(false);
