@@ -2,14 +2,16 @@
 // 侧栏「已同步 HH:MM」只认成功的模块（失败模块的 at 是失败时刻），全部失败时保留上一次成功的时间。
 // 快捷键、侧栏按钮（keys.ts runCommand）与登录后的自动同步（login）共用，提示与「正在同步…」同一个 key 原位替换。
 import type { ModuleId, ModuleStatus } from '../types.ts';
+import { ctx, profileOf, state } from './context.ts';
 import { toast } from './toast.ts';
 
 type SyncMap = Record<ModuleId, ModuleStatus>;
 const NAMES: Record<ModuleId, string> = { schedule: '课表', grades: '成绩', exams: '考试', calendar: '校历', periods: '作息时间', officialGpa: '教务绩点', completion: '学业进度', plan: '培养方案', adjustments: '调课', notices: '通知' };
 
-/** stale（学期未确认、换账号中途）不算失败；只要有 error 就说出来。 */
-export function syncOutcome(res: SyncMap): { kind: 'ok' | 'partial' | 'error'; text: string } {
+/** stale（学期未确认、换账号中途）不算失败；只要有 error 就说出来。全部 stale = 整批作废（同步途中换了档案，UI9-3）：返回 null，不提示。 */
+export function syncOutcome(res: SyncMap): { kind: 'ok' | 'partial' | 'error'; text: string } | null {
   const all = Object.entries(res) as [ModuleId, ModuleStatus][];
+  if (all.every(([, s]) => s.status === 'stale')) return null;
   const bad = all.filter(([, s]) => s.status === 'error');
   if (!bad.length) return { kind: 'ok', text: '同步完成' };
   const why = [...new Set(bad.map(([, s]) => (s.error?.message ?? '').replace(/。$/, '')).filter(Boolean))].join('；');
@@ -21,7 +23,16 @@ export const SYNC_TOAST = 'sync';
 /** 同步结果提示；login：登录后的自动同步（失败时说明登录本身已成功）。 */
 export function syncToast(res: SyncMap, login = false) {
   const o = syncOutcome(res);
-  toast(o.kind === 'ok' ? o.text : (login ? (o.kind === 'error' ? '登录成功，但' : '登录成功，') : '') + o.text, { kind: o.kind === 'ok' ? 'ok' : 'error', key: SYNC_TOAST });
+  if (o) toast(o.kind === 'ok' ? o.text : (login ? (o.kind === 'error' ? '登录成功，但' : '登录成功，') : '') + o.text, { kind: o.kind === 'ok' ? 'ok' : 'error', key: SYNC_TOAST });
+}
+
+/**
+ * 全量同步并提示结果（侧栏、⌘R、宿主命令与登录后的自动同步共用）。UI9-3：记下发起时的档案（登录后传登录的账号），
+ * 结果或错误回来时档案已换（退出登录、换账号、进出演示）就不提示——那是旧档案的任务，它的提示已随档案切换收起（main.tsx）。
+ */
+export function syncAll(failText: (e: unknown) => string, login = false, owner = profileOf(state.peek())) {
+  const mine = () => owner === profileOf(state.peek());
+  return ctx.app.sync.all().then(r => { if (mine()) syncToast(r, login); }, e => { if (mine()) toast(failText(e), { kind: 'error', key: SYNC_TOAST }); });
 }
 
 export interface OkMemo { owner: string; at: string | null }

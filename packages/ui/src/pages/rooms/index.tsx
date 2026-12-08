@@ -312,9 +312,11 @@ function RoomsPage({ active }: PageProps) {
   const nextKey = defaultPeriods(st.periods, nowMin, true).join();
   useEffect(() => { rollForm(day, nowMin); }, [day, nextKey, !!form.value]);
   // UI8-2：之前读取校区遇到「登录已过期」——重新登录成功、换了账号或会话恢复有效之后重读，不一直停在错误上
+  // UI9-4：查询结果区的「登录已过期」同理收起（查询条件保留，直接再查）
   const jwxtOk = st.session.jwxt === 'ok';
   useEffect(() => {
     if (canQuery && (!metaErr.value ? !meta.value : metaErr.value.kind === 'session-expired' && jwxtOk)) void loadMeta();
+    if (jwxtOk && queryErr.value?.kind === 'session-expired') queryErr.value = null;
   }, [canQuery, st.account?.username, jwxtOk, loginDone.value]);
   // 深链：superjlu://rooms/day/<buildingId>?d=YYYY-MM-DD
   const pending = intent.value;

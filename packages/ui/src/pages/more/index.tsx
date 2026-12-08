@@ -3,7 +3,7 @@
 // 进入本页不发任何网络请求；所有联网动作都由用户点击触发，失败只给出提示、不抛到外层。
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { CampusLink, Prefs } from '../../types.ts';
-import { state, ctx, navMode, info, hasCap, today, clock } from '../../app/context.ts';
+import { state, ctx, navMode, info, hasCap, today, clock, scopeOf } from '../../app/context.ts';
 import { goTab, push, intent } from '../../app/nav.ts';
 import { lookupRoute } from '../../app/router.ts';
 import { textSize, setTextSize } from '../../app/fontScale.ts';
@@ -16,7 +16,7 @@ import { classify } from '../login/errors.ts';
 import sharedCss from '../login/shared.css' with { type: 'text' };
 import css from './more.css' with { type: 'text' };
 import { pendingExams } from '../exams/logic.ts';
-import { accountLine, legacyNote, reminderCoverage, b64ToUtf8, fileName, networkVerdict, overlayCount, previewBackup, REMINDER_OPTIONS, reminderLabel, utf8ToB64, widgetGuide, type BackupTerm, type NetItem } from './logic.ts';
+import { accountLine, legacyNote, reminderCoverage, b64ToUtf8, fileName, importSummary, networkVerdict, overlayCount, previewBackup, REMINDER_OPTIONS, reminderLabel, utf8ToB64, widgetGuide, type BackupTerm, type NetItem } from './logic.ts';
 
 adoptCss('pages-b', sharedCss as string);
 adoptCss('more', css as string);
@@ -138,20 +138,28 @@ function RouteSeg() {
 }
 
 // ---------- 提醒与小组件 ----------
+/** 开启要发通知的功能（上课提醒、锁屏显示下一节课 AN9-1）前请求通知权限；没有权限时提示去系统设置并返回 false，调用方不保存开启。 */
+async function notifyAllowed() {
+  const p = await ctx.host.notify.permission(true).catch(() => 'denied' as const);
+  // Linux 的 'default' = 宿主无法查询（Flatpak 通知门户没有权限查询接口，拒绝只在投递时才知道）：照常保存，提示一句。
+  // 其他平台的 'default' = 用户关掉了授权框没选：和拒绝一样不保存（否则提醒永远不会响）。
+  const unknown = p === 'default' && info.value.platform === 'linux';
+  if (p !== 'granted' && !unknown) { toast('没有通知权限：请在系统设置里允许 SuperJLU 发送通知', { kind: 'error' }); return false; }
+  if (unknown) toast('无法确认通知权限；如果到时收不到提醒，请在系统设置里允许 SuperJLU 发送通知');
+  return true;
+}
 async function pickReminder(anchor: Element | null) {
   const cur = state.value.prefs.classReminderMinutes;
   const v = await openMenu<string>(anchor, REMINDER_OPTIONS.map(m => ({ value: String(m), label: reminderLabel(m), checked: m === cur })), '上课提醒');
   if (v === undefined) return;
   const m = v === 'null' ? null : Number(v);
-  if (m !== null) {
-    const p = await ctx.host.notify.permission(true).catch(() => 'denied' as const);
-    // Linux 的 'default' = 宿主无法查询（Flatpak 通知门户没有权限查询接口，拒绝只在投递时才知道）：照常保存，提示一句。
-    // 其他平台的 'default' = 用户关掉了授权框没选：和拒绝一样不保存（否则提醒永远不会响）。
-    const unknown = p === 'default' && info.value.platform === 'linux';
-    if (p !== 'granted' && !unknown) { toast('没有通知权限：请在系统设置里允许 SuperJLU 发送通知', { kind: 'error' }); return; }
-    if (unknown) toast('无法确认通知权限；如果到时收不到提醒，请在系统设置里允许 SuperJLU 发送通知');
-  }
+  if (m !== null && !(await notifyAllowed())) return;
   await setPref('classReminderMinutes', m);
+}
+/** 锁屏显示下一节课（Android 常驻通知）：Android 13 起新装默认没有通知权限，开启前先请求，关闭不需要。 */
+async function setLockscreen(on: boolean) {
+  if (on && !(await notifyAllowed())) return;
+  await setPref('lockscreenNextClass', on);
 }
 
 // ---------- 数据 ----------
@@ -197,7 +205,7 @@ function ImportForm({ close }: { close(): void }) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  const [result, setResult] = useState<{ applied: number; issues: string[] } | null>(null);
+  const [result, setResult] = useState<{ total: number; title: string; issues: string[] } | null>(null);
   const canPick = hasCap('file-pick') && typeof ctx.host.file.pick === 'function';
   const preview = useMemo(() => {
     if (!text.trim()) return null;
@@ -216,14 +224,14 @@ function ImportForm({ close }: { close(): void }) {
     if (!t) { setErr('请先选择备份文件，或把备份内容粘贴到这里'); return; }
     if (preview && 'error' in preview) { setErr(preview.error); return; }
     setBusy(true); setErr(''); setResult(null);
+    const scope = scopeOf(state.peek());
     try {
       const r = await ctx.app.schedule.importOverlay(t);
-      if (r.applied && !r.issues.length) {
-        close();
-        toast(`已导入 ${r.applied} 项课表修改`, { kind: 'ok', key: 'overlay-undo', action: { label: '撤销', run: () => void ctx.app.schedule.overlay({ op: 'undo' }).then(() => toast('已撤销这次导入'), fail) } });
-        return;
-      }
-      setResult(r);
+      // UI9-2：按本次实际写入的条数（含其他学期）判断写入成功；写入了就用这次导入的撤销替换旧提示（部分导入也一样），撤销只在同一档案与学期执行（UI9-1）
+      const s = importSummary(r, state.peek().calendar?.termId ?? null);
+      if (s.total) toast(s.text, { kind: 'ok', key: 'overlay-undo', action: { label: '撤销', run: () => { if (scope === scopeOf(state.peek())) void ctx.app.schedule.overlay({ op: 'undo' }).then(() => toast('已撤销这次导入'), fail); } } });
+      if (s.total && !r.issues.length) { close(); return; }
+      setResult({ total: s.total, title: s.title, issues: r.issues });
     } catch (e) { setErr(classify(e).text); } finally { setBusy(false); }
   }
   const ok = preview && !('error' in preview) ? preview : null;
@@ -248,12 +256,12 @@ function ImportForm({ close }: { close(): void }) {
         </Banner>
       )}
       {result && (
-        <Banner kind={result.applied ? 'warn' : 'error'} title={result.applied ? `已导入 ${result.applied} 项，${result.issues.length} 项没有导入` : '没有导入任何修改'}>
+        <Banner kind={result.total ? 'warn' : 'error'} title={result.title}>
           {result.issues.length ? <ul class="import-issues">{result.issues.slice(0, 5).map((x, i) => <li key={i}>{x}</li>)}{result.issues.length > 5 && <li>另有 {result.issues.length - 5} 项</li>}</ul> : '备份里没有可导入的修改。'}
         </Banner>
       )}
       <div class="actions">
-        <Button onClick={close}>{result?.applied ? '完成' : '取消'}</Button>
+        <Button onClick={close}>{result?.total ? '完成' : '取消'}</Button>
         <Button variant="primary" icon="download" loading={busy} disabled={!ok || !!result} onClick={run}>{ok ? `导入 ${ok.total} 项` : '导入'}</Button>
       </div>
     </div>
@@ -333,7 +341,7 @@ function MorePage(_: PageProps) {
         {i.platform === 'android' && hasCap('notifications') && (
           <div class="more-row-switch">
             <label class="t-body" for="more-lock">锁屏显示下一节课<span class="note sub">在常驻通知里显示下一节课的时间和教室</span></label>
-            <Switch id="more-lock" label="锁屏显示下一节课" checked={st.prefs.lockscreenNextClass} onChange={v => void setPref('lockscreenNextClass', v)} />
+            <Switch id="more-lock" label="锁屏显示下一节课" checked={st.prefs.lockscreenNextClass} onChange={v => void setLockscreen(v)} />
           </div>
         )}
         {androidSettings

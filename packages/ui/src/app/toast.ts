@@ -56,6 +56,11 @@ export function dismissToast(id: number, next = true) {
   setTimeout(() => { toasts.value = toasts.value.filter(t => t.id !== id); }, 180);
   if (next && queue.length && !toasts.value.some(t => !t.leaving)) { const n = queue.shift()!; show(n.t, n.ms); }
 }
+/** 收起某个 key 的提示（正在显示或排队中的）。 */
+export function dismissKey(key: string) {
+  const t = toasts.value.find(x => !x.leaving && x.key === key) ?? queue.find(q => q.t.key === key)?.t;
+  if (t) dismissToast(t.id);
+}
 /** 把核心抛出的 UserError / HostError / Error 变成一句人话。 */
 export function errorText(e: unknown, fallback = '出了点问题，请稍后再试'): string {
   if (e && typeof e === 'object' && 'message' in e && typeof (e as { message: unknown }).message === 'string' && (e as { message: string }).message) return (e as { message: string }).message;

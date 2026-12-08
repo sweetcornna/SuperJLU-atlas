@@ -1,7 +1,7 @@
 // 课程详情 sheet 与 添加/修改 表单 sheet。
 import { useState } from 'preact/hooks';
 import type { CourseSlot, OverlayOp, Period, Session } from '../../types.ts';
-import { ctx, state, haptic } from '../../app/context.ts';
+import { ctx, state, haptic, scopeOf } from '../../app/context.ts';
 import { toast, errorText } from '../../app/toast.ts';
 import { openSheet, confirmDialog, Button, Badge, Icon, TextField, Segmented } from '../../components/index.ts';
 import { weekdayLabel, weekdayOf, WEEKDAY_CN, monthDay, hm } from '../../app/time.ts';
@@ -10,15 +10,16 @@ import { courseKey, periodsText, timeRange, weeksText } from './logic.ts';
 /**
  * UI8-1：核心只保留最近一笔撤销记录。撤销提示用同一个 key 原位替换（旧提示连同撤销按钮一起换掉）；
  * 按钮另按代次核对：新修改提交中旧按钮失效，提交失败才恢复（核心的撤销记录仍是旧的那笔）。
+ * UI9-1：撤销记录属于发起时的档案与学期——换了档案或学期，提示由 main.tsx 收起，淡出中点到也不执行。
  */
 let undoGen = 0;
 async function run(op: OverlayOp, done: string) {
-  const prev = undoGen, gen = ++undoGen;
+  const prev = undoGen, gen = ++undoGen, scope = scopeOf(state.peek());
   try {
     await ctx.app.schedule.overlay(op);
     haptic('success');
     toast(done, { kind: 'ok', key: 'overlay-undo', action: { label: '撤销', run: async () => {
-      if (gen !== undoGen) return;
+      if (gen !== undoGen || scope !== scopeOf(state.peek())) return;
       try { await ctx.app.schedule.overlay({ op: 'undo' }); toast('已撤销'); } catch (e) { toast(errorText(e), { kind: 'error' }); }
     } } });
     return true;

@@ -9,9 +9,11 @@ import './pages/schedule/schedule.css';
 import type { FakeSeed } from './fake/index.ts';
 import type { AppInfo, HostBridge, HostEvent } from './types.ts';
 import { detectHostKind, createHost } from './bridge/index.ts';
-import { bindApp, info, sel, state, viewport, startClock, setNowSource, ctx } from './app/context.ts';
+import { bindApp, info, sel, state, viewport, startClock, setNowSource, ctx, onScopeChange } from './app/context.ts';
 import { startTheme, systemScheme } from './app/theme.ts';
 import { startKeys, runCommand } from './app/keys.ts';
+import { SYNC_TOAST } from './app/syncResult.ts';
+import { dismissKey } from './app/toast.ts';
 import { back, nav, openDeepLink, currentHash, goTab } from './app/nav.ts';
 import { closeTop } from './app/overlay.ts';
 import { Shell } from './app/Shell.tsx';
@@ -93,6 +95,8 @@ async function boot() {
   await Promise.all([app.init(), textSizeLoaded]);
   phase = 'render';
   bindApp(host, app);
+  // UI9-1 / UI9-3：换档案（退出登录、换账号、进出演示）或换学期 → 收起属于旧档案/学期的撤销提示；换档案还收起旧同步任务的提示
+  onScopeChange(profile => { dismissKey('overlay-undo'); if (profile) dismissKey(SYNC_TOAST); });
   // 契约 v1.3：宿主重置了无法解密的本机数据 → 核心置 AppState.storageReset（持久，等确认）→ 一次性提示，看过后 dismissStorageReset
   const reset = sel(s => s.storageReset);
   effect(() => {
