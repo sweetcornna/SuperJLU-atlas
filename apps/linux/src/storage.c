@@ -116,10 +116,14 @@ static KeyStatus key_search(const char *service, const Profile *profile, const c
             return KEY_UNAVAILABLE;
         g_autoptr(GVariant) properties = g_variant_get_child_value(reply, 0);
         gboolean locked;
-        guint64 created;
-        return g_variant_lookup(properties, "Locked", "b", &locked) && !locked &&
-            g_variant_lookup(properties, "Created", "t", &created) && created == profile->collection_created ?
-            KEY_ABSENT : KEY_UNAVAILABLE;
+        guint64 created, modified;
+        if (!g_variant_lookup(properties, "Locked", "b", &locked) || locked ||
+            !g_variant_lookup(properties, "Created", "t", &created))
+            return KEY_UNAVAILABLE;
+        // GNOME Keyring can swap Created and Modified when reloading a binary keyring.
+        return (created == profile->collection_created ||
+                (profile->collection_created && g_variant_lookup(properties, "Modified", "t", &modified) &&
+                 modified == profile->collection_created)) ? KEY_ABSENT : KEY_UNAVAILABLE;
     }
     if (evidence) {
         // Legacy attributes identify the application. An authenticated record identifies the archive.
@@ -217,7 +221,10 @@ static gboolean key_create(Profile *profile, guint8 key[KEY_SIZE], const char *d
     }
     profile->id = g_steal_pointer(&id);
     profile->collection = g_strdup(g_dbus_proxy_get_object_path(G_DBUS_PROXY(collection)));
-    profile->collection_created = secret_collection_get_created(collection);
+    guint64 created = secret_collection_get_created(collection);
+    guint64 modified = secret_collection_get_modified(collection);
+    // The oldest nonzero timestamp is the creation time in either order.
+    profile->collection_created = created && modified ? MIN(created, modified) : MAX(created, modified);
     return TRUE;
 }
 

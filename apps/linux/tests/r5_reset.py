@@ -55,8 +55,8 @@ def check_storage_reset(exe, output):
         probe.write_text('true')
 
         early_log = output / f'{reason}-early.log'
+        started = time.monotonic()
         with early_log.open('w') as stream, running(exe, '--testpage', env=env, stdout=stream, stderr=stream) as app:
-            started = time.monotonic()
             line = wait_for(lambda: next((line for line in early_log.read_text().splitlines()
                                           if line.startswith('R5L-3 ')), None), f'{reason} first storage reply')
             assert line == f'R5L-3 before first read reply: {reason}', line
@@ -88,6 +88,7 @@ def check_storage_reset(exe, output):
             wait_for(lambda: archive().get('storageReset', {}).get('reason') == reason and native_ack(),
                      f'{reason} persisted by the core and acknowledged by the host')
             click_named(doc, '重新登录', Atspi.Role.PUSH_BUTTON)
+
             def notice_ack():
                 saved = archive()
                 return saved.get('storageResetAcknowledged') and 'storageReset' not in saved
