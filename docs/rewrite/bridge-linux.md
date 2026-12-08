@@ -19,7 +19,7 @@ if (!response.ok) throw Object.assign(new Error(response.error.message), respons
 - `file.save`、`file.pick` 走 `GtkFileDialog`。取消分别返回 `"cancelled"`、`null`。`open.url` 将 HTTP(S) 链接交给系统默认浏览器。
 - CSP 拦截外部嵌入内容。对到达原生导航策略的请求，HTTP(S) 外链交给 `GtkUriLauncher`，其他外部协议被忽略。右键菜单保留文本复制及编辑区的剪切、粘贴和全选。重载或 Web 进程终止后，启动遮罩和事件队列由新页面的 `ui.ready` 接管。
 - `clipboard.write` 的 `sensitive` 会添加可被剪贴板管理器识别的提示。`expireSeconds` 到期时只清理自己的内容，提示是否被采纳取决于桌面环境。
-- 读取首份 `info` 前等待通知名称和托盘注册的首轮 D-Bus 探测。通知服务可用时公开 `notifications` 和 `schedule-notifications`。在有会话总线的桌面上，宿主可以提前接收提醒计划。原生通知服务出现或退出后触发 `resume`。核心重新读取能力，Linux 前端适配器刷新「更多」中的能力入口。原生包的 `notify.permission` 反映桌面通知服务状态。Flatpak 查询通知门户的版本和通知权限表；得到明确的 `yes` 或 `no` 时返回相应权限。权限不可查时返回 `default`。投递通过门户方法返回结果，明确拒绝反馈给调用方。旧版门户可能先应答再静默丢弃，收到回执只表示门户收到了请求。计划整体替换并返回实际登记数量与最晚提醒时间。[通知权限表](https://github.com/flatpak/xdg-desktop-portal/wiki/The-Permission-Store#the-notifications-table) · [通知门户接口](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Notification.html)
+- 读取首份 `info` 前等待通知名称和托盘注册的首轮 D-Bus 探测。通知服务可用时公开 `notifications` 和 `schedule-notifications`。在有会话总线的桌面上，宿主可以提前接收提醒计划。原生通知服务出现或退出后触发 `resume`。核心重新读取能力，Linux 前端适配器刷新「更多」中的能力入口。原生包的 `notify.permission` 反映桌面通知服务状态。Flatpak 通过公开的通知门户投递，`notify.permission` 返回 `default`，此时提醒设置可以保存。门户明确拒绝时，`notify.show` 以 `denied` 返回。旧版门户可能先应答再丢弃，回执只表示门户收到了请求。计划整体替换并返回登记数量与最晚提醒时间。[通知门户接口](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Notification.html)
 - `widget.publish` 校验版本 `2`。StatusNotifierItem 显示正在上或下一节课，跨日课程显示日期。课前提醒、上课起止和跨日续排共享一个 `CLOCK_REALTIME` 计时器。覆盖日期按北京时间计算，包含 `coveredThrough` 当天。到覆盖到期的零点或未来的 `termBoundary` 时通知核心刷新，先到的日期生效。覆盖过期、为 `null` 或缺省时，托盘显示「打开 SuperJLU 更新课表」。已知课次仍然显示。无覆盖日期时次日零点请求核心刷新。
 - 关闭窗口后应用驻留，提醒随应用运行。通过托盘、桌面启动器或 `Ctrl+,` 打开“后台设置”。原生包默认关闭登录时启动。开启后，通过 XDG autostart 启动隐藏窗口，恢复本地数据和课前提醒。AppImage 自动启动使用开启设置时的包路径。Flatpak 的后台权限由桌面管理。
 - 托盘退出与 `Ctrl+Q` 先发 `pause`，等页面完成存储操作，包括 CAS 所需的读取和提交，再撤回已送达的通知。待发送的提醒保存在应用进程里。`ui.haptic`、`ui.setBadge`、`back.handled` 返回 `unsupported`。
@@ -36,13 +36,15 @@ GTK、CLI 和 MCP 共用 Atlas 目录下的 `.store-lock`。写操作持独占�
 
 ## 跨端存储和课表原则
 
-1. **S1**　只有在档案绑定的钥匙串中反复查无密钥，或密文认证标签校验失败时，才隔离旧档。Linux 按档案标识搜索全部集合。确认密钥缺失还需要原集合存在、创建时间相符且已解锁。服务不可用、集合变化、锁定和 IPC 失败经过有限退避后报 `crypto`，原目录保留。缺少绑定的旧档案无法确认密钥丢失时，提示恢复钥匙串。损坏的文件头和 JSON 报读取错误。
-2. **S2**　包装密钥始终保留。迁移到其他位置时，先用新位置的密钥验证现有密文，再考虑删除旧条目。Linux 首次写入旧 Atlas 档案时，先用旧条目验证现有记录，再创建带档案标识的独立条目并保存绑定。创建使用追加语义，旧条目继续保留。
-3. **S3**　隔离后旧 CAS 修订号全部失效。Linux 将档案代次放在存储目录外的 `.store-profile`，公开修订号由 13 位代次和 40 位序号组成，总长度在 JavaScript 安全整数范围内。代次 0 保持旧档常用的序号。新代次内不存在的键以该代次的序号 0 参与 CAS。
+1. **S1**　只有在档案绑定的钥匙串中反复查无密钥，或确认档案密钥后遇到认证标签校验失败，才隔离旧档。Linux 按档案标识搜索全部集合。确认缺失还需要原集合存在、创建时间相符且已解锁。服务不可用、集合变化、锁定和 IPC 失败经过有限退避后报 `crypto`，原目录保留。缺少绑定的旧档案用现有密文逐个验证候选密钥。无法确定唯一的密钥时保留原档并报 `crypto`。损坏的文件头和 JSON 报读取错误。
+2. **S2**　包装密钥始终保留。迁移密钥时先用新位置的密钥验证现有密文。Linux 只向持久集合追加新条目。默认集合是会话集合或缺省时，使用持久的 `login` 集合。读回新条目并验证密钥，迁移时再对现有密文验密，通过后保存绑定。旧条目继续保留。
+3. **S3**　隔离或清空后旧 CAS 修订号全部失效。Linux 将档案代次放在存储目录外的 `.store-profile`，公开修订号由 13 位代次和 40 位序号组成，总长度在 JavaScript 安全整数范围内。代次 0 保持旧档常用的序号。新代次内不存在的键以该代次的序号 0 参与 CAS。
 4. **S4**　重置理由和目标目录先落盘，再移动旧密文到同目录下的 `store-reset-<原因>-<唯一编号>`。在移动或启动中途退出，下次打开继续完成。核心首次读档返回前收到重置事件。GUI 就绪后的确认或核心持久化的关闭提示动作会清除待提示状态。
-5. **S5**　隔离档案保留 30 天，在 GUI 就绪或下次写入核心档案时清理。用户忘记账号或显式清空档案时一并清理。Linux 在核心档案写入忘记账号变更或显式删除 `core_state` 时清理。
+5. **S5**　隔离档案保留 30 天，在 GUI 就绪或下次写入核心档案时清理。用户忘记账号或显式清空档案时一并清理。Linux 写入忘记账号变更前，先记下待提交密文的摘要。下次 GUI 或 CLI 打开档案时检查本次忘记是否已提交，已提交则继续清理。删除错误返回 `io`，清理成功后清标记。
 6. **S6**　`coveredThrough` 缺省或为 `null` 时显示「打开 SuperJLU 更新课表」。已知的个人课程仍显示。只有已确认当天覆盖时，才可以显示当天无课。
-7. **S7**　接收方监视记录所在目录及其父目录，识别单条记录的原子替换、整档替换和隔离。Linux 的 `storeChanged` 携带相关记录名，GUI、CLI 和 MCP 共用同一机制。
+7. **S7**　接收方监视记录所在目录及其父目录，识别单条记录的原子替换、整档替换和隔离。配置路径尚未创建时，Linux 监视最近存在的祖先，目录出现后重挂并补扫。Linux 的 `storeChanged` 携带相关记录名，GUI、CLI 和 MCP 共用同一机制。空档案代次变化时也通知 `core_state`。
+
+`store.clearAll` 是用户确认后的整档清理入口。宿主在独占锁内推进档案代次，清除待提示重置状态并记录清理意图，然后删除活动记录和隔离目录。重启会继续未完成的清理。成功后桌面清空托盘快照、提醒队列并撤回已发送的通知。钥匙串条目保留。
 
 ## 构建与运行
 
@@ -95,9 +97,12 @@ flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flath
 sh scripts/build-linux/flatpak.sh build-linux-release linux-packages
 flatpak install --user linux-packages/SuperJLU-*.flatpak
 flatpak run --user io.github.sweetcornna.SuperJLU --version
+apps/linux/tests/run.sh build-linux/superjlu /tmp/superjlu-flatpak-test flatpak
 ```
 
-发布流程将标签版本通过 `-Drelease_version` 传给原生 Meson 构建和 Flatpak SDK 构建。四种包的文件名和包内 `share/superjlu/version` 使用完整版本。deb 和 RPM 的版本字段用原生的 `~` 表示预发布。汇总时用包管理器和解包工具核对这四种产物。
+最后一条用已安装 Flatpak 的真实总线代理运行调试构建的通知测试页。私有会话中的测试门户分别接收投递和明确拒绝，测试页检查桥的返回值和请求目标。
+
+发布流程将标签版本通过 `-Drelease_version` 传给原生 Meson 构建和 Flatpak SDK 构建。Meson 把同一版本传给 JavaScript 打包，验收检查包内 CLI 的 `--version --json` 和 MCP 的 `initialize`。四种包的文件名和包内 `share/superjlu/version` 使用完整版本。deb 和 RPM 的版本字段用原生的 `~` 表示预发布。汇总时用包管理器和解包工具核对这四种产物。
 
 ## 第四轮测量
 
