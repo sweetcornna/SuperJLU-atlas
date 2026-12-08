@@ -6,6 +6,7 @@ import { createNetwork } from '../../src/net/index.ts';
 import { createSuperJLU } from '../../src/app.ts';
 import { blankSaved, STATE_KEY } from '../../src/state.ts';
 import { cleanHtml } from '../../src/notices/article.ts';
+import { parseCollegeList } from '../../src/notices/college.ts';
 
 import { OA_BASE, parseOaTime } from '../../src/notices/oa.ts';
 import { makeHost } from '../app/fake.ts';
@@ -312,4 +313,32 @@ test('REV2-13 reject impossible calendar dates and times in all OA date shapes',
 
 test('REV2-14 images with empty sources do not become requests for the article', () => {
   assert.equal(cleanHtml('<img alt="未设置"><img src=" ">正文', OA_BASE), '正文');
+});
+test('F-6：2 MB 深嵌套学院列表在 300 ms 内完成', () => {
+  const nesting = '<ul><li>'.repeat(46);
+  const closing = '</li></ul>'.repeat(46);
+  const valid = '<a href="info/1/2.htm"><span>通知</span></a><span>2026-12-08</span>';
+  for (const tag of ['<a href="x.htm">t</a>', '<i>t</i>']) {
+    const count = Math.floor((2_000_000 - nesting.length - closing.length - Buffer.byteLength(valid)) / tag.length);
+    const html = nesting + tag.repeat(count) + valid + closing;
+    const at = performance.now();
+    const rows = parseCollegeList(html, 'college:ccst-xytz');
+    const elapsed = performance.now() - at;
+    assert.deepEqual(rows.map(row => [row.title, row.publishedAt]), [['通知', '2026-12-08']]);
+    assert.ok(elapsed < 300, '学院列表耗时 ' + elapsed.toFixed(1) + ' ms');
+  }
+  const anchor = '<a href="content_1.html">医院通知' + '<span>'.repeat(90);
+  const page = anchor + '<b></b>'.repeat(Math.floor((2_000_000 - Buffer.byteLength(anchor)) / 7));
+  const at = performance.now();
+  assert.equal(parseCollegeList(page, 'college:jdey-xwdt')[0]?.title, '医院通知');
+  assert.ok(performance.now() - at < 300);
+});
+
+test('F-6：列表日期和医院链接失配时在 50 ms 内完成', () => {
+  const whitespace = ' '.repeat(10_000);
+  const href = '/index.php?' + 'c=View&'.repeat(10_000) + 'a=index';
+  const at = performance.now();
+  assert.equal(parseCollegeList(`<li><a href="info/1/2.htm" title="通知"><b>1</b>${whitespace}x</a></li>`, 'college:ccst-xytz')[0]?.publishedAt, null);
+  assert.deepEqual(parseCollegeList(`<a href="${href}">医院快讯</a>`, 'college:jdyy-kx'), []);
+  assert.ok(performance.now() - at < 50);
 });
