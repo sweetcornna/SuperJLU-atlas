@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  windows:
+  smoke:
     runs-on: windows-latest
     env:
       PYTHONUTF8: "1"
@@ -31,24 +31,41 @@ jobs:
           python apps/windows/tests/interop.py build/windows-debug-bridge/Release/atlas-native-tests.exe build/windows-debug-bridge/generated/interop
       - name: Run WebView2 test page and stdio smoke test
         run: python apps/windows/tests/smoke.py build/windows-debug-bridge/Release/superjlu.exe build/windows-evidence
+      - name: Upload Windows test page and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-shell-evidence
+          path: |
+            build/windows-evidence/**/startup.log
+            build/windows-evidence/**/testpage.png
+            build/windows-evidence/**/self-test.json
+            build/windows-evidence/**/error.txt
+          if-no-files-found: warn
+
+  package:
+    runs-on: windows-latest
+    env:
+      PYTHONUTF8: "1"
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Build and package release executable
-        if: success()
         run: |
           cmake -S apps/windows -B build/windows-release -A x64 -DBUILD_TESTING=OFF "-DATLAS_BUILD=${{ github.sha }}"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cmake --build build/windows-release --config Release --parallel
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           apps/windows/packaging/package.ps1 -Exe build/windows-release/Release/superjlu.exe -Output build/windows-package
-          python apps/windows/tests/release-smoke.py build/windows-package/superjlu.exe
-      - name: Upload Windows shell and verification output
-        if: always()
+      - name: Measure release startup and test single instance
+        run: python apps/windows/tests/release-smoke.py build/windows-package/superjlu.exe
+      - name: Upload Windows portable executable and MSIX
         uses: actions/upload-artifact@v4
         with:
           name: superjlu-atlas-windows-x64
-          path: |
-            build/windows-package/*
-            build/windows-evidence/**/startup.log
-            build/windows-evidence/**/testpage.png
-            build/windows-evidence/**/self-test.json
-            build/windows-evidence/**/error.txt
-          if-no-files-found: warn
+          path: build/windows-package/*

@@ -17,7 +17,7 @@ $stage = (New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath(
 function Invoke-SignTool([string]$File) {
     if (!$env:SIGN_TOOL) { return }
     $signArgs = @('sign', '/fd', 'SHA256')
-    if ($SignPath) { $signArgs += @('/f', $SignPath) }
+    if ($SignPath) { $signArgs += @('/f', $SignPath) } else { $signArgs += '/a' }
     & $env:SIGN_TOOL @signArgs $File
     if ($LASTEXITCODE -ne 0) { throw "Signing failed for $File ($LASTEXITCODE)" }
 }
