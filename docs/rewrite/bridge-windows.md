@@ -55,7 +55,7 @@ chrome.webview.postMessage({ id: 5, op: 'ui.ready', args: [] })
 
 预约刷新取覆盖末日次日与学期边界中较早的北京时间零点。没有确认覆盖时，从生成日算 14 天或在学期边界刷新，取较早的未来时间。仅托盘启动时，课表快照和提醒计划任一缺失或读失败，就立即启动隐藏核心，从本地档案重建两份缓存。成功发布后关闭 WebView2。
 
-定时提醒的待投递内容和已投递 ID 一起加密保存。系统暂时无法接收时，到点后 10 分钟内可以补发。便携版逐条提交气泡，Shell 报告气泡已显示后才接受对应的点击链接。
+定时提醒的待投递内容和已投递 ID 一起加密保存。上课提醒的 `expiresAt` 是下课时间。到点、唤醒或重试时，仍在上课就补发，到下课时间即丢弃。缺省 `expiresAt` 的提醒没有截止时间。便携版逐条提交气泡，Shell 报告气泡已显示后才接受对应的点击链接。
 
 默认关闭登录时启动。便携版在托盘点「开机启动」切换，MSIX 的「开机启动设置」打开系统设置。两种方式启用后都从仅有托盘的状态开始。
 
@@ -85,6 +85,7 @@ chrome.webview.postMessage({ id: 5, op: 'ui.ready', args: [] })
 - **S12**　遗留写入临时文件即使被占用，也允许迁移已提交的主档案。损坏的托盘缓存由隐藏核心重建。过期归档或临时文件清理遇到占用时记录原因，常驻维护会再次处理。显式重置和忘记账号会报告实际删除失败。
 - **S13**　便携版开始显示下一条气泡、MSIX 调用系统 Toast、定时提醒派发和托盘快照刷新时，在档案锁内复核代次。定时提醒还会重读当前持久计划。代次变化时取消旧气泡队列和提醒计时器。
 - **S14**　Windows CI 用 Playwright 打开正式启动失败页，在截断密文的情况下点「重置本地数据…」和「确认重置」，走真实 WebView2 桥的 `store.clearAll`。同一用例检查隔离归档已删除，重载后恢复登录入口。
+- **S15**　便携版的定时器和唤醒回调按 `expiresAt` 筛选。MSIX 的托盘计时器提前一秒醒来，把提醒交给 Windows 在原时刻投递，并将下课时间写入 `ScheduledToastNotification.ExpirationTime`。唤醒时已错过原时刻的提醒，在仍有效时用携带同一过期时间的即时 Toast 投递。档案重置时一并撤下待显示的系统 Toast。Windows 对已接管的计划 Toast 有五分钟离线投递窗口。 [计划 Toast 的过期属性](https://learn.microsoft.com/en-us/uwp/api/windows.ui.notifications.scheduledtoastnotification.expirationtime) · [Windows 计划通知](https://learn.microsoft.com/en-us/windows/apps/develop/notifications/app-notifications/app-notifications-scheduled)
 
 ## CLI 与 MCP
 

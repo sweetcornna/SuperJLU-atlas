@@ -1,12 +1,17 @@
 #pragma once
 #include "storage.h"
 
+#include <winrt/Windows.UI.Notifications.h>
 #include <functional>
 #include <set>
 
 namespace atlas {
 uint64_t utc_now();
 uint64_t notification_time(std::wstring_view value);
+std::optional<uint64_t> notification_expiry(const JsonObject& item);
+winrt::Windows::Foundation::DateTime toast_time(uint64_t ticks);
+winrt::Windows::UI::Notifications::ScheduledToastNotification make_scheduled_toast(
+    const winrt::Windows::Data::Xml::Dom::XmlDocument& xml, uint64_t due, std::optional<uint64_t> expiry);
 std::wstring shanghai_now();
 uint64_t tray_refresh_time(const JsonObject& snapshot);
 bool tray_coverage_expired(std::wstring_view through, std::wstring_view shanghai_now);
@@ -21,12 +26,13 @@ public:
     void replace(const JsonArray& values, std::optional<uint64_t> basis = {});
     bool reconcile(const std::function<void()>& apply);
     void deliver(uint64_t now, const std::function<bool(const JsonObject&)>& send,
-                 const std::function<void()>& rearm = {});
-    uint64_t next(uint64_t now) const;
+                 const std::function<void()>& rearm = {}, uint64_t lead = 0);
+    uint64_t next(uint64_t now, uint64_t lead = 0) const;
 
 private:
     struct Entry {
         uint64_t due;
+        std::optional<uint64_t> expires_at;
         std::wstring id;
         JsonObject item;
     };

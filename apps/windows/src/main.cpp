@@ -44,6 +44,8 @@ constexpr COLORREF light_background = SJ_COLORREF(SJ_LIGHT_BG);
 constexpr COLORREF dark_background = SJ_COLORREF(SJ_DARK_BG);
 constexpr auto millis100ns = 10'000ULL;
 constexpr auto day_ticks = 24 * 60 * 60 * 1000 * millis100ns;
+// Windows only accepts planned toasts whose delivery time is still in the future.
+constexpr auto toast_schedule_lead = 1000 * millis100ns;
 constexpr UINT tray_tick_ms = 15000;
 constexpr bool debug_build = ATLAS_DEBUG_BRIDGE != 0;
 
@@ -956,15 +958,16 @@ private:
 
     void arm_notification() {
         const auto now = utc_now();
-        arm_at(notification_timer, reminders_.next(now), now);
+        const auto lead = tray_->packaged() ? toast_schedule_lead : 0;
+        arm_at(notification_timer, reminders_.next(now, lead), now);
     }
 
     void send_due() {
         if (!tray_ || storage_error_) return;
-        const auto now = utc_now();
         apply_storage_reset(storage_.reset_state());
         if (!storage_complete_) return;
-        reminders_.deliver(now, [this](const auto& item) {
+        const auto lead = tray_->packaged() ? toast_schedule_lead : 0;
+        reminders_.deliver(utc_now(), [this](const auto& item) {
             try {
                 return tray_->try_show(item, [this](auto tag) { remember_toast(tag); });
             } catch (const HostError& error) {
@@ -973,7 +976,7 @@ private:
                 OutputDebugStringW(error.message().c_str());
             }
             return false;
-        }, [this] { arm_notification(); });
+        }, [this] { arm_notification(); }, lead);
     }
 
     void expire_clipboard() {
