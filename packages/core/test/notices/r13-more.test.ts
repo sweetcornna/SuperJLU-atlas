@@ -57,10 +57,10 @@ for (const [name, change] of changes) {
       await app.notices.refresh({ more: true });
       assert.equal(app.notices.search('').length, 150, '前提：已加载到第 10 页');
       const removed = new Set(change(s.oa));
-      if (reopen) {
-        await app.notices.refresh(); // 让最后一次写盘完成
+      if (reopen) { // 关 App 期间学校列表变化：上面的加载更多已等写盘完成，直接用存下的状态重开
         app = createSuperJLU(host, s.opts);
         await app.init();
+        assert.equal(app.notices.search('').length, 150, '重开后是缓存的 150 条');
       }
       await app.notices.refresh();
       const ids = () => app.notices.search('').map(item => Number(item.id));
