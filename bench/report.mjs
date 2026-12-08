@@ -56,7 +56,7 @@ if (sync) {
     for (const m of Object.keys(c.modules)) p(`| ${m} | ${med(z?.modules[m]?.ms, 1)} | ${med(c.modules[m].ms)} | ${med(v?.modules[m]?.ms)} | ${med(c.modules[m].requests)} |`);
     const r = c.result;
     p('', `结果：课表 ${r.schedule?.count} 行（${c.counts?.courses} 门）、成绩 ${r.grades?.count} 条（80 行中 0 学分 1 条被 v1 丢弃）、考试 ${r.exams?.count}、节次 ${r.periods?.count}、官方绩点 ${r.official_gpa?.source}、学业课组 ${r.completion?.groups}、培养方案课程 ${r.plan_courses?.count}、调停课 ${r.schedule_adjustments?.rows}（应用 ${r.schedule_adjustments?.applied}）、校内通知 ${r.oa_notices?.count} 条（${r.oa_notices?.pages_scanned} 页；v1 全局刷新只取前 5 页，模拟器共 200 条）。`, '');
-    if (z) p(`**可控 vs 网络受限**：local-0 首次同步 ${med(z.totalMs)} ms 是客户端 + 本机开销（可控部分）；campus-30 比它多出的 ≈ ${f(c.totalMs.median - z.totalMs.median)} ms ≈ 往返数 ${med(c.requests)} × 30 ms，属网络受限部分——新实现要快 100 倍，必须同时减少往返数（并行 / 复用会话 / 不重复进入应用和门户）而不只是优化本地代码。`, '');
+    if (z) p(`**可控 vs 网络受限**：local-0 首次同步 ${med(z.totalMs)} ms 是客户端 + 本机开销（可控部分）；campus-30 比它多出的 ≈ ${f(c.totalMs.median - z.totalMs.median)} ms ≈ 往返数 ${med(c.requests)} × 30 ms，属网络受限部分。新实现要明显缩短同步耗时，必须减少串行往返数（并行 / 复用连接与会话 / 不重复进入应用和门户），只优化本地代码最多省下 local-0 这一小块。`, '');
   }
 }
 

@@ -2,8 +2,8 @@
  "target": "v1-python",
  "suite": "ui",
  "env": {
-  "date": "2026-12-08T07:41:48.943Z",
-  "git": "57533c5",
+  "date": "2026-12-08T07:51:02.292Z",
+  "git": "607a8a8",
   "node": "v26.3.0",
   "python": "3.13.12 OpenSSL 3.5.5 27 Jan 2026",
   "os": "Darwin 27.0.0 arm64",
@@ -11,9 +11,9 @@
   "cpus": 15,
   "memGB": 24,
   "loadavg": [
-   5.95,
-   11.48,
-   11.22
+   9.68,
+   11.27,
+   11.12
   ]
  },
  "engines": {
@@ -25,76 +25,127 @@
    "homeHtmlGzip": 76620,
    "homeHtmlBrotli": 63471,
    "apiDataBytes": 15257,
-   "apiDataGzip": 2713,
+   "apiDataGzip": 2711,
    "apiDataBrotli": 2166,
    "engines": {
     "chromium": {
      "interactiveMs": {
       "n": 2,
-      "median": 104.2,
-      "min": 103.1,
-      "max": 104.2,
-      "mean": 103.65,
-      "p90": 104.2
+      "median": 103.6,
+      "min": 96.9,
+      "max": 103.6,
+      "mean": 100.25,
+      "p90": 103.6
      },
      "domContentLoadedMs": {
       "n": 2,
-      "median": 45.7,
-      "min": 44.7,
-      "max": 45.7,
-      "mean": 45.2,
-      "p90": 45.7
+      "median": 43.6,
+      "min": 42.2,
+      "max": 43.6,
+      "mean": 42.9,
+      "p90": 43.6
      },
      "loadMs": {
       "n": 2,
-      "median": 46.8,
-      "min": 45.7,
-      "max": 46.8,
-      "mean": 46.25,
-      "p90": 46.8
+      "median": 44.8,
+      "min": 43.2,
+      "max": 44.8,
+      "mean": 44,
+      "p90": 44.8
      },
      "switchMs": {
       "n": 14,
-      "median": 33.3,
-      "min": 33.2,
-      "max": 33.6,
-      "mean": 33.34,
-      "p90": 33.4
+      "median": 33.4,
+      "min": 31.5,
+      "max": 35.1,
+      "mean": 33.36,
+      "p90": 33.9
      },
      "switchSettledMs": {
       "n": 14,
-      "median": 66.6,
-      "min": 66.5,
-      "max": 66.7,
-      "mean": 66.63,
-      "p90": 66.7
+      "median": 66.7,
+      "min": 64,
+      "max": 69.3,
+      "mean": 66.54,
+      "p90": 67.7
      },
      "switchSyncMs": {
       "n": 14,
-      "median": 0.4,
+      "median": 0.3,
       "min": 0.2,
-      "max": 0.4,
-      "mean": 0.33,
-      "p90": 0.4
+      "max": 1,
+      "mean": 0.41,
+      "p90": 0.7
+     },
+     "switchLayoutMs": {
+      "n": 14,
+      "median": 1.8,
+      "min": 0.9,
+      "max": 3.9,
+      "mean": 1.96,
+      "p90": 3.3
      },
      "firstVisitMs": {
       "n": 6,
-      "median": 33.2,
-      "min": 30.4,
-      "max": 35.8,
-      "mean": 33.17,
-      "p90": 35.8
+      "median": 32.7,
+      "min": 22,
+      "max": 34.9,
+      "mean": 30.87,
+      "p90": 34.9
      },
      "byTab": {
       "kb": {
        "first": null,
        "steadyMs": {
         "n": 2,
-        "median": 33.6,
+        "median": 33.4,
+        "min": 33,
+        "max": 33.4,
+        "mean": 33.2,
+        "p90": 33.4
+       },
+       "steadySyncMs": {
+        "n": 2,
+        "median": 0.5,
+        "min": 0.3,
+        "max": 0.5,
+        "mean": 0.4,
+        "p90": 0.5
+       },
+       "steadyLayoutMs": {
+        "n": 2,
+        "median": 1.8,
+        "min": 1.8,
+        "max": 1.8,
+        "mean": 1.8,
+        "p90": 1.8
+       },
+       "steadySettledMs": {
+        "n": 2,
+        "median": 66.8,
+        "min": 66.1,
+        "max": 66.8,
+        "mean": 66.45,
+        "p90": 66.8
+       }
+      },
+      "cj": {
+       "first": {
+        "from": "kb",
+        "to": "cj",
+        "ms": 31.199999999254942,
+        "syncMs": 0.30000000074505806,
+        "layoutMs": 9.300000000745058,
+        "settledMs": 64.39999999850988,
+        "first": true
+       },
+       "steadyMs": {
+        "n": 2,
+        "median": 33.4,
         "min": 33.3,
-        "max": 33.6,
-        "mean": 33.45,
-        "p90": 33.6
+        "max": 33.4,
+        "mean": 33.35,
+        "p90": 33.4
        },
        "steadySyncMs": {
         "n": 2,
@@ -104,39 +155,13 @@
         "mean": 0.25,
         "p90": 0.3
        },
-       "steadySettledMs": {
+       "steadyLayoutMs": {
         "n": 2,
-        "median": 66.7,
-        "min": 66.5,
-        "max": 66.7,
-        "mean": 66.6,
-        "p90": 66.7
-       }
-      },
-      "cj": {
-       "first": {
-        "from": "kb",
-        "to": "cj",
-        "ms": 30.400000002235174,
-        "syncMs": 0.4000000022351742,
-        "settledMs": 66.40000000223517,
-        "first": true
-       },
-       "steadyMs": {
-        "n": 2,
-        "median": 33.3,
-        "min": 33.3,
-        "max": 33.3,
-        "mean": 33.3,
-        "p90": 33.3
-       },
-       "steadySyncMs": {
-        "n": 2,
-        "median": 0.4,
-        "min": 0.3,
-        "max": 0.4,
-        "mean": 0.35,
-        "p90": 0.4
+        "median": 3.1,
+        "min": 2.3,
+        "max": 3.1,
+        "mean": 2.7,
+        "p90": 3.1
        },
        "steadySettledMs": {
         "n": 2,
@@ -151,33 +176,42 @@
        "first": {
         "from": "cj",
         "to": "xy",
-        "ms": 33.20000000298023,
-        "syncMs": 0.8000000007450581,
-        "settledMs": 66.5,
+        "ms": 34.899999998509884,
+        "syncMs": 0.6000000014901161,
+        "layoutMs": 2.600000001490116,
+        "settledMs": 68.69999999925494,
         "first": true
        },
        "steadyMs": {
         "n": 2,
-        "median": 33.4,
-        "min": 33.4,
-        "max": 33.4,
-        "mean": 33.4,
-        "p90": 33.4
+        "median": 33.9,
+        "min": 33.3,
+        "max": 33.9,
+        "mean": 33.6,
+        "p90": 33.9
        },
        "steadySyncMs": {
         "n": 2,
-        "median": 0.4,
+        "median": 0.5,
         "min": 0.4,
-        "max": 0.4,
-        "mean": 0.4,
-        "p90": 0.4
+        "max": 0.5,
+        "mean": 0.45,
+        "p90": 0.5
+       },
+       "steadyLayoutMs": {
+        "n": 2,
+        "median": 1.5,
+        "min": 1.3,
+        "max": 1.5,
+        "mean": 1.4,
+        "p90": 1.5
        },
        "steadySettledMs": {
         "n": 2,
         "median": 66.7,
-        "min": 66.6,
+        "min": 64,
         "max": 66.7,
-        "mean": 66.65,
+        "mean": 65.35,
         "p90": 66.7
        }
       },
@@ -185,86 +219,62 @@
        "first": {
         "from": "xy",
         "to": "js",
-        "ms": 33.19999999925494,
-        "syncMs": 1.1000000014901161,
-        "settledMs": 67,
+        "ms": 30.800000000745058,
+        "syncMs": 1.199999999254942,
+        "layoutMs": 5.399999998509884,
+        "settledMs": 65,
         "first": true
        },
        "steadyMs": {
         "n": 2,
-        "median": 33.4,
+        "median": 35.1,
         "min": 33.3,
-        "max": 33.4,
-        "mean": 33.35,
-        "p90": 33.4
+        "max": 35.1,
+        "mean": 34.2,
+        "p90": 35.1
        },
        "steadySyncMs": {
         "n": 2,
-        "median": 0.4,
-        "min": 0.2,
-        "max": 0.4,
+        "median": 0.3,
+        "min": 0.3,
+        "max": 0.3,
         "mean": 0.3,
-        "p90": 0.4
+        "p90": 0.3
+       },
+       "steadyLayoutMs": {
+        "n": 2,
+        "median": 1.5,
+        "min": 1.4,
+        "max": 1.5,
+        "mean": 1.45,
+        "p90": 1.5
        },
        "steadySettledMs": {
         "n": 2,
-        "median": 66.7,
-        "min": 66.6,
-        "max": 66.7,
-        "mean": 66.65,
-        "p90": 66.7
+        "median": 69.3,
+        "min": 66.7,
+        "max": 69.3,
+        "mean": 68,
+        "p90": 69.3
        }
       },
       "ks": {
        "first": {
         "from": "js",
         "to": "ks",
-        "ms": 33.100000001490116,
-        "syncMs": 0.3999999985098839,
-        "settledMs": 65.89999999850988,
+        "ms": 32.69999999925494,
+        "syncMs": 0.30000000074505806,
+        "layoutMs": 1.5,
+        "settledMs": 65.60000000149012,
         "first": true
        },
        "steadyMs": {
         "n": 2,
         "median": 33.4,
-        "min": 33.3,
+        "min": 33.2,
         "max": 33.4,
-        "mean": 33.35,
-        "p90": 33.4
-       },
-       "steadySyncMs": {
-        "n": 2,
-        "median": 0.4,
-        "min": 0.3,
-        "max": 0.4,
-        "mean": 0.35,
-        "p90": 0.4
-       },
-       "steadySettledMs": {
-        "n": 2,
-        "median": 66.7,
-        "min": 66.6,
-        "max": 66.7,
-        "mean": 66.65,
-        "p90": 66.7
-       }
-      },
-      "oa": {
-       "first": {
-        "from": "ks",
-        "to": "oa",
-        "ms": 33.30000000074506,
-        "syncMs": 0.6000000014901161,
-        "settledMs": 64,
-        "first": true
-       },
-       "steadyMs": {
-        "n": 2,
-        "median": 33.3,
-        "min": 33.3,
-        "max": 33.3,
         "mean": 33.3,
-        "p90": 33.3
+        "p90": 33.4
        },
        "steadySyncMs": {
         "n": 2,
@@ -274,47 +284,107 @@
         "mean": 0.25,
         "p90": 0.3
        },
+       "steadyLayoutMs": {
+        "n": 2,
+        "median": 1.1,
+        "min": 0.9,
+        "max": 1.1,
+        "mean": 1,
+        "p90": 1.1
+       },
        "steadySettledMs": {
         "n": 2,
-        "median": 66.6,
-        "min": 66.6,
-        "max": 66.6,
-        "mean": 66.6,
-        "p90": 66.6
+        "median": 66.7,
+        "min": 66.7,
+        "max": 66.7,
+        "mean": 66.7,
+        "p90": 66.7
+       }
+      },
+      "oa": {
+       "first": {
+        "from": "ks",
+        "to": "oa",
+        "ms": 33.599999997764826,
+        "syncMs": 0.5,
+        "layoutMs": 1.5,
+        "settledMs": 181,
+        "first": true
+       },
+       "steadyMs": {
+        "n": 2,
+        "median": 33.7,
+        "min": 31.5,
+        "max": 33.7,
+        "mean": 32.6,
+        "p90": 33.7
+       },
+       "steadySyncMs": {
+        "n": 2,
+        "median": 0.5,
+        "min": 0.3,
+        "max": 0.5,
+        "mean": 0.4,
+        "p90": 0.5
+       },
+       "steadyLayoutMs": {
+        "n": 2,
+        "median": 3.3,
+        "min": 1.9,
+        "max": 3.3,
+        "mean": 2.6,
+        "p90": 3.3
+       },
+       "steadySettledMs": {
+        "n": 2,
+        "median": 66.7,
+        "min": 64,
+        "max": 66.7,
+        "mean": 65.35,
+        "p90": 66.7
        }
       },
       "sz": {
        "first": {
         "from": "oa",
         "to": "sz",
-        "ms": 35.80000000074506,
+        "ms": 22,
         "syncMs": 0.8999999985098839,
-        "settledMs": 69.19999999925494,
+        "layoutMs": 2.699999999254942,
+        "settledMs": 55.29999999701977,
         "first": true
        },
        "steadyMs": {
         "n": 2,
-        "median": 33.3,
+        "median": 33.4,
         "min": 33.2,
-        "max": 33.3,
-        "mean": 33.25,
-        "p90": 33.3
+        "max": 33.4,
+        "mean": 33.3,
+        "p90": 33.4
        },
        "steadySyncMs": {
         "n": 2,
-        "median": 0.4,
-        "min": 0.4,
-        "max": 0.4,
-        "mean": 0.4,
-        "p90": 0.4
+        "median": 1,
+        "min": 0.7,
+        "max": 1,
+        "mean": 0.85,
+        "p90": 1
+       },
+       "steadyLayoutMs": {
+        "n": 2,
+        "median": 3.9,
+        "min": 1.7,
+        "max": 3.9,
+        "mean": 2.8,
+        "p90": 3.9
        },
        "steadySettledMs": {
         "n": 2,
-        "median": 66.7,
-        "min": 66.6,
-        "max": 66.7,
-        "mean": 66.65,
-        "p90": 66.7
+        "median": 67.7,
+        "min": 66.9,
+        "max": 67.7,
+        "mean": 67.3,
+        "p90": 67.7
        }
       }
      },
@@ -329,69 +399,206 @@
    "homeHtmlGzip": 76620,
    "homeHtmlBrotli": 63471,
    "apiDataBytes": 114137,
-   "apiDataGzip": 9300,
-   "apiDataBrotli": 6623,
+   "apiDataGzip": 9299,
+   "apiDataBrotli": 6628,
    "engines": {
     "chromium": {
      "interactiveMs": {
       "n": 2,
-      "median": 103,
-      "min": 89.3,
-      "max": 103,
-      "mean": 96.15,
-      "p90": 103
+      "median": 102,
+      "min": 96.2,
+      "max": 102,
+      "mean": 99.1,
+      "p90": 102
      },
      "domContentLoadedMs": {
       "n": 2,
-      "median": 43.9,
-      "min": 42.5,
-      "max": 43.9,
-      "mean": 43.2,
-      "p90": 43.9
+      "median": 46,
+      "min": 46,
+      "max": 46,
+      "mean": 46,
+      "p90": 46
      },
      "loadMs": {
       "n": 2,
-      "median": 45.1,
-      "min": 43.8,
-      "max": 45.1,
-      "mean": 44.45,
-      "p90": 45.1
+      "median": 47.4,
+      "min": 47.3,
+      "max": 47.4,
+      "mean": 47.35,
+      "p90": 47.4
      },
      "switchMs": {
       "n": 14,
-      "median": 33.2,
-      "min": 30.4,
-      "max": 34.7,
-      "mean": 32.7,
-      "p90": 34.2
+      "median": 33.4,
+      "min": 33.1,
+      "max": 34.1,
+      "mean": 33.45,
+      "p90": 34
      },
      "switchSettledMs": {
       "n": 14,
-      "median": 66.6,
-      "min": 63.4,
-      "max": 69.2,
-      "mean": 66.47,
-      "p90": 68.4
+      "median": 66.7,
+      "min": 66.1,
+      "max": 67.4,
+      "mean": 66.67,
+      "p90": 67.1
      },
      "switchSyncMs": {
       "n": 14,
       "median": 0.4,
       "min": 0.2,
       "max": 0.6,
-      "mean": 0.41,
-      "p90": 0.6
+      "mean": 0.39,
+      "p90": 0.5
+     },
+     "switchLayoutMs": {
+      "n": 14,
+      "median": 1.9,
+      "min": 1.1,
+      "max": 4.4,
+      "mean": 2.24,
+      "p90": 3.9
      },
      "firstVisitMs": {
       "n": 6,
-      "median": 33.3,
-      "min": 30.9,
-      "max": 35.2,
-      "mean": 32.8,
-      "p90": 35.2
+      "median": 33.4,
+      "min": 33,
+      "max": 33.9,
+      "mean": 33.43,
+      "p90": 33.9
      },
      "byTab": {
       "kb": {
        "first": null,
+       "steadyMs": {
+        "n": 2,
+        "median": 33.4,
+        "min": 33.3,
+        "max": 33.4,
+        "mean": 33.35,
+        "p90": 33.4
+       },
+       "steadySyncMs": {
+        "n": 2,
+        "median": 0.5,
+        "min": 0.2,
+        "max": 0.5,
+        "mean": 0.35,
+        "p90": 0.5
+       },
+       "steadyLayoutMs": {
+        "n": 2,
+        "median": 1.9,
+        "min": 1.8,
+        "max": 1.9,
+        "mean": 1.85,
+        "p90": 1.9
+       },
+       "steadySettledMs": {
+        "n": 2,
+        "median": 66.6,
+        "min": 66.5,
+        "max": 66.6,
+        "mean": 66.55,
+        "p90": 66.6
+       }
+      },
+      "cj": {
+       "first": {
+        "from": "kb",
+        "to": "cj",
+        "ms": 33.400000002235174,
+        "syncMs": 0.5,
+        "layoutMs": 15.900000002235174,
+        "settledMs": 65.90000000223517,
+        "first": true
+       },
+       "steadyMs": {
+        "n": 2,
+        "median": 34,
+        "min": 33.4,
+        "max": 34,
+        "mean": 33.7,
+        "p90": 34
+       },
+       "steadySyncMs": {
+        "n": 2,
+        "median": 0.4,
+        "min": 0.3,
+        "max": 0.4,
+        "mean": 0.35,
+        "p90": 0.4
+       },
+       "steadyLayoutMs": {
+        "n": 2,
+        "median": 4.4,
+        "min": 3.9,
+        "max": 4.4,
+        "mean": 4.15,
+        "p90": 4.4
+       },
+       "steadySettledMs": {
+        "n": 2,
+        "median": 66.7,
+        "min": 66.1,
+        "max": 66.7,
+        "mean": 66.4,
+        "p90": 66.7
+       }
+      },
+      "xy": {
+       "first": {
+        "from": "cj",
+        "to": "xy",
+        "ms": 33.900000002235174,
+        "syncMs": 0.6999999992549419,
+        "layoutMs": 4.300000000745058,
+        "settledMs": 66.90000000223517,
+        "first": true
+       },
+       "steadyMs": {
+        "n": 2,
+        "median": 34.1,
+        "min": 33.4,
+        "max": 34.1,
+        "mean": 33.75,
+        "p90": 34.1
+       },
+       "steadySyncMs": {
+        "n": 2,
+        "median": 0.6,
+        "min": 0.5,
+        "max": 0.6,
+        "mean": 0.55,
+        "p90": 0.6
+       },
+       "steadyLayoutMs": {
+        "n": 2,
+        "median": 2.5,
+        "min": 2.5,
+        "max": 2.5,
+        "mean": 2.5,
+        "p90": 2.5
+       },
+       "steadySettledMs": {
+        "n": 2,
+        "median": 67.4,
+        "min": 66.8,
+        "max": 67.4,
+        "mean": 67.1,
+        "p90": 67.4
+       }
+      },
+      "js": {
+       "first": {
+        "from": "xy",
+        "to": "js",
+        "ms": 33,
+        "syncMs": 1,
+        "layoutMs": 4.699999999254942,
+        "settledMs": 99.19999999925494,
+        "first": true
+       },
        "steadyMs": {
         "n": 2,
         "median": 33.4,
@@ -408,133 +615,40 @@
         "mean": 0.3,
         "p90": 0.3
        },
-       "steadySettledMs": {
+       "steadyLayoutMs": {
         "n": 2,
-        "median": 66.5,
-        "min": 63.9,
-        "max": 66.5,
-        "mean": 65.2,
-        "p90": 66.5
-       }
-      },
-      "cj": {
-       "first": {
-        "from": "kb",
-        "to": "cj",
-        "ms": 31,
-        "syncMs": 0.4000000022351742,
-        "settledMs": 65.19999999925494,
-        "first": true
-       },
-       "steadyMs": {
-        "n": 2,
-        "median": 33.9,
-        "min": 30.9,
-        "max": 33.9,
-        "mean": 32.4,
-        "p90": 33.9
-       },
-       "steadySyncMs": {
-        "n": 2,
-        "median": 0.3,
-        "min": 0.3,
-        "max": 0.3,
-        "mean": 0.3,
-        "p90": 0.3
+        "median": 1.6,
+        "min": 1.5,
+        "max": 1.6,
+        "mean": 1.55,
+        "p90": 1.6
        },
        "steadySettledMs": {
         "n": 2,
-        "median": 68.4,
-        "min": 64.2,
-        "max": 68.4,
-        "mean": 66.3,
-        "p90": 68.4
-       }
-      },
-      "xy": {
-       "first": {
-        "from": "cj",
-        "to": "xy",
-        "ms": 30.899999998509884,
-        "syncMs": 0.6999999992549419,
-        "settledMs": 64,
-        "first": true
-       },
-       "steadyMs": {
-        "n": 2,
-        "median": 34.2,
-        "min": 33,
-        "max": 34.2,
-        "mean": 33.6,
-        "p90": 34.2
-       },
-       "steadySyncMs": {
-        "n": 2,
-        "median": 0.6,
-        "min": 0.6,
-        "max": 0.6,
-        "mean": 0.6,
-        "p90": 0.6
-       },
-       "steadySettledMs": {
-        "n": 2,
-        "median": 67.5,
-        "min": 66.9,
-        "max": 67.5,
-        "mean": 67.2,
-        "p90": 67.5
-       }
-      },
-      "js": {
-       "first": {
-        "from": "xy",
-        "to": "js",
-        "ms": 33,
-        "syncMs": 1,
-        "settledMs": 118.80000000074506,
-        "first": true
-       },
-       "steadyMs": {
-        "n": 2,
-        "median": 32.6,
-        "min": 30.4,
-        "max": 32.6,
-        "mean": 31.5,
-        "p90": 32.6
-       },
-       "steadySyncMs": {
-        "n": 2,
-        "median": 0.5,
-        "min": 0.5,
-        "max": 0.5,
-        "mean": 0.5,
-        "p90": 0.5
-       },
-       "steadySettledMs": {
-        "n": 2,
-        "median": 66.3,
-        "min": 63.4,
-        "max": 66.3,
-        "mean": 64.85,
-        "p90": 66.3
+        "median": 66.7,
+        "min": 66.4,
+        "max": 66.7,
+        "mean": 66.55,
+        "p90": 66.7
        }
       },
       "ks": {
        "first": {
         "from": "js",
         "to": "ks",
-        "ms": 33.30000000074506,
-        "syncMs": 0.30000000074505806,
-        "settledMs": 66.60000000149012,
+        "ms": 33.600000001490116,
+        "syncMs": 0.19999999925494194,
+        "layoutMs": 1.6000000014901161,
+        "settledMs": 66.40000000223517,
         "first": true
        },
        "steadyMs": {
         "n": 2,
-        "median": 34.7,
-        "min": 33.7,
-        "max": 34.7,
-        "mean": 34.2,
-        "p90": 34.7
+        "median": 33.4,
+        "min": 33.1,
+        "max": 33.4,
+        "mean": 33.25,
+        "p90": 33.4
        },
        "steadySyncMs": {
         "n": 2,
@@ -544,73 +658,13 @@
         "mean": 0.35,
         "p90": 0.4
        },
-       "steadySettledMs": {
+       "steadyLayoutMs": {
         "n": 2,
-        "median": 69.2,
-        "min": 66.6,
-        "max": 69.2,
-        "mean": 67.9,
-        "p90": 69.2
-       }
-      },
-      "oa": {
-       "first": {
-        "from": "ks",
-        "to": "oa",
-        "ms": 33.399999998509884,
-        "syncMs": 0.5999999977648258,
-        "settledMs": 63.599999997764826,
-        "first": true
-       },
-       "steadyMs": {
-        "n": 2,
-        "median": 33.2,
-        "min": 32,
-        "max": 33.2,
-        "mean": 32.6,
-        "p90": 33.2
-       },
-       "steadySyncMs": {
-        "n": 2,
-        "median": 0.4,
-        "min": 0.2,
-        "max": 0.4,
-        "mean": 0.3,
-        "p90": 0.4
-       },
-       "steadySettledMs": {
-        "n": 2,
-        "median": 67.5,
-        "min": 67.3,
-        "max": 67.5,
-        "mean": 67.4,
-        "p90": 67.5
-       }
-      },
-      "sz": {
-       "first": {
-        "from": "oa",
-        "to": "sz",
-        "ms": 35.19999999925494,
-        "syncMs": 0.6999999992549419,
-        "settledMs": 69.80000000074506,
-        "first": true
-       },
-       "steadyMs": {
-        "n": 2,
-        "median": 32,
-        "min": 30.5,
-        "max": 32,
-        "mean": 31.25,
-        "p90": 32
-       },
-       "steadySyncMs": {
-        "n": 2,
-        "median": 0.5,
-        "min": 0.5,
-        "max": 0.5,
-        "mean": 0.5,
-        "p90": 0.5
+        "median": 1.3,
+        "min": 1.1,
+        "max": 1.3,
+        "mean": 1.2,
+        "p90": 1.3
        },
        "steadySettledMs": {
         "n": 2,
@@ -619,6 +673,92 @@
         "max": 66.6,
         "mean": 66.45,
         "p90": 66.6
+       }
+      },
+      "oa": {
+       "first": {
+        "from": "ks",
+        "to": "oa",
+        "ms": 33.29999999701977,
+        "syncMs": 0.5,
+        "layoutMs": 1.7999999970197678,
+        "settledMs": 66.59999999776483,
+        "first": true
+       },
+       "steadyMs": {
+        "n": 2,
+        "median": 33.5,
+        "min": 33.3,
+        "max": 33.5,
+        "mean": 33.4,
+        "p90": 33.5
+       },
+       "steadySyncMs": {
+        "n": 2,
+        "median": 0.4,
+        "min": 0.3,
+        "max": 0.4,
+        "mean": 0.35,
+        "p90": 0.4
+       },
+       "steadyLayoutMs": {
+        "n": 2,
+        "median": 2.7,
+        "min": 2.6,
+        "max": 2.7,
+        "mean": 2.65,
+        "p90": 2.7
+       },
+       "steadySettledMs": {
+        "n": 2,
+        "median": 66.8,
+        "min": 66.7,
+        "max": 66.8,
+        "mean": 66.75,
+        "p90": 66.8
+       }
+      },
+      "sz": {
+       "first": {
+        "from": "oa",
+        "to": "sz",
+        "ms": 33.400000002235174,
+        "syncMs": 0.6999999992549419,
+        "layoutMs": 3.199999999254942,
+        "settledMs": 66.80000000074506,
+        "first": true
+       },
+       "steadyMs": {
+        "n": 2,
+        "median": 33.4,
+        "min": 33.3,
+        "max": 33.4,
+        "mean": 33.35,
+        "p90": 33.4
+       },
+       "steadySyncMs": {
+        "n": 2,
+        "median": 0.5,
+        "min": 0.4,
+        "max": 0.5,
+        "mean": 0.45,
+        "p90": 0.5
+       },
+       "steadyLayoutMs": {
+        "n": 2,
+        "median": 1.8,
+        "min": 1.8,
+        "max": 1.8,
+        "mean": 1.8,
+        "p90": 1.8
+       },
+       "steadySettledMs": {
+        "n": 2,
+        "median": 67.1,
+        "min": 66.7,
+        "max": 67.1,
+        "mean": 66.9,
+        "p90": 67.1
        }
       }
      },
@@ -629,5 +769,5 @@
    }
   }
  },
- "note": "7 个 tab：kb 课表 / cj 成绩 / xy 学业 / js 空教室 / ks 考试 / oa 通知 / sz 设置。ms = 点击→双 rAF；settledMs = 点击→页面内 fetch 全部完成→双 rAF。interactive = 导航开始→#grid 出现课程格→双 rAF。预置 localStorage 跳过成绩页首访说明弹窗。"
+ "note": "7 个 tab：kb 课表 / cj 成绩 / xy 学业 / js 空教室 / ks 考试 / oa 通知 / sz 设置。ms = 点击→双 rAF；settledMs = 点击→页面内 fetch 全部完成→双 rAF。interactive = 导航开始→课表网格出现第一个课程块（#grid .cls）→双 rAF；layoutMs = 点击→强制样式与布局完成（不受帧率量化）。预置 localStorage 跳过成绩页首访说明弹窗。"
 }
