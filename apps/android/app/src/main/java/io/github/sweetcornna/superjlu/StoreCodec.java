@@ -14,7 +14,8 @@ final class StoreCodec {
     private static final byte[] KEY_MAGIC = "JLUK1".getBytes(StandardCharsets.US_ASCII);
     private static final int NONCE_SIZE = 12;
     private static final int TAG_SIZE = 16;
-    private static final int RECORD_HEADER = RECORD_MAGIC.length + Long.BYTES + 1;
+    static final int RECORD_HEADER = RECORD_MAGIC.length + Long.BYTES + 1;
+    static final int RECORD_PREFIX = RECORD_HEADER + NONCE_SIZE;
     static final long MAX_REVISION = (1L << 53) - 1;
 
     record Record(long rev, boolean deleted, byte[] data) {}
@@ -71,6 +72,14 @@ final class StoreCodec {
         cipher.updateAAD(blob, 0, RECORD_HEADER);
         int offset = RECORD_HEADER + NONCE_SIZE;
         return new Record(revision, flags == 1, cipher.doFinal(blob, offset, blob.length - offset));
+    }
+
+    static long legacyRevision(byte[] header) {
+        if (header.length < RECORD_HEADER || !Arrays.equals(RECORD_MAGIC, Arrays.copyOf(header, RECORD_MAGIC.length))) {
+            return 0;
+        }
+        long revision = ByteBuffer.wrap(header, RECORD_MAGIC.length, Long.BYTES).getLong();
+        return revision > 0 && revision <= MAX_REVISION ? revision : 0;
     }
 
     static byte[] wrap(Cipher cipher, byte[] master) throws GeneralSecurityException {

@@ -24,6 +24,7 @@ public class StoreCodecTest {
             long revision = 1 + seeded.nextLong((1L << 53) - 1);
             boolean deleted = seeded.nextBoolean();
             byte[] blob = StoreCodec.sealRecord(key, "test", nonce, value, revision, deleted);
+            assertEquals(revision, StoreCodec.legacyRevision(Arrays.copyOf(blob, StoreCodec.RECORD_HEADER)));
             var record = StoreCodec.openRecord(key, "test", blob);
             assertEquals(revision, record.rev());
             assertEquals(deleted, record.deleted());

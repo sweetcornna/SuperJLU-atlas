@@ -122,6 +122,7 @@ public final class HostRegression extends Instrumentation {
     }
 
     private void versionedStoreBridge() throws Exception {
+        app().store = new HostStore(storeFixture());
         launch();
         var protocol = new HostProtocol(activity, operations());
         check(bridge(protocol, "info").getJSONObject("result").getJSONArray("capabilities").toString()
@@ -166,9 +167,7 @@ public final class HostRegression extends Instrumentation {
         long stale = reader.getVersioned("sample").rev();
         long staleMissing = reader.getVersioned("unused").rev();
         var record = new File(fixture.getFilesDir(), "store/sample.enc");
-        byte[] damaged = Files.readAllBytes(record.toPath());
-        damaged[damaged.length - 1] ^= 1;
-        Files.write(record.toPath(), damaged);
+        damageTag(record);
         check(writer.get("sample") == JSONObject.NULL, "record was not quarantined");
         writer.set("sample", "new", null);
         check(reader.compareAndSet("sample", stale, "stale", null) == null, "old CAS overwrote the new record");
@@ -182,44 +181,98 @@ public final class HostRegression extends Instrumentation {
         writer.set("sample", "fresh", null);
         check(reader.compareAndSet("sample", previous, "stale", null) == null, "old CAS survived manual reset");
         check(reader.getVersioned("sample").rev() > previous, "manual reset reused a revision");
+
+        // Resume a quarantine after its generation and record-directory move have committed.
+        var control = fixture.getNoBackupFilesDir();
+        var archive = new File(control, "quarantine-interrupted");
+        check(archive.mkdir(), "partial quarantine directory");
+        long interruptedBase = writer.getVersioned("unused").rev() + (1L << 32);
+        Files.write(new File(control, "storage-reset.moving").toPath(), WireJson.object(
+                "reason", "corrupt", "directory", archive.getName(), "base", interruptedBase)
+                .toString().getBytes(StandardCharsets.UTF_8));
+        Files.write(new File(control, "storage.generation").toPath(),
+                java.nio.ByteBuffer.allocate(Long.BYTES).putLong(interruptedBase).array());
+        android.system.Os.rename(new File(fixture.getFilesDir(), "store").getPath(), new File(archive, "store").getPath());
+        var reopened = new HostStore(fixture);
+        check(reopened.getVersioned("sample").rev() == interruptedBase, "restart advanced the generation twice");
+        check(new File(archive, "host/storage-key.wrapped").isFile(), "restart did not finish quarantine");
+
+        // The old format allowed revisions beyond the first generation's normal range.
+        var legacy = storeFixture();
+        var keys = new FaultyKeys();
+        var oldStore = new HostStore(legacy, keys);
+        oldStore.set("sample", "seed", null);
+        var legacyRecord = new File(legacy.getFilesDir(), "store/sample.enc");
+        var key = fixtureMaster(legacy, keys);
+        long legacyRevision = (1L << 32) + 50;
+        Files.write(legacyRecord.toPath(), fixtureRecord(key, "sample", legacyRevision, "legacy"));
+        check(oldStore.getVersioned("sample").rev() == legacyRevision, "old JLUT2 revision changed");
+        damageTag(legacyRecord);
+        check(oldStore.get("sample") == JSONObject.NULL, "old JLUT2 file was not isolated");
+        oldStore.set("sample", "new", null);
+        check(oldStore.getVersioned("sample").rev() > legacyRevision, "legacy revision reused");
+    }
+
+    private static void damageTag(File record) throws Exception {
+        byte[] damaged = Files.readAllBytes(record.toPath());
+        damaged[damaged.length - 1] ^= 1;
+        Files.write(record.toPath(), damaged);
     }
 
     private void silentFileChangesReachPage() throws Exception {
         var fixture = storeFixture();
-        var writer = new HostStore(fixture);
+        var keys = new FaultyKeys();
+        var writer = new HostStore(fixture, keys);
         app().store = writer;
         writer.set("before", "initial", null);
         var parent = fixture.getFilesDir();
         var directory = new File(parent, "store");
         var before = new File(directory, "before.enc");
-        byte[] initial = Files.readAllBytes(before.toPath());
+        var key = fixtureMaster(fixture, keys);
         launch();
         waitFor(() -> "\"function\"".equals(webValue("typeof fixtureCall")));
         webValue("fixtureCall('ui.ready'); true");
         waitFor(this::pageVisible);
 
-        var staged = new File(directory, "silent.enc.new");
-        var committed = new File(directory, "silent.enc");
-        Files.write(staged.toPath(), initial);
+        var staged = new File(directory, "before.enc.new");
+        Files.write(staged.toPath(), fixtureRecord(key, "before", 2, "replacement"));
         long started = SystemClock.elapsedRealtime();
-        silentMove(staged, committed);
-        waitFor(() -> storeEventIncludes("silent"));
+        silentMove(staged, before);
+        waitFor(() -> storeEventIncludes("before"));
         long replaceMs = SystemClock.elapsedRealtime() - started;
+        check("replacement".equals(writer.get("before")), "replacement was not readable");
         webValue("fixtureEvents.length = 0; true");
 
         var moved = new File(parent, "isolated");
         started = SystemClock.elapsedRealtime();
         silentMove(directory, moved);
-        waitFor(() -> storeEventIncludes("before") && storeEventIncludes("silent"));
+        waitFor(() -> storeEventIncludes("before"));
         long moveMs = SystemClock.elapsedRealtime() - started;
         webValue("fixtureEvents.length = 0; true");
 
         check(directory.mkdir(), "recreate store directory");
         staged = new File(directory, "reborn.enc.new");
-        Files.write(staged.toPath(), initial);
-        silentMove(staged, new File(directory, "reborn.enc"));
+        var reborn = new File(directory, "reborn.enc");
+        Files.write(staged.toPath(), fixtureRecord(key, "reborn", 1, "created"));
+        silentMove(staged, reborn);
+        waitFor(() -> storeEventIncludes("reborn"));
+        webValue("fixtureEvents.length = 0; true");
+        damageTag(reborn);
+        waitFor(() -> storeEventIncludes("reborn"));
+        webValue("fixtureEvents.length = 0; true");
+        check(reborn.delete(), "delete fixture record");
         waitFor(() -> storeEventIncludes("reborn"));
         android.util.Log.i("SuperJLUStoreWatch", "replace_ms=" + replaceMs + " directory_move_ms=" + moveMs);
+    }
+
+    private static SecretKey fixtureMaster(android.content.Context fixture, FaultyKeys keys) throws Exception {
+        var wrapped = new File(fixture.getFilesDir(), "host/storage-key.wrapped");
+        return new SecretKeySpec(StoreCodec.unwrap(keys.get(), Files.readAllBytes(wrapped.toPath())), "AES");
+    }
+
+    private static byte[] fixtureRecord(SecretKey key, String name, long rev, String value) throws Exception {
+        return StoreCodec.sealRecord(key, name, new java.security.SecureRandom().generateSeed(12),
+                WireJson.encode(value).getBytes(StandardCharsets.UTF_8), rev, false);
     }
 
     private boolean storeEventIncludes(String key) throws Exception {
@@ -239,6 +292,7 @@ public final class HostRegression extends Instrumentation {
         waitFor(this::pageVisible);
         String key = "race-" + java.util.UUID.randomUUID();
         app().store.set(key, 0, "seed");
+        long initial = app().store.getVersioned(key).rev();
         var sockets = new ArrayBlockingQueue<android.os.Messenger>(1);
         var replies = new ArrayBlockingQueue<Bundle>(1);
         var connection = new android.content.ServiceConnection() {
@@ -259,17 +313,17 @@ public final class HostRegression extends Instrumentation {
                 return true;
             }));
             request.getData().putString("name", key);
-            request.getData().putLong("firstRevision", 1);
+            request.getData().putLong("firstRevision", initial);
             request.arg1 = 40;
             second.send(request);
-            int local = StoreRaceService.increment(app().store, key, 40, 1);
+            int local = StoreRaceService.increment(app().store, key, 40, initial);
             Bundle remote = replies.poll(10, TimeUnit.SECONDS);
             check(remote != null && !remote.containsKey("error"), "worker: " + remote);
             check(remote.getInt("pid") != android.os.Process.myPid(), "same process");
             int conflicts = local + remote.getInt("conflicts");
             check(conflicts >= 1, "the two writers started with different revisions");
             var finalRecord = app().store.getVersioned(key);
-            check(((Number) finalRecord.value()).intValue() == 80 && finalRecord.rev() == 81, finalRecord.toString());
+            check(((Number) finalRecord.value()).intValue() == 80 && finalRecord.rev() == initial + 80, finalRecord.toString());
             waitFor(() -> "true".equals(webValue("fixtureEvents.some(e => e.names?.includes('" + key + "-peer'))")));
             android.util.Log.i("SuperJLUStoreRace", "pid=" + android.os.Process.myPid() + " worker=" + remote.getInt("pid")
                     + " value=" + finalRecord.value() + " revision=" + finalRecord.rev() + " conflicts=" + conflicts);
@@ -493,6 +547,20 @@ public final class HostRegression extends Instrumentation {
                     : WidgetSnapshot.UPDATE_PROMPT;
             check(expected.equals(labels[i]), "unexpected widget text: " + labels[i]);
         }
+        data.put("coveredThrough", JSONObject.NULL).getJSONArray("sessions").put(new JSONObject("""
+                {"title":"个人课程","place":"A101","start":"2026-12-07T11:00","end":"2026-12-07T12:00","color":"#a05030"}
+                """));
+        var knownCourses = WidgetSnapshot.parse(data);
+        runOnMainSync(() -> {
+            var parent = new FrameLayout(app);
+            for (int kind = WidgetRenderer.TODAY; kind <= WidgetRenderer.WEEK; kind++) {
+                var view = WidgetRenderer.render(app, kind, knownCourses, now).apply(app, parent);
+                String heading = ((TextView) view.findViewById(R.id.widget_heading)).getText().toString();
+                check((kind == WidgetRenderer.NEXT ? "个人课程" : WidgetSnapshot.UPDATE_PROMPT).equals(heading), heading);
+                check(WidgetSnapshot.UPDATE_PROMPT.equals(
+                        ((TextView) view.findViewById(R.id.widget_empty)).getText()), "missing update prompt");
+            }
+        });
     }
 
     private static String widgetEmptyText(FrameLayout parent, int kind, WidgetSnapshot snapshot, long now) {
@@ -504,7 +572,7 @@ public final class HostRegression extends Instrumentation {
         var fixture = resetFixture == null ? storeFixture() : storeFixture(resetFixture);
         app().store = new HostStore(fixture);
         app().store.set("core_state", "fixture", null);
-        Files.write(new File(fixture.getFilesDir(), "store/core_state.enc").toPath(), new byte[]{0});
+        damageTag(new File(fixture.getFilesDir(), "store/core_state.enc"));
         check(app().store.get("core_state") == JSONObject.NULL, "fixture was not isolated");
         launch();
         waitFor(() -> "\"function\"".equals(webValue("typeof fixtureCall")));
@@ -541,7 +609,7 @@ public final class HostRegression extends Instrumentation {
         app().store = new HostStore(fixture);
         app().store.set("core_state", "encrypted", null);
         var record = new File(fixture.getFilesDir(), "store/core_state.enc");
-        java.nio.file.Files.write(record.toPath(), new byte[]{0});
+        damageTag(record);
         launchCore();
         waitFor(() -> pageVisible() && "\"corrupt\"".equals(webValue(
                 "window.__androidE2E?.app.state.get().storageReset?.reason")));

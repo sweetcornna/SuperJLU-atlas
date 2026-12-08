@@ -3,8 +3,6 @@ package io.github.sweetcornna.superjlu;
 import android.Manifest;
 import android.app.Activity;
 import android.app.NotificationManager;
-import android.content.BroadcastReceiver;
-import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
@@ -53,6 +51,7 @@ public final class MainActivity extends Activity {
     private JSONObject network;
     private ConnectivityManager connectivity;
     private HostProtocol bridge;
+    private StoreEvents storeEvents;
     private SystemOperations system;
     private HostProtocol.Reply notificationPermission;
     private int top, left, right, bottom;
@@ -70,18 +69,6 @@ public final class MainActivity extends Activity {
         @Override public void onAvailable(Network active) { networkChanged(); }
         @Override public void onLost(Network active) { networkChanged(); }
         @Override public void onCapabilitiesChanged(Network active, NetworkCapabilities caps) { networkChanged(); }
-    };
-
-    private final BroadcastReceiver storeEvents = new BroadcastReceiver() {
-        @Override public void onReceive(Context context, Intent intent) {
-            String name = intent.getStringExtra(StoreEvents.NAME);
-            if (name == null) {
-                if (uiReady) dispatchStorageReset();
-            } else if (!bridge.storeSource.equals(intent.getStringExtra(StoreEvents.SOURCE))) {
-                if (uiReady) storeChanged(new JSONArray().put(name));
-                else pendingStoreNames.add(name);
-            }
-        }
     };
 
     @SuppressWarnings("deprecation")
@@ -140,7 +127,7 @@ public final class MainActivity extends Activity {
             entry = WebAssets.ORIGIN + path;
         }
         createWebView();
-        StoreEvents.register(this, storeEvents);
+        storeEvents = new StoreEvents(app.store, app.state, change -> main.post(() -> onStoreChanged(change)));
         connectivity = getSystemService(ConnectivityManager.class);
         connectivity.registerDefaultNetworkCallback(networkCallback);
         networkChanged();
@@ -288,10 +275,6 @@ public final class MainActivity extends Activity {
         uiReady = true;
         for (JSONObject event : pendingEvents.values()) sendEvent(event);
         pendingEvents.clear();
-        if (!pendingStoreNames.isEmpty()) {
-            storeChanged(new JSONArray(pendingStoreNames));
-            pendingStoreNames.clear();
-        }
         dispatchStorageReset();
         Log.i("SuperJLUStartup", "ui.ready process_ms=" + (SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime()));
         showAfterFrame(true);
@@ -338,6 +321,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        storeEvents.refresh();
         event(WireJson.object("type", "resume"));
         if (splash.getVisibility() == View.GONE) resumeSchedules();
     }
@@ -401,8 +385,19 @@ public final class MainActivity extends Activity {
         if (port != null) port.postMessage(new WebMessage(WireJson.object("event", value).toString()));
     }
 
-    private void storeChanged(JSONArray names) {
-        sendEvent(WireJson.object("type", "storeChanged", "names", names));
+    private void onStoreChanged(StoreEvents.Change change) {
+        if (isDestroyed()) return;
+        if (uiReady) sendStorageReset(change.reset());
+        change.sources().forEach((name, source) -> {
+            if (!bridge.storeSource.equals(source)) pendingStoreNames.add(name);
+        });
+        flushStoreNames();
+    }
+
+    private void flushStoreNames() {
+        if (!uiReady || pendingStoreNames.isEmpty()) return;
+        sendEvent(WireJson.object("type", "storeChanged", "names", new JSONArray(pendingStoreNames)));
+        pendingStoreNames.clear();
     }
 
     private void dispatchStorageReset() {
@@ -410,15 +405,21 @@ public final class MainActivity extends Activity {
         app.state.execute(() -> {
             try {
                 var reset = app.store.pendingReset();
-                if (reset != null) main.post(() -> {
-                    if (isDestroyed() || !uiReady || port != target || reset.id().equals(sentResetId)) return;
-                    sentResetId = reset.id();
-                    sendEvent(WireJson.object("type", "storageReset", "reason", reset.reason(), "resetId", reset.id()));
+                main.post(() -> {
+                    if (isDestroyed() || !uiReady || port != target) return;
+                    sendStorageReset(reset);
+                    flushStoreNames();
                 });
             } catch (Exception error) {
                 Log.e("SuperJLUBridge", "Could not deliver storage reset", error);
             }
         });
+    }
+
+    private void sendStorageReset(HostStore.ResetNotice reset) {
+        if (reset == null || reset.id().equals(sentResetId)) return;
+        sentResetId = reset.id();
+        sendEvent(WireJson.object("type", "storageReset", "reason", reset.reason(), "resetId", reset.id()));
     }
 
     // API 33 and later use the OnBackInvokedCallback registered above.
@@ -495,7 +496,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
-        unregisterReceiver(storeEvents);
+        storeEvents.close();
         connectivity.unregisterNetworkCallback(networkCallback);
         destroyWebView();
         super.onDestroy();
