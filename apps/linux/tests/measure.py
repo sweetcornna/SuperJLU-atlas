@@ -31,14 +31,19 @@ def memory_tree(pid):
 
 trials = []
 for trial in range(int(sys.argv[2])):
-    with subprocess.Popen([sys.argv[1]], stdout=subprocess.PIPE, text=True) as app:
+    with subprocess.Popen([sys.argv[1]], stdout=subprocess.PIPE, bufsize=0) as app:
         try:
-            if not select.select([app.stdout], [], [], 15)[0]:
-                raise RuntimeError('ui.ready did not arrive')
-            line = app.stdout.readline()
-            match = re.fullmatch(r'SuperJLU ui.ready (\d+\.\d+) ms\n', line)
+            deadline = time.monotonic() + 15
+            match = None
+            while select.select([app.stdout], [], [], max(0, deadline - time.monotonic()))[0]:
+                line = app.stdout.readline()
+                if not line:
+                    break
+                match = re.fullmatch(rb'SuperJLU ui.ready (\d+\.\d+) ms\n', line)
+                if match:
+                    break
             if not match:
-                raise RuntimeError(f'Missing ui.ready: {line!r}')
+                raise RuntimeError('ui.ready did not arrive')
             time.sleep(2)
             tree = memory_tree(app.pid)
             main_rss, main_private = tree[app.pid]
