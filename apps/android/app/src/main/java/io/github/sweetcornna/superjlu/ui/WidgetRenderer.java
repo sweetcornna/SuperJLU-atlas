@@ -41,7 +41,12 @@ public final class WidgetRenderer {
             heading += " · " + WidgetSnapshot.date(now, "MM/dd") + "–"
                     + WidgetSnapshot.date(data.nextWeek(now) - 1, "MM/dd");
         }
-        if (kind == TODAY ? data.needsUpdate(now) : data.needsWeekUpdate(now)) empty = WidgetSnapshot.UPDATE_PROMPT;
+        if (kind == TODAY ? data.needsUpdate(now) : data.needsWeekUpdate(now)) {
+            empty = WidgetSnapshot.UPDATE_PROMPT;
+            if ((kind == TODAY && !data.today(now).isEmpty()) || (kind == WEEK && !data.week(now).isEmpty())) {
+                heading = empty;
+            }
+        }
         view.setTextViewText(R.id.widget_heading, heading);
         view.setTextViewText(R.id.widget_empty, empty);
         return view;
