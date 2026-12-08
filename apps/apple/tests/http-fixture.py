@@ -22,4 +22,5 @@ class Fixture(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
-ThreadingHTTPServer(("127.0.0.1", 18091), Fixture).serve_forever()
+if __name__ == "__main__":
+    ThreadingHTTPServer(("127.0.0.1", 18091), Fixture).serve_forever()

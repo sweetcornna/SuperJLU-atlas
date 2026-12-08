@@ -1,26 +1,44 @@
 #!/usr/bin/env python3
 """Exercise the bundled core over MCP and isolate CLI bridge behavior with a fixture."""
 import base64
+from contextlib import contextmanager
+from http.server import ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
 import shutil
-import socket
+from runpy import run_path
 import subprocess
 import sys
 import tempfile
+from threading import Thread
 from time import monotonic
 from uuid import uuid4
 
 
 app, scratch = map(Path, sys.argv[1:])
 fixture = Path(__file__).with_name("core-fixture.js")
-with tempfile.TemporaryDirectory(prefix="cli-test-", dir=scratch) as tmp, socket.socket() as port:
+app_id = "io.github.sweetcornna.superjlu"
+
+
+@contextmanager
+def isolated_school():
+    handler = run_path(Path(__file__).with_name("http-fixture.py"))["Fixture"]
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        worker = Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        profile = f"school-simulator-{server.server_port}"
+        try:
+            yield server.server_port, profile
+        finally:
+            server.shutdown()
+            worker.join()
+            subprocess.run(["security", "delete-generic-password", "-s", f"{app_id}.{profile}", "-a", "storage-key"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+with tempfile.TemporaryDirectory(prefix="cli-test-", dir=scratch) as tmp, isolated_school() as (port_number, profile):
     tmp = Path(tmp)
-    port.bind(("127.0.0.1", 0))
-    port_number = port.getsockname()[1]
-    profile = f"school-simulator-{port_number}"
-    app_id = "io.github.sweetcornna.superjlu"
     bundle = tmp / "SuperJLU.app"
     shutil.copytree(app, bundle)
     fixture_destination = bundle / "Contents" / "Resources" / "core.iife.js"
@@ -94,7 +112,7 @@ with tempfile.TemporaryDirectory(prefix="cli-test-", dir=scratch) as tmp, socket
     readonly_mcp("profile with an existing file")
 
     shutil.copyfile(fixture, fixture_destination)
-    env = {**os.environ, "SUPERJLU_SCHOOL_SIMULATOR": "http://127.0.0.1:18091", "JLU_SCHEDULE_CSV": str(imported)}
+    env["JLU_SCHEDULE_CSV"] = str(imported)
     for source in (str(imported), "-"):
         files = run("files", source, exported, stdin=content)
         assert files.returncode == 0, files
