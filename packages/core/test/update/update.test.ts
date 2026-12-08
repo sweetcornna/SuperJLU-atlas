@@ -1,0 +1,27 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { compareVersions, createUpdateModule } from '../../src/update/index.ts';
+import { fakeHost } from '../network/fake.ts';
+
+test('R1：安卓版只请求 Atlas 的公开正式发布', async () => {
+  const repo = 'sweetcornna/SuperJLU-atlas';
+  const url = 'https://github.com/' + repo + '/releases/tag/v2.0.0';
+  const host = fakeHost(async req => {
+    assert.equal(req.method, 'GET');
+    assert.equal(req.url, `https://api.github.com/repos/${repo}/releases/latest`);
+    assert.ok(req.headers.every(([name]) => !/cookie|authorization/i.test(name)));
+    return { status: 200, url: req.url, headers: [],
+      body: Buffer.from(JSON.stringify({ tag_name: 'v2.0.0', html_url: url, body: '发行说明' })).toString('base64') };
+  });
+  host.info = async () => ({ platform: 'android', appVersion: '1.3.4' }) as Awaited<ReturnType<typeof host.info>>;
+  assert.deepEqual(await createUpdateModule({ host }).check(), { latest: '2.0.0', url, notes: '发行说明' });
+});
+
+test('core-B53：SemVer 预发布、构建元数据和任意长度数字', () => {
+  assert.equal(compareVersions('v1.3.5-beta', '1.3.5'), -1);
+  assert.equal(compareVersions('1.0.0-beta.11', '1.0.0-beta.2'), 1);
+  assert.equal(compareVersions('1.0.0+some', '1.0.0+other'), 0);
+  assert.equal(compareVersions('1.2.3-gamma', '1.2.3-1'), 1);
+  assert.equal(compareVersions('999999999999999999.1.0', '999999999999999998.1.0'), 1);
+  assert.equal(compareVersions('1.2.3garbage', '1.2.3'), null);
+});
