@@ -4,20 +4,24 @@ import type { TimetableSlot } from '../timetable/index.ts';
 import { resolvePlanCourses } from './plan-matching.ts';
 import type { CompletionData, PlanData, PlanNode } from './plan.ts';
 
-export function renderCompletion(meta: CompletionData | null, plan: PlanData | null, grades: Grade[],
-  slots: TimetableSlot[], includeScheduleOnly = true): Completion | null {
-  if (!meta && !plan) return null;
+export function mergePlanNodes(tree: PlanNode[], completion: PlanNode[]): PlanNode[] {
   const known = new Map<string, PlanNode>();
-  for (const node of plan?.nodes ?? []) known.set(node.code, node);
-  for (const node of meta?.groups ?? []) {
+  for (const node of tree) known.set(node.code, node);
+  for (const node of completion) {
     const existing = known.get(node.code);
     known.set(node.code, existing ? {
       ...existing, required: existing.required ?? node.required, earned: node.earned || existing.earned, parent: existing.parent || node.parent,
     } : node);
   }
+  return [...known.values()];
+}
 
+export function renderCompletion(meta: CompletionData | null, plan: PlanData | null, grades: Grade[],
+  slots: TimetableSlot[], includeScheduleOnly = true): Completion | null {
+  if (!meta && !plan) return null;
+  const nodes = mergePlanNodes(plan?.nodes ?? [], meta?.groups ?? []);
   const courses = plan ? resolvePlanCourses(plan.courses, grades, slots) : [];
-  const { roots, extras } = renderPlanGroups([...known.values()], courses);
+  const { roots, extras } = renderPlanGroups(nodes, courses);
   if (plan && includeScheduleOnly) {
     const names = new Set(plan.courses.map(course => course.name));
     const codes = new Set(plan.courses.map(course => course.code));

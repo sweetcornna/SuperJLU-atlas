@@ -1,15 +1,17 @@
 // Field mappings and read-only endpoints ported from the pinned SuperJLU modules (MIT).
-const {parseScore,parseGrades,parseExam,normalizePlan,planNodes,renderPlanGroups,resolvePlanCourses,validDay,addDays,weekdayOf,localISO,inExamTermBoundary,precedingTerm,examStatus,pendingExam}=require('../../vendor/offline');
+const {parseScore,parseGrades,parseExam,normalizePlan,planNodes,mergePlanNodes,renderPlanGroups,resolvePlanCourses,validDay,addDays,weekdayOf,localISO,inExamTermBoundary,precedingTerm,examStatus,pendingExam}=require('../../vendor/offline');
 const {failure,resolveUrl,parseUrl}=require('./http'),{decode,attr}=require('./cas');
 const s=v=>v===null||v===undefined?'':String(v).trim().replace(/^(-?\d+)\.0$/,'$1');
 const number=v=>s(v)!==''&&Number.isFinite(Number(v))?Number(v):null;
 const pick=(r,keys)=>{for(const k of keys)if(s(r[k]))return s(r[k]);return '';};
 const passed=v=>/^(通过|合格|已修|已完成|是|true|1)$/.test(s(v))||parseScore(v)>=60;
+const stopsRead=e=>['SCHOOL_SESSION_EXPIRED','LOGIN_CANCELLED','SCHOOL_DATA_LIMIT','UNTRUSTED_REDIRECT'].includes(e.code);
 function course(r){
   const name=s(r.KCM),weekday=Number(r.SKXQ),start=Number(r.KSJC),end=Number(r.JSJC),weeks=[];
   [...s(r.SKZC)].forEach((x,i)=>{if(x==='1')weeks.push(i+1);});
   if(!name||!weeks.length||!Number.isInteger(weekday)||weekday<1||weekday>7||!Number.isInteger(start)||!Number.isInteger(end)||start<1||end<start||end>20)return null;
-  return {name,code:s(r.KCH)||undefined,teacher:[...new Set(s(r.SKJS).split(',').map(x=>x.split('/')[0].trim()).filter(Boolean))].join(','),location:s(r.JASMC)||'待定',weekday,start,end,weeks};
+  return {name,code:s(r.KCH)||undefined,classId:s(r.JXBID)||undefined,
+    teacher:[...new Set(s(r.SKJS).split(',').map(x=>x.split('/')[0].trim()).filter(Boolean))].join(','),location:s(r.JASMC)||'待定',weekday,start,end,weeks};
 }
 function grades(rows) {
   return parseGrades(rows).map(g=>({
@@ -34,28 +36,31 @@ function completion(summary,plan,rows) {
     const required=number(g.YQXF),earned=number(g.WCXF);return {name:s(g.KZM)||s(g.KCXZDM_DISPLAY)||'未命名课组',required,earned,passed:passed(g.SFTG),missing:required!==null&&earned!==null?Math.max(0,required-earned):null};
   })};
 }
-function applyPlanCredits(groups, rows, courses) {
+function applyPlanCredits(groups, rows, treeRows, courses) {
   const namedRows = rows.map((row, i) => ({...row, KZH: s(row.KZH) || `wechat:${i}`, KZM: groups[i].name}));
-  const {groups: byCode} = renderPlanGroups(planNodes(namedRows), courses);
-  groups.forEach((group, i) => {
-    const {earned} = byCode.get(namedRows[i].KZH);
-    if (group.earned === null && earned === 0) return;
-    group.earned = earned;
-    if (group.required !== null) {
-      group.missing = Math.max(0, group.required - group.earned);
-      group.passed = group.passed || group.missing === 0;
-    }
+  const completed = new Map(namedRows.map((row, i) => [row.KZH, groups[i].passed]));
+  const nodes = mergePlanNodes(planNodes(treeRows), planNodes(namedRows));
+  const {groups: byCode} = renderPlanGroups(nodes, courses);
+  return nodes.map(node => {
+    const {name, earned: total, inProgress} = byCode.get(node.code);
+    const {required} = node, earned = total || node.earned;
+    const missing = required !== null && earned !== null ? Math.max(0, required - earned) : null;
+    return {name, required, earned, inProgress, missing, passed: completed.get(node.code) === true || missing === 0};
   });
 }
 class SchoolData {
   constructor(client){this.client=client;this.context={};this.roomMeta=null;}
   async refresh(previous) {
     const c=this.client;c.requireLogin();const data=JSON.parse(JSON.stringify(previous)),failures=[],updated={...data.module_updated};let successes=0,studentId='';
-    const step=async(key,fn)=>{try{data[key]=await fn();updated[key]=new Date().toISOString();successes++;}catch(e){if(['SCHOOL_SESSION_EXPIRED','LOGIN_CANCELLED','SCHOOL_DATA_LIMIT','UNTRUSTED_REDIRECT'].includes(e.code))throw e;failures.push(key);}};
+    const step=async(key,fn)=>{try{data[key]=await fn();updated[key]=new Date().toISOString();successes++;}catch(e){if(stopsRead(e))throw e;failures.push(key);}};
     await c.enter('wdkb');
     const terms=await c.query('wdkb','modules/jshkcb/dqxnxq.do',{},'dqxnxq');
     const term=terms[0]&&s(terms[0].DM);if(!term)throw failure('学校未返回当前学期，请稍后重试','SCHOOL_FORMAT_CHANGED');
-    await step('courses',async()=> (await c.query('wdkb','modules/xskcb/cxxszhxqkb.do',{XNXQDM:term},'cxxszhxqkb')).map(course).filter(Boolean));
+    let schoolCourses=data.courses||[];
+    await step('courses',async()=>{
+      schoolCourses=(await c.query('wdkb','modules/xskcb/cxxszhxqkb.do',{XNXQDM:term},'cxxszhxqkb')).map(course).filter(Boolean);
+      return schoolCourses.map(({classId,...slot})=>slot);
+    });
     await step('calendar',async()=>{const bits=term.split('-'),xq=bits.pop(),r=await c.query('wdkb','modules/xskcb/cxxljc.do',{XN:bits.join('-'),XQ:xq},'cxxljc');return calendar(r[0]||{},term);});
     await step('periods',async()=>{const p=periods(await c.query('wdkb','modules/jshkcb/jc.do',{},'jc'));if(!Object.keys(p).length)throw failure('学校未返回节次时间');return p;});
     await step('grades',async()=>{
@@ -69,7 +74,7 @@ class SchoolData {
       const read=async term=>{
         let rows;
         try{rows=await c.query('studentWdksapApp','WdksapController/cxxsksap.do',{requestParamStr:JSON.stringify({XNXQDM:term,'*order':'-KSRQ,-KSSJMS'})},'cxxsksap');}
-        catch(e){if(['SCHOOL_SESSION_EXPIRED','LOGIN_CANCELLED','SCHOOL_DATA_LIMIT','UNTRUSTED_REDIRECT'].includes(e.code))throw e;rows=await c.query('studentWdksapApp','modules/wdksap/wdksap.do',{XNXQDM:term},'wdksap');}
+        catch(e){if(stopsRead(e))throw e;rows=await c.query('studentWdksapApp','modules/wdksap/wdksap.do',{XNXQDM:term},'wdksap');}
         return rows.map(row=>{
           const originalTerm=s(row.XNXQDM)||term;
           const exam=parseExam(row,originalTerm);
@@ -106,8 +111,16 @@ class SchoolData {
       await c.enter('xywccx');
       const rows=await c.query('xywccx','modules/xywccx/cxscfakzkc.do',this.context,'cxscfakzkc',true);
       const planGrades=(data.grades||[]).map(({code,name,score,term})=>({code,name,scoreText:score,term}));
-      const courses=resolvePlanCourses(normalizePlan(rows),planGrades,data.courses||[]).filter(({course})=>course.name);
-      if(groupRows.length)applyPlanCredits(data.completion.groups,groupRows,courses);
+      const courses=resolvePlanCourses(normalizePlan(rows),planGrades,schoolCourses).filter(({course})=>course.name);
+      if(data.completion&&!failures.includes('completion')){
+        const querySetting=JSON.stringify([{name:'PYFADM',value:s(plan.PYFADM)||this.context.PYFADM,linkOpt:'AND',builder:'equal'}]);
+        let treeRows=[];
+        try{
+          await c.enter('xsfacx');
+          treeRows=await c.query('xsfacx','modules/pyfacxepg/kzcx.do',{querySetting},'kzcx',true);
+        }catch(e){if(stopsRead(e))throw e;}
+        data.completion.groups=applyPlanCredits(data.completion.groups,groupRows,treeRows,courses);
+      }
       return {courses:courses.map(({course:{name,code,credit,group,nature},term,score,status})=>({name,code,credit,group,nature,term,score,status}))};
     });
     if(!successes)throw failure('本次未能同步任何模块，请稍后重试');
