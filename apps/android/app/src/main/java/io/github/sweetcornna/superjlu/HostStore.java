@@ -47,12 +47,26 @@ final class HostStore {
     private final File moving;
     private final File pending;
     private final SharedPreferences prefs;
+    private final WrappingKeys wrappingKeys;
     private final SecureRandom random = new SecureRandom();
     private SecretKey master;
     private byte[] loadedWrap;
 
     HostStore(Context context) {
+        this(context, new WrappingKeys() {
+            @Override public SecretKey get() throws Exception {
+                return (SecretKey) androidKeys().getKey(ALIAS, null);
+            }
+
+            @Override public boolean contains() throws Exception {
+                return androidKeys().containsAlias(ALIAS);
+            }
+        });
+    }
+
+    HostStore(Context context, WrappingKeys wrappingKeys) {
         this.context = context;
+        this.wrappingKeys = wrappingKeys;
         publicDir = new File(context.getFilesDir(), "store");
         privateDir = new File(context.getFilesDir(), "host");
         controlDir = context.getNoBackupFilesDir();
@@ -207,9 +221,9 @@ final class HostStore {
 
         var keys = androidKeys();
         try {
-            var wrapping = (SecretKey) keys.getKey(ALIAS, null);
+            var wrapping = wrappingKeys.get();
             if (wrapping != null) {
-                setKey(StoreCodec.unwrap(wrapping, bytes), bytes);
+                setKey(wrappingKeys.unwrap(wrapping, bytes), bytes);
                 return;
             }
         } catch (GeneralSecurityException unreadable) {
@@ -221,7 +235,7 @@ final class HostStore {
     private SecretKey key() throws Exception {
         if (master != null) return master;
         var keys = androidKeys();
-        var wrapping = (SecretKey) keys.getKey(ALIAS, null);
+        var wrapping = wrappingKeys.get();
         if (wrapping == null) {
             var generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
             generator.init(new KeyGenParameterSpec.Builder(ALIAS,
@@ -363,6 +377,14 @@ final class HostStore {
             try { unlink(staging); }
             catch (IOException cleanup) { error.addSuppressed(cleanup); }
             throw new IOException("无法提交存储文件", error);
+        }
+    }
+
+    interface WrappingKeys {
+        SecretKey get() throws Exception;
+        boolean contains() throws Exception;
+        default byte[] unwrap(SecretKey key, byte[] bytes) throws GeneralSecurityException {
+            return StoreCodec.unwrap(key, bytes);
         }
     }
 
