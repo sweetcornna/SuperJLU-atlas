@@ -13,25 +13,41 @@ public final class WidgetRows extends RemoteViewsService {
         int kind = Integer.parseInt(intent.getData().getPathSegments().get(0));
         var app = (ShellApp) getApplication();
         return new RemoteViewsFactory() {
-            private List<WidgetSnapshot.Session> rows = Collections.emptyList();
+            private record Rows(List<WidgetSnapshot.Session> sessions, HostStore.PublicationStamp stamp) {}
+            private volatile Rows rows = new Rows(Collections.emptyList(), null);
             @Override public void onCreate() {}
             @Override public void onDestroy() {}
             @Override public void onDataSetChanged() {
                 try {
-                    rows = app.state.submit(() -> {
-                        var snapshot = Widgets.load(app);
+                    rows = app.state.submit(() -> app.store.withLock(() -> {
+                        var snapshot = Widgets.loadLocked(app);
                         long now = System.currentTimeMillis();
-                        return kind == WidgetRenderer.TODAY ? snapshot.today(now) : snapshot.week(now);
-                    }).get();
+                        var sessions = kind == WidgetRenderer.TODAY ? snapshot.today(now) : snapshot.week(now);
+                        return new Rows(sessions, app.store.publicationStampLocked(Widgets.SNAPSHOT));
+                    })).get();
                 } catch (java.util.concurrent.ExecutionException error) {
                     Log.e("SuperJLUWidget", "Could not read widget rows", error.getCause());
-                    rows = Collections.emptyList();
+                    rows = new Rows(Collections.emptyList(), null);
                 } catch (InterruptedException error) {
                     Thread.currentThread().interrupt();
                 }
             }
-            @Override public int getCount() { return rows.size(); }
-            @Override public RemoteViews getViewAt(int position) { return WidgetRenderer.row(app, rows.get(position)); }
+            @Override public int getCount() { return rows.sessions().size(); }
+            @Override public RemoteViews getViewAt(int position) {
+                Rows current = rows;
+                if (position < 0 || position >= current.sessions().size()) return null;
+                try {
+                    return app.state.submit(() -> app.store.withLock(() -> {
+                        if (!app.store.publicationStampLocked(Widgets.SNAPSHOT).equals(current.stamp())) return null;
+                        return WidgetRenderer.row(app, current.sessions().get(position));
+                    })).get();
+                } catch (java.util.concurrent.ExecutionException error) {
+                    Log.e("SuperJLUWidget", "Could not render widget row", error.getCause());
+                } catch (InterruptedException error) {
+                    Thread.currentThread().interrupt();
+                }
+                return null;
+            }
             @Override public RemoteViews getLoadingView() { return null; }
             @Override public int getViewTypeCount() { return 1; }
             @Override public long getItemId(int position) { return position; }

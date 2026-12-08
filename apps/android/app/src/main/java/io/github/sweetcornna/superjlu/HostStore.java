@@ -8,6 +8,8 @@ import android.security.keystore.KeyProperties;
 import android.system.ErrnoException;
 import android.system.Os;
 import android.system.OsConstants;
+import android.util.Base64;
+import android.util.Log;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -30,6 +32,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 import javax.crypto.AEADBadTagException;
 import javax.crypto.Cipher;
@@ -58,6 +61,10 @@ final class HostStore {
     private final File pending;
     private final File forgetting;
     final File generation;
+    final File cleanup;
+    private final File generationHighWater;
+    private final File notificationIds;
+    Consumer<String> resetCheckpoint;
     private final File legacyHighWater;
     private final SharedPreferences prefs;
     private final WrappingKeys wrappingKeys;
@@ -65,6 +72,7 @@ final class HostStore {
     private final HashMap<String, LocalWrite> localWrites = new HashMap<>();
     private SecretKey master;
     private byte[] loadedWrap;
+    private long verifiedBase = -1;
 
     HostStore(Context context) {
         this(context, new WrappingKeys() {
@@ -99,6 +107,9 @@ final class HostStore {
         pending = new File(controlDir, "storage-reset.pending");
         forgetting = new File(controlDir, "storage-forget.pending");
         generation = new File(controlDir, "storage.generation");
+        generationHighWater = new File(controlDir, "storage.generation-high-water");
+        cleanup = new File(controlDir, "storage-cleanup.pending");
+        notificationIds = new File(controlDir, "storage-notifications");
         legacyHighWater = new File(controlDir, "storage.legacy-high-water");
         prefs = context.getSharedPreferences("host-prefs", Context.MODE_PRIVATE);
     }
@@ -108,7 +119,7 @@ final class HostStore {
         return value;
     }
 
-    record Versioned(Object value, long rev, boolean deleted) {}
+    record Versioned(Object value, long rev, boolean deleted, long generation) {}
 
     Object get(String name) throws Exception {
         return getVersioned(name).value();
@@ -137,30 +148,26 @@ final class HostStore {
             var currentRecord = publicRecord(name);
             long current = currentRecord.rev();
             if (expected != null && expected != current) return null;
-            long base = revisionBase();
+            long base = currentRecord.generation();
             if (current == StoreCodec.MAX_REVISION || (base != 0 && current - base == REVISION_SPAN - 1)) {
                 throw new IOException("存储修订号已用尽");
             }
-            long next = current + 1;
-            byte[] blob = StoreCodec.sealRecord(key(), name, nonce(), encode(value), next, deleted);
-            if (base == 0 && next >= REVISION_SPAN) rememberLegacyRevision(next);
             boolean forget = name.equals(CORE_STATE) && credentialForgotten(currentRecord.value(), value);
+            long next = forget ? nextRevisionBase() + 1 : current + 1;
+            byte[] blob = StoreCodec.sealRecord(key(), name, nonce(), encode(value), next, deleted);
+            if (!forget && base == 0 && next >= REVISION_SPAN) rememberHighWater(next, false);
             byte[] prefix = forget || source != null ? Arrays.copyOf(blob, StoreCodec.RECORD_PREFIX) : null;
             if (forget) {
-                // The journal names this exact ciphertext commit by revision and nonce.
-                write(forgetting, prefix);
-                syncDirectory(controlDir);
+                persistIntent(forgetting, WireJson.object("prefix", Base64.encodeToString(prefix, Base64.NO_WRAP),
+                        "base", next - 1, "archives", new JSONArray(quarantines(Long.MAX_VALUE)),
+                        "notifications", notificationsToWithdraw()));
             }
             long inode = write(file(publicDir, name), blob, source != null);
             if (source == null) localWrites.remove(name);
             else localWrites.put(name, new LocalWrite(prefix, inode, source));
             if (forget) {
-                try {
-                    finishForgottenAccount();
-                } catch (IOException error) {
-                    // The credential change has committed. The journal remains for the next storage access.
-                    android.util.Log.e("SuperJLUStore", "Could not remove forgotten account archives", error);
-                }
+                maintainForgottenAccount();
+                maintainArchives();
             }
             if (name.equals(CORE_STATE) && value instanceof JSONObject archive && archive.has(RESET_RECEIPT)) {
                 try {
@@ -246,17 +253,55 @@ final class HostStore {
     }
 
     Object internal(String name) throws Exception {
-        return locked(() -> {
-            byte[] blob = read(file(privateDir, name));
-            return blob == null ? JSONObject.NULL : decode(StoreCodec.open(master, name, blob));
-        });
+        return withLock(() -> publicationLocked(name).payload());
     }
 
     void internal(String name, Object value) throws Exception {
-        locked(() -> {
-            write(file(privateDir, name), StoreCodec.seal(key(), name, nonce(), encode(value)));
+        withLock(() -> {
+            publishLocked(name, null, value);
             return null;
         });
+    }
+
+    record Publication(long generation, Long basis, Object payload) {}
+
+    // Callers keep the store lock through the synchronous AlarmManager or AppWidgetManager update.
+    void publishLocked(String name, Long basis, Object payload) throws Exception {
+        loadKey();
+        if (basis != null && publicRecord(CORE_STATE).rev() != basis) {
+            throw new HostFailure("conflict", "课表档案已更新");
+        }
+        writePublicationLocked(name, new Publication(revisionBase(), basis, payload));
+    }
+
+    Publication publicationLocked(String name) throws Exception {
+        byte[] blob = read(file(privateDir, name));
+        if (blob == null) return new Publication(revisionBase(), null, JSONObject.NULL);
+        loadKey();
+        long base = revisionBase();
+        if (master == null) return new Publication(base, null, JSONObject.NULL);
+        Object decoded = decode(StoreCodec.open(master, name, blob));
+        if (!(decoded instanceof JSONObject envelope) || !envelope.has("_androidPublication")) {
+            return new Publication(base, null, decoded);
+        }
+        if (envelope.getLong("_androidPublication") != base) return new Publication(base, null, JSONObject.NULL);
+        return new Publication(base, envelope.isNull("basis") ? null : envelope.getLong("basis"), envelope.get("payload"));
+    }
+
+    void writePublicationLocked(String name, Publication publication) throws Exception {
+        var envelope = WireJson.object("_androidPublication", publication.generation(),
+                "basis", publication.basis(), "payload", publication.payload());
+        write(file(privateDir, name), StoreCodec.seal(key(), name, nonce(), encode(envelope)));
+        syncDirectory(privateDir);
+    }
+
+    record PublicationStamp(long generation, String noncePrefix) {}
+
+    PublicationStamp publicationStampLocked(String name) throws IOException {
+        var record = file(privateDir, name);
+        var backup = sibling(record, ".bak");
+        byte[] prefix = readPrefix(backup.isFile() ? backup : record, StoreCodec.SEALED_PREFIX);
+        return new PublicationStamp(revisionBase(), prefix == null ? null : WireJson.base64(prefix));
     }
 
     private Versioned publicRecord(String name) throws Exception {
@@ -273,8 +318,9 @@ final class HostStore {
         if (blob == null) return missingRecord();
         StoreCodec.Record record = StoreCodec.openRecord(master, name, blob);
         try {
-            var result = new Versioned(decode(record.data()), record.rev(), record.deleted());
-            if (record.rev() >= REVISION_SPAN && !generation.exists()) rememberLegacyRevision(record.rev());
+            long base = revisionBase();
+            if (base == 0 && record.rev() >= REVISION_SPAN) rememberHighWater(record.rev(), false);
+            var result = new Versioned(decode(record.data()), Math.max(base, record.rev()), record.deleted(), base);
             return result;
         } catch (JSONException invalid) {
             throw new GeneralSecurityException("存储记录内容无效", invalid);
@@ -282,36 +328,71 @@ final class HostStore {
     }
 
     private Versioned missingRecord() throws IOException {
-        return new Versioned(JSONObject.NULL, revisionBase(), true);
+        long base = revisionBase();
+        return new Versioned(JSONObject.NULL, base, true, base);
     }
 
     long revisionBase() throws IOException {
-        byte[] bytes = read(generation);
-        if (bytes == null) return 0;
-        if (bytes.length != Long.BYTES) throw new IOException("存储代次无效");
-        long base = ByteBuffer.wrap(bytes).getLong();
-        if (base < REVISION_SPAN || base >= StoreCodec.MAX_REVISION) throw new IOException("存储代次无效");
+        long base = readGeneration();
+        if (base < 0) throw new IOException("存储代次无效");
+        if (base != verifiedBase || base == 0) {
+            var water = highWater();
+            if (water.generation() && water.revision() > base) throw new IOException("存储代次缺失或已回退");
+            if (base != 0) rememberHighWater(base, true);
+            verifiedBase = base;
+        }
         return base;
     }
 
+    private long readGeneration() throws IOException {
+        if (generation.isDirectory()) return -1;
+        byte[] bytes = read(generation);
+        if (bytes == null) return 0;
+        long base = bytes.length == Long.BYTES ? readLong(bytes) : StoreCodec.readCheckedRevision(bytes, -1);
+        return base >= REVISION_SPAN && base < StoreCodec.MAX_REVISION ? base : -1;
+    }
+
     private long nextRevisionBase() throws IOException {
-        long base = revisionBase();
-        long next = base + REVISION_SPAN;
-        if (base == 0) next = Math.max(next, legacyRevisionHighWater() + 1);
+        long legacy = legacyHighWater.isFile() ? readLong(read(legacyHighWater)) : 0;
+        var water = highWater();
+        long floor = water.generation() ? water.revision() + REVISION_SPAN : water.revision() + 1;
+        long next = Math.max(Math.max(0, readGeneration()) + REVISION_SPAN, Math.max(floor, legacy + 1));
         if (next >= StoreCodec.MAX_REVISION) throw new IOException("存储代次已用尽");
         return next;
     }
 
-    private long legacyRevisionHighWater() throws IOException {
-        byte[] bytes = read(legacyHighWater);
-        return bytes == null ? 0 : ByteBuffer.wrap(bytes).getLong();
+    private static long readLong(byte[] bytes) {
+        if (bytes == null || bytes.length != Long.BYTES) return -1;
+        long value = ByteBuffer.wrap(bytes).getLong();
+        return value >= 0 && value < StoreCodec.MAX_REVISION ? value : -1;
     }
 
-    private void rememberLegacyRevision(long rev) throws IOException {
-        // Old writers could use more than 32 bits. Reserve any authenticated revision before returning it.
-        if (rev > legacyRevisionHighWater()) {
-            write(legacyHighWater, ByteBuffer.allocate(Long.BYTES).putLong(rev).array());
+    // The complemented value reserves a whole generation. A nonnegative value reserves a legacy revision.
+    private record GenerationWater(long revision, boolean generation) {}
+
+    private GenerationWater highWater() throws IOException {
+        byte[] bytes = read(generationHighWater);
+        if (bytes == null) return new GenerationWater(0, false);
+        long value = StoreCodec.readCheckedRevision(bytes, Long.MAX_VALUE);
+        long revision = value < 0 ? ~value : value;
+        if (revision >= StoreCodec.MAX_REVISION) throw new IOException("存储代次高水位校验失败");
+        return new GenerationWater(revision, value < 0);
+    }
+
+    private void rememberHighWater(long rev, boolean generation) throws IOException {
+        var previous = highWater();
+        if (rev <= previous.revision()) return;
+        write(generationHighWater, StoreCodec.checkedRevision(generation ? ~rev : rev));
+        syncDirectory(controlDir);
+    }
+
+    private void commitGeneration(long base) throws IOException {
+        rememberHighWater(base, true);
+        if (readGeneration() != base) {
+            write(generation, StoreCodec.checkedRevision(base));
+            syncDirectory(controlDir);
         }
+        verifiedBase = base;
     }
 
     static String recordName(String filename) {
@@ -339,13 +420,20 @@ final class HostStore {
     }
 
     <T> T withLock(Work<T> operation) throws Exception {
+        return withFileLock(() -> {
+            finishQuarantine();
+            maintainForgottenAccount();
+            maintainArchives();
+            return operation.run();
+        });
+    }
+
+    private <T> T withFileLock(Work<T> operation) throws Exception {
         synchronized (PROCESS_LOCK) {
             mkdir(controlDir);
             // Every process locks the same stable inode, including while the archive is moved.
             try (var stream = new FileOutputStream(new File(controlDir, "storage.lock"), true);
                  var lock = stream.getChannel().lock()) {
-                finishQuarantine();
-                finishForgottenAccount();
                 return operation.run();
             }
         }
@@ -439,9 +527,12 @@ final class HostStore {
 
     private void beginReset(String reason) throws Exception {
         String directory = QUARANTINE_PREFIX + UUID.randomUUID();
-        write(moving, encode(WireJson.object("reason", reason, "directory", directory,
-                "base", nextRevisionBase())));
-        syncDirectory(controlDir);
+        var archives = reason == null ? quarantines(Long.MAX_VALUE) : new TreeSet<String>();
+        if (reason == null) archives.add(directory);
+        persistIntent(moving, WireJson.object("reason", reason, "directory", directory,
+                "base", nextRevisionBase(), "archives", new JSONArray(archives),
+                "notifications", notificationsToWithdraw()));
+        checkpoint("intent");
         finishQuarantine();
     }
 
@@ -450,32 +541,94 @@ final class HostStore {
         if (move == null) return;
         var notice = new JSONObject(new String(move, StandardCharsets.UTF_8));
         var archive = new File(controlDir, notice.getString("directory"));
-        if (!notice.has("base")) {
-            // Finish a reset journal left by an older app, including a directory that already moved.
-            notice.put("base", nextRevisionBase());
-            write(moving, encode(notice));
+        boolean explicit = notice.isNull("reason");
+        if (!notice.has("base") || !notice.has("archives") || !notice.has("notifications")) {
+            // Upgrade an interrupted reset from a previous Android build.
+            if (!notice.has("base")) notice.put("base", nextRevisionBase());
+            var archives = explicit ? quarantines(Long.MAX_VALUE) : new TreeSet<String>();
+            if (explicit) archives.add(archive.getName());
+            notice.put("archives", new JSONArray(archives)).put("notifications", notificationsToWithdraw());
+            persistIntent(moving, notice);
         }
-        // Replay writes the same generation even if the previous process already moved the directories.
-        write(generation, ByteBuffer.allocate(Long.BYTES).putLong(notice.getLong("base")).array());
         mkdir(archive);
         if (publicDir.exists()) rename(publicDir, new File(archive, "store"));
+        checkpoint("store-moved");
         if (privateDir.exists()) rename(privateDir, new File(archive, "host"));
+        checkpoint("host-moved");
+        if (readGeneration() < 0) rename(generation, new File(archive, generation.getName()));
         localWrites.clear();
-        if (notice.isNull("reason")) {
+        master = null;
+        loadedWrap = null;
+        mkdir(publicDir.getParentFile());
+        syncDirectory(publicDir.getParentFile());
+        syncDirectory(archive);
+        syncDirectory(controlDir);
+        commitGeneration(notice.getLong("base"));
+        checkpoint("generation");
+        clearEffects(notice.getJSONArray("notifications"), false);
+        if (explicit) {
             unlink(sibling(pending, ".bak"));
+            checkpoint("pending-backup");
             unlink(pending);
-            removeQuarantines(Long.MAX_VALUE);
-            if (!prefs.edit().remove(SCHEDULE_NOTICE_PERIODS).commit()) throw new IOException("无法清除课表通知记录");
-            Reminders.clear(context);
-            Widgets.clear(context);
-            mkdir(publicDir.getParentFile());
-            syncDirectory(publicDir.getParentFile());
-            syncDirectory(controlDir);
+            checkpoint("pending");
+            // An explicit reset already captured every existing archive under this lock.
+            persistIntent(cleanup, notice.getJSONArray("archives"));
             unlink(moving);
-            syncDirectory(controlDir);
         } else {
             rename(moving, pending);
         }
+        syncDirectory(controlDir);
+        checkpoint("moving");
+    }
+
+    private void clearEffects(JSONArray notifications, boolean activeDirectories) throws Exception {
+        if (activeDirectories) {
+            for (String name : new String[]{Reminders.PLAN, Widgets.SNAPSHOT}) {
+                File record = file(privateDir, name);
+                unlink(sibling(record, ".bak"));
+                unlink(record);
+            }
+            if (privateDir.isDirectory()) syncDirectory(privateDir);
+        }
+        if (!prefs.edit().remove(SCHEDULE_NOTICE_PERIODS).commit()) throw new IOException("无法清除课表通知记录");
+        checkpoint("history");
+        Reminders.clear(context, notifications);
+        checkpoint("notifications");
+        unlink(notificationIds);
+        checkpoint("notification-ids");
+        Widgets.clear(context);
+        checkpoint("widgets");
+    }
+
+    private JSONArray postedNotifications() throws JSONException, IOException {
+        byte[] raw = read(notificationIds);
+        return raw == null ? new JSONArray() : new JSONArray(new String(raw, StandardCharsets.UTF_8));
+    }
+
+    private JSONArray notificationsToWithdraw() {
+        try {
+            return postedNotifications();
+        } catch (IOException | JSONException invalid) {
+            // Android can still withdraw this app's entire notification namespace.
+            Log.w("SuperJLUStore", "Could not read posted notification IDs", invalid);
+            return new JSONArray();
+        }
+    }
+
+    void rememberNotification(String id) throws Exception {
+        var ids = notificationsToWithdraw();
+        for (int i = 0; i < ids.length(); i++) if (id.equals(ids.getString(i))) return;
+        ids.put(id);
+        persistIntent(notificationIds, ids);
+    }
+
+    private void checkpoint(String step) {
+        if (BuildConfig.DEBUG && resetCheckpoint != null) resetCheckpoint.accept(step);
+    }
+
+    private void persistIntent(File path, Object intent) throws IOException {
+        write(path, encode(intent));
+        syncDirectory(controlDir);
     }
 
     private static boolean credentialForgotten(Object current, Object proposed) {
@@ -492,47 +645,119 @@ final class HostStore {
         return false;
     }
 
-    private void finishForgottenAccount() throws IOException {
-        if (!forgetting.exists()) return;
-        byte[] commit = read(forgetting);
-        if (commit == null) return;
-        if (Arrays.equals(commit, recordPrefix(CORE_STATE))) {
-            syncDirectory(publicDir);
-            removeQuarantines(Long.MAX_VALUE);
+    private void finishForgottenAccount() throws Exception {
+        byte[] bytes = read(forgetting);
+        if (bytes == null) return;
+        // R6 wrote the ciphertext prefix alone.
+        if (bytes.length == StoreCodec.RECORD_PREFIX) {
+            if (Arrays.equals(bytes, recordPrefix(CORE_STATE))) queueArchives(new JSONArray(quarantines(Long.MAX_VALUE)));
+        } else {
+            var intent = new JSONObject(new String(bytes, StandardCharsets.UTF_8));
+            byte[] prefix = Base64.decode(intent.getString("prefix"), Base64.NO_WRAP);
+            long base = intent.getLong("base");
+            long active = readGeneration();
+            if (active <= base && (active == base || Arrays.equals(prefix, recordPrefix(CORE_STATE)))) {
+                syncDirectory(publicDir);
+                commitGeneration(base);
+                clearEffects(intent.getJSONArray("notifications"), true);
+                queueArchives(intent.getJSONArray("archives"));
+            }
         }
         unlink(forgetting);
+        syncDirectory(controlDir);
+    }
+
+    private void maintainForgottenAccount() {
+        try {
+            finishForgottenAccount();
+        } catch (Exception error) {
+            Log.w("SuperJLUStore", "Could not finish forgotten account cleanup; will retry", error);
+        }
     }
 
     void pruneQuarantines() throws Exception {
         withLock(() -> {
-            removeQuarantines(System.currentTimeMillis() - QUARANTINE_RETENTION_MS);
+            queueArchives(new JSONArray(quarantines(System.currentTimeMillis() - QUARANTINE_RETENTION_MS)));
+            maintainArchives();
             return null;
         });
     }
 
-    private void removeQuarantines(long cutoff) throws IOException {
+    private TreeSet<String> quarantines(long cutoff) throws IOException {
         File[] archives = controlDir.listFiles((dir, name) -> name.startsWith(QUARANTINE_PREFIX));
         if (archives == null) throw new IOException("无法读取隔离目录");
-        for (File archive : archives) {
-            if (archive.lastModified() <= cutoff) removeTree(archive);
+        var names = new TreeSet<String>();
+        for (File archive : archives) if (archive.lastModified() <= cutoff) names.add(archive.getName());
+        return names;
+    }
+
+    private TreeSet<String> cleanupArchives() throws IOException, JSONException {
+        byte[] stored = read(cleanup);
+        var result = new TreeSet<String>();
+        if (stored != null) appendArchives(result, new JSONArray(new String(stored, StandardCharsets.UTF_8)));
+        return result;
+    }
+
+    private static void appendArchives(TreeSet<String> names, JSONArray list) throws JSONException {
+        for (int i = 0; i < list.length(); i++) {
+            String name = list.getString(i);
+            if (!name.startsWith(QUARANTINE_PREFIX) || name.contains("/")) throw new JSONException("隔离目录无效");
+            names.add(name);
+        }
+    }
+
+    private void queueArchives(JSONArray archives) throws IOException, JSONException {
+        if (archives.length() == 0) return;
+        var names = cleanupArchives();
+        appendArchives(names, archives);
+        persistIntent(cleanup, new JSONArray(names));
+    }
+
+    private void finishArchiveCleanup() throws IOException, JSONException {
+        if (!cleanup.exists()) return;
+        IOException failure = null;
+        for (String name : cleanupArchives()) {
+            try {
+                removeTree(new File(controlDir, name));
+            } catch (IOException error) {
+                if (failure == null) failure = error;
+                else failure.addSuppressed(error);
+            }
+        }
+        if (failure != null) throw failure;
+        syncDirectory(controlDir);
+        unlink(cleanup);
+        syncDirectory(controlDir);
+        checkpoint("cleanup");
+    }
+
+    private void maintainArchives() {
+        try {
+            finishArchiveCleanup();
+        } catch (IOException | JSONException error) {
+            Log.w("SuperJLUStore", "Could not remove storage archives; will retry", error);
         }
     }
 
     void clearAll() throws Exception {
-        withLock(() -> {
-            master = null;
-            loadedWrap = null;
+        withFileLock(() -> {
+            finishQuarantine();
+            maintainForgottenAccount();
             beginReset(null);
+            finishArchiveCleanup();
             return null;
         });
     }
 
-    private static void removeTree(File file) throws IOException {
+    private void removeTree(File file) throws IOException {
         File[] children = file.listFiles();
         if (children != null) {
             for (File child : children) removeTree(child);
+            // Persist child removals before deleting the directory entry.
+            syncDirectory(file);
         }
         unlink(file);
+        checkpoint("archive-entry");
     }
 
     private byte[] nonce() {

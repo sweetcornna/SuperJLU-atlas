@@ -56,6 +56,10 @@ with ZipFile(apk_path) as apk:
     files = apk.namelist()
     assert "assets/index.html" in files and "assets/main.js" in files
     assert any(name.startswith("assets/chunks/") for name in files)
+    html = apk.read("assets/index.html").decode()
+    preload = re.findall(r'<link rel="modulepreload" href="\./([^"]+)">', html)
+    assert preload and all(f"assets/{path}" in files for path in preload), "缺少核心启动块的预加载"
+    assert html.index('rel="modulepreload"') < html.index('<script type="module"')
     assert not any(name.startswith(("assets/testpage/", "lib/")) for name in files)
     scripts = b"".join(apk.read(name) for name in files if name.startswith("assets/") and name.endswith(".js"))
     dex = b"".join(apk.read(name) for name in files if name.endswith(".dex"))

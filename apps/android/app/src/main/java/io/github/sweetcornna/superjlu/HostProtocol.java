@@ -21,6 +21,7 @@ final class HostProtocol {
     final String storeSource = java.util.UUID.randomUUID().toString();
     private final java.util.Set<HttpExchange> requests = ConcurrentHashMap.newKeySet();
     private boolean closed;
+    private volatile Long archiveGeneration;
 
     HostProtocol(MainActivity activity, SystemOperations system) {
         this.activity = activity;
@@ -108,13 +109,13 @@ final class HostProtocol {
         switch (op) {
             case "info" -> reply.success(activity.info());
             case "http.request" -> http(a.getJSONObject(0), reply);
-            case "store.get" -> readStore(reply, () -> app.store.get(a.getString(0)));
+            case "store.get" -> readStore(reply, () -> readRecord(a.getString(0)).value());
             case "store.set" -> run(app.state, reply, () -> { app.store.set(a.getString(0), a.get(1), storeSource); return null; });
             case "store.delete" -> run(app.state, reply, () -> { app.store.delete(a.getString(0), storeSource); return null; });
             case "store.list" -> readStore(reply, () -> app.store.list());
             case "store.clearAll" -> run(app.state, reply, () -> { app.store.clearAll(); return null; });
             case "store.getVersioned" -> readStore(reply, () -> {
-                var record = app.store.getVersioned(a.getString(0));
+                var record = readRecord(a.getString(0));
                 return WireJson.object("value", record.value(), "rev", record.rev());
             });
             case "store.compareAndSet" -> {
@@ -162,9 +163,12 @@ final class HostProtocol {
             case "clipboard.write" -> { system.writeClipboard(a.getString(0), a.optJSONObject(1)); reply.success(null); }
             case "clipboard.clear" -> { system.clearClipboard(); reply.success(null); }
             case "notify.permission" -> activity.notifyPermission(a.optBoolean(0, false), reply);
-            case "notify.show" -> run(app.state, reply, () -> { Reminders.show(app, a.getJSONObject(0)); return null; });
-            case "notify.schedule" -> run(app.state, reply, () -> { Reminders.replace(app, a.getJSONArray(0)); return null; });
-            case "widget.publish" -> run(app.state, reply, () -> { Widgets.publish(app, a.getJSONObject(0)); return null; });
+            case "notify.show" -> {
+                Long generation = archiveGeneration;
+                run(app.state, reply, () -> { Reminders.show(app, a.getJSONObject(0), generation); return null; });
+            }
+            case "notify.schedule" -> run(app.state, reply, () -> { Reminders.replace(app, a.getJSONArray(0), basis(a)); return null; });
+            case "widget.publish" -> run(app.state, reply, () -> { Widgets.publish(app, a.getJSONObject(0), basis(a)); return null; });
             case "ui.setChrome" -> { activity.chrome(a.getJSONObject(0)); reply.success(null); }
             case "ui.haptic" -> { system.haptic(a.getString(0)); reply.success(null); }
             case "ui.ready" -> { activity.ready(); reply.success(null); }
@@ -174,6 +178,21 @@ final class HostProtocol {
                     throw new HostFailure("unsupported", "Android 不支持此操作");
             default -> throw new HostFailure("unsupported", "未知宿主操作");
         }
+    }
+
+    private static Long basis(JSONArray args) throws JSONException {
+        if (args.isNull(1)) return null;
+        if (!(args.get(1) instanceof Number n) || n.doubleValue() != n.longValue()
+                || n.longValue() < 0 || n.longValue() > StoreCodec.MAX_REVISION) {
+            throw new IllegalArgumentException("来源修订号无效");
+        }
+        return n.longValue();
+    }
+
+    private HostStore.Versioned readRecord(String name) throws Exception {
+        var record = app.store.getVersioned(name);
+        if (name.equals("core_state")) archiveGeneration = record.generation();
+        return record;
     }
 
     private void readStore(Reply reply, Work read) {

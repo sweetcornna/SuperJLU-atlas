@@ -42,27 +42,31 @@ function bindClearAll(w: Window): () => Promise<void> {
     }
     w.addEventListener('message', connect);
   });
-  return async () => {
-    const port = await connected;
+  return () => new Promise<void>((resolve, reject) => {
     // The shared RPC bridge owns numeric IDs on this port.
     const id = `${op}:${++sequence}`;
-    return new Promise<void>((resolve, reject) => {
-      function receive(event: MessageEvent) {
-        const reply = JSON.parse(event.data);
-        if (reply.id !== id) return;
-        port.removeEventListener('message', receive);
-        clearTimeout(timer);
-        if (reply.ok) resolve();
-        else reject(new HostCallError(reply.error.code, reply.error.message, op));
-      }
-      const timer = setTimeout(() => {
-        port.removeEventListener('message', receive);
-        reject(new HostCallError('timeout', '宿主调用超时：' + op, op));
-      }, timeoutFor(op, []));
+    let port: MessagePort | undefined;
+    let expired = false;
+    function receive(event: MessageEvent) {
+      const reply = JSON.parse(event.data);
+      if (reply.id !== id) return;
+      port!.removeEventListener('message', receive);
+      clearTimeout(timer);
+      if (reply.ok) resolve();
+      else reject(new HostCallError(reply.error.code, reply.error.message, op));
+    }
+    const timer = setTimeout(() => {
+      expired = true;
+      port?.removeEventListener('message', receive);
+      reject(new HostCallError('timeout', '宿主调用超时：' + op, op));
+    }, timeoutFor(op, []));
+    void connected.then(ready => {
+      if (expired) return;
+      port = ready;
       port.addEventListener('message', receive);
       port.postMessage(JSON.stringify({ id, op, args: [] }));
     });
-  };
+  });
 }
 
 // Chromium can block an iframe's navigation under CSP before WebView sees it. Hand off clicked links

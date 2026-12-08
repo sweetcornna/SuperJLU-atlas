@@ -16,20 +16,31 @@ import io.github.sweetcornna.superjlu.ui.WidgetRenderer;
 import org.json.JSONObject;
 
 final class Widgets {
-    private static final String SNAPSHOT = "widget-snapshot";
+    static final String SNAPSHOT = "widget-snapshot";
     private static final int MIDNIGHT_JOB = 0x534a;
     private static final Class<?>[] PROVIDERS = {TodayWidget.class, NextWidget.class, WeekWidget.class};
 
     static void publish(ShellApp app, JSONObject data) throws Exception {
-        WidgetSnapshot snapshot = WidgetSnapshot.parse(data);
-        app.store.internal(SNAPSHOT, data);
-        refresh(app, snapshot);
-        ensureMidnight(app);
+        publish(app, data, null);
     }
 
-    static WidgetSnapshot load(ShellApp app) {
+    static void publish(ShellApp app, JSONObject data, Long basis) throws Exception {
+        WidgetSnapshot snapshot = WidgetSnapshot.parse(data);
+        app.store.withLock(() -> {
+            app.store.publishLocked(SNAPSHOT, basis, data);
+            refreshLocked(app, snapshot);
+            ensureMidnight(app);
+            return null;
+        });
+    }
+
+    static WidgetSnapshot load(ShellApp app) throws Exception {
+        return app.store.withLock(() -> loadLocked(app));
+    }
+
+    static WidgetSnapshot loadLocked(ShellApp app) {
         try {
-            Object stored = app.store.internal(SNAPSHOT);
+            Object stored = app.store.publicationLocked(SNAPSHOT).payload();
             if (stored instanceof JSONObject data) return WidgetSnapshot.parse(data);
         } catch (Exception error) {
             Log.e("SuperJLUWidget", "Could not read schedule snapshot", error);
@@ -46,10 +57,13 @@ final class Widgets {
     }
 
     static void refresh(ShellApp app) throws Exception {
-        refresh(app, load(app));
+        app.store.withLock(() -> {
+            refreshLocked(app, loadLocked(app));
+            return null;
+        });
     }
 
-    private static void refresh(ShellApp app, WidgetSnapshot data) throws Exception {
+    private static void refreshLocked(ShellApp app, WidgetSnapshot data) throws Exception {
         long began = SystemClock.elapsedRealtime();
         long now = System.currentTimeMillis();
         var rendered = render(app, data, now);

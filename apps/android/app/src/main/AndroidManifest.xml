@@ -24,7 +24,7 @@
         android:dataExtractionRules="@xml/host_data_extraction" android:supportsRtl="true">
         <activity android:name=".MainActivity" android:exported="true"
             android:launchMode="singleTask" android:taskAffinity="${applicationId}"
-            android:documentLaunchMode="never" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
+            android:documentLaunchMode="never" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode|fontScale"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

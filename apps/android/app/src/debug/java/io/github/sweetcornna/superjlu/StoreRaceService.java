@@ -28,7 +28,7 @@ public final class StoreRaceService extends Service {
                     @Override public File getNoBackupFilesDir() { return new File(root, "no-backup"); }
                 };
                 observer = new StoreEvents(new HostStore(fixture), app.state, change -> {
-                    if (change.sources().isEmpty() && !change.generationChanged()) return;
+                    if (change.sources().isEmpty() && !change.archiveChanged()) return;
                     var event = new Bundle();
                     event.putStringArray("names", change.sources().keySet().toArray(new String[0]));
                     send(response, event);
