@@ -738,9 +738,12 @@ static void startup(GApplication *app, gpointer data)
     g_signal_connect(desktop->window, "notify::is-active", G_CALLBACK(active), desktop);
 
     g_autoptr(WebKitWebContext) context = webkit_web_context_new();
+    webkit_web_context_set_cache_model(context, WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER);
     g_autoptr(WebKitNetworkSession) session = webkit_network_session_new_ephemeral();
     desktop->web = g_object_new(WEBKIT_TYPE_WEB_VIEW, "web-context", context,
         "network-session", session, NULL);
+    webkit_settings_set_hardware_acceleration_policy(webkit_web_view_get_settings(desktop->web),
+        WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER);
     webkit_web_context_register_uri_scheme(context, "superjlu-app", resource_request, desktop, NULL);
     if (desktop->host->testpage) {
         g_object_bind_property(desktop->web, "title", desktop->window, "title", G_BINDING_DEFAULT);
