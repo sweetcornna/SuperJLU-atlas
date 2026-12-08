@@ -242,6 +242,7 @@ async function model(atomic: boolean, sequence: Action[]) {
   const instances = [r.a, r.b] as const;
   const events: { side: 0 | 1; event: HostEvent }[] = [];
   let generation = 0, forget = 0, credentialsAllowed = true, vpnAllowed = true, accountAllowed = true;
+  let popupStart = 0;
   let expectedTheme: 'light' | 'dark' | undefined;
   const memberships = new Map<string | null, Set<string>>();
   const pending = new Map<number, { finish: () => void; done: Promise<void> }>();
@@ -256,6 +257,8 @@ async function model(atomic: boolean, sequence: Action[]) {
       .some(profile => profile?.account?.username === 'student'), 'I1 重置档案回写');
     if (atomic && expectedTheme) assert.equal(archive?.active.prefs.theme, expectedTheme, 'I2 已保存偏好丢失');
     const rules = archive?.active.subscriptions ?? [], history = archive?.active.noticeMeta?.matches ?? [];
+    const articlesShown = r.popups.slice(popupStart).map(id => id.split(':').at(-1));
+    assert.equal(articlesShown.length, new Set(articlesShown).size, 'I3 等价规则重复弹出同一文章');
     assert.equal(rules.length, new Set(rules.map(s => JSON.stringify([s.keywords ?? [s.keyword], s.depts ?? [], s.sources, s.channel]))).size, 'I3 等价规则重复');
     assert.equal(history.length, new Set(history.map(hit => JSON.stringify([hit.ruleId, hit.id]))).size, 'I3 命中重复');
     for (const [owner, expected] of memberships) {
@@ -304,6 +307,7 @@ async function model(atomic: boolean, sequence: Action[]) {
       if (op === 'release') await release(side);
       else if (op === 'reset') {
         await r.reset();
+        popupStart = r.popups.length;
         generation++;
         accountAllowed = credentialsAllowed = vpnAllowed = false;
         memberships.clear();
@@ -338,6 +342,7 @@ async function model(atomic: boolean, sequence: Action[]) {
               if ((result as { step: string }).step === 'success') {
                 assert.equal(start, generation, 'I1 reset 之后完成旧登录');
                 assert.equal(revision, forget, 'I1 forget 之后完成旧登录');
+                if (!accountAllowed) popupStart = r.popups.length;
                 credentialsAllowed = accountAllowed = true;
               }
             });

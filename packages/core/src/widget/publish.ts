@@ -41,18 +41,23 @@ export function createPublisher(host: HostBridge, context: {
         const dates = calendar(record);
         const confirmedWeeks = mode || record.termSyncedAt?.schedule ? dates?.weeks : undefined;
         const sessions = effectSessions(record, dates);
+        const snapshot = widgets ? widgetSnapshot(instant, dates, sessions, context.exams(record), confirmedWeeks, context.style) : undefined;
+        const list = reminders && (!mode || refreshRealReminders) ?
+          classNotifications(mode ? effectSessions(real, calendar(real)) : sessions, real.prefs.classReminderMinutes, instant) : undefined;
+        const beforePublish = await writer.load();
+        if (!writer.sameRead(head, beforePublish) || mode !== context.demo()) {
+          head = beforePublish;
+          continue;
+        }
         const published = await settleAll([
-          widgets && (async () => {
-            const snapshot = widgetSnapshot(instant, dates, sessions, context.exams(record),
-              confirmedWeeks, context.style);
+          snapshot && (async () => {
             const { generatedAt, ...content } = snapshot;
             const key = JSON.stringify([generatedAt.slice(0, 10), content]);
             if (key === lastWidget) return;
             await host.widget.publish(snapshot);
             lastWidget = key;
           })(),
-          reminders && (!mode || refreshRealReminders) && (async () => {
-            const list = classNotifications(mode ? effectSessions(real, calendar(real)) : sessions, real.prefs.classReminderMinutes, instant);
+          list && (async () => {
             const key = JSON.stringify(list);
             if (key !== lastReminders?.key || resumed && lastReminders.remaining) {
               const coverage = await host.notify.schedule(list);
