@@ -34,13 +34,14 @@ html[data-form=desktop] .rooms-sum{margin-top:0}
 .rday th[scope=row]{text-align:left;color:var(--ink);font-size:var(--fs-footnote);font-weight:500;white-space:nowrap;padding-right:var(--sp-2);max-width:9em;overflow:hidden;text-overflow:ellipsis}
 .rday tr.focus th[scope=row]{color:var(--accent);font-weight:700}
 .rday td{height:26px;min-width:16px;border-radius:4px;padding:0}
-.rday td.free{background:var(--ok-soft);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ok) 55%,transparent)}
-.rday td.busy{background:var(--bg-sunken);background-image:repeating-linear-gradient(135deg,transparent 0 3px,color-mix(in srgb,var(--ink3) 35%,transparent) 3px 4px)}
+/* 空闲/占用靠边框（--ok 实色，对背景 ≥3:1）+ 斜纹区分，不只靠色相（WCAG 1.4.1 / 1.4.11） */
+.rday td.free{background:var(--ok-soft);box-shadow:inset 0 0 0 1.5px var(--ok)}
+.rday td.busy{background:var(--bg-sunken);background-image:repeating-linear-gradient(135deg,transparent 0 3px,color-mix(in srgb,var(--ink3) 60%,transparent) 3px 4px)}
 .rday td.sel{outline:2px solid var(--accent);outline-offset:-1px}
 .rday-legend{display:flex;gap:var(--sp-4);align-items:center;flex-wrap:wrap;margin:var(--sp-2) 0 var(--sp-3);color:var(--ink2);font-size:var(--fs-footnote)}
 .rday-legend i{display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-2px;margin-right:6px}
-.rday-legend .lf{background:var(--ok-soft);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ok) 55%,transparent)}
-.rday-legend .lb{background:var(--bg-sunken);background-image:repeating-linear-gradient(135deg,transparent 0 3px,color-mix(in srgb,var(--ink3) 35%,transparent) 3px 4px);box-shadow:inset 0 0 0 1px var(--line-strong)}
+.rday-legend .lf{background:var(--ok-soft);box-shadow:inset 0 0 0 1.5px var(--ok)}
+.rday-legend .lb{background:var(--bg-sunken);background-image:repeating-linear-gradient(135deg,transparent 0 3px,color-mix(in srgb,var(--ink3) 60%,transparent) 3px 4px);box-shadow:inset 0 0 0 1px var(--line-strong)}
 .rday-focus{margin-bottom:var(--sp-3)}
 .fav-list .nchan,.fav-row{display:flex;align-items:center;gap:var(--sp-2);padding:var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-4);min-height:calc(var(--hit) + 4px)}
 .fav-row+.fav-row{border-top:var(--bw-hairline) solid var(--line)}
