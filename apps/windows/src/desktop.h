@@ -30,7 +30,8 @@ public:
     Tray(HWND window, bool packaged);
     ~Tray();
     void add();
-    void publish(const JsonObject& snapshot);
+    void reset();
+    void publish(const JsonObject& snapshot, const std::function<void()>& save);
     void refresh();
     UINT menu();
     bool measure(MEASUREITEMSTRUCT& item) const;
@@ -47,7 +48,7 @@ private:
     void advance_balloons();
     HWND window_;
     bool packaged_;
-    bool has_schedule_ = false;
+    bool has_snapshot_ = false;
     std::wstring covered_through_;
     HFONT menu_font_ = nullptr;
     bool added_ = false;

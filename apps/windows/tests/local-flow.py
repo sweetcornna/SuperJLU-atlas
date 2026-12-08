@@ -237,18 +237,22 @@ def run(exe, base, backend):
     user.FindWindowW.restype = wintypes.HWND
     user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
     user.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
-    for mode in ("term", "coverage", "damaged"):
+    for mode in ("term", "coverage", "damaged", "missing-reminders"):
         stale = dict(intact)
         now = datetime.now(timezone(timedelta(hours=8)))
         stale["generatedAt"] = (now - timedelta(days=2 if mode == "term" else 15)).isoformat()
         stale["termBoundary"] = str(now.date()) if mode == "term" else None
         stale["coveredThrough"] = str(now.date() - timedelta(days=1)) if mode == "coverage" else None
+        if mode == "missing-reminders":
+            stale["generatedAt"] = now.isoformat()
+            stale["coveredThrough"] = str(now.date() + timedelta(days=7))
+            reminders.unlink()
         write_record(snapshots, key, "snapshot", stale)
         if mode == "damaged":
             data = bytearray(snapshots.read_bytes())
             data[-1] ^= 1
             snapshots.write_bytes(data)
-        before = snapshots.read_bytes(), reminders.read_bytes()
+        before = snapshots.read_bytes(), reminders.read_bytes() if reminders.exists() else None
         app = gui("tray")
         try:
             wait_for(app, (root / "tray-test-complete.json").exists,
@@ -277,16 +281,21 @@ def run(exe, base, backend):
     print("PASS R3W-2/4 hidden local core renewed both caches after term boundary, coverage expiry and tampering",
           flush=True)
 
-    for reason in ("corrupt", "key-missing"):
+    for reason in ("key-missing", "corrupt"):
         data = bytearray(archive_path.read_bytes())
         if reason == "corrupt":
             data[-1] ^= 1
             archive_path.write_bytes(data)
-        else:
-            backend.delete_password(root.name, "storage-key")
         (root / "self-test.json").unlink(missing_ok=True)
-        reset_app = gui(reason)
+        reset_app = gui("resident-reset" if reason == "key-missing" else reason)
         try:
+            if reason == "key-missing":
+                checkpoint = root / "storage-checkpoint.json"
+                wait_for(reset_app, checkpoint.exists, "R5W-6: GUI did not load the old archive")
+                checkpoint.unlink()
+                backend.delete_password(root.name, "storage-key")
+                cli = subprocess.run([exe, "--local-cli", root, "--help"], capture_output=True, timeout=30)
+                assert cli.returncode == 0, cli
             assert finish(reset_app, timeout=25)["reason"] == reason
             quarantined = list((root / "storage-quarantine").glob("*/store/v-core_state.enc"))
             assert any(file.read_bytes() == data for file in quarantined), reason

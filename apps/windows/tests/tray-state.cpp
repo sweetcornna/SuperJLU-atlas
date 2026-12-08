@@ -3,11 +3,127 @@
 #include <wincred.h>
 #include <objbase.h>
 #include <iostream>
+#include <future>
+#include <chrono>
 
 using namespace atlas;
 
 static void expect(bool condition, const wchar_t* message) {
     require(condition, L"test", message);
+}
+
+static void test_recovery(const fs::path& root, const std::wstring& service) {
+    Storage gui(root, {}, service), cli(root, {}, service);
+    gui.set(L"core_state", str(L"旧档案"), true);
+    const auto old = gui.get_versioned(L"core_state").revision;
+    const auto absent = gui.get_versioned(L"absent").revision;
+    const auto path = root / L"store/v-core_state.enc";
+    const auto original = read_file(path).value();
+    set_storage_test_crypto_status(static_cast<LONG>(0xc0000017)); // STATUS_NO_MEMORY
+    cli.recover();
+    expect(read_file(path) == original && !cli.pending_reset(),
+           L"R5W-3: a transient BCrypt failure quarantined intact data");
+    set_storage_test_crypto_status(static_cast<LONG>(0xc0000017), 3);
+    bool crypto_error = false;
+    try {
+        cli.recover();
+    } catch (const HostError& error) {
+        crypto_error = std::wstring_view(error.code) == L"crypto";
+    }
+    expect(crypto_error && read_file(path) == original && !fs::exists(root / L"storage-quarantine"),
+           L"R5W-3: repeated provider failure did not preserve the archive");
+
+    StoreChanges changes(root);
+    auto damaged = original;
+    damaged.back() ^= 1;
+    atomic_write(path, damaged);
+    cli.recover();
+    expect(cli.pending_reset() == L"corrupt" && !fs::exists(path), L"R5W-4: recovery did not complete");
+    expect(!gui.compare_and_set(L"absent", absent, str(L"旧空档案")),
+           L"R5W-1: an absent key reused its pre-reset CAS revision");
+    const auto empty = cli.get_versioned(L"core_state");
+    expect(cli.compare_and_set(L"core_state", empty.revision, str(L"新档案")).has_value() &&
+           !gui.compare_and_set(L"core_state", old, str(L"旧档案")),
+           L"R5W-1: the old CAS revision could overwrite the new archive");
+    expect(WaitForSingleObject(changes.event(), 5000) == WAIT_OBJECT_0, L"R5W-6: missing recovery event");
+    set_storage_test_directory_status(ERROR_SUCCESS, ERROR_SUCCESS, true);
+    expect(changes.take().reset_changed,
+           L"R5W-6: completed reset did not reach the watcher");
+
+    // Simulate a crash after moving the last active record and before replacing a missing key.
+    const auto quarantined = root / L"storage-quarantine/2/store/v-core_state.enc";
+    fs::create_directories(quarantined.parent_path());
+    fs::rename(path, quarantined);
+    check_win(CredDeleteW(service.c_str(), CRED_TYPE_GENERIC, 0), L"test", L"remove synthetic key");
+    atomic_write(root / L"storage-generation.json",
+                 R"({"generation":2,"phase":"key","reason":"key-missing","pending":true})");
+    cli.recover();
+    expect(cli.pending_reset() == L"key-missing" && read_credential(service).has_value() &&
+           fs::exists(quarantined), L"R5W-4: startup did not finish the interrupted isolation");
+    const auto key = read_credential(service);
+    cli.set(L"core_state", object({{L"storageReset", object({{L"reason", str(L"key-missing")}})}}), true);
+    expect(!gui.pending_reset() && gui.reset_state().generation == 2 && gui.reset_state().reason == L"key-missing",
+           L"S4: core confirmation removed the generation needed by another process");
+    const auto old_batch = root / L"storage-quarantine/expired";
+    fs::create_directory(old_batch);
+    fs::last_write_time(old_batch, fs::file_time_type::clock::now() - std::chrono::hours(31 * 24));
+    cli.expire_quarantine();
+    expect(!fs::exists(old_batch) && fs::exists(quarantined), L"S5: quarantine retention is incorrect");
+    cli.set(L"core_state", object({{L"credentialRevisions", object({{L"test", str(L"forgotten")}})}}), true);
+    expect(!fs::exists(root / L"storage-quarantine") && read_credential(service) == key,
+           L"S2/S5: forgetting an account left archives behind or changed the key");
+
+    cli.set(L"gone", str(L"记录"), true);
+    StoreChanges overflow(root);
+    fs::remove(root / L"store/v-gone.enc");
+    expect(WaitForSingleObject(overflow.event(), 5000) == WAIT_OBJECT_0, L"R5W-5: missing directory event");
+    set_storage_test_directory_status(ERROR_NOTIFY_ENUM_DIR, ERROR_NOTIFY_ENUM_DIR);
+    const auto removed = overflow.take();
+    expect(removed.names.contains(L"gone"), L"R5W-5: overflow lost a deleted record");
+    overflow.take(); // Rearm after the injected registration error.
+    cli.set(L"new", str(L"记录"), true);
+    expect(WaitForSingleObject(overflow.event(), 5000) == WAIT_OBJECT_0, L"R5W-5: watcher did not rearm");
+    set_storage_test_directory_status(ERROR_SUCCESS, ERROR_SUCCESS, true);
+    expect(overflow.take().names.empty(), L"R5W-5: own write was reported as external");
+    fs::remove(root / L"store/v-new.enc");
+    expect(WaitForSingleObject(overflow.event(), 5000) == WAIT_OBJECT_0, L"R5W-5: missing event before zero-byte completion");
+    set_storage_test_directory_status(ERROR_SUCCESS, ERROR_SUCCESS, true);
+    expect(overflow.take().names.contains(L"new"), L"R5W-5: zero-byte completion lost a deleted key");
+    cli.set(L"new", str(L"记录"), true);
+
+    winrt::file_handle file(CreateFileW((root / L"storage.lock").c_str(), GENERIC_READ | GENERIC_WRITE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
+    OVERLAPPED region{};
+    check_win(LockFileEx(file.get(), LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &region),
+              L"test", L"R5W-2: lock the storage file from another handle");
+    std::promise<void> running;
+    auto read = std::async(std::launch::async, [&] {
+        winrt::init_apartment();
+        running.set_value();
+        return gui.get_versioned(L"new").revision;
+    });
+    running.get_future().wait();
+    const auto blocked = read.wait_for(std::chrono::milliseconds(100)) == std::future_status::timeout;
+    check_win(UnlockFileEx(file.get(), 0, 1, 0, &region), L"test", L"unlock storage fixture");
+    expect(read.get() > 0 && blocked, L"R5W-2: storage read ignored the shared file lock");
+    cli.set_cache(L"snapshot", object({}), 2);
+    const auto partial = root / L"storage-quarantine/3";
+    fs::create_directories(partial);
+    fs::rename(root / L"store", partial / L"store");
+    atomic_write(root / L"storage-generation.json",
+                 R"({"generation":3,"phase":"isolate","reason":"corrupt","pending":true})");
+    cli.recover();
+    expect(fs::exists(partial / L"tray/store/v-snapshot.enc") && !fs::exists(root / L"tray/store"),
+           L"R5W-4: interrupted recovery skipped the remaining tray cache");
+
+    cli.set(L"core_state", str(L"新档案"), true);
+    const auto before_clear = gui.get_versioned(L"core_state").revision;
+    cli.clear_for_user();
+    expect(gui.get_versioned(L"core_state").value.ValueType() == JsonValueType::Null &&
+           !gui.compare_and_set(L"core_state", before_clear, str(L"旧存档")) &&
+           !fs::exists(root / L"storage-quarantine") && read_credential(service) == key,
+           L"S2/S3/S5: explicit reset kept data or lost the key");
+    std::cout << "R5W-1/2/3/4/5/6 stale CAS, storage lock, crypto retry, interrupted isolation and directory rescan passed\n";
 }
 
 void test_tray_state(const fs::path& dir) {
@@ -60,9 +176,9 @@ void test_tray_state(const fs::path& dir) {
     const auto plan = array({object({{L"id", str(L"class-1")}, {L"title", str(L"课程")},
         {L"body", str(L"教室")}, {L"at", str(L"2026-01-05T13:00:00")}})});
 
-    cache.set_cache(L"snapshot", snapshot);
-    cache.set_cache(L"reminders", plan);
-    const auto snapshot_file = dir / L"tray-test/store/v-snapshot.enc";
+    cache.set_cache(L"snapshot", snapshot, 0);
+    cache.set_cache(L"reminders", plan, 0);
+    const auto snapshot_file = dir / L"tray-test/tray/store/v-snapshot.enc";
     auto corrupt = read_file(snapshot_file).value();
     corrupt.back() ^= 1;
     atomic_write(snapshot_file, corrupt);
@@ -74,8 +190,8 @@ void test_tray_state(const fs::path& dir) {
         }), L"R3W-2: good reminders not restored");
     }
     expect(read_file(snapshot_file) == corrupt, L"R3W-2: corrupt evidence changed");
-    cache.set_cache(L"snapshot", snapshot);
-    const auto reminders_file = dir / L"tray-test/store/v-reminders.enc";
+    cache.set_cache(L"snapshot", snapshot, 0);
+    const auto reminders_file = dir / L"tray-test/tray/store/v-reminders.enc";
     auto corrupt_reminders = read_file(reminders_file).value();
     corrupt_reminders.back() ^= 1;
     atomic_write(reminders_file, corrupt_reminders);
@@ -84,7 +200,7 @@ void test_tray_state(const fs::path& dir) {
     expect(restore_tray_record(cache, L"snapshot", [&](const auto& value) {
         expect(value.GetObject().GetNamedNumber(L"v") == 2, L"R3W-2: good snapshot lost");
     }), L"R3W-2: good snapshot not restored");
-    cache.set_cache(L"reminders", plan);
+    cache.set_cache(L"reminders", plan, 0);
     std::cout << "R3W-2 corrupt tray cache recovery is independent and read only\n";
 
     expect(tray_refresh_time(snapshot) == notification_time(L"2026-01-12T00:00"),
@@ -101,6 +217,13 @@ void test_tray_state(const fs::path& dir) {
            tray_coverage_expired(L"2026-02-01", L"2026-02-02T00:00:00"),
            L"coveredThrough display changed at the wrong time");
     std::cout << "R3W-4 term boundary and Shanghai coverage expiry notifications\n";
+    expect(tray_coverage_expired(L"", L"2026-02-02T00:00:00"),
+           L"R5W-7: null or missing coverage was shown as a known empty day");
+    expect(headless_profile(L"profile", 9, L"WinSta0", L"Default") !=
+           headless_profile(L"profile", 10, L"WinSta0", L"Default") &&
+           headless_profile(L"profile", 9, L"WinSta0", L"Default") !=
+           headless_profile(L"profile", 9, L"WinSta0", L"Other"),
+           L"R5W-9: headless WebView2 profile was shared between desktops");
 
     ReminderPlan reminders(cache);
     reminders.restore(plan);
@@ -132,4 +255,5 @@ void test_tray_state(const fs::path& dir) {
     balloon.shown();
     expect(balloon.clicked() == L"superjlu://tab/grades", L"R3W-7: clicked the wrong notification link");
     std::cout << "R3W-7 portable notification link belongs to the visible balloon\n";
+    test_recovery(dir / guid, service);
 }

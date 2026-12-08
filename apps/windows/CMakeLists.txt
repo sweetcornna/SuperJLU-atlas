@@ -39,6 +39,7 @@ target_link_libraries(atlas-native PUBLIC bcrypt crypt32 advapi32 shell32 ole32 
 
 include(CTest)
 if(BUILD_TESTING)
+    target_compile_definitions(atlas-native PUBLIC ATLAS_STORAGE_TESTS)
     add_executable(atlas-native-tests tests/native.cpp tests/durable-write.cpp tests/tray-state.cpp)
     target_link_libraries(atlas-native-tests PRIVATE atlas-native)
     add_test(NAME native-bridge COMMAND atlas-native-tests
