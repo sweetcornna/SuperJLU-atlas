@@ -29,12 +29,36 @@ export const TABS: TabDef[] = [
 ];
 export const tabDef = (id: TabId) => TABS.find(t => t.id === id)!;
 
+const PAGE_CSS: readonly string[] = typeof __SJ_PAGE_CSS__ === 'undefined' ? [] : __SJ_PAGE_CSS__;
+const cssLoads = new Map<string, Promise<void>>();
+/**
+ * 按页样式：构建时发现 src/pages/<名>/<名>.css 的页面，首次进入时插入 <link href="pages/<名>.css">（同源，CSP 允许），
+ * 等样式就绪再渲染页面，避免无样式闪烁；不在首屏 main.css 里。同一页只插一次；加载失败移除 <link>，下次重试。
+ * tab 页由 loadTab 自动调用；非 tab 的页面/浮层（如登录）可自行 await loadPageCss('<名>')。
+ */
+export function loadPageCss(name: string): Promise<void> {
+  if (typeof document !== 'object' || !PAGE_CSS.includes(name)) return Promise.resolve();
+  const hit = cssLoads.get(name);
+  if (hit) return hit;
+  const p = new Promise<void>((resolve, reject) => {
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = 'pages/' + name + '.css';
+    link.dataset.page = name;
+    link.onload = () => resolve();
+    link.onerror = () => { link.remove(); cssLoads.delete(name); reject(new Error('页面样式加载失败')); };
+    document.head.append(link);
+  });
+  cssLoads.set(name, p);
+  return p;
+}
+
 const cache = new Map<TabId, PageModule | Promise<PageModule>>();
-/** 预取（如悬停侧边栏项时），失败会在下次重试。 */
+/** 页面块 + 页面样式一起加载；预取（如悬停侧边栏项时）也走这里，失败会在下次重试。 */
 export function loadTab(id: TabId): PageModule | Promise<PageModule> {
   const hit = cache.get(id);
   if (hit) return hit;
-  const p = tabDef(id).load().then(m => { cache.set(id, m); return m; }, e => { cache.delete(id); throw e; });
+  const p = Promise.all([tabDef(id).load(), loadPageCss(id)]).then(([m]) => { cache.set(id, m); return m; }, e => { cache.delete(id); throw e; });
   cache.set(id, p);
   return p;
 }

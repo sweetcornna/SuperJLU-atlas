@@ -4,7 +4,7 @@
 //   --core=fake（默认）：#core 指向 src/fake（FakeApp，内存实现）；--core=real：指向 packages/core/src/index.ts（createSuperJLU(host)）。
 import { build, context } from 'esbuild';
 import { brotliCompressSync, constants } from 'node:zlib';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { genIcons, ROOT as DESIGN } from '../../design/scripts/gen.mjs';
@@ -26,6 +26,18 @@ export function coreEntry(kind) {
   return join(UI, 'src/fake/index.ts');
 }
 
+/**
+ * 按页懒加载的样式：src/pages/<名>/<名>.css（课表除外——它在首屏 main.css 里；_ 开头的共享目录除外）
+ * 各自作为独立 CSS 入口输出到 dist/pages/<名>.css，不进 main.css；运行时由 app/tabs.tsx 的 loadPageCss 插 <link>。
+ * 页面 JS 里不要 import 这个 CSS（import 了就会被打进首屏）。返回有样式的页面名（排序后）。
+ */
+export function pageCss() {
+  const dir = join(UI, 'src/pages');
+  return readdirSync(dir, { withFileTypes: true })
+    .filter(d => d.isDirectory() && d.name !== 'schedule' && !d.name.startsWith('_') && existsSync(join(dir, d.name, d.name + '.css')))
+    .map(d => d.name).sort();
+}
+
 /** #core 别名：构建期在 FakeApp 与真实核心之间切换（页面代码不感知）。 */
 const corePlugin = kind => ({
   name: 'sj-core',
@@ -34,14 +46,15 @@ const corePlugin = kind => ({
 
 export function options({ dev = false, core = 'fake' } = {}) {
   const pkg = JSON.parse(readFileSync(join(UI, 'package.json'), 'utf8'));
+  const pages = pageCss();
   return {
-    entryPoints: { main: join(UI, 'src/main.tsx') },
+    entryPoints: { main: join(UI, 'src/main.tsx'), ...Object.fromEntries(pages.map(n => ['pages/' + n, join(UI, 'src/pages', n, n + '.css')])) },
     outdir: DIST, bundle: true, format: 'esm', splitting: true, platform: 'browser',
     target: ['es2022', 'safari16', 'chrome111', 'edge111'],
-    entryNames: '[name]', chunkNames: 'chunks/[name]-[hash]', assetNames: 'assets/[name]-[hash]',
+    entryNames: '[dir]/[name]', chunkNames: 'chunks/[name]-[hash]', assetNames: 'assets/[name]-[hash]',
     jsx: 'automatic', jsxImportSource: 'preact', minify: !dev, sourcemap: dev ? 'linked' : false,
     legalComments: 'none', charset: 'utf8', metafile: true, logLevel: 'silent',
-    define: { __SJ_DEV__: String(dev), __SJ_VERSION__: JSON.stringify(pkg.version) },
+    define: { __SJ_DEV__: String(dev), __SJ_VERSION__: JSON.stringify(pkg.version), __SJ_PAGE_CSS__: JSON.stringify(pages) },
     plugins: [corePlugin(core)],
   };
 }

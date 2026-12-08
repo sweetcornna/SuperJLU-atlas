@@ -79,7 +79,7 @@ async function boot() {
   const el = document.getElementById('app')!;
   render(<Shell />, el);
   requestAnimationFrame(() => requestAnimationFrame(() => {
-    root.dataset.ready = '';
+    root.dataset.ready = '1'; // bench 约定：document.documentElement.dataset.ready === '1'
     host.ui.ready().catch(() => {});
   }));
   if (__SJ_DEV__) Object.assign(window, { __sj: { host, app, nav, ctx } });
