@@ -273,7 +273,7 @@ JsonArray Storage::list_legacy() const {
                 it.disable_recursion_pending();
             } else if (!(attrs & FILE_ATTRIBUTE_DIRECTORY)) {
                 const auto relative = it->path().lexically_relative(legacy_).generic_wstring();
-                if (relative != L"ui_token" && relative != L"storage_key.wrap")
+                if (relative != L"ui_token" && relative != L"storage-key.wrapped")
                     paths.push_back(relative);
             }
         }
@@ -285,7 +285,7 @@ JsonArray Storage::list_legacy() const {
 }
 
 IJsonValue Storage::read_legacy(std::wstring_view relative) const {
-    require(!relative.empty() && relative != L"ui_token" && relative != L"storage_key.wrap",
+    require(!relative.empty() && relative != L"ui_token" && relative != L"storage-key.wrapped",
             L"denied", L"无效的旧版数据路径");
     fs::path path = legacy_;
     while (!relative.empty()) {
@@ -315,7 +315,7 @@ IJsonValue Storage::read_legacy(std::wstring_view relative) const {
             L"denied", L"路径超出旧版数据目录");
     const auto basename = fs::path(normalized_file).filename().wstring();
     require(CompareStringOrdinal(basename.c_str(), -1, L"ui_token", -1, TRUE) != CSTR_EQUAL &&
-            CompareStringOrdinal(basename.c_str(), -1, L"storage_key.wrap", -1, TRUE) != CSTR_EQUAL,
+            CompareStringOrdinal(basename.c_str(), -1, L"storage-key.wrapped", -1, TRUE) != CSTR_EQUAL,
             L"denied", L"此旧版文件不属于可迁移数据");
     auto data = read_handle(file.get());
     if (path.extension() == L".enc") {

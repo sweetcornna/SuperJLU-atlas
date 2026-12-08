@@ -1,0 +1,28 @@
+name: Windows Shell
+on:
+  push:
+    branches: [be-windows]
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install test tools
+        run: python -m pip install cryptography keyring==25.7.0
+      - name: Configure
+        run: cmake -S apps/windows -B build/windows -A x64 -DATLAS_DEBUG_BRIDGE=ON
+      - name: Build
+        run: cmake --build build/windows --config Release --parallel
+      - name: Test native bridge and Python compatibility
+        run: |
+          ctest --test-dir build/windows -C Release --output-on-failure
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python apps/windows/tests/interop.py build/windows/Release/atlas-native-tests.exe build/windows/generated/interop
