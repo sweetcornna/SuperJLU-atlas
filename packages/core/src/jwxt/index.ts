@@ -224,7 +224,7 @@ export function createJwxtBatch(client: SchoolClient, persist: Persist, clock: C
     return gradeRequest ??= (async () => {
       const fields = { '*order': '-XNXQDM,-KCH,-KXH' };
       const first = await pages('grades', 'cjcx', 'modules/cjcx/xscjcx', 'xscjcx', { ...fields, querySetting: gradeQuery }, 1000);
-      return parseGrades(first.length ? first : await pages('grades', 'cjcx', 'modules/cjcx/xscjcx', 'xscjcx', { ...fields, querySetting: '[]' }, 1000));
+      return parseGrades(first.length ? first : await pages('grades', 'cjcx', 'modules/cjcx/xscjcx', 'xscjcx', { ...fields, querySetting: '[]' }, 1000), 0);
     })();
   }
 
