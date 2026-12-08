@@ -1,5 +1,5 @@
 // HostBridge —— 核心与各端原生外壳之间唯一的接口（v1，冻结；改动须主 Agent 批准并同步五端）。
-// 版本：v1.1 maxBytes/decodeGray 掩码；v1.2 notify.schedule 覆盖回报、termBoundary；v1.3 store-cas 与 storeChanged（均为可选增量）。
+// 版本：v1.1 maxBytes/decodeGray 掩码；v1.2 notify.schedule 覆盖回报、termBoundary；v1.3 store-cas、storeChanged、storageReset、WidgetSnapshot.coveredThrough（均为可选增量）。
 // 传输：WebView 内为异步消息 {id, op, args} -> {id, ok, result | error}；无界面宿主（JavaScriptCore / 隐藏 WebView2）
 // 直接注入同名全局。二进制一律 base64。所有方法可能抛 HostError。
 // 安全约束（原生侧强制，不信任 JS）：
@@ -47,6 +47,7 @@ export interface WidgetSnapshot {
   timezone: 'Asia/Shanghai';
   termStart: string | null;          // 第 1 周周一 YYYY-MM-DD
   termBoundary?: string | null;      // v1.2：本学期结束后的第一天 YYYY-MM-DD，供宿主预约跨学期刷新
+  coveredThrough?: string | null;    // v1.3：sessions 实际覆盖到的最后一天 YYYY-MM-DD（上海时间，含当天）；晚于它宿主应提示"打开 SuperJLU 更新课表"，不能显示"今天没有课"
   // 剩余学期（至 termBoundary）的课程实例（已合并调课与个人修改），按开始时间排序；原生只做筛选与排版，不做业务计算
   sessions: { start: string; end: string; title: string; place: string; teacher?: string; periods: [number, number]; color: string; week: number }[];
   exams: { start: string; end: string; title: string; place: string }[];
@@ -61,7 +62,8 @@ export type HostEvent =
   | { type: 'deepLink'; url: string }          // superjlu://tab/schedule 等
   | { type: 'command'; name: string }          // 菜单栏/托盘/快捷键命令：sync, open-tab:<id>, quit-confirm …
   | { type: 'back' }                           // Android 返回键；UI 返回 true 表示已处理（host.back.handled）
-  | { type: 'storeChanged'; names: string[] }; // v1.3 可选：其他进程/实例提交了这些 store 记录（桌面文件监视、同进程多 WebView、命名管道通知等）；核心据此重读
+  | { type: 'storeChanged'; names: string[] }  // v1.3 可选：其他进程/实例提交了这些 store 记录（桌面文件监视、同进程多 WebView、命名管道通知等）；核心据此重读
+  | { type: 'storageReset'; reason: 'key-missing' | 'corrupt' }; // v1.3 可选：宿主发现主密钥缺失（换机/恢复备份）或密文损坏，已隔离旧密文并以空状态启动；UI 提示重新登录
 
 export interface HostBridge {
   info(): Promise<AppInfo>;
