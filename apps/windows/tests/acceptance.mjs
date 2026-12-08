@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdir, readFile, writeFile, copyFile } from 'node:fs/promises';
 import { resolve, join, basename } from 'node:path';
@@ -20,7 +20,7 @@ try {
   assert.equal(result.ok, true, JSON.stringify(result));
   const report = { ...result.results, requests: sim.stats.requests };
   report.startup = (await readFile(join(root, 'startup.log'), 'utf8')).trim();
-  assert.equal(sim.stats.byPath['cas.jlu.edu.cn/tpass/code'], 1, 'Image captcha was not fetched');
+  assert.equal(sim.stats.byPath['GET cas.jlu.edu.cn/tpass/code'], 1, 'Image captcha was not fetched');
   for (const name of ['snapshot', 'reminders']) {
     const bytes = await readFile(join(root, 'tray/store', 'v-' + name + '.enc'));
     assert.equal(bytes.subarray(0, 5).toString(), 'JLUT1');
@@ -33,5 +33,5 @@ try {
 } finally {
   clearTimeout(timer);
   await sim.close();
-  execFileSync('cmdkey.exe', ['/delete:' + basename(root)], { stdio: 'ignore' });
+  spawnSync('cmdkey.exe', ['/delete:' + basename(root)], { stdio: 'ignore' });
 }
