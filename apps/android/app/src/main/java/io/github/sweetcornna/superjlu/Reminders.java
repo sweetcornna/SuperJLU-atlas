@@ -126,7 +126,7 @@ final class Reminders {
     }
 
     static void lockscreen(Context context, WidgetSnapshot.Session next, long now) {
-        if (!manager(context).areNotificationsEnabled() || next == null) {
+        if (next == null || !manager(context).areNotificationsEnabled()) {
             manager(context).cancel(LOCK_ID);
             return;
         }

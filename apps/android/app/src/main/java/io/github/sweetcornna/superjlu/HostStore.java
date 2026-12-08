@@ -22,7 +22,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
-import java.security.ProviderException;
 import java.security.SecureRandom;
 import java.util.Arrays;
 import java.util.Collections;
@@ -289,7 +288,7 @@ final class HostStore {
                 if (wrappingKeys.contains()) consistentlyMissing = false;
             } catch (AEADBadTagException corrupt) {
                 throw corrupt;
-            } catch (GeneralSecurityException | IOException | ProviderException | IllegalStateException | SecurityException unavailable) {
+            } catch (GeneralSecurityException | IOException | RuntimeException unavailable) {
                 consistentlyMissing = false;
             }
         }

@@ -11,6 +11,9 @@ import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.WebView;
+import android.widget.FrameLayout;
+import android.widget.TextView;
+import io.github.sweetcornna.superjlu.ui.WidgetRenderer;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.File;
@@ -29,11 +32,13 @@ import javax.crypto.spec.SecretKeySpec;
 
 public final class HostRegression extends Instrumentation {
     private String name;
+    private String resetFixture;
     private MainActivity activity;
 
     @Override public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
         name = arguments.getString("case");
+        resetFixture = arguments.getString("resetFixture");
         start();
     }
 
@@ -56,6 +61,7 @@ public final class HostRegression extends Instrumentation {
                 case "R5A-3" -> quarantineRetentionAndExplicitRemoval();
                 case "R5A-4" -> updateNoticeOncePerCoverage();
                 case "R5A-5" -> resetSurvivesUnacknowledgedPage();
+                case "R5A-5-restart" -> resetReachesCoreOnRestart();
                 case "v13-ui-failed-reload" -> failedPageCanReloadAndReconnect();
                 case "v13-store-cas" -> versionedStoreBridge();
                 case "v13-store-cas-multiprocess" -> interleavedUpdatesAcrossProcesses();
@@ -204,6 +210,7 @@ public final class HostRegression extends Instrumentation {
         app().store.internal("v13-private", "encrypted");
         var wrapped = new File(fixture.getFilesDir(), "host/storage-key.wrapped");
         byte[] archive = java.nio.file.Files.readAllBytes(wrapped.toPath());
+        byte[] intact = archive.clone();
         archive[archive.length - 1] ^= 1;
         java.nio.file.Files.write(wrapped.toPath(), archive);
         app().store = new HostStore(fixture);
@@ -219,6 +226,11 @@ public final class HostRegression extends Instrumentation {
         waitFor(() -> "1".equals(webValue("fixtureEvents.filter(e => e.type === 'storageReset' && e.reason === 'corrupt').length")));
         check(bridge(protocol, "store.set", key, "new").getBoolean("ok"), "failed to recreate archive");
         check("new".equals(bridge(protocol, "store.get", key).getString("result")), "new archive not readable");
+        var deviceKeys = java.security.KeyStore.getInstance("AndroidKeyStore");
+        deviceKeys.load(null);
+        var wrapping = (SecretKey) deviceKeys.getKey("jlu-toolkit-storage", null);
+        byte[] originalKey = StoreCodec.unwrap(wrapping, intact);
+        Arrays.fill(originalKey, (byte) 0);
         check(Arrays.stream(fixture.getNoBackupFilesDir().listFiles()).anyMatch(dir ->
                 new File(dir, "store/" + key + ".enc").isFile()
                         && new File(dir, "host/storage-key.wrapped").isFile()), "quarantine missing original");
@@ -226,7 +238,11 @@ public final class HostRegression extends Instrumentation {
     }
 
     private android.content.Context storeFixture() {
-        var root = new File(app().getCacheDir(), java.util.UUID.randomUUID().toString());
+        return storeFixture(java.util.UUID.randomUUID().toString());
+    }
+
+    private android.content.Context storeFixture(String directory) {
+        var root = new File(app().getCacheDir(), directory);
         return new android.content.ContextWrapper(app()) {
             @Override public File getFilesDir() { return new File(root, "files"); }
             @Override public File getNoBackupFilesDir() { return new File(root, "no-backup"); }
@@ -239,15 +255,15 @@ public final class HostRegression extends Instrumentation {
     private static final class FaultyKeys implements HostStore.WrappingKeys {
         private final SecretKey key = new SecretKeySpec(new byte[32], "AES");
         int calls, lookupFailures, nullReads, unwrapFailures;
-        boolean missing, unavailable;
+        boolean missing, unavailable, presentButNull;
 
         @Override public SecretKey get() throws UnrecoverableKeyException {
             calls++;
             if (unavailable || lookupFailures-- > 0) throw new UnrecoverableKeyException("fixture");
-            if (missing || nullReads-- > 0) return null;
+            if (missing || presentButNull || nullReads-- > 0) return null;
             return key;
         }
-        @Override public boolean contains() { return !missing && nullReads < 0; }
+        @Override public boolean contains() { return !missing && (presentButNull || nullReads < 0); }
         @Override public byte[] unwrap(SecretKey key, byte[] bytes) throws java.security.GeneralSecurityException {
             if (unwrapFailures-- > 0) throw new InvalidKeyException("fixture");
             return HostStore.WrappingKeys.super.unwrap(key, bytes);
@@ -271,9 +287,13 @@ public final class HostRegression extends Instrumentation {
         var protocol = new HostProtocol(activity, operations());
         var error = bridge(protocol, "store.get", "sample");
         check("crypto".equals(error.getJSONObject("error").getString("code")), error.toString());
+        keys.unavailable = false;
+        keys.presentButNull = true;
+        error = bridge(protocol, "store.get", "sample");
+        check("crypto".equals(error.getJSONObject("error").getString("code")), error.toString());
         check(new File(fixture.getFilesDir(), "store/sample.enc").exists(), "failed lookup moved the record");
         check(!new File(fixture.getNoBackupFilesDir(), "storage-reset.pending").exists(), "transient reset marker");
-        keys.unavailable = false;
+        keys.presentButNull = false;
         check("original".equals(bridge(protocol, "store.get", "sample").getString("result")), "could not recover data");
         keys.missing = true;
         app().store = new HostStore(fixture, keys);
@@ -316,6 +336,7 @@ public final class HostRegression extends Instrumentation {
 
         var resetArchive = archiveFixture(fixture, "reset", 0);
         app().store.set("core_state", "fixture", null);
+        app().store.set("previous-data", "fixture", null);
         var record = new File(fixture.getFilesDir(), "store/core_state.enc");
         check(record.delete() && record.mkdir(), "fixture IO failure");
         runOnMainSync(() -> activity.web.reload());
@@ -323,7 +344,8 @@ public final class HostRegression extends Instrumentation {
         webValue("[...document.querySelectorAll('button')].find(b => b.textContent.startsWith('重置本地数据')).click(); true");
         webValue("[...document.querySelectorAll('button')].find(b => b.textContent === '确认重置').click(); true");
         waitFor(() -> !resetArchive.exists() && "true".equals(webValue("document.documentElement.hasAttribute('data-ready')")));
-        check(!record.exists(), "confirmed reset left active data");
+        check(!record.isDirectory() && app().store.get("previous-data") == JSONObject.NULL,
+                "confirmed reset left active data");
     }
 
     private File archiveFixture(android.content.Context fixture, String suffix, long ageDays) throws Exception {
@@ -360,10 +382,43 @@ public final class HostRegression extends Instrumentation {
             return null;
         }).get();
         check(notification(null) == null, "same coverage posted again after dismissal");
+        var laterCoverage = new JSONObject(stale.toString())
+                .put("coveredThrough", "2026-12-02").put("termBoundary", "2026-12-03");
+        app.state.submit(() -> { Widgets.publish(app, laterCoverage); return null; }).get();
+        waitFor(() -> notification(null) != null);
+        manager.cancel(3);
+        waitFor(() -> notification(null) == null);
+        app.state.submit(() -> { Widgets.publish(app, stale); return null; }).get();
+        check(notification(null) == null, "returning to a previous coverage posted again");
+
+        long now = SchoolTime.parse("2026-12-07T10:00");
+        var data = new JSONObject(stale.toString());
+        data.remove("coveredThrough");
+        data.remove("termBoundary");
+        var unknown = WidgetSnapshot.parse(data);
+        var partial = WidgetSnapshot.parse(data.put("coveredThrough", "2026-12-09"));
+        var labels = new String[6];
+        runOnMainSync(() -> {
+            var parent = new FrameLayout(app);
+            for (int kind = WidgetRenderer.TODAY; kind <= WidgetRenderer.WEEK; kind++) {
+                labels[kind] = widgetEmptyText(parent, kind, unknown, now);
+                labels[3 + kind] = widgetEmptyText(parent, kind, partial, now);
+            }
+        });
+        for (int i = 0; i < labels.length; i++) {
+            String expected = i == 3 + WidgetRenderer.TODAY ? app.getString(R.string.widget_no_class_today)
+                    : WidgetSnapshot.UPDATE_PROMPT;
+            check(expected.equals(labels[i]), "unexpected widget text: " + labels[i]);
+        }
+    }
+
+    private static String widgetEmptyText(FrameLayout parent, int kind, WidgetSnapshot snapshot, long now) {
+        var view = WidgetRenderer.render(parent.getContext(), kind, snapshot, now).apply(parent.getContext(), parent);
+        return ((TextView) view.findViewById(R.id.widget_empty)).getText().toString();
     }
 
     private void resetSurvivesUnacknowledgedPage() throws Exception {
-        var fixture = storeFixture();
+        var fixture = resetFixture == null ? storeFixture() : storeFixture(resetFixture);
         app().store = new HostStore(fixture);
         app().store.set("core_state", "fixture", null);
         Files.write(new File(fixture.getFilesDir(), "store/core_state.enc").toPath(), new byte[]{0});
@@ -374,14 +429,28 @@ public final class HostRegression extends Instrumentation {
         waitFor(() -> "1".equals(webValue("fixtureEvents.filter(e => e.type === 'storageReset').length")));
         var marker = new File(fixture.getNoBackupFilesDir(), "storage-reset.pending");
         check(marker.exists(), "delivery without page acknowledgement removed the marker");
+        if (resetFixture != null) return; // The shell force-stops this process before the next phase.
         runOnMainSync(() -> activity.finish());
         waitFor(activity::isDestroyed);
+        confirmReset(fixture);
+    }
+
+    private void resetReachesCoreOnRestart() throws Exception {
+        confirmReset(storeFixture(resetFixture));
+    }
+
+    private void confirmReset(android.content.Context fixture) throws Exception {
+        var marker = new File(fixture.getNoBackupFilesDir(), "storage-reset.pending");
+        byte[] pending = Files.readAllBytes(marker.toPath());
         app().store = new HostStore(fixture);
         launchCore();
         waitFor(() -> "\"corrupt\"".equals(webValue("window.__androidE2E?.app.state.get().storageReset?.reason")));
         waitFor(() -> !marker.exists());
         check(((JSONObject) app().store.get("core_state")).getJSONObject("storageReset").getString("reason").equals("corrupt"),
                 "acknowledgement preceded durable state");
+        // Recreate the crash window between the core's commit and the marker unlink.
+        Files.write(marker.toPath(), pending);
+        check(new HostStore(fixture).pendingReset() == null && !marker.exists(), "already committed notice would replay");
     }
 
     private void corruptArchiveStartsAndNotifiesCore() throws Exception {
