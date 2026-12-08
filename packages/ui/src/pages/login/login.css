@@ -13,6 +13,11 @@ html[data-form=desktop] .login-pw .ibtn{bottom:1px;width:32px;height:32px}
 .login-progress .progress{color:var(--accent-fill)}
 .login-code .field-input{font:500 22px/1 var(--font-mono);letter-spacing:.4em;text-align:center}
 html[data-form=desktop] .login-code .field-input{font-size:20px;min-height:44px}
+.login-captcha{display:flex;flex-direction:column;gap:var(--sp-3)}
+.login-captcha-img{display:flex;align-items:center;gap:var(--sp-3);flex-wrap:wrap}
+.login-captcha-img img,.login-captcha-img .skeleton{display:block;width:132px;height:50px;border-radius:var(--r-sm);border:var(--bw-hairline) solid var(--line-strong);background:#fff;object-fit:contain}
+#login-captcha{font:500 22px/1 var(--font-mono);letter-spacing:.4em;text-align:center}
+#login-captcha::placeholder{font:400 var(--fs-body)/1 var(--font-sans);letter-spacing:normal}
 .login-resend{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-2);flex-wrap:wrap}
 .login-actions{display:flex;flex-direction:column-reverse;gap:var(--sp-2)}
 html[data-form=desktop] .login-actions{flex-direction:row;justify-content:flex-end}

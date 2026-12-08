@@ -3,7 +3,7 @@
 //   错误：UserError（LoginStep）、NetworkError 形 {kind,status}、SessionExpiredError 形 {site}、ParseError 形 {where}（真实核心对 rooms/notices/campus 抛的是这些原始错误）；
 //   演示模式：rooms / campus.jump 抛"请退出演示模式后使用这项服务"、network.check 返回空、update.check 返回 null、notices.refresh 什么都不做、订阅抛"本版本尚未装配此模块"（与 app.ts 一致）。
 // 故障注入：测试在运行时 window.__mockHost.prefs.set('fake_faults', {...})（见 Faults），无需改启动参数。
-import type { AppState, CampusLink, HostBridge, LoginStep, NoticeDetail, NoticeItem, NoticeSource, Prefs, Room, RoomDay, RoomMeta, Subscription, SuperJLU, UserError } from '../types.ts';
+import type { AppState, CampusLink, CaptchaChallenge, HostBridge, LoginStep, NoticeDetail, NoticeItem, NoticeSource, Prefs, Room, RoomDay, RoomMeta, Subscription, SuperJLU, UserError } from '../types.ts';
 import type { WritableStore } from './store.ts';
 import * as D from './data.ts';
 import { dayMs } from '../app/time.ts';
@@ -21,6 +21,10 @@ export interface Faults {
   campusJump?: 'session';
   networkCheck?: 'fail' | 'offcampus';
   update?: 'available' | 'fail';
+  /** 启动时（init）读取：模拟桌面端首次启动已自动导入旧版离线资料、需要重新登录确认（AppState.legacyLoginNeedsConfirmation） */
+  legacyLogin?: boolean;
+  /** 启动时（init）读取：宿主报告的提醒已登记到哪天（AppState.classReminderCoveredThrough） */
+  reminderThrough?: string | null;
 }
 
 export const netErr = (kind: 'offline' | 'timeout' | 'tls' | 'dns' | 'http' | 'need-vpn', message: string, status?: number) => Object.assign(new Error(message), { kind, ...(status ? { status } : {}) });
@@ -263,12 +267,15 @@ export function createPagesB(c: Ctx) {
   }
 
   // ---------- 登录（与 packages/core/src/auth/flow.ts 的步骤一致） ----------
+  /** 手动图形码的样图（84×32，图上是 1234；FakeApp 专用） */
+  const CAPTCHA_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAFQAAAAgCAMAAAC7Bq8kAAAAElBMVEXy8u7w8Oygpbd8g55faIs4Q3GA7OB1AAABKElEQVRIx+1VSRLDMAgLAv//y2UzsS817amdCZfW8VgSQnGu66k/LvoLSAUF3tN9zAqWMQTLUgREjkO2N3ihhK3PoMOqQNmXeo4SwQtTKowEZ1AZKkduIcKcB0mfM7yTa+VEz4ECFe8VwULkCkmZ0tWQjtbkC1S1IVmqYVjL0b+RqW7ugKqU9HTGANVwaHNOIm3eKLiXgBoUzXFI/odIzTse90E3n0wRVzh9UmmK/fJ3oKYI+yDdVLHI1mZGuQnqx2h7pWKSMmM7AvSc1RVz8I6Zjau/4hZLq/3FpztAdxrADqorLW4FFeETHAp+EfjhGUz2y2G9KbihMkrEmubyzfXUJrbcogs6/C2SHTQureWa8vXZ05yiNhyvLCwsx7w8n8FfAH3qs3oBlpkGTDu7GdMAAAAASUVORK5CYII=';
   // 账号约定：密码 wrong → 密码错误；locked → 账号锁定（真实核心对 CAS 提示一律给 wrong-password + 原文）；down → 学校故障；
-  // offline → 网络错误；vpn → 需要 VPN；nocode → 无需二次认证直接成功；含 captcha → 第一次发码要求重发；busy → 发码被限流；
+  // offline → 网络错误；vpn → 需要 VPN；nocode → 无需二次认证直接成功；含 captcha → 第一次发码要求重发；含 manual → 自动识别总失败，
+  // 只能手动输入图形码（captcha() 给图，图上是 1234）；busy → 发码被限流；
   // expired → 发码时二次认证会话失效；direct → 直连流程验证码通过后进不了教务（need-vpn，引导改用 WebVPN）。
   // 验证码 000000 或非 6 位数字 → 验证码错误；其他 6 位 → 成功。空密码 + 已保存账号 → 用保存的密码。
   function loginFlow(key: 'login' | 'vpnLogin') {
-    let user = '', token = 0, pending = false, codeOk = false, tries = 0, remember = false;
+    let user = '', token = 0, pending = false, codeOk = false, tries = 0, remember = false, manual = false;
     const step = (t: number, s: LoginStep) => { if (t === token) set({ [key]: s } as Partial<AppState>); return t === token ? s : IDLE; };
     function accept() {
       const st = state.get(), vpnRoute = key === 'vpnLogin';
@@ -277,6 +284,7 @@ export function createPagesB(c: Ctx) {
         savedAccounts: remember ? [...new Set([...st.savedAccounts, user])] : st.savedAccounts,
         session: { jwxt: 'ok', vpn: vpnRoute ? 'ok' : st.session.vpn, checkedAt: c.nowIso() },
         prefs: { ...st.prefs, route: vpnRoute ? 'webvpn' : 'direct' },
+        legacyLoginNeedsConfirmation: undefined, // 与核心一致：有账号后不再提示
       });
       void persistPrefs();
     }
@@ -284,7 +292,7 @@ export function createPagesB(c: Ctx) {
       async start(username: string, password: string, rem: boolean): Promise<LoginStep> {
         const t = ++token;
         if (demo()) await c.exitDemo();
-        user = username.trim().replace(/@.*$/, '').toLowerCase(); pending = false; codeOk = false; tries = 0; remember = rem;
+        user = username.trim().replace(/@.*$/, '').toLowerCase(); pending = false; codeOk = false; tries = 0; remember = rem; manual = false;
         const useSaved = !password.trim() && state.get().savedAccounts.includes(user);
         if (!user || (!password.trim() && !useSaved)) return step(t, uerr('wrong-password', '请填写统一身份认证账号（邮箱前缀）和密码'));
         step(t, { step: 'submitting' });
@@ -299,16 +307,30 @@ export function createPagesB(c: Ctx) {
         pending = true;
         return step(t, { step: 'need-second-factor' });
       },
-      async sendCode(): Promise<LoginStep> {
+      /** 与核心 auth/flow.ts captcha() 一致：账号密码通过后才能取图；取图后下一次 sendCode 才接受手填的四位数字。 */
+      async captcha(): Promise<CaptchaChallenge> {
+        const t = token;
+        if (!pending) throw Object.assign(new Error('请先完成账号密码验证'), { name: 'ParseError' });
+        manual = false;
+        await wait();
+        if (t !== token) throw Object.assign(new Error('该登录流程已结束'), { name: 'SessionExpiredError' });
+        manual = true;
+        return { mime: 'image/png', data: CAPTCHA_PNG };
+      },
+      async sendCode(captcha?: string): Promise<LoginStep> {
         const t = token;
         if (!pending) return step(t, uerr('session-expired', '登录流程已失效，请重新输入账号密码'));
+        if (captcha !== undefined && (!manual || !/^\d{4}$/.test(captcha))) return step(t, { step: 'need-second-factor', retry: true, error: '请输入本次图片中的四位数字' });
+        manual = false;
         step(t, { step: 'sending-code' });
         await wait();
         if (t !== token) return IDLE;
         tries++;
         if (user === 'busy') return step(t, uerr('rate-limited', '发送太频繁，请稍后再试'));
         if (user === 'expired') { pending = false; return step(t, uerr('session-expired', '二次认证会话已失效，请重新输入账号密码')); }
-        if (user.includes('captcha') && tries < 2) return step(t, { step: 'need-second-factor', retry: true, error: '暂时没能自动通过校验，请点「重新发送」再试一次' });
+        if (captcha !== undefined && captcha !== '1234') return step(t, { step: 'need-second-factor', retry: true, error: '图形验证码不正确，请查看新图片' });
+        const auto = '暂时没能自动通过校验，请点「重新发送」再试一次或手动输入';
+        if (captcha === undefined && (user.includes('manual') || (user.includes('captcha') && tries < 2))) return step(t, { step: 'need-second-factor', retry: true, error: auto });
         codeOk = true;
         return step(t, { step: 'code-sent' });
       },
@@ -326,9 +348,9 @@ export function createPagesB(c: Ctx) {
         accept();
         return step(t, { step: 'success', username: user });
       },
-      cancel() { token++; pending = false; set({ [key]: IDLE } as Partial<AppState>); },
+      cancel() { token++; pending = false; manual = false; set({ [key]: IDLE } as Partial<AppState>); },
     };
   }
 
-  return { baseNotices, notices, rooms, campus, network, update, setPref, restorePrefs, loginFlow };
+  return { baseNotices, notices, rooms, campus, network, update, setPref, restorePrefs, loginFlow, faults };
 }

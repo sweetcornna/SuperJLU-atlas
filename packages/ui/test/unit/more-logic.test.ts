@@ -1,7 +1,7 @@
 // 更多页纯逻辑（node --test）。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { accountLine, b64ToUtf8, fileName, networkVerdict, reminderLabel, utf8ToB64, widgetGuide, previewBackup, overlayCount } from '../../src/pages/more/logic.ts';
+import { accountLine, b64ToUtf8, fileName, networkVerdict, reminderCoverage, reminderLabel, utf8ToB64, widgetGuide, previewBackup, overlayCount } from '../../src/pages/more/logic.ts';
 import { rng } from './prng.ts';
 
 test('UTF-8 ↔ base64 往返：中文、emoji、超长文本（分块不爆栈）', () => {
@@ -41,6 +41,12 @@ test('账号卡副标题：演示 / 未登录 / 各会话状态', () => {
   const s = (o: object) => ({ demo: false, account: { username: 'zs' }, session: { jwxt: 'ok' as const, vpn: 'none' as const, checkedAt: null }, ...o });
   assert.match(accountLine(s({ demo: true })), /演示模式/);
   assert.match(accountLine(s({ account: null })), /登录后同步/);
+  assert.match(accountLine(s({ account: null, legacyLoginNeedsConfirmation: true })), /已导入旧版资料，请重新登录/);
+  assert.equal(accountLine(s({ legacyLoginNeedsConfirmation: true })), 'zs · 教务会话有效', '已有账号时不再提示');
+  assert.match(reminderCoverage(15, '2026-11-09') ?? '', /^已安排到 11月9日/);
+  assert.equal(reminderCoverage(0, '2026-11-09'), undefined, '提醒关闭时不显示');
+  assert.equal(reminderCoverage(15, null), undefined);
+  assert.equal(reminderCoverage(15, undefined), undefined, '旧宿主不报告覆盖范围');
   assert.equal(accountLine(s({})), 'zs · 教务会话有效');
   assert.match(accountLine(s({ session: { jwxt: 'expired', vpn: 'none', checkedAt: null } })), /登录已过期/);
 });

@@ -10,7 +10,7 @@ import { toast } from '../../app/toast.ts';
 import { Banner, Button, IconButton, Icon, Progress, Segmented, Switch, TextField, openSheet, confirmDialog } from '../../components/index.ts';
 import { adoptCss } from './css.ts';
 import { classify, TITLES } from './errors.ts';
-import { loginView, looksLikeStudentId, normalizeCode, normalizeUsername, resendLeft, type LoginRoute, type Phase } from './logic.ts';
+import { loginView, looksLikeStudentId, normalizeCaptcha, normalizeCode, normalizeUsername, resendLeft, type LoginRoute, type Phase } from './logic.ts';
 import sharedCss from './shared.css' with { type: 'text' };
 import css from './login.css' with { type: 'text' };
 
@@ -51,7 +51,10 @@ function LoginForm({ opts, close, onRoute }: { opts: LoginOptions; close(v?: 'su
   const [showPw, setShowPw] = useState(false);
   const [remember, setRemember] = useState(true);
   const [code, setCode] = useState('');
-  const [fieldErr, setFieldErr] = useState<{ user?: string; pw?: string; code?: string }>({});
+  const [fieldErr, setFieldErr] = useState<{ user?: string; pw?: string; code?: string; captcha?: string }>({});
+  // 手动图形验证码（核心 v1.2 auth/vpn.captcha?）：自动识别多次失败后，用户看图填 4 位数字再发微信验证码
+  const [cap, setCap] = useState<{ src: string | null } | null>(null);
+  const [capCode, setCapCode] = useState('');
   // mine：本次浮层发起过流程才渲染核心的步骤（打开时残留的 error/success 不显示）
   const [mine, setMine] = useState(false);
   const [sentAt, setSentAt] = useState<number | null>(null);
@@ -63,6 +66,11 @@ function LoginForm({ opts, close, onRoute }: { opts: LoginOptions; close(v?: 'su
 
   const step = mine ? stepOf(route) : ({ step: 'idle' } as LoginStep);
   const view = loginView(step, phase.current);
+  const retrying = step.step === 'need-second-factor' && !!step.retry;
+  const manualOk = typeof flowOf(route).captcha === 'function';
+  const capOn = !!cap && view.phase === 'code' && (retrying || step.step === 'sending-code');
+  if (capOn && step.step === 'sending-code') view.progress = '正在核对图形验证码并发送微信验证码…';
+  if (capOn) view.primary = { label: '提交并发送微信验证码', act: 'send' };
   phase.current = view.phase;
   const saved = st.savedAccounts.includes(normalizeUsername(username));
   const left = resendLeft(sentAt, Date.now());
@@ -72,6 +80,7 @@ function LoginForm({ opts, close, onRoute }: { opts: LoginOptions; close(v?: 'su
     if (view.autoSend && autoSentFor.current !== attempt.current) { autoSentFor.current = attempt.current; void send(); }
   }, [view.autoSend]);
   useEffect(() => {
+    if (step.step === 'code-sent' || view.phase === 'form') { setCap(null); setCapCode(''); }
     if (step.step === 'success' && mine) finish();
     if (step.step === 'error' && step.error.code === 'wrong-password') pwRef.current?.querySelector('input')?.select();
   }, [step]);
@@ -96,7 +105,7 @@ function LoginForm({ opts, close, onRoute }: { opts: LoginOptions; close(v?: 'su
     setFieldErr(errs);
     if (errs.user || errs.pw) return;
     attempt.current++;
-    setMine(true); setSentAt(null); setCode(''); phase.current = 'form';
+    setMine(true); setSentAt(null); setCode(''); setCap(null); setCapCode(''); phase.current = 'form';
     onRoute(r);
     const other: LoginRoute = r === 'direct' ? 'webvpn' : 'direct';
     if (!settled(stepOf(other))) cancelFlow(other);
@@ -109,6 +118,31 @@ function LoginForm({ opts, close, onRoute }: { opts: LoginOptions; close(v?: 'su
     // 以 sendCode 的返回值开始 60 秒倒计时（不依赖渲染时是否看到过 sending-code 这一步：延迟为 0 时中间态可能被合并掉）
     if (s?.step === 'code-sent' && a === attempt.current) setSentAt(Date.now());
   }
+  /** 取一张新的图形验证码（核心：取图后下一次 sendCode 才接受手填数字；答错后旧图作废，要看新图）。 */
+  async function loadCaptcha() {
+    const f = flowOf(route), a = attempt.current;
+    if (!f.captcha) return;
+    setCap({ src: null }); setCapCode(''); setFieldErr({});
+    try {
+      const c = await f.captcha();
+      if (a === attempt.current) setCap({ src: `data:${c.mime};base64,${c.data}` });
+    } catch (e) {
+      if (a !== attempt.current) return;
+      setCap(null);
+      toast(classify(e).text, { kind: 'error' });
+    }
+  }
+  async function sendCaptcha() {
+    const c = normalizeCaptcha(capCode);
+    if (c.length !== 4) { setFieldErr({ captcha: '请输入图片里的 4 位数字' }); return; }
+    if (!cap?.src) return;
+    setFieldErr({});
+    const a = attempt.current;
+    const s = await flowOf(route).sendCode(c).catch(e => { toast(classify(e).text, { kind: 'error' }); return null; });
+    if (a !== attempt.current) return;
+    if (s?.step === 'code-sent') { setCap(null); setCapCode(''); setSentAt(Date.now()); }
+    else if (s?.step === 'need-second-factor') void loadCaptcha();
+  }
   function verify() {
     const c = normalizeCode(code);
     if (c.length !== 6) { setFieldErr({ code: '请输入 6 位数字验证码' }); return; }
@@ -118,16 +152,17 @@ function LoginForm({ opts, close, onRoute }: { opts: LoginOptions; close(v?: 'su
   function switchRoute(r: LoginRoute) {
     if (r === route) return;
     if (mine && !settled(stepOf(route))) cancelFlow(route);
-    setRoute(r); setMine(false); phase.current = 'form';
+    setRoute(r); setMine(false); setCap(null); phase.current = 'form';
   }
   function useVpn() { setRoute('webvpn'); start('webvpn'); }
-  function restart() { if (!settled(stepOf(route))) cancelFlow(route); setMine(false); phase.current = 'form'; }
+  function restart() { if (!settled(stepOf(route))) cancelFlow(route); setMine(false); setCap(null); phase.current = 'form'; }
   async function forget(u: string) {
     if (!(await confirmDialog({ title: '删除已保存的账号？', message: `删除 ${u} 及其保存的密码。之后登录需要重新输入密码。`, confirm: '删除', danger: true }))) return;
     try { await ctx.app.auth.forgetAccount(u); if (normalizeUsername(username) === u) setUsername(''); toast('已删除账号 ' + u); } catch (e) { toast(classify(e).text, { kind: 'error' }); }
   }
 
-  const err = view.error;
+  // 已切到手动图形码时，「没能自动通过…请点重新发送」这条提示已过时，不再显示（填错图形码的提示照常显示）
+  const err = capOn && view.error && /自动/.test(view.error.text) ? null : view.error;
   const hintAction = !err ? undefined
     : err.hint === 'vpn' && route === 'direct' ? { label: '改用校外 WebVPN 登录', run: useVpn }
     : err.hint === 'network' ? { label: '检测连接', run: () => { close(); goTab('more'); push({ name: 'network' }, 'more'); } }
@@ -135,7 +170,7 @@ function LoginForm({ opts, close, onRoute }: { opts: LoginOptions; close(v?: 'su
     : err.hint === 'restart' ? { label: '重新开始', run: restart }
     : undefined;
   const busy = view.busy;
-  const onSubmit = (e: Event) => { e.preventDefault(); if (busy) return; if (view.primary.act === 'start') start(); else if (view.primary.act === 'send') void send(); else verify(); };
+  const onSubmit = (e: Event) => { e.preventDefault(); if (busy) return; if (view.primary.act === 'start') start(); else if (capOn) void sendCaptcha(); else if (view.primary.act === 'send') void send(); else verify(); };
 
   return (
     <form class="login" onSubmit={onSubmit} noValidate aria-busy={busy ? 'true' : undefined}>
@@ -179,13 +214,29 @@ function LoginForm({ opts, close, onRoute }: { opts: LoginOptions; close(v?: 'su
       {view.phase === 'code' && (
         <div class="login-form">
           <div class="login-passed" role="status"><Icon name="check" size="sm" />账号密码已通过{route === 'webvpn' ? '（WebVPN）' : ''}</div>
-          {step.step !== 'need-second-factor' || !busy ? (
+          {capOn && (
+            <div class="login-captcha">
+              <div class="login-captcha-img">
+                {cap?.src ? <img src={cap.src} alt="图形验证码图片（4 位数字）" /> : <span class="skeleton" aria-label="正在获取图形验证码" role="img" />}
+                <Button variant="plain" size="sm" icon="sync" disabled={busy || !cap?.src} onClick={() => void loadCaptcha()}>换一张</Button>
+              </div>
+              <TextField label="图形验证码" id="login-captcha" value={capCode} onInput={v => { setCapCode(normalizeCaptcha(v)); setFieldErr({}); }} inputMode="numeric" autoComplete="off" maxLength={4}
+                placeholder="4 位数字" autoFocus disabled={busy || !cap?.src} error={fieldErr.captcha} hint="看不清可以换一张。提交后会给你的微信发验证码。" />
+            </div>
+          )}
+          {capOn ? null : step.step !== 'need-second-factor' || !busy ? (
             <div class="login-code">
               <TextField label="微信验证码" id="login-code" value={code} onInput={v => { setCode(normalizeCode(v)); setFieldErr({}); }} inputMode="numeric" autoComplete="one-time-code" maxLength={6}
                 placeholder="6 位数字" autoFocus disabled={busy || step.step === 'need-second-factor'} error={fieldErr.code}
                 hint="到「智慧吉大」查看「统一身份认证」消息。" />
             </div>
           ) : null}
+          {retrying && !capOn && manualOk && (
+            <div class="login-resend t-footnote">
+              <span class="ink3">自动识别一直不通过时，可以自己看图输入。</span>
+              <Button variant="plain" size="sm" disabled={busy} onClick={() => void loadCaptcha()}>手动输入图形验证码</Button>
+            </div>
+          )}
           {(step.step === 'code-sent' || (step.step === 'error' && view.phase === 'code')) && (
             <div class="login-resend t-footnote">
               <span class="ink3">{left > 0 ? '没收到？倒计时结束后可以重新发送。' : '没收到或已过期时，可以重新发送。'}</span>

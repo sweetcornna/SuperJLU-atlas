@@ -12,7 +12,7 @@ import { adoptCss } from '../login/css.ts';
 import { classify } from '../login/errors.ts';
 import sharedCss from '../login/shared.css' with { type: 'text' };
 import css from './more.css' with { type: 'text' };
-import { accountLine, b64ToUtf8, fileName, networkVerdict, overlayCount, previewBackup, REMINDER_OPTIONS, reminderLabel, utf8ToB64, widgetGuide, type BackupTerm, type NetItem } from './logic.ts';
+import { accountLine, reminderCoverage, b64ToUtf8, fileName, networkVerdict, overlayCount, previewBackup, REMINDER_OPTIONS, reminderLabel, utf8ToB64, widgetGuide, type BackupTerm, type NetItem } from './logic.ts';
 
 adoptCss('pages-b', sharedCss as string);
 adoptCss('more', css as string);
@@ -316,7 +316,7 @@ function MorePage(_: PageProps) {
       </ListGroup>
       <ListGroup header="提醒与小组件">
         {hasCap('schedule-notifications') && (
-          <ListRow id="more-reminder" icon="clock" title="上课提醒" value={reminderLabel(st.prefs.classReminderMinutes)} chevron onClick={() => void pickReminder(document.getElementById('more-reminder'))} />
+          <ListRow id="more-reminder" icon="clock" title="上课提醒" value={reminderLabel(st.prefs.classReminderMinutes)} subtitle={reminderCoverage(st.prefs.classReminderMinutes, st.classReminderCoveredThrough)} chevron onClick={() => void pickReminder(document.getElementById('more-reminder'))} />
         )}
         {i.platform === 'android' && hasCap('notifications') && (
           <div class="more-row-switch">
@@ -339,6 +339,7 @@ function MorePage(_: PageProps) {
         <span class="sub">课表修改指手动添加、修改、隐藏的课程；导出的备份可以在别的设备上导入。</span>
         <span class="sub" id="more-migrate">从旧版迁移：在旧版导出课表修改后在此导入；成绩、课表等会在登录后重新同步，旧版的登录需要重新完成一次。</span>
         {hasCap('legacy-import') && <span class="sub">桌面版首次启动时会自动读取旧版数据目录里的课表修改与设置。</span>}
+        {st.legacyLoginNeedsConfirmation && !st.account && <span class="sub" id="more-legacy">已自动导入旧版的本地资料。旧版的登录不能沿用，请在上方「登录」重新完成一次。</span>}
       </>}>
         <ListRow icon="share" title="导出课表修改" subtitle={hasCap('file-save') ? '保存为 JSON 备份文件' : '复制 JSON 备份到剪贴板'} onClick={exportOverlay} />
         <ListRow icon="copy" title="复制备份文本" subtitle="在另一台设备上粘贴导入" onClick={copyOverlay} />

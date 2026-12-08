@@ -101,6 +101,41 @@ test('图形码识别失败 → 不自动重发，点「重新发送」后才发
   await clean(diag, ctx);
 });
 
+test('手动图形验证码（核心 v1.2 captcha?）：自动识别总失败 →「手动输入图形验证码」→ 填错换新图 → 填对发出微信码 → 登录', async () => {
+  const { page, ctx, diag } = await open(browser, srv.url, { platform: 'android', seed: 'empty' }, VIEW.pixel);
+  await openLoginFromEmpty(page);
+  await fill(page, 'manual01');
+  await page.waitForFunction(() => document.querySelector('form.login .login-actions .btn-primary')?.textContent === '重新发送');
+  assert.match(await banner(page).innerText(), /手动输入/);
+  await page.getByRole('button', { name: '手动输入图形验证码' }).click();
+  const img = page.locator('.login-captcha img');
+  await img.waitFor();
+  assert.equal(await img.getAttribute('alt'), '图形验证码图片（4 位数字）');
+  assert.match(await img.getAttribute('src'), /^data:image\/png;base64,/);
+  assert.equal(await img.evaluate(i => i.naturalWidth > 0), true, '图能解码（CSP img-src 允许 data:）');
+  assert.equal(await primary(page).innerText(), '提交并发送微信验证码');
+  assert.equal(await page.locator('#login-code').count(), 0, '填图形码时不出现微信验证码输入框');
+  await page.locator('#login-captcha').fill('12');
+  await primary(page).click();
+  assert.match(await page.locator('#login-captcha-err').innerText(), /4 位/, '不足 4 位先在本地拦下');
+  await page.locator('#login-captcha').fill('９９９９x9');
+  assert.equal(await page.locator('#login-captcha').inputValue(), '9999', '全角转半角、只留 4 位数字');
+  await primary(page).click();
+  await page.waitForFunction(() => /图形验证码不正确/.test(document.querySelector('form.login .banner')?.textContent ?? ''));
+  await img.waitFor();
+  assert.equal(await page.locator('#login-captcha').inputValue(), '', '答错后换了新图，输入框清空');
+  await page.locator('#login-captcha').fill('1234');
+  await primary(page).click();
+  await page.locator('#login-code').waitFor();
+  assert.equal(await page.locator('.login-captcha').count(), 0);
+  assert.equal(await primary(page).innerText(), '完成登录');
+  assert.match(await page.locator('.login-resend').innerText(), /重新发送（\d+s）/, '手动发码成功后同样开始 60 秒倒计时');
+  await page.locator('#login-code').fill('123456');
+  await primary(page).click();
+  await sheet(page).waitFor({ state: 'detached' });
+  await clean(diag, ctx);
+});
+
 test('发码被限流：停在验证码阶段并提示稍后；流程失效：回到账号密码并可重新开始', async () => {
   const { page, ctx, diag } = await open(browser, srv.url, { platform: 'android', seed: 'empty' }, VIEW.pixel);
   await openLoginFromEmpty(page);

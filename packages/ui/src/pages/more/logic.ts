@@ -43,12 +43,19 @@ export function networkVerdict(items: NetItem[], route: 'direct' | 'webvpn'): Ve
 }
 
 /** 账号卡副标题。 */
-export function accountLine(st: Pick<AppState, 'account' | 'session' | 'demo'>): string {
+export function accountLine(st: Pick<AppState, 'account' | 'session' | 'demo' | 'legacyLoginNeedsConfirmation'>): string {
   if (st.demo) return '演示模式 · 使用内置示例数据，不联网';
-  if (!st.account) return '登录后同步课表、成绩与考试';
+  if (!st.account) return st.legacyLoginNeedsConfirmation ? '已导入旧版资料，请重新登录一次以确认账号' : '登录后同步课表、成绩与考试';
   const s = st.session.jwxt;
   const label = s === 'ok' ? '教务会话有效' : s === 'expired' ? '登录已过期' : s === 'checking' ? '正在验证…' : '教务会话未验证';
   return `${st.account.username} · ${label}`;
+}
+
+/** 宿主实际登记到的最晚提醒日期（核心 classReminderCoveredThrough，YYYY-MM-DD）→ 行副标题；没有信息时返回 undefined。 */
+export function reminderCoverage(minutes: number | null, through: string | null | undefined): string | undefined {
+  if (!minutes || typeof through !== 'string') return undefined;
+  const m = /^\d{4}-(\d{2})-(\d{2})$/.exec(through);
+  return m ? `已安排到 ${Number(m[1])}月${Number(m[2])}日；之后打开一次 App 会自动续上` : undefined;
 }
 
 export interface WidgetGuide { title: string; steps: string[] }

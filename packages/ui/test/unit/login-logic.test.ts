@@ -1,7 +1,7 @@
 // 登录流程纯逻辑与错误归一（node --test）。性质测试用 mulberry32 种子复现。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { loginView, normalizeCode, normalizeUsername, looksLikeStudentId, resendLeft } from '../../src/pages/login/logic.ts';
+import { loginView, normalizeCaptcha, normalizeCode, normalizeUsername, looksLikeStudentId, resendLeft } from '../../src/pages/login/logic.ts';
 import { classify, isTechnical, TITLES } from '../../src/pages/login/errors.ts';
 import { splitRules } from '../../src/pages/login/css.ts';
 import type { LoginStep } from '../../src/types.ts';
@@ -37,6 +37,12 @@ test('loginView：错误分流到正确的出口（WebVPN / 检测网络 / 锁�
   assert.deepEqual([rl.phase, rl.primary.act, rl.error?.hint], ['code', 'send', 'later'], '发码限流：停在验证码阶段');
   assert.equal(e('need-second-factor', '请输入微信验证码', 'code').phase, 'code');
   assert.equal(e('wrong-password', 'x', 'code').phase, 'form');
+});
+
+test('normalizeCaptcha：手填图形码只留 4 位半角数字', () => {
+  assert.equal(normalizeCaptcha('１２ 3a4'), '1234');
+  assert.equal(normalizeCaptcha('123456'), '1234');
+  assert.equal(normalizeCaptcha('ab'), '');
 });
 
 test('normalizeCode：全角数字、空格、字母、超长', () => {

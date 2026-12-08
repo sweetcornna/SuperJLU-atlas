@@ -269,8 +269,10 @@ export function createSuperJLU(host: HostBridge, opts: FakeOptions = {}): SuperJ
   const app: SuperJLU = {
     state,
     async init() {
-      const [theme, savedPrefs] = await Promise.all([host.prefs.get('theme').catch(() => null), B.restorePrefs()]);
+      const [theme, savedPrefs, f] = await Promise.all([host.prefs.get('theme').catch(() => null), B.restorePrefs(), B.faults()]);
       const patch: Partial<AppState> = { ready: true };
+      if (f.legacyLogin && !state.get().account) patch.legacyLoginNeedsConfirmation = true;
+      if (f.reminderThrough !== undefined) patch.classReminderCoveredThrough = f.reminderThrough;
       if (savedPrefs) patch.prefs = { ...state.get().prefs, ...savedPrefs };
       if (theme === 'light' || theme === 'dark' || theme === 'system') patch.prefs = { ...(patch.prefs ?? state.get().prefs), theme };
       if (has) { patch.exams = examsNow(); patch.notices = notices(); patch.adjustments = adjustmentsList(); }
@@ -278,12 +280,12 @@ export function createSuperJLU(host: HostBridge, opts: FakeOptions = {}): SuperJ
       if (seed === 'loading') void app.sync.all();
     },
     auth: {
-      start: login.start, sendCode: login.sendCode, verify: login.verify, cancel: login.cancel,
+      start: login.start, captcha: login.captcha, sendCode: login.sendCode, verify: login.verify, cancel: login.cancel,
       async logout(o) { const u = state.get().account?.username; set({ account: null, login: { step: 'idle' }, vpnLogin: { step: 'idle' }, session: { jwxt: 'none', vpn: 'none', checkedAt: null }, ...(o?.forgetPassword && u ? { savedAccounts: state.get().savedAccounts.filter(x => x !== u) } : {}) }); },
       async forgetAccount(u) { set({ savedAccounts: state.get().savedAccounts.filter(x => x !== u) }); },
       async check() { await wait(); const s = state.get().account ? 'ok' : 'none'; set({ session: { ...state.get().session, jwxt: s, checkedAt: nowIso() } }); return s; },
     },
-    vpn: { start: vpn.start, sendCode: vpn.sendCode, verify: vpn.verify, cancel: vpn.cancel },
+    vpn: { start: vpn.start, captcha: vpn.captcha, sendCode: vpn.sendCode, verify: vpn.verify, cancel: vpn.cancel },
     sync: {
       async all() { const out = await Promise.all(MODULES.map(m => syncModule(m).then(s => [m, s] as const))); await host.widget.publish(buildSnapshot()).catch(() => {}); return Object.fromEntries(out) as Record<ModuleId, ModuleStatus>; },
       module: syncModule,

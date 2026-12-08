@@ -202,6 +202,27 @@ test('迁移：没有文件选择能力的平台只给粘贴入口；导入部�
   await clean(diag, ctx);
 });
 
+test('旧版自动迁移结果（核心 v1.2 legacyLoginNeedsConfirmation）：账号卡与「数据与备份」提示重新登录，登录后提示消失；提醒登记覆盖到哪天', async () => {
+  const { page, ctx, diag } = await open(browser, srv.url, { platform: 'windows', seed: 'empty' });
+  await page.evaluate(() => window.__mockHost.prefs.set('fake_faults', { legacyLogin: true, reminderThrough: '2026-11-09' }));
+  await page.reload();
+  await page.waitForSelector('html[data-ready]');
+  await more(page);
+  assert.match(await page.locator('.account-card').textContent(), /已导入旧版资料，请重新登录一次以确认账号/);
+  assert.match(await page.locator('#more-legacy').textContent(), /旧版的登录不能沿用/);
+  assert.match(await page.locator('#more-reminder').textContent(), /已安排到 11月9日/);
+  await page.locator('.account-card').getByRole('button', { name: '登录' }).click();
+  await page.locator('#login-user').fill('zhangsan2124');
+  await page.locator('#login-pw').fill('pass');
+  await page.locator('form.login .login-actions .btn-primary').click();
+  await page.locator('#login-code').fill('123456');
+  await page.locator('form.login .login-actions .btn-primary').click();
+  await page.waitForSelector('.panel:has(form.login)', { state: 'detached' });
+  await page.waitForFunction(() => !document.getElementById('more-legacy'));
+  assert.match(await page.locator('.account-card').textContent(), /zhangsan2124/);
+  await clean(diag, ctx);
+});
+
 test('R1：检查更新发现新版本 → 前往 Atlas 发布页；失败只提示；iOS 不显示检查更新', async () => {
   const { page, ctx, diag } = await open(browser, srv.url, { platform: 'windows' });
   await more(page);

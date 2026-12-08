@@ -64,6 +64,8 @@ export function loginView(step: LoginStep, prev: Phase = 'form'): LoginView {
 export function normalizeCode(s: string): string {
   return s.replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xfee0)).replace(/\D/g, '').slice(0, 6);
 }
+/** 手动输入的图形验证码：全角转半角，只留数字，最多 4 位（核心只接受本次图片的四位数字）。 */
+export function normalizeCaptcha(s: string): string { return normalizeCode(s).slice(0, 4); }
 /** 去掉误填的邮箱后缀与首尾空格（核心也会规范化，这里只为界面展示与校验）。 */
 export function normalizeUsername(s: string): string { return s.trim().replace(/@.*$/, ''); }
 /** 纯数字且 ≥ 8 位：多半填成了学号。 */
