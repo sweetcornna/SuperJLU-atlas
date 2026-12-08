@@ -12,12 +12,21 @@ import { parseUrl } from './url.ts';
 export const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 const DEFAULT_TIMEOUT = 25_000;
 const TEXT = new TextEncoder();
+const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+
+export class CasRedirect extends SessionExpiredError {
+  readonly login: URL;
+  constructor(site: Site, login: URL) {
+    super(site);
+    this.login = login;
+  }
+}
 
 interface TransportOptions extends RequestOptions {
   stopAtCas?: boolean;
   // CAS login posts navigate with GET on every redirect, including 307/308.
   casRedirect?: boolean;
-  onRedirect?: (target: URL, jar: CookieJar) => Promise<void>;
+  onRedirect?: (target: URL) => void;
 }
 
 export function mayReplay(method: HttpRequest['method'], url: URL, opts: RequestOptions): boolean {
@@ -26,7 +35,8 @@ export function mayReplay(method: HttpRequest['method'], url: URL, opts: Request
   let path = raw;
   try { path = decodeURIComponent(raw).toLowerCase(); } catch { /* Preserve malformed escapes as sent. */ }
   return !/recheckcode|mobilecode|logout|logoff|sendcode|\/bysc\.do(?:[;/]|$)|recalculat/.test(path) &&
-    (method !== 'POST' || !path.includes('/tpass/')) &&
+    (method !== 'POST' || (!path.includes('/tpass/') &&
+      !Object.keys(opts.form ?? {}).some(key => /^(?:rsa|password|wxcode|ticket)$/i.test(key)))) &&
     !Array.from(url.searchParams.keys()).some(key => key.toLowerCase() === 'ticket');
 }
 
@@ -120,28 +130,26 @@ export class Transport {
   }
 
   async #hop(request: HttpRequest, logical: URL, opts: TransportOptions, deadline: number): Promise<HttpResponse> {
-    let requestDeadline = deadline;
-    const mayRetry = request.method !== 'POST' && isSchoolHost(logical.hostname) &&
+    const mayRetry = request.method !== 'POST' && /(?:^|\.)jlu\.edu\.cn$/.test(logical.hostname) &&
       logical.protocol === 'https:' && mayReplay(request.method, logical, opts);
     for (let attempt = 0; ; attempt++) {
-      const start = Date.now();
-      if (requestDeadline <= start) throw timeoutError();
+      const start = performance.now();
+      if (deadline <= start) throw timeoutError();
       this.#requests++;
       let response: HttpResponse | undefined;
       try {
-        const timeoutMs = requestDeadline - start;
+        const timeoutMs = Math.ceil(deadline - start);
         response = await within(this.#host.http.request({ ...request, timeoutMs }), timeoutMs);
         return response;
       } catch (error) {
         const mapped = failure(error, logical, request.method, opts);
-        const remaining = deadline - Date.now();
+        const remaining = deadline - performance.now();
         if (attempt || !mayRetry || remaining < 1000 || !transient(error, mapped)) throw mapped;
       } finally {
-        this.#totalMs += response?.timing?.totalMs ?? Date.now() - start;
+        this.#totalMs += response?.timing?.totalMs ?? performance.now() - start;
       }
-      const pause = Math.min(150, (deadline - Date.now()) / 10);
+      const pause = Math.min(150, (deadline - performance.now()) / 10);
       await new Promise<void>(resolve => setTimeout(resolve, pause));
-      requestDeadline = deadline;
     }
   }
 
@@ -150,13 +158,14 @@ export class Transport {
     if (!parsed || !isAllowed(parsed)) throw new NetworkError('http', '该地址不在网络白名单中。');
     const initial = canonicalUrl(parsed);
     const site = opts.site ?? siteFor(initial);
-    const deadline = Date.now() + (opts.timeoutMs ?? DEFAULT_TIMEOUT);
+    const deadline = performance.now() + (opts.timeoutMs ?? DEFAULT_TIMEOUT);
     const supplied = new Map<string, [string, string]>(Object.entries(opts.headers ?? {}).map(
       ([key, value]) => [key.toLowerCase(), [key, value]],
     ));
     supplied.delete('cookie');
     if (!supplied.has('accept')) supplied.set('accept', ['Accept', HTML_ACCEPT]);
     if (!supplied.has('accept-language')) supplied.set('accept-language', ['Accept-Language', 'zh-CN,zh;q=0.9,en;q=0.8']);
+    if (!supplied.has('user-agent')) supplied.set('user-agent', ['User-Agent', USER_AGENT]);
 
     let body: string | undefined;
     if (opts.form !== undefined) {
@@ -173,10 +182,9 @@ export class Transport {
     for (let hops = 0; ; hops++) {
       const routed = routeUrl(current, route);
       if (!isAllowed(current) || !isAllowed(routed)) throw new NetworkError('http', '该地址不在网络白名单中。');
-      routed.hash = '';
       let wire = routed;
       if (this.#config.simulatorBase && isSchoolHost(routed.hostname)) {
-        const base = await (this.#simulator ??= this.#simulatorBase());
+        const base = await within(this.#simulator ??= this.#simulatorBase(), deadline - performance.now());
         wire = new URL(`${base}/${routed.hostname}${routed.pathname}${routed.search}`);
       }
 
@@ -190,7 +198,8 @@ export class Transport {
       }
       const cookie = jar.header(routed);
       if (cookie) headers.push(['Cookie', cookie]);
-      const raw = await this.#hop({ method, url: wire.href, headers, body, timeoutMs: 0 }, current, opts, deadline);
+      const wireUrl = wire.href.split('#', 1)[0]!;
+      const raw = await this.#hop({ method, url: wireUrl, headers, body, timeoutMs: 0 }, current, opts, deadline);
       const response = decodeResponse(raw, current.href);
       for (const line of response.headers.get('set-cookie') ?? []) jar.set(line, routed);
       const location = REDIRECTS.has(response.status) ? response.headers.get('location')?.[0] : undefined;
@@ -205,8 +214,8 @@ export class Transport {
           (isVpnHost(target.hostname) || looksLikeVpnLogin(target, ''))) {
         throw new NetworkError('need-vpn', '应用内 WebVPN 会话不可用，请在「更多 → 登录」选择「校外 WebVPN」重新连接；教务登录和本地数据已保留。');
       }
-      if (opts.stopAtCas && isCasLogin(target)) throw new SessionExpiredError(site ?? 'cas');
-      if (opts.onRedirect) await opts.onRedirect(target, jar);
+      if (opts.stopAtCas && isCasLogin(target)) throw new CasRedirect(site ?? 'cas', target);
+      opts.onRedirect?.(target);
       if (current.origin !== target.origin) {
         supplied.delete('authorization');
         supplied.delete('origin');

@@ -37,12 +37,13 @@ export function decodeResponse(raw: HttpResponse, url: string): Response {
     if (previous) previous.push(value);
     else headers.set(lower, [value]);
   }
-  let bytes: Uint8Array | undefined;
-  let text: string | undefined;
+  let decoded: Uint8Array | undefined;
+  let rendered: string | undefined;
+  const bytes = () => decoded ??= decodeBase64(raw.body);
+  const text = () => rendered ??= decoder(headers.get('content-type')?.[0]).decode(bytes());
   return {
     status: raw.status, url, headers, timing: raw.timing,
-    bytes: () => bytes ??= decodeBase64(raw.body),
-    text() { return text ??= decoder(headers.get('content-type')?.[0]).decode(this.bytes()); },
-    json<T>() { return JSON.parse(this.text()) as T; },
+    bytes, text,
+    json<T>() { return JSON.parse(text()) as T; },
   };
 }

@@ -51,10 +51,10 @@ export function readLoginPage(html: string): LoginPage {
     const id = attrs.get('id')?.toLowerCase();
     const name = attrs.get('name');
     const value = attrs.get('value') ?? '';
+    if (id === 'loginform') loginForm = true;
     switch (tag!.toLowerCase()) {
       case 'form':
         if (id === 'loginform') {
-          loginForm = true;
           action = attrs.get('action');
         }
         break;
