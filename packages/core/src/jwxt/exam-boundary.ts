@@ -9,7 +9,8 @@ export function precedingTerm(current: string): string | undefined {
 }
 
 export function inExamTermBoundary(current: string, day: string, start?: string | null, knownTerm?: string): boolean {
-  if (start) return Math.abs(dayDiff(day, start)) <= 6 * 7;
+  // 教务已切到新学期但还没开学（寒暑假）的整段都算交界：上学期补考可能还没考；开学后看六周。校历已发布与未发布同一口径。
+  if (start) { const diff = dayDiff(day, start); return diff >= -120 && diff <= 6 * 7; }
   if (knownTerm && knownTerm !== current) return true;
   const [first, next, semester] = current.split('-');
   // Use the usual start dates only when school has not published the calendar.
