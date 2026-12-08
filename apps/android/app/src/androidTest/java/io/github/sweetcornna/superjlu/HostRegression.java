@@ -79,6 +79,7 @@ public final class HostRegression extends Instrumentation {
                 case "R7A-1" -> inexactReminderSurvivesWindow();
                 case "R7A-2" -> archiveCleanupDoesNotBlockStore();
                 case "R8-P3-2" -> widgetCourseRowsOpenSchedule();
+                case "AN9-1" -> notificationPermissionPromptsAndReturns();
                 case "S8" -> publicationUsesStoreRevision();
                 case "S9" -> resetSurvivesDamagedGeneration();
                 case "S10-crash" -> crashDuringClearAll();
@@ -86,6 +87,7 @@ public final class HostRegression extends Instrumentation {
                 case "S11" -> archiveCleanupCompletionIsObservable();
                 case "S14", "S14-key-missing" -> resetFromProductionErrorPage();
                 case "S15" -> remindersUseExplicitExpiry();
+                case "S16" -> coldPublicationKeepsOnlyUnsentLateReminders();
                 case "text-scale" -> textScaleFollowsSystem();
                 case "R6A-5" -> commitForgottenAccount();
                 case "R6A-5-restart" -> finishForgottenAccountCleanup();
@@ -887,6 +889,81 @@ public final class HostRegression extends Instrumentation {
         check(body.toString().startsWith("已开课 35 分钟"), "late reminder text: " + body);
     }
 
+    private void coldPublicationKeepsOnlyUnsentLateReminders() throws Exception {
+        var app = app();
+        var fixture = storeFixture();
+        app.store = new HostStore(fixture);
+        long now = System.currentTimeMillis();
+        String classTime = WidgetSnapshot.date(now - 5 * 60_000, "HH:mm");
+        String upcomingExpiry = Instant.ofEpochMilli(now + 40 * 60_000).toString();
+        var late = reminder("S16-late", -20).put("threadId", "class-reminders")
+                .put("body", classTime + " · 教室").put("expiresAt", upcomingExpiry);
+        var shown = reminder("S16-shown", -1).put("expiresAt", upcomingExpiry);
+        var removed = reminder("S16-removed", -1).put("expiresAt", upcomingExpiry);
+        var expired = reminder("S16-expired", -20).put("expiresAt", Instant.ofEpochMilli(now - 60_000).toString());
+        var manager = app.getSystemService(NotificationManager.class);
+        manager.cancel("S16-late", 1);
+        app.store.internal(Reminders.PLAN, new JSONArray().put(shown).put(removed));
+        Reminders.deliver(app);
+        waitFor(() -> notification("S16-shown") != null && notification("S16-removed") != null);
+        launch();
+        waitFor(() -> "\"function\"".equals(webValue("typeof fixtureCall")));
+        check(!pageVisible(), "the first frame already restored the old plan");
+        var cancelled = reminder("S16-cancelled", -20).put("expiresAt", upcomingExpiry);
+        app.state.submit(() -> {
+            app.store.internal(Reminders.PLAN, new JSONArray().put(late).put(expired).put(cancelled));
+            app.store = new HostStore(fixture);
+            return null;
+        }).get();
+        check(notification("S16-late") == null, "the late reminder was already displayed before republishing");
+
+        var neverScheduled = reminder("S16-new", -20).put("expiresAt", upcomingExpiry);
+        var future = reminder("S16-future", 60);
+        var plan = new JSONArray().put(late).put(shown).put(expired).put(neverScheduled).put(future);
+        long began = SystemClock.elapsedRealtime();
+        publishFromPage(plan);
+        check(!pageVisible(), "schedule was published after the first frame");
+        var pending = (JSONArray) app.store.internal(Reminders.PLAN);
+        check(pending.length() == 1 && "S16-future".equals(pending.getJSONObject(0).getString("id")),
+                "unexpected pending reminders: " + pending);
+        check(notification("S16-late") != null, "cold launch lost the persisted late reminder");
+        android.util.Log.i("SuperJLURegression", "S16 bridge_to_notification_ms=" + (SystemClock.elapsedRealtime() - began));
+        check(notification("S16-late").extras.getCharSequence(Notification.EXTRA_TEXT).toString()
+                .startsWith("已开课 "), "late reminder did not use the S15 text");
+        check(notification("S16-shown") != null, "republishing removed a displayed reminder");
+        waitFor(() -> notification("S16-removed") == null);
+        for (String id : new String[]{"S16-expired", "S16-cancelled", "S16-new", "S16-future"}) {
+            check(notification(id) == null, "posted " + id);
+        }
+        manager.cancel("S16-late", 1);
+        waitFor(() -> notification("S16-late") == null);
+        publishFromPage(plan);
+        Reminders.deliver(app);
+        check(notification("S16-late") == null, "republishing duplicated a consumed reminder");
+    }
+
+    private void publishFromPage(JSONArray plan) throws Exception {
+        webValue("window.planResult = null; fixtureCall('notify.schedule', " + plan
+                + ").then(() => window.planResult = 'ok', e => window.planResult = e.code); true");
+        waitFor(() -> !"null".equals(webValue("window.planResult")));
+        check("\"ok\"".equals(webValue("window.planResult")), webValue("window.planResult"));
+    }
+
+    private void notificationPermissionPromptsAndReturns() throws Exception {
+        launch();
+        runOnMainSync(() -> activity.getPreferences(Activity.MODE_PRIVATE).edit().remove("notified-permission").apply());
+        waitFor(() -> "\"function\"".equals(webValue("typeof fixtureCall")));
+        webValue("fixtureCall('notify.permission').then(value => window.permissionResult = value); true");
+        waitFor(() -> "\"default\"".equals(webValue("window.permissionResult")));
+        String button = "com.android.permissioncontroller:id/permission_";
+        webValue("fixtureCall('notify.permission', true).then(value => window.permissionResult = value); true");
+        waitFor(() -> click(button + "deny_button", null));
+        waitFor(() -> "\"denied\"".equals(webValue("window.permissionResult")));
+        webValue("fixtureCall('notify.permission', true).then(value => window.permissionResult = value); true");
+        waitFor(() -> click(button + "allow_button", null));
+        waitFor(() -> "\"granted\"".equals(webValue("window.permissionResult")));
+    }
+
     private void publicationUsesStoreRevision() throws Exception {
         var fixture = storeFixture();
         var store = new HostStore(fixture);
@@ -1174,7 +1251,7 @@ public final class HostRegression extends Instrumentation {
                     : WidgetSnapshot.UPDATE_PROMPT;
             check(expected.equals(labels[i]), "unexpected widget text: " + labels[i]);
         }
-        data.put("coveredThrough", JSONObject.NULL).getJSONArray("sessions").put(new JSONObject("""
+        data.put("coveredThrough", "2026-12-06").getJSONArray("sessions").put(new JSONObject("""
                 {"title":"个人课程","place":"A101","start":"2026-12-07T11:00","end":"2026-12-07T12:00","color":"#a05030"}
                 """));
         var knownCourses = WidgetSnapshot.parse(data);
@@ -1183,9 +1260,12 @@ public final class HostRegression extends Instrumentation {
             for (int kind = WidgetRenderer.TODAY; kind <= WidgetRenderer.WEEK; kind++) {
                 var view = WidgetRenderer.render(app, kind, knownCourses, now).apply(app, parent);
                 String heading = ((TextView) view.findViewById(R.id.widget_heading)).getText().toString();
-                check((kind == WidgetRenderer.NEXT ? "个人课程" : WidgetSnapshot.UPDATE_PROMPT).equals(heading), heading);
-                check(WidgetSnapshot.UPDATE_PROMPT.equals(
-                        ((TextView) view.findViewById(R.id.widget_empty)).getText()), "missing update prompt");
+                check(!WidgetSnapshot.UPDATE_PROMPT.equals(heading), heading);
+                if (kind == WidgetRenderer.NEXT) {
+                    check("个人课程".equals(heading), heading);
+                    String detail = ((TextView) view.findViewById(R.id.widget_empty)).getText().toString();
+                    check(detail.contains("11:00 A101"), detail);
+                }
             }
         });
     }
