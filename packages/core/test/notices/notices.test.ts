@@ -11,6 +11,7 @@ import { parseCollegeList } from '../../src/notices/college.ts';
 import { OA_BASE, parseOaTime } from '../../src/notices/oa.ts';
 import { makeHost } from '../app/fake.ts';
 import { fakeClient, fakeHost, memory, now, response } from '../network/fake.ts';
+import { budget } from '../budget.ts';
 
 const page = (name: string) => readFileSync(new URL('../../../../tests/fixtures/' + name, import.meta.url), 'utf8');
 const anchors = (id: number, title: string, time = '昨天 08:20') =>
@@ -356,13 +357,13 @@ test('F-6：2 MB 深嵌套学院列表在 300 ms 内完成', () => {
     const rows = parseCollegeList(html, 'college:ccst-xytz');
     const elapsed = performance.now() - at;
     assert.deepEqual(rows.map(row => [row.title, row.publishedAt]), [['通知', '2026-12-08']]);
-    assert.ok(elapsed < 300, '学院列表耗时 ' + elapsed.toFixed(1) + ' ms');
+    assert.ok(elapsed < budget(300), '学院列表耗时 ' + elapsed.toFixed(1) + ' ms');
   }
   const anchor = '<a href="content_1.html">医院通知' + '<span>'.repeat(90);
   const page = anchor + '<b></b>'.repeat(Math.floor((2_000_000 - Buffer.byteLength(anchor)) / 7));
   const at = performance.now();
   assert.equal(parseCollegeList(page, 'college:jdey-xwdt')[0]?.title, '医院通知');
-  assert.ok(performance.now() - at < 300);
+  assert.ok(performance.now() - at < budget(300));
 });
 
 test('F-6：列表日期和医院链接失配时在 50 ms 内完成', () => {
@@ -371,5 +372,5 @@ test('F-6：列表日期和医院链接失配时在 50 ms 内完成', () => {
   const at = performance.now();
   assert.equal(parseCollegeList(`<li><a href="info/1/2.htm" title="通知"><b>1</b>${whitespace}x</a></li>`, 'college:ccst-xytz')[0]?.publishedAt, null);
   assert.deepEqual(parseCollegeList(`<a href="${href}">医院快讯</a>`, 'college:jdyy-kx'), []);
-  assert.ok(performance.now() - at < 50);
+  assert.ok(performance.now() - at < budget(50));
 });

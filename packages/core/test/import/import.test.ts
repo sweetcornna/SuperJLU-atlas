@@ -7,6 +7,7 @@ import { decodeUtf8 } from '../../src/import/bytes.ts';
 import { parseCsv } from '../../src/import/csv.ts';
 import { importGrades, importRows } from '../../src/import/index.ts';
 import { fuzzSpreadsheet } from './fuzz.ts';
+import { budget } from '../budget.ts';
 
 test('CSV 支持 UTF-8 BOM、GB18030、引号换行和三种分隔符', () => {
   for (const delimiter of [',', ';', '\t']) {
@@ -137,7 +138,7 @@ test('F-1：XLSX 未闭合的行和单元格标签在 50 ms 内结束', () => {
     const data = xlsx(tag === 'row' ? '<sheetData>' + tokens : '<row>' + tokens + '</row>');
     const at = performance.now();
     assert.throws(() => importGrades('测试.xlsx', data), /未找到成绩单表头/);
-    assert.ok(performance.now() - at < 50);
+    assert.ok(performance.now() - at < budget(50));
   };
   check('<row ', 'row');
   check('<c ', 'c');
@@ -154,7 +155,7 @@ test('F-2：未闭合的 XLSX 注音标签在 50 ms 内结束，完整注音不�
     const data = xlsx(headingRow + row, '<si><t>数学</t><s:rPh><t>读音</t></s:rPh><t>课</t>' + prefix.repeat(10_000) + '</si>');
     const at = performance.now();
     assert.equal(importGrades('测试.xlsx', data).grades[0]?.name, '数学课');
-    assert.ok(performance.now() - at < 50);
+    assert.ok(performance.now() - at < budget(50));
   };
   check('<rPh>');
   fc.assert(fc.property(fc.stringMatching(/^[a-z]{0,6}$/), fc.constantFrom('>', ' sb="1">'), (ns, tail) =>
@@ -165,7 +166,7 @@ test('F-8：5 MB 超宽 CSV 在 200 ms 内给出列数提示', () => {
   const bytes = Buffer.alloc(5_000_000, ',');
   const at = performance.now();
   assert.throws(() => importGrades('测试.csv', bytes), /CSV.*16384 列/);
-  assert.ok(performance.now() - at < 200);
+  assert.ok(performance.now() - at < budget(200));
   assert.equal(importGrades('测试.csv', Buffer.from('课程;学分;成绩\n"' + ','.repeat(16_385) + '";2;90')).grades.length, 1);
 });
 
@@ -176,7 +177,7 @@ test('F-1/F-8：重复的表头括号与名称空间属性前缀在线性时间�
   const at = performance.now();
   assert.equal(importGrades('测试.csv', Buffer.from(`课程（名称）,学分[选填],成绩,${noisy}\n数学,2,90,备注`)).grades[0]?.name, '数学');
   assert.equal(importGrades('测试.xlsx', data).grades[0]?.name, '数学');
-  assert.ok(performance.now() - at < 50);
+  assert.ok(performance.now() - at < budget(50));
 });
 
 test('F-1 正则排查：无原生 URL 时解析长路径和 Unicode 片段', async () => {
@@ -193,5 +194,5 @@ test('F-1 正则排查：无原生 URL 时解析长路径和 Unicode 片段', as
   const at = performance.now();
   assert.equal(new URL('child', base).href, base + 'child');
   assert.equal(new URL(base + '#\u2028页').href, base + '#%E2%80%A8%E9%A1%B5');
-  assert.ok(performance.now() - at < 50);
+  assert.ok(performance.now() - at < budget(50));
 });
