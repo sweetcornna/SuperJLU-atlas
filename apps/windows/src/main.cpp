@@ -385,31 +385,34 @@ private:
         instance_.attach(CreateMutexW(nullptr, FALSE, (id + L".Instance").c_str()));
         check_win(static_cast<bool>(window_created_) && static_cast<bool>(instance_), L"io", L"建立单实例失败");
         const HANDLE handles[] = {instance_.get(), window_created_.get()};
-        const auto result = WaitForMultipleObjects(std::size(handles), handles, FALSE, INFINITE);
-        if (result == WAIT_OBJECT_0 || result == WAIT_ABANDONED_0) {
-            ResetEvent(window_created_.get());
-            return true;
-        }
-        check_win(result == WAIT_OBJECT_0 + 1, L"io", L"等待应用实例失败");
-        if (options_.start_in_tray) return false;
-        const auto other = FindWindowW(name.c_str(), nullptr);
-        if (other) {
-            DWORD pid = 0;
-            GetWindowThreadProcessId(other, &pid);
-            AllowSetForegroundWindow(pid);
-            if (!link_.empty()) {
-                const COPYDATASTRUCT payload{app_link, static_cast<DWORD>((link_.size() + 1) * sizeof(wchar_t)),
-                                             link_.data()};
-                if (SendMessageW(other, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&payload))) {
-                    PostMessageW(other, activate_window, 0, 0);
-                    return false;
+        for (;;) {
+            const auto result = WaitForMultipleObjects(std::size(handles), handles, FALSE, INFINITE);
+            if (result == WAIT_OBJECT_0 || result == WAIT_ABANDONED_0) break;
+            check_win(result == WAIT_OBJECT_0 + 1, L"io", L"等待应用实例失败");
+            if (options_.start_in_tray) return false;
+            if (const auto other = FindWindowW(name.c_str(), nullptr)) {
+                DWORD pid = 0;
+                GetWindowThreadProcessId(other, &pid);
+                AllowSetForegroundWindow(pid);
+                if (link_.empty()) {
+                    if (PostMessageW(other, activate_window, 0, 0)) return false;
+                } else {
+                    const COPYDATASTRUCT payload{app_link, static_cast<DWORD>((link_.size() + 1) * sizeof(wchar_t)),
+                                                 link_.data()};
+                    DWORD_PTR accepted = 0;
+                    if (SendMessageTimeoutW(other, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&payload),
+                            SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT, 1000, &accepted) && accepted) {
+                        PostMessageW(other, activate_window, 0, 0);
+                        return false;
+                    }
                 }
-            } else if (PostMessageW(other, activate_window, 0, 0)) {
-                return false;
             }
+            // The previous owner's manual-reset event can still be signaled.
+            // Pause before polling it again, while still allowing immediate takeover.
+            const auto takeover = WaitForSingleObject(instance_.get(), 25);
+            if (takeover == WAIT_OBJECT_0 || takeover == WAIT_ABANDONED) break;
+            check_win(takeover == WAIT_TIMEOUT, L"io", L"接管应用实例失败");
         }
-        const auto takeover = WaitForSingleObject(instance_.get(), INFINITE);
-        check_win(takeover == WAIT_OBJECT_0 || takeover == WAIT_ABANDONED, L"io", L"接管应用实例失败");
         ResetEvent(window_created_.get());
         return true;
     }
