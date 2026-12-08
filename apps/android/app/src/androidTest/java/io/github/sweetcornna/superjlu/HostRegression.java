@@ -57,11 +57,21 @@ public final class HostRegression extends Instrumentation {
                 case "R3A-10" -> appLinkOpensBrowser();
                 case "R3A-11" -> exportSurvivesActivityRecreation();
                 case "R5A-1" -> wrappingKeyFailuresPreserveData();
-                case "R5A-2" -> inexactWindowFitsDeliveryThreshold();
+                case "R5A-2" -> inexactAlarmAllowsIdle();
                 case "R5A-3" -> quarantineRetentionAndExplicitRemoval();
                 case "R5A-4" -> updateNoticeOncePerCoverage();
                 case "R5A-5" -> resetSurvivesUnacknowledgedPage();
                 case "R5A-5-restart" -> resetReachesCoreOnRestart();
+                case "R6A-1" -> ambiguousLegacyKeyLookupPreservesArchive();
+                case "R6A-2" -> resetPrecedesReadReply();
+                case "R6A-2-replay" -> failedResetReceiptCanReplay();
+                case "R6A-3" -> sameHeaderReplacementReachesPage(false);
+                case "R6A-3-marker" -> sameHeaderReplacementReachesPage(true);
+                case "R6A-4" -> lateReminderUsesClassStart();
+                case "R6A-4-idle" -> inexactAlarmDeliversInDoze();
+                case "R6A-5" -> commitForgottenAccount();
+                case "R6A-5-restart" -> finishForgottenAccountCleanup();
+                case "R6A-6" -> damagedLegacyHeaderCannotBlockManualReset();
                 case "S3" -> staleCasCannotCrossAReset();
                 case "S7" -> silentFileChangesReachPage();
                 case "v13-ui-failed-reload" -> failedPageCanReloadAndReconnect();
@@ -174,7 +184,6 @@ public final class HostRegression extends Instrumentation {
         check(reader.compareAndSet("unused", staleMissing, "stale", null) == null, "old missing-record CAS wrote");
         check("new".equals(reader.get("sample")) && reader.getVersioned("sample").rev() > stale, "revision was reused");
 
-        writer.clearQuarantines();
         writer = new HostStore(fixture);
         long previous = writer.getVersioned("sample").rev();
         writer.resetLocal();
@@ -267,7 +276,8 @@ public final class HostRegression extends Instrumentation {
 
     private static SecretKey fixtureMaster(android.content.Context fixture, FaultyKeys keys) throws Exception {
         var wrapped = new File(fixture.getFilesDir(), "host/storage-key.wrapped");
-        return new SecretKeySpec(StoreCodec.unwrap(keys.get(), Files.readAllBytes(wrapped.toPath())), "AES");
+        var binding = StoreCodec.binding(Files.readAllBytes(wrapped.toPath()));
+        return new SecretKeySpec(StoreCodec.unwrap(keys.get(binding.alias()), binding.envelope()), "AES");
     }
 
     private static byte[] fixtureRecord(SecretKey key, String name, long rev, String value) throws Exception {
@@ -358,8 +368,11 @@ public final class HostRegression extends Instrumentation {
         check("new".equals(bridge(protocol, "store.get", key).getString("result")), "new archive not readable");
         var deviceKeys = java.security.KeyStore.getInstance("AndroidKeyStore");
         deviceKeys.load(null);
-        var wrapping = (SecretKey) deviceKeys.getKey("jlu-toolkit-storage", null);
-        byte[] originalKey = StoreCodec.unwrap(wrapping, intact);
+        var originalBinding = StoreCodec.binding(intact);
+        var replacement = StoreCodec.binding(Files.readAllBytes(wrapped.toPath()));
+        check(!replacement.alias().equals(originalBinding.alias()), "reused the old wrapping alias");
+        var wrapping = (SecretKey) deviceKeys.getKey(originalBinding.alias(), null);
+        byte[] originalKey = StoreCodec.unwrap(wrapping, originalBinding.envelope());
         Arrays.fill(originalKey, (byte) 0);
         check(Arrays.stream(fixture.getNoBackupFilesDir().listFiles()).anyMatch(dir ->
                 new File(dir, "store/" + key + ".enc").isFile()
@@ -383,17 +396,26 @@ public final class HostRegression extends Instrumentation {
     }
 
     private static final class FaultyKeys implements HostStore.WrappingKeys {
-        private final SecretKey key = new SecretKeySpec(new byte[32], "AES");
+        final SecretKey legacyKey = new SecretKeySpec(new byte[32], "AES");
+        final java.util.Map<String, SecretKey> generated = new java.util.HashMap<>();
         int calls, lookupFailures, nullReads, unwrapFailures;
-        boolean missing, unavailable, presentButNull;
+        boolean missing, unavailable, presentButNull, legacy;
+        @Override public boolean canConfirmMissing() { return !legacy; }
 
-        @Override public SecretKey get() throws UnrecoverableKeyException {
+        @Override public SecretKey get(String alias) throws UnrecoverableKeyException {
             calls++;
             if (unavailable || lookupFailures-- > 0) throw new UnrecoverableKeyException("fixture");
             if (missing || presentButNull || nullReads-- > 0) return null;
+            return StoreCodec.LEGACY_ALIAS.equals(alias) ? legacyKey : generated.get(alias);
+        }
+        @Override public boolean contains(String alias) { return !missing && (presentButNull || nullReads < 0); }
+        @Override public SecretKey generate(String alias) throws java.security.GeneralSecurityException {
+            var generator = javax.crypto.KeyGenerator.getInstance("AES");
+            generator.init(256);
+            SecretKey key = generator.generateKey();
+            generated.put(alias, key);
             return key;
         }
-        @Override public boolean contains() { return !missing && (presentButNull || nullReads < 0); }
         @Override public byte[] unwrap(SecretKey key, byte[] bytes) throws java.security.GeneralSecurityException {
             if (unwrapFailures-- > 0) throw new InvalidKeyException("fixture");
             return HostStore.WrappingKeys.super.unwrap(key, bytes);
@@ -442,7 +464,168 @@ public final class HostRegression extends Instrumentation {
                 StandardCharsets.UTF_8)).getString("reason")), "wrong reset reason");
     }
 
-    private void inexactWindowFitsDeliveryThreshold() throws Exception {
+    private void ambiguousLegacyKeyLookupPreservesArchive() throws Exception {
+        var fixture = storeFixture();
+        var keys = new FaultyKeys();
+        new HostStore(fixture, keys).set("sample", "saved", null);
+        var master = fixtureMaster(fixture, keys);
+        var wrapped = new File(fixture.getFilesDir(), "host/storage-key.wrapped");
+        var cipher = StoreCodec.cipher();
+        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, keys.legacyKey);
+        byte[] legacy = StoreCodec.wrap(cipher, master.getEncoded());
+        Files.write(wrapped.toPath(), legacy);
+        keys.legacy = true;
+        keys.missing = true; // Legacy Android can return this same null/false pair for failed IPC.
+        app().store = new HostStore(fixture, keys);
+        launch();
+        var response = bridge(new HostProtocol(activity, operations()), "store.get", "sample");
+        check("crypto".equals(response.optJSONObject("error") == null ? "" :
+                response.getJSONObject("error").getString("code")), response.toString());
+        check(new File(fixture.getFilesDir(), "store/sample.enc").isFile(), "lost active record");
+        check(!new File(fixture.getNoBackupFilesDir(), "storage-reset.pending").exists(), "made a reset marker");
+        keys.missing = false;
+        check("saved".equals(new HostStore(fixture, keys).get("sample")), "could not read after recovery");
+        app().store.resetLocal();
+        keys.unwrapFailures = 4;
+        var failed = bridge(new HostProtocol(activity, operations()), "store.set", "sample", "new");
+        check("crypto".equals(failed.getJSONObject("error").getString("code")), failed.toString());
+        check(!wrapped.exists(), "unverified replacement was committed");
+        app().store.set("sample", "new", null);
+        check("new".equals(new HostStore(fixture, keys).get("sample")), "verified replacement did not reopen");
+        check(keys.generated.size() == 3 && keys.generated.keySet().stream()
+                .allMatch(alias -> alias.startsWith(StoreCodec.LEGACY_ALIAS + "-")), "alias was reused");
+        check(Arrays.equals(master.getEncoded(), StoreCodec.unwrap(keys.legacyKey, legacy)), "legacy key was lost");
+    }
+
+    private void resetPrecedesReadReply() throws Exception {
+        for (String op : new String[]{"store.getVersioned", "store.get", "store.list"}) {
+            var fixture = storeFixture();
+            app().store = new HostStore(fixture);
+            app().store.set("core_state", "old", null);
+            damageTag(new File(fixture.getFilesDir(), "store/core_state.enc"));
+            launch();
+            waitFor(() -> "\"function\"".equals(webValue("typeof fixtureCall")));
+            webValue("fixtureCall('" + op + "','core_state').then(() => document.body.dataset.seen = "
+                    + "fixtureEvents.some(e => e.type === 'storageReset')); true");
+            waitFor(() -> !webValue("document.body.dataset.seen").equals("null"));
+            check("\"true\"".equals(webValue("document.body.dataset.seen")), op + " replied before storageReset");
+            check(new File(fixture.getNoBackupFilesDir(), "storage-reset.pending").isFile(), "delivery removed marker");
+            runOnMainSync(() -> activity.finish());
+            waitFor(activity::isDestroyed);
+        }
+    }
+
+    private void failedResetReceiptCanReplay() throws Exception {
+        var fixture = storeFixture();
+        app().store = new HostStore(fixture);
+        app().store.set("core_state", "old", null);
+        damageTag(new File(fixture.getFilesDir(), "store/core_state.enc"));
+        check(app().store.get("core_state") == JSONObject.NULL, "fixture did not reset");
+        launch();
+        waitFor(() -> "\"function\"".equals(webValue("typeof fixtureCall")));
+        webValue("fixtureCall('ui.ready'); true");
+        waitFor(() -> "1".equals(webValue("fixtureEvents.filter(e => e.type === 'storageReset').length")));
+        var blocked = new File(fixture.getFilesDir(), "store/core_state.enc.new");
+        HostStore.mkdir(blocked);
+        Files.write(new File(blocked, "entry").toPath(), new byte[]{1});
+        webValue("fixtureCall('store.getVersioned','core_state').then(({rev}) => {"
+                + "window.resetRev = rev; window.resetRecord = {storageReset: {reason: 'corrupt'}, "
+                + "_androidStorageReset: fixtureEvents.find(e => e.type === 'storageReset').resetId};"
+                + "return fixtureCall('store.compareAndSet','core_state',resetRev,resetRecord);"
+                + "}).catch(e => document.body.dataset.failure = e.code); true");
+        waitFor(() -> "\"io\"".equals(webValue("document.body.dataset.failure")));
+        check(new File(blocked, "entry").delete() && blocked.delete(), "could not restore write access");
+        webValue("fixtureCall('store.get','core_state'); true");
+        waitFor(() -> "2".equals(webValue("fixtureEvents.filter(e => e.type === 'storageReset').length")));
+        webValue("fixtureCall('store.compareAndSet','core_state',resetRev,resetRecord); true");
+        waitFor(() -> !new File(fixture.getNoBackupFilesDir(), "storage-reset.pending").exists());
+    }
+
+    private void sameHeaderReplacementReachesPage(boolean failReadMarker) throws Exception {
+        var fixture = storeFixture();
+        app().store = new HostStore(fixture);
+        app().store.set("observed", "old", null);
+        launch();
+        waitFor(() -> "\"function\"".equals(webValue("typeof fixtureCall")));
+        webValue("fixtureCall('ui.ready'); true");
+        waitFor(this::pageVisible);
+
+        var record = new File(fixture.getFilesDir(), "store/observed.enc");
+        var stage = new File(record.getPath() + ".new");
+        if (failReadMarker) {
+            Files.write(new File(fixture.getNoBackupFilesDir(), "storage-reset.pending").toPath(), new byte[]{'{'});
+            app().store.set("observed", "new", null);
+        } else {
+            Files.copy(record.toPath(), stage.toPath());
+            damageTag(stage);
+            silentMove(stage, record);
+        }
+        waitFor(() -> storeEventIncludes("observed"));
+    }
+
+    private void lateReminderUsesClassStart() throws Exception {
+        var app = app();
+        app.store = new HostStore(storeFixture());
+        long at = SchoolTime.parse("2030-01-01T23:55:00");
+        long now = SchoolTime.parse("2030-01-02T00:15:00");
+        var manager = app.getSystemService(NotificationManager.class);
+        manager.cancel("still-useful", 1);
+        manager.cancel("too-late", 1);
+        app.state.submit(() -> {
+            app.store.internal("reminders", new JSONArray()
+                    .put(reminder("still-useful", 0).put("at", SchoolTime.format(at, "yyyy-MM-dd'T'HH:mm:ss"))
+                            .put("threadId", "class-reminders").put("body", "00:20 · 教室"))
+                    .put(reminder("too-late", 0).put("at", "2030-01-02T00:01:00")
+                            .put("threadId", "class-reminders").put("body", "00:02 · 教室")));
+            Reminders.deliver(app, now);
+            return null;
+        }).get();
+        waitFor(() -> notification("still-useful") != null);
+        check(notification("too-late") == null, "posted an obsolete class reminder");
+    }
+
+    private void commitForgottenAccount() throws Exception {
+        var fixture = storeFixture(resetFixture);
+        app().store = new HostStore(fixture);
+        var quarantine = archiveFixture(fixture, "forgotten-r6", 0);
+        android.system.Os.chmod(quarantine.getPath(), 0500);
+        launchCore();
+        waitFor(() -> pageVisible() && "true".equals(webValue("window.__androidE2E?.app.state.get().ready")));
+        webValue("const {app, host} = window.__androidE2E; const setPref = host.prefs.set;"
+                + "host.prefs.set = (key, ...args) => key === 'android-clear-quarantines' ? new Promise(() => {}) : setPref(key, ...args);"
+                + "app.auth.forgetAccount('fixture').then(() => document.body.dataset.forgot = 'yes'); true");
+        waitFor(() -> "\"yes\"".equals(webValue("document.body.dataset.forgot")));
+        check(quarantine.isDirectory(), "fixture did not interrupt cleanup");
+        check(new File(fixture.getNoBackupFilesDir(), "storage-forget.pending").isFile(), "commit did not save cleanup intent");
+    }
+
+    private void finishForgottenAccountCleanup() throws Exception {
+        var fixture = storeFixture(resetFixture);
+        app().store = new HostStore(fixture);
+        var quarantine = new File(fixture.getNoBackupFilesDir(), "quarantine-forgotten-r6");
+        android.system.Os.chmod(quarantine.getPath(), 0700);
+        var archive = (JSONObject) app().store.get("core_state"); // First access in a new app process.
+        check(archive.getJSONObject("credentialRevisions").has("fixture"), "forget was not committed");
+        check(!quarantine.exists() && !new File(fixture.getNoBackupFilesDir(), "storage-forget.pending").exists(),
+                "a committed forget left a recent quarantine after restart");
+    }
+
+    private void damagedLegacyHeaderCannotBlockManualReset() throws Exception {
+        var fixture = storeFixture();
+        var keys = new FaultyKeys();
+        var store = new HostStore(fixture, keys);
+        store.set("core_state", "old", null);
+        var record = new File(fixture.getFilesDir(), "store/core_state.enc");
+        byte[] blob = Files.readAllBytes(record.toPath());
+        java.nio.ByteBuffer.wrap(blob).putLong(5, StoreCodec.MAX_REVISION);
+        Files.write(record.toPath(), blob);
+        var reopened = new HostStore(fixture, keys);
+        reopened.resetLocal();
+        check(!record.exists(), "bad legacy record remained active");
+        check(reopened.getVersioned("core_state").rev() == (1L << 32), "reset trusted an unauthenticated revision");
+    }
+
+    private void inexactAlarmAllowsIdle() throws Exception {
         var app = app();
         app.store = new HostStore(storeFixture());
         check(!app.getSystemService(android.app.AlarmManager.class).canScheduleExactAlarms(), "run with exact alarms denied");
@@ -453,9 +636,34 @@ public final class HostRegression extends Instrumentation {
         String dump = shell("dumpsys alarm");
         String text = dump.substring(0, dump.indexOf("Past-due non-wakeup alarms") < 0
                 ? dump.length() : dump.indexOf("Past-due non-wakeup alarms"));
-        var alarm = java.util.regex.Pattern.compile("(?m)^.*ReminderReceiver.*\\R.*window=([^ ]+)").matcher(text);
+        var alarm = java.util.regex.Pattern.compile("(?m)^.*ReminderReceiver.*\\R.*window=([^ ]+).*flags=0x([0-9a-f]+)").matcher(text);
         check(alarm.find(), "scheduled ReminderReceiver missing");
-        check(alarm.group(1).startsWith("+10m"), "unexpected inexact delivery window: " + alarm.group(1));
+        int flags = Integer.parseInt(alarm.group(2), 16);
+        check(!alarm.group(1).equals("0") && (flags & (0x4 | 0x20)) != 0,
+                "inexact alarm does not allow delivery while idle: " + alarm.group());
+    }
+
+    private void inexactAlarmDeliversInDoze() throws Exception {
+        var app = app();
+        app.store = new HostStore(storeFixture());
+        check(!app.getSystemService(android.app.AlarmManager.class).canScheduleExactAlarms(), "run with exact alarms denied");
+        String id = "doze-" + java.util.UUID.randomUUID();
+        long due = System.currentTimeMillis() + 15_000;
+        var reminder = reminder(id, 0).put("at", Instant.ofEpochMilli(due).toString());
+        app.state.submit(() -> {
+            Reminders.replace(app, new JSONArray().put(reminder));
+            return null;
+        }).get();
+        try {
+            shell("dumpsys deviceidle force-idle deep");
+            check("IDLE".equals(shell("dumpsys deviceidle get deep").strip()), "device did not enter deep Doze");
+            waitFor(45_000, () -> notification(id) != null);
+            check("IDLE".equals(shell("dumpsys deviceidle get deep").strip()), "device left deep Doze before delivery");
+            android.util.Log.i("SuperJLUReminder", "doze_delivery_ms=" + (System.currentTimeMillis() - due));
+        } finally {
+            shell("dumpsys deviceidle unforce");
+            app.getSystemService(NotificationManager.class).cancel(id, 1);
+        }
     }
 
     private void quarantineRetentionAndExplicitRemoval() throws Exception {

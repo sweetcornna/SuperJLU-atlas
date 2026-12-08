@@ -38,7 +38,6 @@ import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 
 final class HostStore {
-    private static final String ALIAS = "jlu-toolkit-storage";
     private static final String CORE_STATE = "core_state";
     private static final String RESET_RECEIPT = "_androidStorageReset";
     private static final int KEY_READ_ATTEMPTS = 4;
@@ -55,7 +54,9 @@ final class HostStore {
     private final File wrapped;
     private final File moving;
     private final File pending;
+    private final File forgetting;
     private final File generation;
+    private final File legacyHighWater;
     private final SharedPreferences prefs;
     private final WrappingKeys wrappingKeys;
     private final SecureRandom random = new SecureRandom();
@@ -65,12 +66,22 @@ final class HostStore {
 
     HostStore(Context context) {
         this(context, new WrappingKeys() {
-            @Override public SecretKey get() throws GeneralSecurityException, IOException {
-                return (SecretKey) androidKeys().getKey(ALIAS, null);
+            @Override public SecretKey get(String alias) throws GeneralSecurityException, IOException {
+                return (SecretKey) androidKeys().getKey(alias, null);
             }
 
-            @Override public boolean contains() throws GeneralSecurityException, IOException {
-                return androidKeys().containsAlias(ALIAS);
+            @Override public boolean contains(String alias) throws GeneralSecurityException, IOException {
+                return androidKeys().containsAlias(alias);
+            }
+
+            @Override public SecretKey generate(String alias) throws GeneralSecurityException {
+                var generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+                generator.init(new KeyGenParameterSpec.Builder(alias,
+                        KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+                        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                        .setKeySize(256).build());
+                return generator.generateKey();
             }
         });
     }
@@ -83,7 +94,9 @@ final class HostStore {
         wrapped = new File(privateDir, "storage-key.wrapped");
         moving = new File(controlDir, "storage-reset.moving");
         pending = new File(controlDir, "storage-reset.pending");
+        forgetting = new File(controlDir, "storage-forget.pending");
         generation = new File(controlDir, "storage.generation");
+        legacyHighWater = new File(controlDir, "storage.legacy-high-water");
         prefs = context.getSharedPreferences("host-prefs", Context.MODE_PRIVATE);
     }
 
@@ -118,7 +131,8 @@ final class HostStore {
     private Long change(String name, Long expected, Object value, boolean deleted, String source) throws Exception {
         name(name);
         return locked(() -> {
-            long current = publicRecord(name).rev();
+            var currentRecord = publicRecord(name);
+            long current = currentRecord.rev();
             if (expected != null && expected != current) return null;
             long base = revisionBase();
             if (current == StoreCodec.MAX_REVISION || (base != 0 && current - base == REVISION_SPAN - 1)) {
@@ -126,9 +140,25 @@ final class HostStore {
             }
             long next = current + 1;
             byte[] blob = StoreCodec.sealRecord(key(), name, nonce(), encode(value), next, deleted);
-            write(file(publicDir, name), blob);
+            if (base == 0 && next >= REVISION_SPAN) rememberLegacyRevision(next);
+            boolean forget = name.equals(CORE_STATE) && credentialForgotten(currentRecord.value(), value);
+            byte[] prefix = forget || source != null ? Arrays.copyOf(blob, StoreCodec.RECORD_PREFIX) : null;
+            if (forget) {
+                // The journal names this exact ciphertext commit by revision and nonce.
+                write(forgetting, prefix);
+                syncDirectory(controlDir);
+            }
+            long inode = write(file(publicDir, name), blob, source != null);
             if (source == null) localWrites.remove(name);
-            else localWrites.put(name, new LocalWrite(Arrays.copyOf(blob, StoreCodec.RECORD_PREFIX), source));
+            else localWrites.put(name, new LocalWrite(prefix, inode, source));
+            if (forget) {
+                try {
+                    finishForgottenAccount();
+                } catch (IOException error) {
+                    // The credential change has committed. The journal remains for the next storage access.
+                    android.util.Log.e("SuperJLUStore", "Could not remove forgotten account archives", error);
+                }
+            }
             if (name.equals(CORE_STATE) && value instanceof JSONObject archive && archive.has(RESET_RECEIPT)) {
                 try {
                     acknowledgeReset(readReset(), archive);
@@ -158,8 +188,13 @@ final class HostStore {
 
     record ResetNotice(String id, String reason) {}
 
+    static String resetReceipt(String name, Object value) {
+        return name.equals(CORE_STATE) && value instanceof JSONObject archive
+                ? archive.optString(RESET_RECEIPT, null) : null;
+    }
+
     ResetNotice pendingReset() throws Exception {
-        return withLock(this::pendingResetLocked);
+        return pending.exists() ? withLock(this::pendingResetLocked) : null;
     }
 
     ResetNotice pendingResetLocked() throws Exception {
@@ -236,7 +271,9 @@ final class HostStore {
         if (blob == null) return missingRecord();
         StoreCodec.Record record = StoreCodec.openRecord(master, name, blob);
         try {
-            return new Versioned(decode(record.data()), record.rev(), record.deleted());
+            var result = new Versioned(decode(record.data()), record.rev(), record.deleted());
+            if (record.rev() >= REVISION_SPAN && !generation.exists()) rememberLegacyRevision(record.rev());
+            return result;
         } catch (JSONException invalid) {
             throw new GeneralSecurityException("存储记录内容无效", invalid);
         }
@@ -255,20 +292,24 @@ final class HostStore {
         return base;
     }
 
-    private long nextRevisionBase(File legacyRecords) throws IOException {
+    private long nextRevisionBase() throws IOException {
         long base = revisionBase();
         long next = base + REVISION_SPAN;
-        if (base == 0) {
-            // Older JLUT2 writers used the full safe-integer range without reserving generation bits.
-            for (String name : recordNames(legacyRecords)) {
-                File record = file(legacyRecords, name);
-                File backup = sibling(record, ".bak");
-                byte[] header = readPrefix(backup.isFile() ? backup : record, StoreCodec.RECORD_HEADER);
-                if (header != null) next = Math.max(next, StoreCodec.legacyRevision(header) + 1);
-            }
-        }
+        if (base == 0) next = Math.max(next, legacyRevisionHighWater() + 1);
         if (next >= StoreCodec.MAX_REVISION) throw new IOException("存储代次已用尽");
         return next;
+    }
+
+    private long legacyRevisionHighWater() throws IOException {
+        byte[] bytes = read(legacyHighWater);
+        return bytes == null ? 0 : ByteBuffer.wrap(bytes).getLong();
+    }
+
+    private void rememberLegacyRevision(long rev) throws IOException {
+        // Old writers could use more than 32 bits. Reserve any authenticated revision before returning it.
+        if (rev > legacyRevisionHighWater()) {
+            write(legacyHighWater, ByteBuffer.allocate(Long.BYTES).putLong(rev).array());
+        }
     }
 
     static String recordName(String filename) {
@@ -302,6 +343,7 @@ final class HostStore {
             try (var stream = new FileOutputStream(new File(controlDir, "storage.lock"), true);
                  var lock = stream.getChannel().lock()) {
                 finishQuarantine();
+                finishForgottenAccount();
                 return operation.run();
             }
         }
@@ -318,7 +360,8 @@ final class HostStore {
         }
 
         try {
-            byte[] raw = readWrappingKey(wrapping -> wrappingKeys.unwrap(wrapping, bytes));
+            var binding = StoreCodec.binding(bytes);
+            byte[] raw = readWrappingKey(binding.alias(), wrapping -> wrappingKeys.unwrap(wrapping, binding.envelope()));
             if (raw == null) quarantine("key-missing");
             else setKey(raw, bytes);
         } catch (AEADBadTagException corrupt) {
@@ -326,43 +369,46 @@ final class HostStore {
         }
     }
 
-    private <T> T readWrappingKey(KeyRead<T> operation) throws HostFailure, AEADBadTagException {
+    private <T> T readWrappingKey(String alias, KeyRead<T> operation) throws HostFailure, AEADBadTagException {
         boolean consistentlyMissing = true;
         for (int attempt = 0; attempt < KEY_READ_ATTEMPTS; attempt++) {
             if (attempt > 0) SystemClock.sleep(20L << (attempt - 1));
             try {
-                SecretKey key = wrappingKeys.get();
+                SecretKey key = wrappingKeys.get(alias);
                 if (key != null) return operation.read(key);
                 // On API 24–30 both calls can report absence during a binder failure.
-                if (wrappingKeys.contains()) consistentlyMissing = false;
+                if (wrappingKeys.contains(alias)) consistentlyMissing = false;
             } catch (AEADBadTagException corrupt) {
                 throw corrupt;
             } catch (GeneralSecurityException | IOException | RuntimeException unavailable) {
                 consistentlyMissing = false;
             }
         }
-        if (consistentlyMissing) return null;
+        if (consistentlyMissing && wrappingKeys.canConfirmMissing()) return null;
         throw new HostFailure("crypto", "暂时无法读取设备加密密钥，请重新启动");
     }
 
     private SecretKey key() throws Exception {
         if (master != null) return master;
-        var wrapping = readWrappingKey(key -> key);
-        if (wrapping == null) {
-            var generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
-            generator.init(new KeyGenParameterSpec.Builder(ALIAS,
-                    KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
-                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                    .setKeySize(256).build());
-            wrapping = generator.generateKey();
-        }
+        // AndroidKeyStore generation can replace a same-name entry, so each binding gets a new name.
+        UUID bindingGeneration = UUID.randomUUID();
+        String alias = StoreCodec.wrappingAlias(bindingGeneration);
+        var wrapping = wrappingKeys.generate(alias);
         byte[] raw = new byte[32];
         random.nextBytes(raw);
         try {
             Cipher cipher = StoreCodec.cipher();
             cipher.init(Cipher.ENCRYPT_MODE, wrapping);
-            byte[] blob = StoreCodec.wrap(cipher, raw);
+            byte[] envelope = StoreCodec.wrap(cipher, raw);
+            byte[] verified = readWrappingKey(alias, key -> wrappingKeys.unwrap(key, envelope));
+            try {
+                if (!Arrays.equals(raw, verified)) {
+                    throw new GeneralSecurityException("设备加密密钥回读验证失败");
+                }
+            } finally {
+                if (verified != null) Arrays.fill(verified, (byte) 0);
+            }
+            byte[] blob = StoreCodec.bind(bindingGeneration, envelope);
             write(wrapped, blob);
             setKey(raw, blob);
             return master;
@@ -392,7 +438,7 @@ final class HostStore {
     private void beginReset(String reason) throws Exception {
         String directory = QUARANTINE_PREFIX + UUID.randomUUID();
         write(moving, encode(WireJson.object("reason", reason, "directory", directory,
-                "base", nextRevisionBase(publicDir))));
+                "base", nextRevisionBase())));
         finishQuarantine();
     }
 
@@ -403,8 +449,7 @@ final class HostStore {
         var archive = new File(controlDir, notice.getString("directory"));
         if (!notice.has("base")) {
             // Finish a reset journal left by an older app, including a directory that already moved.
-            File legacyRecords = publicDir.exists() ? publicDir : new File(archive, "store");
-            notice.put("base", nextRevisionBase(legacyRecords));
+            notice.put("base", nextRevisionBase());
             write(moving, encode(notice));
         }
         // Replay writes the same generation even if the previous process already moved the directories.
@@ -421,17 +466,34 @@ final class HostStore {
         }
     }
 
+    private static boolean credentialForgotten(Object current, Object proposed) {
+        if (!(proposed instanceof JSONObject archive)) return false;
+        var next = archive.optJSONObject("credentialRevisions");
+        if (next == null) return false;
+        var previous = current instanceof JSONObject old ? old.optJSONObject("credentialRevisions") : null;
+        var accounts = next.keys();
+        while (accounts.hasNext()) {
+            String account = accounts.next();
+            String revision = next.optString(account, "");
+            if (!revision.isEmpty() && (previous == null || !revision.equals(previous.optString(account)))) return true;
+        }
+        return false;
+    }
+
+    private void finishForgottenAccount() throws IOException {
+        if (!forgetting.exists()) return;
+        byte[] commit = read(forgetting);
+        if (commit == null) return;
+        if (Arrays.equals(commit, recordPrefix(CORE_STATE))) {
+            syncDirectory(publicDir);
+            removeQuarantines(Long.MAX_VALUE);
+        }
+        unlink(forgetting);
+    }
+
     void pruneQuarantines() throws Exception {
-        cleanQuarantines(System.currentTimeMillis() - QUARANTINE_RETENTION_MS);
-    }
-
-    void clearQuarantines() throws Exception {
-        cleanQuarantines(Long.MAX_VALUE);
-    }
-
-    private void cleanQuarantines(long cutoff) throws Exception {
         withLock(() -> {
-            removeQuarantines(cutoff);
+            removeQuarantines(System.currentTimeMillis() - QUARANTINE_RETENTION_MS);
             return null;
         });
     }
@@ -483,7 +545,7 @@ final class HostStore {
         return new File(file.getPath() + suffix);
     }
 
-    private record LocalWrite(byte[] prefix, String source) {}
+    private record LocalWrite(byte[] prefix, long inode, String source) {}
 
     byte[] recordPrefix(String name) throws IOException {
         File record = file(publicDir, name);
@@ -491,9 +553,16 @@ final class HostStore {
         return readPrefix(backup.isFile() ? backup : record, StoreCodec.RECORD_PREFIX);
     }
 
-    String recordSource(String name, byte[] prefix) {
+    String recordSource(String name, byte[] prefix, boolean mayBeLocal) {
         var local = localWrites.get(name);
-        if (local != null && Arrays.equals(local.prefix(), prefix)) return local.source();
+        if (local == null) return null;
+        if (mayBeLocal && Arrays.equals(local.prefix(), prefix)) {
+            try {
+                if (Os.stat(file(publicDir, name).getPath()).st_ino == local.inode()) return local.source();
+            } catch (ErrnoException changed) {
+                // An external writer moved the file again between the scan and source check.
+            }
+        }
         localWrites.remove(name);
         return null;
     }
@@ -551,17 +620,37 @@ final class HostStore {
         if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException("无法创建存储目录");
     }
 
+    private static void syncDirectory(File directory) throws IOException {
+        try {
+            var fd = Os.open(directory.getPath(), OsConstants.O_RDONLY, 0);
+            try {
+                Os.fsync(fd);
+            } finally {
+                Os.close(fd);
+            }
+        } catch (ErrnoException error) {
+            throw new IOException(error);
+        }
+    }
+
     private static void write(File file, byte[] bytes) throws IOException {
+        write(file, bytes, false);
+    }
+
+    private static long write(File file, byte[] bytes, boolean trackSource) throws IOException {
         mkdir(file.getParentFile());
         recoverBackup(file);
         File staging = sibling(file, ".new");
         try {
+            long inode;
             try (var stream = new FileOutputStream(staging)) {
                 stream.write(bytes);
                 stream.getFD().sync();
+                inode = trackSource ? Os.fstat(stream.getFD()).st_ino : 0;
             }
             rename(staging, file);
-        } catch (IOException error) {
+            return inode;
+        } catch (IOException | ErrnoException error) {
             try { unlink(staging); }
             catch (IOException cleanup) { error.addSuppressed(cleanup); }
             throw new IOException("无法提交存储文件", error);
@@ -569,8 +658,10 @@ final class HostStore {
     }
 
     interface WrappingKeys {
-        SecretKey get() throws GeneralSecurityException, IOException;
-        boolean contains() throws GeneralSecurityException, IOException;
+        default boolean canConfirmMissing() { return android.os.Build.VERSION.SDK_INT >= 31; }
+        SecretKey get(String alias) throws GeneralSecurityException, IOException;
+        boolean contains(String alias) throws GeneralSecurityException, IOException;
+        SecretKey generate(String alias) throws GeneralSecurityException;
         default byte[] unwrap(SecretKey key, byte[] bytes) throws GeneralSecurityException {
             return StoreCodec.unwrap(key, bytes);
         }
