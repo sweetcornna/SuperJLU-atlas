@@ -3,6 +3,7 @@
 #include "http.h"
 #include "storage.h"
 
+#include <appmodel.h>
 #include <dwmapi.h>
 #include <WebView2EnvironmentOptions.h>
 
@@ -55,6 +56,15 @@ std::wstring user_object_name(HANDLE object) {
               L"io", L"读取 Windows 桌面名称失败");
     name.pop_back();
     return name;
+}
+
+std::wstring package_family() {
+    std::array<wchar_t, PACKAGE_FAMILY_NAME_MAX_LENGTH + 1> family{};
+    auto size = static_cast<UINT32>(family.size());
+    const auto result = GetCurrentPackageFamilyName(&size, family.data());
+    if (result == APPMODEL_ERROR_NO_PACKAGE) return {};
+    if (result != ERROR_SUCCESS) fail(L"io", L"读取 MSIX 包标识失败 (" + std::to_wstring(result) + L")");
+    return family.data();
 }
 
 JsonObject reply(const IJsonValue& id, const std::function<IJsonValue()>& run) {
@@ -371,7 +381,7 @@ public:
 private:
     void recover_storage() {
         try {
-            storage_.recover();
+            storage_.recover(options_.test_dir.empty() ? package_family() : std::wstring{});
             storage_error_.reset();
         } catch (const HostError& error) {
             if (options_.headless || std::wstring_view(error.code) != L"crypto") throw;

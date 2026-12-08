@@ -73,7 +73,7 @@ public:
     JsonArray list(StorageReset* reset = nullptr) const;
     IJsonValue get_cache(std::wstring_view name) const;
     void set_cache(std::wstring_view name, const IJsonValue& value, uint64_t generation);
-    void recover();
+    void recover(std::wstring_view package_family = {});
     void clear_for_user();
     void expire_quarantine();
     StorageReset reset_state() const;
@@ -88,6 +88,7 @@ private:
     std::wstring legacy_key_service_;
     bool read_only_;
     Key master_key() const;
+    void begin_msix_migration(std::wstring_view family);
     void finish_recovery();
     StoreRecord read_record(std::wstring_view name, const std::optional<Key>& key,
                             uint64_t floor = 0, bool cache = false) const;

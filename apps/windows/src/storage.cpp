@@ -331,6 +331,7 @@ auto storage_read(const fs::path& root, bool read_only, Read read) {
 struct Recovery {
     StorageReset notice;
     std::wstring phase = L"complete";
+    std::wstring package_family;
 
     uint64_t floor() const { return notice.generation << sequence_bits; }
     bool complete() const { return phase == L"complete"; }
@@ -340,12 +341,13 @@ Recovery read_recovery(const fs::path& root) {
     if (const auto data = read_file(root / generation_file)) {
         const auto fields = parse(std::string_view(reinterpret_cast<const char*>(data->data()), data->size())).GetObject();
         const auto generation = fields.GetNamedNumber(L"generation");
-        require(generation > 0 && generation <= static_cast<double>(max_store_revision >> sequence_bits) &&
+        require(generation >= 0 && generation <= static_cast<double>(max_store_revision >> sequence_bits) &&
                 generation == static_cast<uint64_t>(generation), L"crypto", L"存档代次无效");
         Recovery recovery{{static_cast<uint64_t>(generation), std::wstring(fields.GetNamedString(L"reason")),
-                          fields.GetNamedBoolean(L"pending")}, std::wstring(fields.GetNamedString(L"phase"))};
+                          fields.GetNamedBoolean(L"pending")}, std::wstring(fields.GetNamedString(L"phase")),
+                          std::wstring(fields.GetNamedString(L"packageFamily", L""))};
         require(recovery.phase == L"isolate" || recovery.phase == L"key" ||
-                recovery.phase == L"clear" || recovery.complete(),
+                recovery.phase == L"clear" || recovery.phase == L"msix-migrate" || recovery.complete(),
                 L"crypto", L"存档恢复阶段无效");
         recovery.notice.complete = recovery.complete();
         return recovery;
@@ -359,10 +361,18 @@ Recovery read_recovery(const fs::path& root) {
 }
 
 void save_recovery(const fs::path& root, const Recovery& recovery) {
-    atomic_write(root / generation_file,
-        utf8(object({{L"generation", num(static_cast<double>(recovery.notice.generation))},
-                     {L"phase", str(recovery.phase)}, {L"reason", str(recovery.notice.reason)},
-                     {L"pending", boolean(recovery.notice.pending)}})));
+    auto fields = object({{L"generation", num(static_cast<double>(recovery.notice.generation))},
+                          {L"phase", str(recovery.phase)}, {L"reason", str(recovery.notice.reason)},
+                          {L"pending", boolean(recovery.notice.pending)}});
+    if (!recovery.package_family.empty()) fields.Insert(L"packageFamily", str(recovery.package_family));
+    atomic_write(root / generation_file, utf8(fields));
+}
+
+fs::path msix_private_root(const fs::path& shared, std::wstring_view family) {
+    require(!family.empty() && family.find_first_not_of(
+        L"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.") == family.npos &&
+        family != L"." && family != L"..", L"crypto", L"旧 MSIX 包标识无效");
+    return shared.parent_path().parent_path() / L"Packages" / family / L"LocalCache/Local/SuperJLU/Atlas";
 }
 
 Recovery writable_archive(const fs::path& root) {
@@ -659,7 +669,7 @@ std::optional<uint64_t> Storage::commit(std::wstring_view name, std::optional<ui
     atomic_write(record(name, true), data);
     if (recovery.notice.pending && notice.ValueType() == JsonValueType::Object &&
             notice.GetObject().GetNamedString(L"reason", L"") == std::wstring_view(recovery.notice.reason)) {
-        if (recovery.notice.generation) {
+        if (fs::exists(root_ / generation_file)) {
             recovery.notice.pending = false;
             save_recovery(root_, recovery);
         } else {
@@ -715,9 +725,32 @@ void Storage::set_cache(std::wstring_view name, const IJsonValue& value, uint64_
             {reinterpret_cast<const BYTE*>(plain.data()), plain.size()}));
 }
 
-void Storage::recover() {
+void Storage::begin_msix_migration(std::wstring_view family) {
+    const auto source = msix_private_root(root_, family);
+    const StorageLock source_lock(source, true);
+    const auto active = encrypted_files(source / L"store");
+    if (active.empty()) return;
+    auto recovery = writable_archive(source);
+    const Storage private_store(source, {}, service_, legacy_key_service_, true);
+    const auto key = read_credential(service_);
+    for (const auto& file : active)
+        private_store.read_record(*record_name(file), key, recovery.floor());
+    for (const auto& file : encrypted_files(source / L"tray/store"))
+        private_store.read_record(*record_name(file), key, 0, true);
+    recovery.phase = L"msix-migrate";
+    recovery.package_family = family;
+    save_recovery(root_, recovery);
+}
+
+void Storage::recover(std::wstring_view package_family) {
     const StorageLock lock(root_);
     auto recovery = read_recovery(root_);
+    if (recovery.complete() && !package_family.empty() && !fs::exists(root_ / generation_file) &&
+            !recovery.notice.pending && !fs::exists(root_ / L"storage-quarantine") &&
+            encrypted_files(root_ / L"store").empty() && encrypted_files(root_ / L"tray/store").empty()) {
+        begin_msix_migration(package_family);
+        recovery = read_recovery(root_);
+    }
     if (recovery.complete()) {
         const auto active = encrypted_files(root_ / L"store");
         const auto cached = encrypted_files(root_ / L"tray/store");
@@ -755,6 +788,23 @@ void Storage::recover() {
 
 void Storage::finish_recovery() {
     auto recovery = read_recovery(root_);
+    if (recovery.phase == L"msix-migrate") {
+        const auto source = msix_private_root(root_, recovery.package_family);
+        const StorageLock source_lock(source, true);
+        const auto move = [&](const fs::path& relative) {
+            const auto from = source / relative;
+            if (!fs::exists(from)) return;
+            const auto to = root_ / relative;
+            fs::create_directories(to.parent_path());
+            fs::remove(to); // If present, only an empty directory is replaced.
+            move_file(from, to, 0);
+        };
+        move(L"store");
+        move(L"tray/store");
+        move(L"storage-quarantine");
+        if (!fs::exists(root_ / L"prefs")) move(L"prefs");
+        recovery.package_family.clear();
+    }
     if (recovery.phase == L"isolate") {
         const auto batch = root_ / L"storage-quarantine" / std::to_wstring(recovery.notice.generation);
         const auto move = [&](const fs::path& relative) {
@@ -769,7 +819,7 @@ void Storage::finish_recovery() {
         recovery.phase = L"key";
         save_recovery(root_, recovery);
     }
-    if (recovery.notice.reason == L"key-missing") master_key();
+    if (recovery.phase == L"key" && recovery.notice.reason == L"key-missing") master_key();
     if (recovery.phase == L"clear") {
         fs::remove_all(root_ / L"store");
         fs::remove_all(root_ / L"tray/store");
