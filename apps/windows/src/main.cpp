@@ -865,7 +865,8 @@ private:
     }
 
     void arm_tray_refresh() {
-        if (tray_only_ && !tray_refreshing_) arm_at(tray_refresh_timer, tray_refresh_due_, utc_now());
+        if (tray_only_ && !tray_refreshing_)
+            arm_at(tray_refresh_timer, storage_complete_ ? tray_refresh_due_ : 0, utc_now());
     }
 
     void refresh_tray() {
