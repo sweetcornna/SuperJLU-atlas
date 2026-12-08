@@ -69,7 +69,7 @@ chrome.webview.postMessage({ id: 3, op: 'ui.ready', args: [] })
 
 `superjlu.exe mcp` 通过隐藏 WebView2 读取 UTF-8，每行一个 JSON-RPC 消息，回复各占一行，诊断走 stderr。MCP 可读取 `JLU_SCHEDULE_CSV`、`JLU_GRADES_CSV` 和 `JLU_EXAMS_CSV` 指向的文件。CLI 支持本地 CSV 文件或标准输入，并能把 UTF-8 输出写入指定文件。Windows GUI 子系统允许启动时没有控制台窗口。程序化调用传入 stdio 管道。PowerShell 交互调用若要等待程序退出，可用 `Start-Process -NoNewWindow -Wait`。
 
-CMake 将 `packages/core/dist/core.iife.js` 编入隐藏页。页面先建立 `globalThis.host`，再调用 `globalThis.SuperJLUCore.createSuperJLU`，初始化后运行 CLI 或 MCP。Windows CI 对同一份 IIFE 发起真实 CLI 帮助以及 MCP 初始化、工具列表请求。
+CMake 将核心 IIFE 编入隐藏页。页面建立 `globalThis.host` 并调用 `globalThis.SuperJLUCore.createSuperJLU`。普通 CLI 调用 `core.init()` 并报告 `ui.ready`。MCP 直接把 JSON-RPC 交给 `core.mcp.handle`。原生层在进入隐藏页前仍会启动档案监视和恢复，WebView2 仍会写入自己的配置目录。Windows CI 对同一份 IIFE 发起真实 CLI 帮助以及 MCP 初始化、工具列表和本地工具请求。
 
 各进程在同一登录会话的 `Local\\` 命名互斥体内比较修订号并提交。临时文件刷新完成后，修订号与密文一起原子替换。各进程通过 `ReadDirectoryChangesW` 监视存储目录，用记录里的进程 ID 过滤自己的提交，再把其他进程写入的键名送给核心。界面保留当前页，核心读入新存档并合并改动。GUI 的单实例激活与 CLI、MCP 的运行相互独立。
 

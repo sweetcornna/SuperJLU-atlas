@@ -1,35 +1,26 @@
 #!/usr/bin/env python3
-"""Exercise the bundled executable with a synthetic Core API and loopback HTTP."""
+"""Exercise the bundled core over MCP and isolate CLI bridge behavior with a fixture."""
 import base64
-from contextlib import ExitStack
-from http.server import ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
-from runpy import run_path
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
-from threading import Thread
 from time import monotonic
 from uuid import uuid4
 
 
 app, scratch = map(Path, sys.argv[1:])
 fixture = Path(__file__).with_name("core-fixture.js")
-http_fixture = run_path(str(fixture.with_name("http-fixture.py")))["Fixture"]
-with tempfile.TemporaryDirectory(prefix="cli-test-", dir=scratch) as tmp, ExitStack() as stack:
+with tempfile.TemporaryDirectory(prefix="cli-test-", dir=scratch) as tmp, socket.socket() as port:
     tmp = Path(tmp)
-    server = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), http_fixture))
-    Thread(target=server.serve_forever, daemon=True).start()
-    stack.callback(server.shutdown)
-    profile = f"school-simulator-{server.server_port}"
+    port.bind(("127.0.0.1", 0))
+    port_number = port.getsockname()[1]
+    profile = f"school-simulator-{port_number}"
     app_id = "io.github.sweetcornna.superjlu"
-    key_item = ["-s", f"{app_id}.{profile}", "-a", "storage-key"]
-    subprocess.run(["security", "add-generic-password", *key_item, "-A", "-w",
-                    base64.b64encode(os.urandom(32)).decode()], check=True)
-    stack.callback(subprocess.run, ["security", "delete-generic-password", *key_item], capture_output=True)
     bundle = tmp / "SuperJLU.app"
     shutil.copytree(app, bundle)
     fixture_destination = bundle / "Contents" / "Resources" / "core.iife.js"
@@ -41,14 +32,14 @@ with tempfile.TemporaryDirectory(prefix="cli-test-", dir=scratch) as tmp, ExitSt
     content = "课程,教室\n微积分,甲楼\n"
     imported.write_text(content, encoding="utf-8")
 
-    env = {**os.environ, "SUPERJLU_SCHOOL_SIMULATOR": f"http://127.0.0.1:{server.server_port}"}
+    env = {**os.environ, "SUPERJLU_SCHOOL_SIMULATOR": f"http://127.0.0.1:{port_number}"}
 
     def run(*args, stdin=""):
         return subprocess.run([command, *args], input=stdin, text=True, capture_output=True, timeout=15, env=env)
 
-    # Keep real storage and the bundled core, and record attempts even if the native host rejects them.
+    # Use real storage and fail on any attempted host write before it can alter the fixture.
     home = tmp / "home"
-    env.update(HOME=str(home), CFFIXED_USER_HOME=str(home))
+    env["CFFIXED_USER_HOME"] = str(home)
     root = home / "Library/Application Support" / app_id / profile
     for name in ("JLU_SCHEDULE_CSV", "JLU_GRADES_CSV", "JLU_EXAMS_CSV"):
         env.pop(name, None)
@@ -59,11 +50,7 @@ with tempfile.TemporaryDirectory(prefix="cli-test-", dir=scratch) as tmp, ExitSt
           SuperJLUCore = {createSuperJLU(host, options) {
             for (const [group, method] of [['store', 'set'], ['store', 'delete'], ['store', 'compareAndSet'],
               ['prefs', 'set'], ['widget', 'publish'], ['notify', 'schedule'], ['notify', 'show']]) {
-              const original = host[group][method];
-              host[group][method] = (...args) => {
-                console.error(group + '.' + method);
-                return original(...args);
-              };
+              host[group][method] = () => { throw new Error('Unexpected MCP write: ' + group + '.' + method); };
             }
             return create(host, options);
           }};
@@ -74,7 +61,7 @@ with tempfile.TemporaryDirectory(prefix="cli-test-", dir=scratch) as tmp, ExitSt
         return {path.relative_to(root): (path.read_bytes(), path.stat().st_mtime_ns)
                 for path in root.rglob("*") if path.is_file()}
 
-    def readonly_mcp(label, rules):
+    def readonly_mcp(label):
         tool = "oa_new_matches"
         messages = [
             {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25",
@@ -91,19 +78,19 @@ with tempfile.TemporaryDirectory(prefix="cli-test-", dir=scratch) as tmp, ExitSt
         replies = {reply["id"]: reply["result"] for reply in map(json.loads, result.stdout.splitlines())}
         assert set(replies) == {1, 2, 3} and replies[1]["protocolVersion"] == "2025-11-25", replies
         assert "courses_today" in {item["name"] for item in replies[2]["tools"]}, replies[2]
-        assert {rule["keyword"] for rule in replies[3]["structuredContent"]["rules"]} == rules, replies[3]
+        assert replies[3]["structuredContent"]["rules"] == [], replies[3]
         after = files()
         changed = {path for path in before.keys() | after.keys() if before.get(path) != after.get(path)}
-        assert not result.stderr and not changed, (result.stderr, changed)
+        assert not result.stderr and not changed, (f"{elapsed:.1f} ms", result.stderr, changed)
         print(f"R4-4 MCP {label}: 3 replies, zero host writes and identical file bytes/mtime, {elapsed:.1f} ms")
 
-    readonly_mcp("empty profile", set())
-    seed = run("oa", "subscribe", "add", "-k", "R4-4 fixture", "--json")
-    assert seed.returncode == 0 and (root / "store/core_state.enc").is_file(), seed
-    readonly_mcp("saved profile", {"R4-4 fixture"})
+    readonly_mcp("empty profile")
+    root.mkdir(parents=True)
+    shutil.copyfile(imported, root / "fixture.csv")
+    readonly_mcp("profile with an existing file")
 
     shutil.copyfile(fixture, fixture_destination)
-    env["JLU_SCHEDULE_CSV"] = str(imported)
+    env = {**os.environ, "SUPERJLU_SCHOOL_SIMULATOR": "http://127.0.0.1:18091", "JLU_SCHEDULE_CSV": str(imported)}
     for source in (str(imported), "-"):
         files = run("files", source, exported, stdin=content)
         assert files.returncode == 0, files

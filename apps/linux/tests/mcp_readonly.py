@@ -47,7 +47,7 @@ def check_mcp_readonly(exe):
             assert {rule['keyword'] for rule in replies[3]['structuredContent']['rules']} == rules, replies[3]
             after = files()
             changed = {path for path in before.keys() | after.keys() if before.get(path) != after.get(path)}
-            assert not changed, changed
+            assert not changed, (f'{elapsed:.1f} ms', changed)
             print(f'R4-4 MCP {label}: 3 replies, identical file bytes/mtime, {elapsed:.1f} ms', flush=True)
 
         check('empty profile', set())

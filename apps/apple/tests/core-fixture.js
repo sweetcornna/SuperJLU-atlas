@@ -38,7 +38,7 @@ globalThis.SuperJLUCore = {
             io.err('test error\n');
             return 7;
           }
-          const url = new URL('../echo', options.simulatorBase.replace('http:', 'HTTP:') + '/a/page');
+          const url = new URL('../echo', 'HTTP://127.0.0.1:18091/a/page');
           url.searchParams.append('subject', '数 学');
           url.searchParams.append('id', '1');
           url.searchParams.set('id', '2');
