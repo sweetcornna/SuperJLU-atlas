@@ -85,14 +85,14 @@ test('UI9-2 只含其他学期的备份：写入后提示「已导入 N 项（�
   await clean(diag, ctx);
 });
 
-test('UI9-2 部分导入：用本次导入的撤销替换旧提示并列出暂未生效的项；撤销还原的是这次导入', async () => {
+test('UI9-2 部分导入：用本次导入的撤销替换旧提示并列出提示原文（UI10-3）；撤销还原的是这次导入', async () => {
   const { page, ctx, diag } = await open(browser, srv.url, { platform: 'macos' });
   await page.locator('.course', { hasText: '操作系统' }).first().click();
   await page.getByRole('button', { name: '本周不上' }).click();
   await live(page).filter({ hasText: '「操作系统」已标记为不上' }).waitFor();
   await more(page);
   await importText(page, { version: 1, ops: [add('a1', '自习', 7), { id: 'h1', op: 'hide', target: '不存在的课|1|1-2' }] });
-  const b = page.locator('.panel .banner', { hasText: '已导入 2 项，1 项暂未生效' });
+  const b = page.locator('.panel .banner', { hasText: '已导入 2 项，有 1 条提示' });
   await b.waitFor({ timeout: 3000 });
   assert.match(await b.innerText(), /不存在的课/);
   await page.locator('.panel').getByRole('button', { name: '完成' }).click();
