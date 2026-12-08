@@ -7,7 +7,7 @@ final class HTTPTests: XCTestCase {
     func testDecodedResponseLimit() async throws {
         let server = try await LocalHTTP.start()
         defer { server.stop() }
-        let http = HTTP()
+        let http = HTTP(loopbackPort: Int(server.port))
         var request: [String: Any] = [
             "method": "GET", "url": "http://127.0.0.1:\(server.port)/gzip",
             "headers": [[String]](), "timeoutMs": 3000, "maxBytes": 65
@@ -21,10 +21,25 @@ final class HTTPTests: XCTestCase {
         } catch let error as HostFailure { XCTAssertEqual(error.code, "io") }
     }
 
+    func testGzipDecodesAcrossEveryInputSplit() throws {
+        let gzip = try XCTUnwrap(Data(base64Encoded: "H4sIAAAAAAAAE3N0pBAAAG6u9/xBAAAA"))
+        let wire = Data("HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: \(gzip.count)\r\n\r\n".utf8) + gzip
+        for split in 0...wire.count {
+            var response = WireResponse(head: false, maxBytes: 65)
+            try response.feed(Data(wire.prefix(split)))
+            try response.feed(Data(wire.dropFirst(split)), eof: true)
+            XCTAssertEqual(response.body, Data(repeating: 65, count: 65))
+        }
+        var oversized = WireResponse(head: false)
+        XCTAssertThrowsError(try oversized.feed(Data(
+            "HTTP/1.1 200 OK\r\nContent-Length: 25165825\r\n\r\n".utf8
+        ))) { XCTAssertEqual(($0 as? HostFailure)?.code, "io") }
+    }
+
     func testSessionPreservesRepeatedHeadersAndDoesNotFollowOrStoreCookies() async throws {
         let server = try await LocalHTTP.start()
         defer { server.stop() }
-        let http = HTTP()
+        let http = HTTP(loopbackPort: Int(server.port))
         let prefix = "http://127.0.0.1:\(server.port)"
         let first = try await http.request([
             "method": "GET", "url": prefix + "/redirect", "headers": [[String]](), "timeoutMs": 3000
@@ -78,6 +93,19 @@ final class HTTPTests: XCTestCase {
         }
         XCTAssertThrowsError(try WireRequest(["method": "GET", "url": "https://api.github.com",
                                              "headers": [["X-ID", "x\r\nInjected: b"]], "timeoutMs": 1]))
+    }
+
+    func testLoopbackRequiresExplicitDebugPort() {
+        let request: [String: Any] = [
+            "method": "GET", "url": "http://127.0.0.1:18091/echo", "headers": [[String]](), "timeoutMs": 1000
+        ]
+        XCTAssertThrowsError(try WireRequest(request))
+        XCTAssertThrowsError(try WireRequest(request, loopbackPort: 18092))
+        #if DEBUG
+        XCTAssertNoThrow(try WireRequest(request, loopbackPort: 18091))
+        #else
+        XCTAssertThrowsError(try WireRequest(request, loopbackPort: 18091))
+        #endif
     }
 }
 

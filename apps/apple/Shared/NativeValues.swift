@@ -7,6 +7,11 @@ func externalURL(_ value: String) throws -> URL {
           url.user == nil, url.password == nil,
           !["http", "https"].contains(scheme) || url.host != nil
     else { throw HostFailure.invalid("external URL") }
+    #if DEBUG
+    if let origin = DebugSchoolSimulator.origin, url.host != origin.host || url.port != origin.port {
+        throw HostFailure.invalid("external URL in school simulator mode")
+    }
+    #endif
     return url
 }
 

@@ -15,7 +15,7 @@ protocol HostUI: AnyObject {
 final class AppleHost {
     let platform: String
     let store: DiskStore
-    let http = HTTP()
+    let http: HTTP
     weak var ui: (any HostUI)?
     private let bundle: Bundle
     private let snapshots: SnapshotStore
@@ -24,22 +24,24 @@ final class AppleHost {
     #endif
 
     init(platform: String, store: DiskStore, bundle: Bundle = .main,
-         snapshots: SnapshotStore, legacyRoot: URL? = nil) {
+         snapshots: SnapshotStore, legacyRoot: URL? = nil, loopbackPort: Int? = nil) {
         self.platform = platform
         self.store = store
         self.bundle = bundle
         self.snapshots = snapshots
+        http = HTTP(loopbackPort: loopbackPort)
         #if os(macOS)
         legacy = legacyRoot.map { LegacyStore(root: $0) } ?? LegacyStore.userStore()
         #endif
     }
 
     static func standard(platform: String, bundle: Bundle = .main, test: Bool = false) -> AppleHost {
-        let service = test ? appID + ".bridge-test" : appID
         let root = appDataDirectory(test: test)
+        let profile = root.lastPathComponent
+        let service = profile == appID ? appID : appID + "." + profile
         #if os(iOS)
         let keys = Keychain(service: service)
-        let snapshots = SnapshotStore(service: service)
+        let snapshots = SnapshotStore(service: test ? service : SnapshotStore.widgetService)
         #else
         let executables = bundle.executableURL.map {
             [$0, bundle.bundleURL.appendingPathComponent("Contents/Helpers/superjlu")]
@@ -47,7 +49,9 @@ final class AppleHost {
         let keys = Keychain(service: service, trustedExecutables: executables)
         let snapshots = SnapshotStore(root: root)
         #endif
-        return AppleHost(platform: platform, store: DiskStore(root: root, keys: keys), bundle: bundle, snapshots: snapshots)
+        let legacy = profile == appID ? nil : root.appendingPathComponent("legacy")
+        return AppleHost(platform: platform, store: DiskStore(root: root, keys: keys), bundle: bundle, snapshots: snapshots,
+                         legacyRoot: legacy, loopbackPort: test ? 18091 : nil)
     }
 
     func reply(_ message: Any) async -> [String: Any] {
@@ -92,7 +96,8 @@ final class AppleHost {
             throw HostFailure.unsupported(op)
         #endif
         case "image.decodeGray":
-            return try GrayImage.decode(args.require(0))
+            let options = args.optional(1, [String: Any].self)
+            return try GrayImage.decode(args.require(0), mask: options?["mask"] as? String == "rgb-lt-50")
         case "widget.publish":
             let snapshot = try encodedJSON(args.require(0, [String: Any].self))
             do { _ = try ScheduleSnapshot.decode(snapshot) }
@@ -116,10 +121,9 @@ final class AppleHost {
     private func info() -> [String: Any] {
         let os = ProcessInfo.processInfo.operatingSystemVersion
         var capabilities = ui?.capabilities ?? []
+        capabilities.append("widgets")
         #if os(macOS)
         capabilities.append("legacy-import")
-        #else
-        capabilities.append("widgets")
         #endif
         #if DEBUG
         let debug = true
@@ -140,14 +144,24 @@ final class AppleHost {
 }
 
 enum GrayImage {
-    static func decode(_ base64: String) throws -> [String: Any] {
+    static func decode(_ base64: String, mask: Bool = false) throws -> [String: Any] {
         guard let data = Data(base64Encoded: base64),
               let source = CGImageSourceCreateWithData(data as CFData, nil),
               let type = CGImageSourceGetType(source) as String?,
               ["public.jpeg", "public.png"].contains(type),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+              let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCache: false] as CFDictionary) else {
             throw HostFailure.invalid("JPEG/PNG")
         }
+        let result: Data
+        if mask {
+            result = try type == "public.png" ? PNGMask.decode(data, width: image.width, height: image.height) : thresholdJPEG(image)
+        } else {
+            result = try grayscale(image)
+        }
+        return ["width": image.width, "height": image.height, "pixels": result.base64EncodedString()]
+    }
+
+    private static func grayscale(_ image: CGImage) throws -> Data {
         guard let context = CGContext(data: nil, width: image.width, height: image.height,
                                       bitsPerComponent: 8, bytesPerRow: image.width,
                                       space: CGColorSpaceCreateDeviceGray(),
@@ -157,7 +171,25 @@ enum GrayImage {
         let rect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         context.fill(rect)
         context.draw(image, in: rect)
-        return ["width": image.width, "height": image.height,
-                "pixels": Data(bytes: pixels, count: image.width * image.height).base64EncodedString()]
+        return Data(bytes: pixels, count: image.width * image.height)
+    }
+
+    private static func thresholdJPEG(_ image: CGImage) throws -> Data {
+        let space = CGColorSpaceCreateDeviceRGB()
+        // Ignore the embedded profile for RGB JPEG samples.
+        let source = image.colorSpace?.model == .rgb ? image.copy(colorSpace: space) ?? image : image
+        let format = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+        guard let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+            bytesPerRow: 4 * image.width, space: space, bitmapInfo: format), let bytes = context.data else {
+            throw HostFailure("io", "Could not allocate RGB image")
+        }
+        context.setBlendMode(.copy)
+        context.draw(source, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        let count = image.width * image.height
+        let rgba = bytes.bindMemory(to: UInt8.self, capacity: 4 * count)
+        return Data((0..<count).map { index -> UInt8 in
+            let offset = index * 4
+            return max(rgba[offset], rgba[offset + 1], rgba[offset + 2]) < 50 ? 0 : 255
+        })
     }
 }

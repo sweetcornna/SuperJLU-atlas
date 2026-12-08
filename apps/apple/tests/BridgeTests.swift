@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+import zlib
 
 final class BridgeTests: XCTestCase {
     @MainActor
@@ -14,7 +15,8 @@ final class BridgeTests: XCTestCase {
         let snapshots = SnapshotStore(root: fixture.root)
         #endif
         let host = AppleHost(platform: "test", store: DiskStore(root: fixture.root, keys: fixture.keys),
-                             snapshots: snapshots, legacyRoot: fixture.root.appendingPathComponent("legacy"))
+                             snapshots: snapshots, legacyRoot: fixture.root.appendingPathComponent("legacy"),
+                             loopbackPort: Int(server.port))
         let ui = TestUI()
         host.ui = ui
 
@@ -50,7 +52,7 @@ final class BridgeTests: XCTestCase {
         // REV1-10: test the threshold independently on each raw RGB channel and preserve hidden RGB.
         let rgba = "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAACddGYaAAAAH0lEQVR4nGMwNDT8b8TA8J/BCIgZGIz+AwUYjAwNGwBcEwbNqMrdKQAAAABJRU5ErkJggg=="
         let mask = await invoke("image.decodeGray", [rgba, ["mask": "rgb-lt-50"]]) as? [String: Any]
-        XCTAssertEqual(Data(base64Encoded: mask?["pixels"] as? String ?? ""), Data([0, 255, 255, 255, 0, 255]))
+        XCTAssertEqual(Data(base64Encoded: mask?["pixels"] as? String ?? "").map(Array.init), [0, 255, 255, 255, 0, 255])
 
         let snapshot: [String: Any] = ["v": 2, "timezone": "Asia/Shanghai", "sessions": [],
                                        "strings": [:], "theme": ["light": [:], "dark": [:]]]
@@ -131,6 +133,58 @@ final class BridgeTests: XCTestCase {
     }
     #endif
 
+    func testPNGMaskAcrossRGBAValuesAndScanlineFilters() throws {
+        let width = 19, height = 17
+        let table: [UInt8] = [0, 1, 48, 49, 50, 51, 254, 255]
+        var raw = Data()
+        var expected = Data()
+        var previous = [UInt8](repeating: 0, count: width * 4)
+        var state: UInt32 = 197
+        for y in 0..<height {
+            let row = previous.indices.map { _ -> UInt8 in
+                state = state &* 1664525 &+ 1013904223
+                return table[Int(state >> 29)]
+            }
+            let filter = y % 5
+            raw.append(UInt8(filter))
+            for i in row.indices {
+                let left = i < 4 ? 0 : Int(row[i - 4])
+                let above = Int(previous[i])
+                let upperLeft = i < 4 ? 0 : Int(previous[i - 4])
+                let estimate = left + above - upperLeft
+                let paeth = [left, above, upperLeft].enumerated().min {
+                    (abs($0.element - estimate), $0.offset) < (abs($1.element - estimate), $1.offset)
+                }!.element
+                raw.append(row[i] &- UInt8([0, left, above, (left + above) / 2, paeth][filter]))
+            }
+            for x in stride(from: 0, to: row.count, by: 4) {
+                expected.append(row[x..<(x + 3)].allSatisfy { $0 < 50 } ? 0 : 255)
+            }
+            previous = row
+        }
+
+        var size = compressBound(UInt(raw.count))
+        var compressed = [UInt8](repeating: 0, count: Int(size))
+        let result = raw.withUnsafeBytes { source in
+            compress(&compressed, &size, source.bindMemory(to: UInt8.self).baseAddress, UInt(source.count))
+        }
+        XCTAssertEqual(result, Z_OK)
+
+        func word(_ value: UInt32) -> Data {
+            withUnsafeBytes(of: value.bigEndian) { Data($0) }
+        }
+        func chunk(_ name: String, _ contents: Data) -> Data {
+            let body = Data(name.utf8) + contents
+            let checksum = body.withUnsafeBytes { crc32(0, $0.bindMemory(to: UInt8.self).baseAddress, UInt32($0.count)) }
+            return word(UInt32(contents.count)) + body + word(UInt32(checksum))
+        }
+        let header = word(UInt32(width)) + word(UInt32(height)) + Data([8, 6, 0, 0, 0])
+        let png = Data([137, 80, 78, 71, 13, 10, 26, 10]) + chunk("IHDR", header)
+            + chunk("IDAT", Data(compressed.prefix(Int(size)))) + chunk("IEND", Data())
+        let decoded = try GrayImage.decode(png.base64EncodedString(), mask: true)
+        XCTAssertEqual(Data(base64Encoded: try XCTUnwrap(decoded["pixels"] as? String)), expected)
+    }
+
     func testSnapshotDatesAndClassBoundaries() throws {
         let data = Data("""
             {"v":2,"timezone":"Asia/Shanghai","sessions":[
@@ -149,6 +203,19 @@ final class BridgeTests: XCTestCase {
         XCTAssertEqual(snapshot.today(at: midnight).map(\.title), ["物理"])
         let late = midnight.addingTimeInterval(-1800)
         XCTAssertTrue(snapshot.timelineDates(from: late).contains(midnight))
+    }
+
+    func testSnapshotChangesDayWithoutCoursesAndCrossesTermStart() throws {
+        let data = Data("""
+            {"v":2,"generatedAt":"2027-02-01T15:00:00","termStart":"2027-02-22",
+             "timezone":"Asia/Shanghai","sessions":[],"strings":{},"theme":{}}
+            """.utf8)
+        let snapshot = try ScheduleSnapshot.decode(data)
+        let date = try XCTUnwrap(SchoolTime.parse("2027-02-01T15:00:00"))
+        let dates = snapshot.timelineDates(from: date)
+        XCTAssertEqual(dates.count, 16)
+        XCTAssertEqual(dates[1], SchoolTime.parse("2027-02-02T00:00:00"))
+        XCTAssertEqual(dates.last, SchoolTime.parse("2027-02-22T00:00:00"))
     }
 
     @MainActor

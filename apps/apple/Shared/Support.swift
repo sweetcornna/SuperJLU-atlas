@@ -35,12 +35,6 @@ func privateDirectory(_ url: URL) throws {
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
 }
 
-func appDataDirectory(test: Bool = false) -> URL {
-    let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent(appID, isDirectory: true)
-    return test ? root.appendingPathComponent("bridge-test", isDirectory: true) : root
-}
-
 func validName(_ name: String) -> Bool {
     (1...64).contains(name.utf8.count) && name.utf8.allSatisfy {
         (97...122).contains($0) || (48...57).contains($0) || $0 == 95 || $0 == 45

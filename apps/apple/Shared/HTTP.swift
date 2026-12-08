@@ -1,4 +1,5 @@
 import Foundation
+import zlib
 
 private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask,
@@ -10,8 +11,14 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
 
 final class HTTP {
     private let session: URLSession
+    private let loopbackPort: Int?
 
-    init() {
+    init(loopbackPort: Int? = nil) {
+        #if DEBUG
+        self.loopbackPort = loopbackPort ?? DebugSchoolSimulator.origin?.port
+        #else
+        self.loopbackPort = nil
+        #endif
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
         config.httpShouldSetCookies = false
@@ -25,7 +32,7 @@ final class HTTP {
     deinit { session.invalidateAndCancel() }
 
     func request(_ values: [String: Any]) async throws -> [String: Any] {
-        let request = try WireRequest(values)
+        let request = try WireRequest(values, loopbackPort: loopbackPort)
         let start = ProcessInfo.processInfo.systemUptime
         // A data task reduces headers to a dictionary. A stream task keeps the
         // original field sequence and leaves Cookie and redirect policy to core.
@@ -48,7 +55,7 @@ final class HTTP {
                     else { continuation.resume() }
                 }
             }
-            var response = WireResponse(head: request.head)
+            var response = WireResponse(head: request.head, maxBytes: request.maxBytes)
             var firstByte: Double?
             while !response.complete {
                 let timeout = try remaining()
@@ -88,17 +95,25 @@ struct WireRequest {
     let secure: Bool
     let timeout: TimeInterval
     let head: Bool
+    let maxBytes: Int
     let bytes: Data
 
-    init(_ values: [String: Any]) throws {
+    init(_ values: [String: Any], loopbackPort: Int? = nil) throws {
         guard let url = values["url"] as? String, let parts = URLComponents(string: url),
               let scheme = parts.scheme?.lowercased(), ["http", "https"].contains(scheme),
-              let host = parts.host?.lowercased(), Allowlist.contains(host),
+              let host = parts.host?.lowercased(),
               parts.user == nil, parts.password == nil else {
             throw HostFailure.invalid("HTTP URL")
         }
         let port = parts.port ?? (scheme == "https" ? 443 : 80)
         guard (1...65535).contains(port) else { throw HostFailure.invalid("HTTP port") }
+        #if DEBUG
+        let permitted = loopbackPort.map { host == "127.0.0.1" && scheme == "http" && $0 == port }
+            ?? Allowlist.contains(host)
+        #else
+        let permitted = Allowlist.contains(host)
+        #endif
+        guard permitted else { throw HostFailure.invalid("HTTP URL") }
         guard let method = values["method"] as? String, ["GET", "POST", "HEAD"].contains(method),
               let timeoutValue = values["timeoutMs"] as? NSNumber,
               timeoutValue.doubleValue.isFinite, timeoutValue.doubleValue > 0,
@@ -130,7 +145,7 @@ struct WireRequest {
             hasEncoding = hasEncoding || name == "accept-encoding"
             lines.append("\(pair[0]): \(pair[1])")
         }
-        if !hasEncoding { lines.append("Accept-Encoding: identity") }
+        if !hasEncoding { lines.append("Accept-Encoding: gzip, deflate") }
         if !body.isEmpty || method == "POST" { lines.append("Content-Length: \(body.count)") }
 
         self.url = url
@@ -139,6 +154,12 @@ struct WireRequest {
         self.secure = scheme == "https"
         self.timeout = timeoutValue.doubleValue / 1000
         self.head = method == "HEAD"
+        if let limit = values["maxBytes"] {
+            guard let count = limit as? Int, count >= 0 else { throw HostFailure.invalid("HTTP maxBytes") }
+            maxBytes = count
+        } else {
+            maxBytes = WireResponse.defaultMaxBytes
+        }
         self.bytes = Data((lines.joined(separator: "\r\n") + "\r\n\r\n").utf8) + body
     }
 
@@ -162,14 +183,21 @@ struct WireResponse {
     private static let lineEnd = Data([13, 10])
     private static let headerEnd = Data([13, 10, 13, 10])
     private static let malformed = HostFailure("network", "Malformed HTTP response")
+    static let defaultMaxBytes = 24 * 1024 * 1024
+    private static let oversized = HostFailure("io", "Decoded HTTP response exceeds maxBytes")
     private let head: Bool
+    private let maxBytes: Int
+    private var decoder: HTTPInflater?
     private var state = State.headers
     private var buffer = Data()
     private(set) var status = 0
     private(set) var headers: [[String]] = []
     private(set) var body = Data()
 
-    init(head: Bool) { self.head = head }
+    init(head: Bool, maxBytes: Int = defaultMaxBytes) {
+        self.head = head
+        self.maxBytes = maxBytes
+    }
 
     var complete: Bool {
         if case .done = state { return true }
@@ -180,6 +208,7 @@ struct WireResponse {
         buffer.append(data)
         while try consume(eof: eof) {}
         if eof && !complete { throw Self.malformed }
+        if complete, let decoder, !decoder.finished { throw HTTPInflater.invalid }
     }
 
     private mutating func consume(eof: Bool) throws -> Bool {
@@ -189,11 +218,11 @@ struct WireResponse {
             try readHeaders(bytes)
         case .fixed(let length):
             let count = min(length, buffer.count)
-            body.append(take(count))
+            try appendBody(take(count))
             state = count == length ? .done : .fixed(length - count)
             return false
         case .untilEOF:
-            body.append(take(buffer.count))
+            try appendBody(take(buffer.count))
             if eof { state = .done }
             return false
         case .chunkSize:
@@ -205,7 +234,7 @@ struct WireResponse {
             state = length == 0 ? .trailers : .chunk(length)
         case .chunk(let length):
             let count = min(length, buffer.count)
-            body.append(take(count))
+            try appendBody(take(count))
             state = count == length ? .chunkEnd : .chunk(length - count)
             return count == length
         case .chunkEnd:
@@ -220,6 +249,19 @@ struct WireResponse {
             return false
         }
         return true
+    }
+
+    private mutating func appendBody(_ data: Data) throws {
+        if let decoder {
+            let limit = maxBytes
+            try decoder.decode(data) { output in
+                guard output.count <= limit - body.count else { throw Self.oversized }
+                body.append(contentsOf: output)
+            }
+        } else {
+            guard data.count <= maxBytes - body.count else { throw Self.oversized }
+            body.append(data)
+        }
     }
 
     private mutating func readHeaders(_ bytes: Data) throws {
@@ -237,6 +279,16 @@ struct WireResponse {
             return
         }
 
+        let coding = fields.filter { $0[0] == "content-encoding" }.map { $0[1].lowercased() }
+        switch coding {
+        case [], ["identity"]: break
+        case ["gzip"], ["x-gzip"], ["deflate"]:
+            decoder = try HTTPInflater(gzip: coding[0] != "deflate")
+            headers.removeAll { $0[0] == "content-encoding" || $0[0] == "content-length" }
+        default:
+            throw HTTPInflater.invalid
+        }
+
         let encodings = fields.filter { $0[0] == "transfer-encoding" }.map { $0[1].lowercased() }
         let lengths = fields.filter { $0[0] == "content-length" }.flatMap { $0[1].split(separator: ",", omittingEmptySubsequences: false) }
         if !encodings.isEmpty {
@@ -247,6 +299,7 @@ struct WireResponse {
             guard !decimal.isEmpty, decimal.utf8.allSatisfy({ (48...57).contains($0) }),
                   lengths.allSatisfy({ $0.trimmingCharacters(in: .whitespaces) == decimal }),
                   let size = Int(decimal) else { throw Self.malformed }
+            if decoder == nil, size > maxBytes { throw Self.oversized }
             state = size == 0 ? .done : .fixed(size)
         } else {
             state = .untilEOF
@@ -278,5 +331,48 @@ struct WireResponse {
         let data = Data(buffer.prefix(count))
         buffer.removeFirst(count)
         return data
+    }
+}
+
+private final class HTTPInflater {
+    static let invalid = HostFailure("io", "Invalid or unsupported HTTP content encoding")
+    private var stream = z_stream()
+    private let gzip: Bool
+    private(set) var finished = false
+
+    init(gzip: Bool) throws {
+        self.gzip = gzip
+        guard inflateInit2_(&stream, gzip ? 31 : 15, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK else {
+            throw Self.invalid
+        }
+    }
+
+    deinit { inflateEnd(&stream) }
+
+    func decode(_ input: Data, append: (UnsafeBufferPointer<UInt8>) throws -> Void) throws {
+        guard !input.isEmpty else { return }
+        try input.withUnsafeBytes { bytes in
+            stream.next_in = UnsafeMutablePointer(mutating: bytes.bindMemory(to: UInt8.self).baseAddress!)
+            stream.avail_in = UInt32(bytes.count)
+            try withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 16_384) { buffer in
+                repeat {
+                    if finished {
+                        guard gzip, inflateReset(&stream) == Z_OK else { throw Self.invalid }
+                        finished = false
+                    }
+                    stream.next_out = buffer.baseAddress!
+                    stream.avail_out = UInt32(buffer.count)
+                    let result = inflate(&stream, Z_NO_FLUSH)
+                    let used = buffer.count - Int(stream.avail_out)
+                    try append(UnsafeBufferPointer(start: buffer.baseAddress, count: used))
+                    switch result {
+                    case Z_STREAM_END: finished = true
+                    case Z_OK: break
+                    case Z_BUF_ERROR where stream.avail_in == 0: return
+                    default: throw Self.invalid
+                    }
+                } while stream.avail_in > 0 || (!finished && stream.avail_out == 0)
+            }
+        }
     }
 }

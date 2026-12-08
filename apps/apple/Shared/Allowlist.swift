@@ -7,9 +7,6 @@ enum Allowlist {
     ]
 
     static func contains(_ host: String) -> Bool {
-        #if DEBUG
-        if host == "127.0.0.1" { return true }
-        #endif
         return domains.contains { rule in
             rule.hasPrefix("*.") ? host.hasSuffix(rule.dropFirst()) : host == rule
         }
