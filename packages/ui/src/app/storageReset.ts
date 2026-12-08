@@ -11,8 +11,8 @@ let shown = false;
 
 const openLoginLazy = () => { import('../pages/login/index.tsx').then(m => m.openLogin(), e => toast(errorText(e, '登录页加载失败，请重试'), { kind: 'error' })); };
 
-/** 显示"本机数据已重置"提示；本次运行已提示过则什么都不做并返回 false。看过后调用 seen 一次。已登录时不给登录按钮。 */
-export function noticeStorageReset(loggedIn: boolean, seen: () => unknown = () => {}): boolean {
+/** 显示"本机数据已重置"提示；本次运行已提示过则什么都不做并返回 false。看过后调用 seen 一次。 */
+export function noticeStorageReset(seen: () => unknown = () => {}): boolean {
   if (shown) return false;
   shown = true;
   let done = false;
@@ -21,7 +21,7 @@ export function noticeStorageReset(loggedIn: boolean, seen: () => unknown = () =
     done = true;
     try { void Promise.resolve(seen()).catch(() => {}); } catch { /* 确认没写进去：下次启动再提示一次 */ }
   };
-  toast(STORAGE_RESET_TEXT, { kind: 'error', key: 'storage-reset', ms: STORAGE_RESET_MS, ...(loggedIn ? {} : { action: { label: '重新登录', run: () => { ack(); openLoginLazy(); } } }) });
+  toast(STORAGE_RESET_TEXT, { kind: 'error', key: 'storage-reset', ms: STORAGE_RESET_MS, action: { label: '重新登录', run: () => { ack(); openLoginLazy(); } } });
   setTimeout(ack, STORAGE_RESET_MS);
   return true;
 }

@@ -75,7 +75,13 @@ async function boot() {
   bindApp(host, app);
   // 契约 v1.3：宿主重置了无法解密的本机数据 → 核心置 AppState.storageReset（持久，等确认）→ 一次性提示，看过后 dismissStorageReset
   const reset = sel(s => s.storageReset);
-  effect(() => { if (reset.value) noticeStorageReset(!!state.peek().account, () => ctx.app.notices.dismissStorageReset?.()); });
+  effect(() => {
+    if (!reset.value) return;
+    const dismiss = () => ctx.app.notices.dismissStorageReset?.();
+    // 已经重新登录过（上次提示没看完就退出、之后登录了）：不再说"请重新登录"，直接确认。核心重置时先清空档案再置字段，所以刚重置时一定未登录。
+    if (state.peek().account) { try { void Promise.resolve(dismiss()).catch(() => {}); } catch { /* 下次启动再确认 */ } }
+    else noticeStorageReset(dismiss);
+  });
   const tick = startClock();
   startTheme();
   startKeys(i.platform === 'macos' || i.platform === 'ios' || (i.platform === 'web-dev' && /Mac/.test(navigator.platform)));

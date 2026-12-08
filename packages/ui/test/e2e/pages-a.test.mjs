@@ -393,6 +393,15 @@ test('storageReset：宿主报告本机数据无法解密并已重置 → AppSta
   await t.waitFor({ state: 'detached' });
   await clean(diag);
   await ctx.close();
+  // 上次的提示没确认、之后已经重新登录：启动时不再说"请重新登录"，直接确认
+  const o = await open(browser, srv.url, { platform: 'macos' });
+  await o.page.evaluate(() => window.__mockHost.prefs.set('fake_storage_reset', { reason: 'key-missing', at: '2026-10-27T02:00:00.000Z' }));
+  await o.page.reload();
+  await o.page.waitForFunction(() => document.documentElement.dataset.ready === '1');
+  await o.page.waitForFunction(() => window.__mockHost.calls.some(c => c.op === 'prefs.set' && c.args[0] === 'fake_storage_reset' && c.args[1] === null));
+  assert.equal(await o.page.locator('.toast', { hasText: TEXT }).count(), 0);
+  await clean(o.diag);
+  await o.ctx.close();
 });
 
 // ---------------- WebKit ----------------

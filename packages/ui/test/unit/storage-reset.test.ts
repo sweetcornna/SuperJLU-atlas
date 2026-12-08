@@ -12,11 +12,11 @@ test('storageReset：错误提示带「重新登录」，15 秒内不被普通�
   assert.equal(STORAGE_RESET_MS, 15_000);
   let seen = 0;
   // 确认写盘失败（返回被拒绝的 Promise）不能变成未处理的拒绝
-  assert.equal(noticeStorageReset(false, () => { seen++; return Promise.reject(new Error('写盘失败')); }), true);
+  assert.equal(noticeStorageReset(() => { seen++; return Promise.reject(new Error('写盘失败')); }), true);
   assert.deepEqual(live().map(x => [x.text, x.kind, x.action?.label]), [[STORAGE_RESET_TEXT, 'error', '重新登录']]);
   toast('同步完成', { kind: 'ok' });
   assert.deepEqual(live().map(x => x.text), [STORAGE_RESET_TEXT], '普通提示排队，不顶掉');
-  assert.equal(noticeStorageReset(true, () => { seen += 100; }), false, '宿主重复派发 / 状态再次变化：不再提示');
+  assert.equal(noticeStorageReset(() => { seen += 100; }), false, '宿主重复派发 / 状态再次变化：不再提示');
   assert.equal(live().length, 1);
   t.mock.timers.tick(14_000);
   assert.equal(seen, 0, '没看完不算确认');
