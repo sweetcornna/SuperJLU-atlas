@@ -555,6 +555,8 @@ for (const kind of ['chromium', 'webkit']) test(`SafeHtml 框高度跟随内容�
   const h0 = await frameH();
   await page.evaluate(() => {
     const d = document.querySelector('.stack-page.pushed iframe.safehtml').contentDocument;
+    // 正文换成纯段落：夹具里的表格是 display:block+overflow（自成 BFC，会绕开浮动把 body 撑高），留着它测不出问题
+    d.body.innerHTML = '<p>' + '正文'.repeat(40) + '</p><p>第二段</p>';
     const f = d.createElement('div'); f.id = 'flt'; f.style.cssFloat = 'left'; f.style.width = '40px'; f.style.height = '10px'; d.body.prepend(f);
   });
   // 先让浮动比正文还高（这一步会让文字绕排、body 可能跟着变），稳定后再只让浮动继续变高：这时 body 的流内内容不变
