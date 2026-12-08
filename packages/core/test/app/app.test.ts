@@ -625,9 +625,9 @@ test('ui-P1 / ui-P5：重复读视图使用内存，大档案的小设置记录�
 test('R4-9：当前学期只有校历归档时仍可显式导出课表与考试', async () => {
   const { host } = makeHost(), { client } = makeSchool();
   const app = createSuperJLU(host, { client });
+  await app.sync.module('calendar', { term: '2026-2027-1' });
   await app.sync.module('schedule');
   await app.sync.module('exams');
-  await app.sync.module('calendar', { term: '2026-2027-1' });
   for (const kind of ['schedule', 'exams'] as const) {
     const csv = await app.data!.exportCsv(kind, '2026-2027-1');
     assert.match(csv, /数学/);

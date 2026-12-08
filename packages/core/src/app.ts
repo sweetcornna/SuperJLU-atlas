@@ -471,6 +471,22 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     record.history = { ...record.history, [term]: { ...previous, ...updates, syncedAt: { ...previous?.syncedAt, ...syncedAt } } };
   }
 
+  function applyTermData(record: SavedState, updates: ArchivedTerm) {
+    const { term } = record;
+    if (updates.schedule) {
+      record.schoolSlots = updates.schedule.slots;
+      if (term && termOverlay(record.overlay, '').length) record.overlay = readOverlay(JSON.stringify(record.overlay), term);
+    }
+    if (updates.calendar?.termId === term) record.schoolCalendar = updates.calendar;
+    if (updates.adjustments?.term === term) record.adjustments = updates.adjustments;
+    if (updates.exams) record.exams = updates.exams;
+  }
+
+  function termState(record: SavedState) {
+    return { ...scheduleState(record), sync: record.sync, exams: refreshedExams(record),
+      completion: renderCompletion(record.completion, record.plan, record.schoolGrades, record.schoolSlots) };
+  }
+
   function applyResult<K extends Exclude<JwxtModule, TermModule>>(record: SavedState, module: K, value: JwxtResult[K]): Partial<AppState> {
     switch (module) {
       case 'grades': record.schoolGrades = value as JwxtResult['grades']; return gradesState(record);
@@ -647,15 +663,13 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
             ...(unconfirmed && { error: { code: 'school-down', message: '当前学期未确认，已按上次学期刷新' } }) };
         }
       }
-      if (slots && 'value' in slots) {
-        record.schoolSlots = slots.value.slots;
-        if (currentTerm && termOverlay(record.overlay, '').length) record.overlay = readOverlay(JSON.stringify(record.overlay), currentTerm);
-      }
-      if (dates && 'value' in dates && dates.value.termId === currentTerm) record.schoolCalendar = dates.value;
-      if (adjustments && 'value' in adjustments && adjustments.value.term === currentTerm) record.adjustments = adjustments.value;
-      if (exams && 'value' in exams && receivedTerm === currentTerm) record.exams = exams.value;
-      const changes = { ...scheduleState(record), sync: record.sync, session, exams: refreshedExams(record),
-        completion: renderCompletion(record.completion, record.plan, record.schoolGrades, record.schoolSlots) };
+      applyTermData(record, {
+        ...(slots && 'value' in slots && { schedule: slots.value }),
+        ...(dates && 'value' in dates && { calendar: dates.value }),
+        ...(adjustments && 'value' in adjustments && { adjustments: adjustments.value }),
+        ...(exams && 'value' in exams && receivedTerm === currentTerm && { exams: exams.value }),
+      });
+      const changes = { ...termState(record), session };
       const writing = commit(record, changes, !!syncing);
       await (syncing ? writing : publishAfter(writing));
       return revision === epoch && currentTerm === saved.term ? record.sync : staleSync(requested);
@@ -730,8 +744,15 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     if (generation !== epoch) return staleSync(requested);
     if (Object.keys(updates).length) {
       const record = { ...saved };
-      saveTermHistory(record, term, updates, syncedAt);
-      await commit(record, {});
+      if (term === record.term) {
+        applyTermData(record, updates);
+        record.termSyncedAt = { ...record.termSyncedAt, ...syncedAt };
+        record.sync = { ...record.sync, ...statuses };
+        await publishAfter(commit(record, termState(record)));
+      } else {
+        saveTermHistory(record, term, updates, syncedAt);
+        await commit(record, {});
+      }
     }
     return generation === epoch ? { ...saved.sync, ...statuses } : staleSync(requested);
   }
@@ -1280,14 +1301,13 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
         await init();
         const { encodeCsv } = await import('./import/csv-workflow.ts');
         const record = source(), state = store.get();
-        const archived = term ? record.history?.[term] : undefined;
-        const historical = term !== undefined && term !== record.term;
-        const slots = term !== undefined && (historical || archived?.schedule || archived?.adjustments)
-          ? applyOverlay(applyAdjustments(archived?.schedule?.slots ?? (historical ? [] : record.schoolSlots),
-            record.prefs.applyAdjustments ? archived?.adjustments?.items ?? (historical ? [] : record.adjustments.items) : []).slots,
-          termOverlay(record.overlay, term)).slots : state.slots;
+        const requested = term ?? record.term;
+        const current = requested === record.term;
+        const archived = current ? undefined : record.history?.[requested];
+        const slots = current ? state.slots : applyOverlay(applyAdjustments(archived?.schedule?.slots ?? [],
+          record.prefs.applyAdjustments ? archived?.adjustments?.items ?? [] : []).slots, termOverlay(record.overlay, requested)).slots;
         return encodeCsv(kind, { schedule: slots, grades: record.schoolGrades,
-          exams: archived?.exams ?? (historical ? [] : state.exams) }, term ?? record.term);
+          exams: current ? state.exams : archived?.exams ?? [] }, requested);
       },
     },
     schedule,
