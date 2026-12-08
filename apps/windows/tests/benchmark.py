@@ -110,10 +110,13 @@ def atlas_run(exe, profile, flags="", stages=False):
                 except psutil.NoSuchProcess:
                     continue
                 if not any(argument.startswith("--type=") for argument in command):
-                    arguments.update(argument.split("=", 1) for argument in command if "=" in argument)
+                    arguments.update((key, value) for key, _, value in map(
+                        lambda argument: argument.partition("="), command
+                    ) if key.startswith("--"))
             result["observed_flags"] = [
                 flag for flag in flags.split()
-                if flag.partition("=")[2] in arguments.get(flag.partition("=")[0], "").split(",")
+                for key, _, value in [flag.partition("=")]
+                if key in arguments and value in arguments[key].split(",")
             ]
         if stages:
             result["startup_stages_ms"] = {
