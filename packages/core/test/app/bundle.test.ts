@@ -91,12 +91,13 @@ test('R2-5：三种正式包在空 VM 中初始化、演示课表、绩点、ICS
     import { readFileSync } from 'node:fs';
     import { SourceTextModule, createContext, runInContext } from 'node:vm';
     import { makeCasHost } from './test/app/fake.ts';
+    import { blankSaved } from './src/state.ts';
     for (const format of ['esm', 'cjs', 'iife']) {
       const { host, record, attempts } = makeCasHost();
       const compare = host.store.compareAndSet;
       host.store.compareAndSet = async (...args) => {
         host.store.compareAndSet = compare;
-        await host.store.set(args[0], null);
+        await host.store.set(args[0], { version: 2, active: blankSaved(), inactive: [] });
         return compare(...args);
       };
       const context = createContext({ host });

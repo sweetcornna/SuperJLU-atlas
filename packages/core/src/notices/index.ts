@@ -1,3 +1,4 @@
+import { subscriptionKey } from './subscriptions.ts';
 import { flatMap, fromEntries, settleAll } from '../compat.ts';
 import type { NoticeChannel, NoticeDetail, NoticeItem, NoticeMatch, NoticeQuery, NoticeSource, Subscription, SuperJLU } from '../api.ts';
 import type { HostBridge } from '../host.ts';
@@ -22,6 +23,7 @@ interface Context {
   requireCurrent?: () => void;
   readCache?: () => Promise<NoticeCache | null>;
   subscriptionId?: () => string;
+  saveSubscription?: (rule: Subscription) => Promise<Subscription>;
   writeCache?: (cache: NoticeCache, refresh: boolean, previous: NoticeCache) => Promise<void>;
   claimMatches?: (cache: NoticeCache, previous: NoticeCache, candidates: NoticeMatch[]) => Promise<NoticeMatch[]>;
 }
@@ -64,16 +66,31 @@ const descending = (a: string, b: string) => a === b ? 0 : a > b ? -1 : 1;
 const articleKey = (item: NoticeItem) => restoreCollegeIdentity(item).id;
 
 export function claimNoticeMatches(cache: NoticeCache, candidates: NoticeMatch[]) {
-  const claims = new Map(cache.subscriptions.map(rule => [rule.id, new Set(cache.claimed?.[rule.id])]));
-  for (const item of cache.matches ?? []) claims.get(item.ruleId)?.add(articleKey(item));
+  const keys = new Map(cache.subscriptions.map(rule => [rule.id, subscriptionKey(rule)]));
+  const claims = new Map<string, Set<string>>();
+  for (const [id, articles] of Object.entries(cache.claimed ?? {})) {
+    const key = keys.get(id) ?? id;
+    claims.set(key, new Set([...claims.get(key) ?? [], ...articles]));
+  }
+  function articlesFor(key: string) {
+    const articles = claims.get(key) ?? new Set<string>();
+    claims.set(key, articles);
+    return articles;
+  }
+  for (const item of cache.matches ?? []) {
+    const key = keys.get(item.ruleId);
+    if (key) articlesFor(key).add(articleKey(item));
+  }
   const hits = candidates.filter(item => {
-    const seen = claims.get(item.ruleId), id = articleKey(item);
-    if (!seen || seen.has(id)) return false;
+    const key = keys.get(item.ruleId), id = articleKey(item);
+    if (!key) return false;
+    const seen = articlesFor(key);
+    if (seen.has(id)) return false;
     seen.add(id);
     return true;
   });
   return { hits, cache: { ...cache, matches: [...hits, ...cache.matches ?? []].slice(0, 300),
-    claimed: fromEntries([...claims].map(([id, seen]) => [id, [...seen]])) } };
+    claimed: fromEntries([...claims].map(([key, seen]) => [key, [...seen]])) } };
 }
 
 export function noticeOrder(a: NoticeItem, b: NoticeItem) {
@@ -472,13 +489,20 @@ export function createNoticesModule(ctx: Context) {
       const keyword = keywords[0] ?? '';
       if (!keyword) throw new ParseError('notices.subscribe', '请输入订阅关键词');
       await init();
-      const existing = cache.subscriptions.find(s => JSON.stringify([s.keywords ?? [s.keyword], s.depts ?? [], s.sources, s.channel]) ===
-        JSON.stringify([keywords, depts, sources, options?.channel]));
-      if (existing) return existing;
       let next = cache.nextSubscription;
       while (cache.subscriptions.some(item => item.id === String(next))) next++;
       const s: Subscription = { id: ctx.subscriptionId?.() ?? String(next), keyword, sources, createdAt: shanghaiTime(ctx.clock.now()),
         ...(options?.keywords && { keywords }), ...(depts.length && { depts }), ...(options?.channel && { channel: options.channel }) };
+      const key = subscriptionKey(s);
+      const existing = cache.subscriptions.find(rule => subscriptionKey(rule) === key);
+      if (ctx.saveSubscription) {
+        const saved = await ctx.saveSubscription(s);
+        const subscriptions = [...cache.subscriptions.filter(rule => subscriptionKey(rule) !== key), saved];
+        cache = { ...cache, subscriptions };
+        staged = { ...staged, subscriptions };
+        return saved;
+      }
+      if (existing) return existing;
       cache = { ...cache, nextSubscription: next + 1, subscriptions: [...cache.subscriptions, s] };
       await save();
       return s;

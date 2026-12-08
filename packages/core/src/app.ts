@@ -1,5 +1,5 @@
-import { fromEntries, settleAll } from './compat.ts';
-import type { AppState, Calendar, CsvInputs, LoginStep, ModuleId, ModuleStatus, Prefs, Session, Store, SuperJLU, UserError } from './api.ts';
+import { fromEntries } from './compat.ts';
+import type { AppState, Calendar, CsvInputs, LoginStep, ModuleId, ModuleStatus, Prefs, Session, SessionSite, Store, SuperJLU, UserError } from './api.ts';
 import type { HostBridge } from './host.ts';
 import type { Clock, Persist, Route, SchoolClient } from './internal.ts';
 import { NetworkError, ParseError, SessionExpiredError } from './internal.ts';
@@ -12,10 +12,11 @@ import type { JwxtModule, JwxtResult, TermSelection } from './jwxt/index.ts';
 import { renderCompletion, selectPlanCourses } from './jwxt/plan-view.ts';
 import { examStatus } from './jwxt/exam-status.ts';
 import type { LegacyOaFile } from './migrate/index.ts';
-import { createNetwork } from './net/assembly.ts';
+import { clearSessionSite, createNetwork } from './net/assembly.ts';
 import type { NetworkChange, NetworkCommit } from './net/assembly.ts';
 import { normalizeUsername } from './auth/credentials.ts';
 import { emptySession } from './auth/sessions.ts';
+import { sessionSiteIds } from './auth/sites.ts';
 import { noticeCatalog, noticeChannels, noticeMatchesText, noticeSource } from './notices/channels.ts';
 import type { createNoticesModule, NoticeCache } from './notices/index.ts';
 import type { createRoomsModule } from './rooms/index.ts';
@@ -27,15 +28,13 @@ import type { createNetworkModule } from './network/index.ts';
 import type { createUpdateModule } from './update/index.ts';
 import type { createMcpHandler } from './mcp/index.ts'; // MCP/CLI 按需加载：浏览器包不含（ESM 拆块，IIFE/CJS 内联）
 import { encodeVpnUrl } from './vpn/route.ts';
-import { classNotifications } from './notify/index.ts';
-import { blankSaved, createPersist, createState, createStateWriter, initialSession, moduleIds, normalizeSaved, replayCredentials, restoreStatuses, STATE_KEY, stateWriterId, waitForStateWrites } from './state.ts';
-import type { ArchivedTerm, CoreState, SavedState, StateArchive } from './state.ts';
+import { blankSaved, createPersist, createState, createStateWriter, initialSession, moduleIds, normalizeSaved, replayCredentials, restoreStatuses, STATE_KEY, stateWriterId, staleWrite, waitForStateWrites } from './state.ts';
+import type { ArchivedTerm, CoreState, SavedState, StateArchive, StateGuard } from './state.ts';
 import { applyAdjustments, datedAdjustments, hashText, mergePeriods, sessionsForDay, sessionsForWeek, termSessions, weekOf, currentWeek } from './timetable/index.ts';
 import { attending, slotAttendance } from './timetable/attendance.ts';
 import type { TimetableSlot } from './timetable/index.ts';
 import { applyOverlay, changeOverlay, overlayEdits, readOverlay, termOverlay } from './timetable/overlay.ts';
 import { localISO, mondayOf, normalizedLocal, validDay } from './timetable/time.ts';
-import { widgetSnapshot } from './widget/index.ts';
 import type { WidgetStyle } from './widget/index.ts';
 
 export interface NetworkAssembly extends Pick<SuperJLU, 'auth' | 'vpn' | 'sessions'> {
@@ -74,6 +73,7 @@ export interface CoreDependencies {
   createNetwork?(host: HostBridge, persist: Persist, options: {
     now: () => Date; simulatorBase?: string; onStep(route: Route, step: LoginStep): void; commit: NetworkCommit;
     credentialRevision(username: string): string | undefined;
+    sessionFence(site?: SessionSite): string;
   }): NetworkAssembly;
   createNoticesModule?(context: ModuleContext): NoticesAssembly;
   createRoomsModule?(context: ModuleContext): SuperJLU['rooms'] & { reloadMeta?(): Promise<void> };
@@ -171,7 +171,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
   const rules = createGradeRules(options.newGpaRule);
   let saved = blankSaved(), demo: ReturnType<typeof createDemo> | undefined;
   let epoch = 0;
-  let storageEpoch = 0;
+  let storageGeneration = 0;
   let initial: Promise<void> | undefined;
   let pendingReset: AppState['storageReset'];
   let pendingStateChange = false;
@@ -186,9 +186,24 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
   let profiles = new Map<string | null, SavedState>();
   let migrationOwner: string | null | undefined;
   let authRecords: StateArchive['auth'];
+  let auxiliary: StateArchive['auxiliary'];
   let credentialRevisions: StateArchive['credentialRevisions'];
-  const credentialRevision = (username: string) =>
-    Object.hasOwnProperty.call(credentialRevisions ?? {}, username) ? credentialRevisions![username] : undefined;
+  let sessionClearRevisions: StateArchive['sessionClearRevisions'];
+  const sessionFence = (site?: SessionSite, snapshot = archive()) => {
+    const { storageGeneration, sessionClearRevisions: cleared } = snapshot;
+    return JSON.stringify([storageGeneration ?? 0, site && site !== 'jwxt'
+      ? cleared?.[site] : [cleared?.jwxt, cleared?.cas,
+        site === undefined || snapshot.active.prefs.route === 'webvpn' ? cleared?.vpn : undefined]]);
+  };
+  const forgetRevision = (username: string, snapshot: StateArchive) =>
+    Object.hasOwnProperty.call(snapshot.credentialRevisions ?? {}, username) ? snapshot.credentialRevisions![username] : '';
+  const credentialRevision = (username: string) => sessionFence() + ':' + forgetRevision(username, archive());
+  function jwxtGuard(): StateGuard {
+    const original = archive(), username = original.active.account?.username ?? '';
+    const token = sessionFence('jwxt', original), forgotten = forgetRevision(username, original);
+    return (latest = archive()) => token === sessionFence('jwxt', latest) && forgotten === forgetRevision(username, latest) &&
+      original.active.account?.username === latest.active.account?.username && original.active.prefs.route === latest.active.prefs.route;
+  }
   let legacyMigrationBlocked = false;
   let legacySessionHandled = false;
   let forgotten: string[] = [];
@@ -196,11 +211,42 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
   const legacyRecords = new Map<string, unknown>();
   const legacySessionKeys = new Set(['session', 'session-cas', 'session-vpn', 'session-pay', 'session-ilearn', 'session-xsxk', 'session-lib']);
   const archive = (): StateArchive => ({ version: 2, active: saved, inactive: [...profiles], migrationOwner,
-    auth: authRecords, credentialRevisions, legacyMigrationBlocked, legacySessionHandled, forgotten, storageReset });
+    auth: authRecords, auxiliary, storageGeneration, credentialRevisions, sessionClearRevisions, legacyMigrationBlocked, legacySessionHandled, forgotten, storageReset });
   const writer = createStateWriter(host.store, hasCas, archive, persistence => {
     const previous = store.get().persistence;
     if (previous.state !== persistence.state || previous.message !== persistence.message) patch({ persistence: { ...previous, ...persistence, message: persistence.message } });
   }, acceptExternal);
+  const scopedPersist = (generation: number, requireCurrent = () => {}, guard?: StateGuard) => {
+    const plain = createPersist(host.store, hasCas, async () => {
+      requireCurrent();
+      await writer.requireGeneration(generation, guard);
+      requireCurrent();
+    }, true);
+    async function get<T>(name: string): Promise<T | null> {
+      if (!await hasCas()) return plain.get(name);
+      const head = writer.archiveAt(await writer.load());
+      if (head.auxiliary && Object.hasOwnProperty.call(head.auxiliary, name)) return head.auxiliary[name] as T | null;
+      if (head.legacyMigrationBlocked) return null;
+      return (await host.store.getVersioned!(name)).value as T | null;
+    }
+    async function change(name: string, value: unknown, missing = false) {
+      if (!await hasCas()) {
+        if (missing) return plain.setIfMissing(name, value);
+        return value === null ? plain.delete(name) : plain.set(name, value);
+      }
+      const legacy = missing ? await get(name) : null;
+      requireCurrent();
+      const committed = await writer.transaction(() => ({ ...archive(), auxiliary: {
+        ...auxiliary, [name]: missing ? auxiliary?.[name] ?? legacy ?? value : value,
+      } }), () => {
+        requireCurrent();
+        return generation === storageGeneration && (!guard || guard());
+      }, result => { auxiliary = result.auxiliary; });
+      if (!committed) throw staleWrite;
+    }
+    return { get, set: (name: string, value: unknown) => change(name, value), delete: (name: string) => change(name, null),
+      setIfMissing: (name: string, value: unknown) => change(name, value, true) };
+  };
   const networkPersist: Persist = {
     ...persist,
     async get<T>(name: string): Promise<T | null> {
@@ -213,7 +259,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     },
   };
   const network = dependencies.createNetwork?.(host, networkPersist, {
-    now: clock.now, simulatorBase: options.simulatorBase, commit: commitNetwork, credentialRevision,
+    now: clock.now, simulatorBase: options.simulatorBase, commit: commitNetwork, credentialRevision, sessionFence,
     onStep(route, step) { if (!demo) patch(route === 'direct' ? { login: step } : { vpnLogin: step }); },
   });
   const client = options.client ?? network?.client ?? {
@@ -263,16 +309,29 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
   }
 
   async function acceptExternal(next: StateArchive) {
-    const identityChanged = next.active.account?.username !== saved.account?.username ||
+    if (!jwxtGuard()(next)) roomScope = undefined;
+    const generationChanged = (next.storageGeneration ?? 0) !== storageGeneration;
+    const identityChanged = generationChanged || next.active.account?.username !== saved.account?.username ||
       next.active.prefs.route !== saved.prefs.route;
     const sessionChanged = JSON.stringify(next.auth?.session) !== JSON.stringify(authRecords?.session);
     const credentialsChanged = JSON.stringify(next.auth?.credentials) !== JSON.stringify(authRecords?.credentials);
     const resetChanged = !sameReset(storageReset, next.storageReset);
+    if (generationChanged) {
+      cancelLogin('direct');
+      cancelLogin('webvpn');
+      network?.fence?.();
+      roomScope = undefined;
+      legacyRecords.clear();
+    }
     if (identityChanged) invalidate();
+    storageGeneration = next.storageGeneration ?? 0;
+    sessionClearRevisions = next.sessionClearRevisions;
     if (next.active.term !== saved.term) externalTermRevision++;
     saved = next.active;
     profiles = new Map(next.inactive);
     authRecords = next.auth;
+    if (next.auxiliary?.[ROOM_META_KEY] !== auxiliary?.[ROOM_META_KEY]) roomScope = undefined;
+    auxiliary = next.auxiliary;
     credentialRevisions = next.credentialRevisions;
     legacyMigrationBlocked = next.legacyMigrationBlocked ?? false;
     migrationOwner = next.migrationOwner;
@@ -288,76 +347,41 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     if (!readOnly && store.get().ready) void writer.afterWrites().then(() => automaticPublish(true));
   }
 
-  function commit(record: SavedState, changed: Partial<AppState>, deferWrite = false): Promise<void> {
+  function commit(record: SavedState, changed: Partial<AppState>, deferWrite = false, guard?: StateGuard): Promise<void> {
     if (demo) demo.state = record;
     else saved = record;
     patch(changed);
     if (demo || readOnly) return Promise.resolve();
     if (deferWrite) {
-      writer.stage();
+      writer.stage(guard);
       return Promise.resolve();
     }
-    return writer.save();
+    return writer.save(guard);
   }
   const allSessions = () => upcoming ??= termSessions(store.get().slots, store.get().calendar, store.get().periods);
-  let effects: Promise<void> = Promise.resolve();
-  let lastWidget: string | undefined;
-  let lastReminders: { key: string; coveredThrough?: string | null; remaining?: number } | undefined;
+  let publisher: Promise<ReturnType<typeof import('./widget/publish.ts').createPublisher>> | undefined;
   function publish(refreshRealReminders = false, resumed = false) {
-    const task = effects.catch(() => {}).then(async () => {
-      const capabilities = (await info()).capabilities;
-      const current = store.get(), instant = clock.now(), revision = epoch;
-      if (!capabilities.includes('widgets')) lastWidget = undefined;
-      if (!capabilities.includes('schedule-notifications')) lastReminders = undefined;
-      if (!capabilities.includes('widgets') && !capabilities.includes('schedule-notifications')) return;
-      const sessions = allSessions();
-      const published = await settleAll([
-        capabilities.includes('widgets') && (async () => {
-          const snapshot = widgetSnapshot(instant, current.calendar, sessions, current.exams,
-            current.demo || current.sync.schedule.status === 'ok', options.widgetStyle);
-          const { generatedAt, ...content } = snapshot;
-          const key = JSON.stringify([generatedAt.slice(0, 10), content]);
-          if (key === lastWidget) return;
-          await host.widget.publish(snapshot);
-          lastWidget = key;
-        })(),
-        capabilities.includes('schedule-notifications') && (!current.demo || refreshRealReminders) && (async () => {
-          const list = classNotifications(current.demo ? realSessions() : sessions,
-            (current.demo ? saved.prefs : current.prefs).classReminderMinutes, instant);
-          const key = JSON.stringify(list);
-          if (key !== lastReminders?.key || resumed && lastReminders.remaining) {
-            const coverage = await host.notify.schedule(list);
-            lastReminders = { key, coveredThrough: coverage ? coverage.coveredThrough?.slice(0, 10) ?? null : undefined,
-              remaining: coverage?.remaining };
-          }
-          if (!current.demo && revision === epoch && store.get().classReminderCoveredThrough !== lastReminders.coveredThrough) {
-            patch({ classReminderCoveredThrough: lastReminders.coveredThrough });
-          }
-        })(),
-      ]);
-      const failed = published.find(result => result.status === 'rejected');
-      if (failed) throw failed.reason;
-    });
-    effects = task;
-    return task;
-  }
-  function realSessions() {
-    const items = saved.adjustments.term === saved.term && saved.prefs.applyAdjustments ? saved.adjustments.items : [];
-    const { slots } = applyAdjustments(saved.schoolSlots, items);
-    const merged = applyOverlay(slots, termOverlay(saved.overlay, saved.term)).slots;
-    return termSessions(merged, calendar(saved), mergePeriods(saved.periods, merged));
+    publisher ??= import('./widget/publish.ts').then(({ createPublisher }) => createPublisher(host, {
+      writer, info, now: clock.now, calendar, demo: () => demo?.state, exams: refreshedExams, style: options.widgetStyle,
+      coverage(coveredThrough) {
+        if (store.get().classReminderCoveredThrough !== coveredThrough) patch({ classReminderCoveredThrough: coveredThrough });
+      },
+    }));
+    return publisher.then(run => run(refreshRealReminders, resumed));
   }
   const automaticPublish = (refreshRealReminders = false) => { void publish(refreshRealReminders).catch(() => {}); };
   function publishAfter(writing: Promise<void>) {
     const generation = epoch;
-    return writing.finally(() => { if (epoch === generation) automaticPublish(); });
+    return writing.then(() => { if (epoch === generation) automaticPublish(); });
   }
+  const staleSyncWrite = (error: unknown) => { if (error !== staleWrite) throw error; };
 
   function invalidate() {
     epoch++;
     if (store.get().classReminderCoveredThrough !== undefined) patch({ classReminderCoveredThrough: undefined });
     running.clear();
     checking = undefined;
+    roomScope = undefined;
     termRequests.clear();
     lookingUpTerm = undefined;
     selectedTerm = undefined;
@@ -408,11 +432,11 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
   let roomScope: Promise<RoomsAssembly> | undefined;
   function roomsModule(): Promise<RoomsAssembly> {
     if (roomScope) return roomScope;
-    const generation = storageEpoch;
+    const generation = storageGeneration, revision = epoch;
     const requireCurrent = () => {
-      if (generation !== storageEpoch) throw new SessionExpiredError('jwxt', '本地存储已重置，教室结果已过期');
+      if (generation !== storageGeneration || revision !== epoch) throw new SessionExpiredError('jwxt', '本地存储已重置，教室结果已过期');
     };
-    const scoped = { ...ctx, persist: readOnly ? persist : createPersist(host.store, hasCas, requireCurrent) };
+    const scoped = { ...ctx, persist: readOnly ? persist : scopedPersist(generation, requireCurrent, jwxtGuard()) };
     return roomScope = dependencies.createRoomsModule ? Promise.resolve(dependencies.createRoomsModule(scoped))
       : import('./rooms/index.ts').then(module => module.createRoomsModule(scoped));
   }
@@ -430,7 +454,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
   }
   async function newBatch(requestedTerm?: string, readOnly = false) {
     if (requestedTerm && !/^\d{4}-\d{4}-[123]$/.test(requestedTerm)) throw new ParseError('calendar', '学期格式应为 YYYY-YYYY-N，如 2025-2026-2。');
-    const revision = epoch;
+    const revision = epoch, generation = storageGeneration, guard = jwxtGuard();
     const { createJwxtBatch } = await import('./jwxt/index.ts');
     const requireCurrent = () => {
       if (revision !== epoch) throw new SessionExpiredError('jwxt', '账号或连接方式已切换');
@@ -442,19 +466,15 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
       rewrite: url => client.rewrite(url),
       stats: () => client.stats(),
     };
-    const cache: Persist = {
-      get: name => persist.get(name),
-      async set(name, value) { requireCurrent(); if (!readOnly) await persist.set(name, value); },
-      delete: name => persist.delete(name),
-    };
-    return createJwxtBatch(scoped, cache, clock, { term: requestedTerm ?? saved.term, requestedTerm, grades: saved.schoolGrades,
+    const cache: Persist = readOnly ? { get: persist.get, set: async () => {}, delete: async () => {} } : scopedPersist(generation, requireCurrent, guard);
+    return Object.assign(createJwxtBatch(scoped, cache, clock, { term: requestedTerm ?? saved.term, requestedTerm, grades: saved.schoolGrades,
       studentId: saved.account?.studentId, shareTerm: fetch => {
         requireCurrent();
         if (lookingUpTerm) return lookingUpTerm;
         const request = fetch().finally(() => { if (lookingUpTerm === request) lookingUpTerm = undefined; });
         lookingUpTerm = request;
         return request;
-      } });
+      } }), { guard });
   }
 
   function setTerm(record: SavedState, term: string) {
@@ -485,7 +505,8 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     const assertCurrent = () => {
       if (generation !== epoch) throw new SessionExpiredError('oa', '账号或模式已切换，通知结果已过期');
     };
-    const module = import('./notices/index.ts').then(({ claimNoticeMatches, createNoticesModule, noticeOrder }) => {
+    const module = Promise.all([import('./notices/index.ts'), import('./state-replay.ts'), import('./notices/subscriptions.ts')])
+      .then(([{ claimNoticeMatches, createNoticesModule, noticeOrder }, { canonicalNoticeRules, replayNoticeCache }, { subscriptionKey }]) => {
       function noticeRecord({ items, subscriptions, ...noticeMeta }: NoticeCache) {
         const alreadyRead = new Set(saved.notices.filter(item => item.read).map(item => item.id));
         const notices = items.map(item => alreadyRead.has(item.id) && !item.read ? { ...item, read: true } : item).sort(noticeOrder);
@@ -494,16 +515,29 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
       return createNoticesModule({ ...ctx, requireCurrent: assertCurrent, subscriptionId: stateWriterId,
         async readCache() {
           assertCurrent();
-          return savedNotices();
+          return canonicalNoticeRules(savedNotices());
         },
         async writeCache(snapshot, refresh, previous) {
-          const { replayNoticeCache } = await import('./state-replay.ts');
           assertCurrent();
           const record = noticeRecord(replayNoticeCache(previous, snapshot, savedNotices()));
           await commit(record, noticeSnapshot(record), refresh && noticeSyncGeneration === epoch);
         },
+        async saveSubscription(rule) {
+          const key = subscriptionKey(rule);
+          let selected = rule;
+          const committed = await writer.transaction(() => {
+            const latest = canonicalNoticeRules(savedNotices());
+            selected = latest.subscriptions.find(item => subscriptionKey(item) === key) ?? rule;
+            if (selected === rule) latest.subscriptions = [...latest.subscriptions, rule];
+            return { ...archive(), active: noticeRecord(latest) };
+          }, () => generation === epoch, result => {
+            saved = result.active;
+            patch(noticeSnapshot(saved));
+          });
+          if (!committed) throw staleWrite;
+          return selected;
+        },
         async claimMatches(snapshot, previous, candidates) {
-          const { replayNoticeCache } = await import('./state-replay.ts');
           let hits: typeof candidates = [];
           const committed = await writer.transaction(() => {
             const latest = savedNotices();
@@ -546,7 +580,8 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     ...saved.sync, ...fromEntries(requested.map(key => [key, staleStatus()])),
   }) as AppState['sync'];
 
-  function startTermModules(requested: readonly TermModule[], batch: ReturnType<typeof createJwxtBatch>) {
+  type SyncBatch = Awaited<ReturnType<typeof newBatch>>;
+  function startTermModules(requested: readonly TermModule[], batch: SyncBatch) {
     const revision = epoch, termRevision = externalTermRevision, order = ++termSequence;
     const sync = { ...saved.sync };
     for (const key of requested) sync[key] = { status: 'running', at: sync[key].at };
@@ -578,11 +613,11 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
             ...(adjustments && 'value' in adjustments && { adjustments: adjustments.value }),
             ...(exams && 'value' in exams && { exams: exams.value }) };
           if (Object.keys(updates).length) await commit({ ...saved,
-            history: { ...saved.history, [term.value]: { ...saved.history?.[term.value], ...updates } } }, {}, !!syncing);
+            history: { ...saved.history, [term.value]: { ...saved.history?.[term.value], ...updates } } }, {}, !!syncing, batch.guard).catch(staleSyncWrite);
         }
         return staleSync(requested);
       }
-      if (revision !== epoch || 'value' in term && selectedTerm?.term !== term.value && (selectedTerm?.order ?? 0) > order) {
+      if (revision !== epoch || !batch.guard() || 'value' in term && selectedTerm?.term !== term.value && (selectedTerm?.order ?? 0) > order) {
         return staleSync(requested);
       }
       const record = { ...saved, sync: { ...saved.sync } };
@@ -636,15 +671,15 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
       if (exams && 'value' in exams && receivedTerm === currentTerm) record.exams = exams.value;
       const changes = { ...scheduleState(record), sync: record.sync, session, exams: refreshedExams(record),
         completion: renderCompletion(record.completion, record.plan, record.schoolGrades, record.schoolSlots) };
-      const writing = commit(record, changes, !!syncing);
-      await (syncing ? writing : publishAfter(writing));
-      return revision === epoch && currentTerm === saved.term ? record.sync : staleSync(requested);
+      const writing = commit(record, changes, !!syncing, batch.guard);
+      await (syncing ? writing : publishAfter(writing)).catch(staleSyncWrite);
+      return revision === epoch && batch.guard() && currentTerm === saved.term ? record.sync : staleSync(requested);
     });
     patch({ sync });
     return result;
   }
 
-  function startModule(module: Exclude<ModuleId, TermModule>, batch: ReturnType<typeof createJwxtBatch>): Promise<ModuleStatus> {
+  function startModule(module: Exclude<ModuleId, TermModule>, batch: SyncBatch): Promise<ModuleStatus> {
     const pending = running.get(module);
     if (pending) return pending;
     if (demo) return Promise.resolve(demo.state.sync[module]);
@@ -663,7 +698,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
           changes = noticeSnapshot(saved);
         } else {
           const result = await batch.fetch[module]();
-          if (revision !== epoch) return { status: 'stale', at: now() };
+          if (revision !== epoch || !batch.guard()) return staleStatus();
           record = { ...saved };
           changes = applyResult(record, module, result);
           if (module === 'grades' || module === 'plan' || module === 'completion') {
@@ -679,21 +714,21 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
         }
         status = { status: 'ok', at: now() };
       } catch (error) {
-        if (revision !== epoch) return { status: 'stale', at: now() };
+        if (revision !== epoch || error === staleWrite) return staleStatus();
         const at = now();
         status = { status: 'error', at, error: errorFor(error) };
         changes.session = expiredSession(store.get().session, error, at);
         if (module === 'notices') Object.assign(changes, noticeSnapshot(saved));
       }
       const next = { ...record ?? saved, sync: { ...saved.sync, [module]: status } };
-      const writing = commit(next, { ...changes, sync: next.sync }, !!syncing);
-      await (!syncing && changes.slots ? publishAfter(writing) : writing);
-      return revision === epoch ? status : staleStatus();
+      const writing = commit(next, { ...changes, sync: next.sync }, !!syncing, module === 'notices' ? undefined : batch.guard);
+      await (!syncing && changes.slots ? publishAfter(writing) : writing).catch(staleSyncWrite);
+      return revision === epoch && (module === 'notices' || batch.guard()) ? status : staleStatus();
     })().finally(() => { if (running.get(module) === operation) running.delete(module); });
     running.set(module, operation);
     return operation;
   }
-  async function archiveTerm(term: string, requested: readonly TermModule[], batch: ReturnType<typeof createJwxtBatch>) {
+  async function archiveTerm(term: string, requested: readonly TermModule[], batch: SyncBatch) {
     const generation = epoch, statuses: Partial<AppState['sync']> = {};
     const updates: ArchivedTerm = {};
     await Promise.all(requested.map(async key => {
@@ -705,10 +740,10 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
         statuses[key] = { status: 'error', at: now(), error: errorFor(error) };
       }
     }));
-    if (generation !== epoch) return staleSync(requested);
+    if (generation !== epoch || !batch.guard()) return staleSync(requested);
     if (Object.keys(updates).length) await commit({ ...saved,
-      history: { ...saved.history, [term]: { ...saved.history?.[term], ...updates } } }, {});
-    return generation === epoch ? { ...saved.sync, ...statuses } : staleSync(requested);
+      history: { ...saved.history, [term]: { ...saved.history?.[term], ...updates } } }, {}, false, batch.guard).catch(staleSyncWrite);
+    return generation === epoch && batch.guard() ? { ...saved.sync, ...statuses } : staleSync(requested);
   }
 
   const sync: SuperJLU['sync'] = {
@@ -734,9 +769,9 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
           ...moduleIds.filter(module => !isTermModule(module)).map(module => startModule(module, batch))]);
         if (revision === epoch) {
           capture(before, batch);
-          await publishAfter(writer.flush());
+          await publishAfter(writer.flush()).catch(staleSyncWrite);
         }
-        return revision === epoch ? store.get().sync : staleSync(moduleIds);
+        return revision === epoch && batch.guard() ? store.get().sync : staleSync(moduleIds);
       }).finally(() => { if (syncing === work) syncing = undefined; });
       syncing = work;
       return work;
@@ -808,16 +843,21 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
       patch(networkState());
       return true;
     }
-    const generation = epoch;
+    const generation = epoch, diskGeneration = storageGeneration;
     const priorCredentials = authRecords?.credentials;
     const priorSession = authRecords?.session;
     const forgottenRevision = change.forgotten && stateWriterId();
     const owner = change.session?.owner;
     const credentialsCurrent = () => change.action !== 'login' || !owner || credentialRevision(owner) === change.credentialRevision;
-    const replay = change.action === 'refresh' && change.session && await hasCas()
+    const clear = change.action === 'session' ? change.site : undefined;
+    const clearRevision = clear || change.action === 'logout' ? stateWriterId() : undefined;
+    const canRebase = () => (!!replay || !!clear) && priorSession !== authRecords?.session &&
+      priorSession?.owner === authRecords?.session.owner && priorSession?.route === authRecords?.session.route;
+    const replay = change.action === 'refresh' && change.session
       ? (await import('./state-replay.ts')).replaySession : undefined;
     const records = () => ({
-      session: replay ? replay(priorSession, change.session!, authRecords?.session)
+      session: clear ? clearSessionSite(authRecords?.session ?? change.session!, clear) :
+        replay ? replay(priorSession, change.session!, authRecords?.session)
         : change.session ?? authRecords?.session ?? emptySession(saved.prefs.route),
       credentials: change.credentials === undefined ? authRecords?.credentials ?? null :
         replayCredentials(priorCredentials, change.credentials, authRecords?.credentials, change.forgotten),
@@ -828,21 +868,26 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
       const active = change.action === 'route' ? { ...selected.record, prefs: { ...selected.record.prefs, route: change.session!.route },
         sync: restoreStatuses(selected.record.sync, now()), edited: [...new Set([...selected.record.edited ?? [], 'route'])] } : selected.record;
       return { ...archive(), active, inactive: [...selected.profiles], auth: records(),
+        sessionClearRevisions: clear ? { ...sessionClearRevisions, [clear]: clearRevision } :
+          clearRevision ? fromEntries(sessionSiteIds.map(site => [site, clearRevision])) : sessionClearRevisions,
         credentialRevisions: forgottenRevision ? { ...credentialRevisions, [change.forgotten!]: forgottenRevision } : credentialRevisions,
         legacySessionHandled: legacySessionHandled || change.action === 'logout' || change.action === 'login',
         forgotten: change.forgotten ? [...new Set([...forgotten, change.forgotten])] : forgotten };
     };
     // A retry can install a newer session for the same account. Its changed fields
     // are merged above. An account or route change still ends the operation.
-    return writer.transaction(next, (atomicRebase = false) => credentialsCurrent() &&
-      (valid() || atomicRebase && !!replay && priorSession !== authRecords?.session) &&
+    return writer.transaction(next, (rebased = false) => diskGeneration === storageGeneration && credentialsCurrent() &&
+      (change.fence === undefined || change.fence === sessionFence(change.site)) &&
+      (valid() || rebased && canRebase()) &&
       (change.action === 'login' || change.action === 'logout' || change.action === 'forget' || generation === epoch), result => {
       activate();
       authRecords = result.auth;
       credentialRevisions = result.credentialRevisions;
+      sessionClearRevisions = result.sessionClearRevisions;
+      if (clear) roomScope = undefined;
       if (authRecords) {
         network?.installCredentials?.(authRecords.credentials);
-        if (replay && JSON.stringify(change.session) !== JSON.stringify(authRecords.session)) network?.installSession?.(authRecords.session);
+        if ((replay || clear) && JSON.stringify(change.session) !== JSON.stringify(authRecords.session)) network?.installSession?.(authRecords.session);
       }
       legacySessionHandled = result.legacySessionHandled ?? false;
       forgotten = result.forgotten ?? [];
@@ -919,6 +964,12 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     const loaded = await writer.load();
     requireStartup();
     const prior = loaded.value;
+    const head = writer.archiveAt(loaded);
+    storageGeneration = head.storageGeneration ?? 0;
+    legacyMigrationBlocked = head.legacyMigrationBlocked ?? false;
+    legacySessionHandled = head.legacySessionHandled ?? false;
+    sessionClearRevisions = head.sessionClearRevisions;
+    auxiliary = head.auxiliary;
     if (prior) {
       saved = normalizeSaved(prior.version === 2 ? prior.active : prior, now());
       if (prior.version === 2) {
@@ -950,7 +1001,8 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
       return;
     }
     let migrated = false;
-    const startupPersist = createPersist(host.store, hasCas, requireStartup);
+    const generation = storageGeneration;
+    const startupPersist = scopedPersist(generation, requireStartup);
     if (host.legacy && !legacyMigrationBlocked) {
       const { migrateLegacy } = await import('./migrate/index.ts');
       requireStartup();
@@ -1004,12 +1056,18 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     if (owner && !saved.account) saved = { ...saved, account: { username: owner, studentId: accountId(owner) } };
     authRecords = network?.records?.();
     const upgrading = authRecords && !(prior?.version === 2 && prior.auth) && (prior || authRecords.session.owner || authRecords.credentials);
-    if (migrated || upgrading || unverifiedLegacySession) await writer.transaction(archive, () => !pendingReset, () => {});
-    else writer.restore(loaded, archive());
+    legacyRecords.clear();
+    const replaced = migrated || upgrading || unverifiedLegacySession;
+    if (replaced) {
+      if (!await writer.transaction(archive, () => !pendingReset && generation === storageGeneration, acceptExternal)) return;
+    } else {
+      writer.restore(loaded, archive());
+      await writer.refresh();
+    }
     requireStartup();
     if (upgrading) {
       const old = (await host.store.list()).filter(name => name === 'credentials' || legacySessionKeys.has(name));
-      await Promise.all(old.map(name => startupPersist.delete(name)));
+      await Promise.all(old.map(name => disk.delete(name)));
     }
     legacyRecords.clear();
   }
@@ -1024,7 +1082,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     return initial ??= (async () => {
       if (!readOnly) subscribeHost();
       try { await restoreInitial(); }
-      catch (error) { if (error !== startupReset) throw error; }
+      catch (error) { if (error !== startupReset && error !== staleWrite) throw error; }
       await customNotices?.init?.();
       if (saved.account && !saved.explicitCohort) saved = { ...saved, prefs: { ...saved.prefs, cohort: inferredCohort(saved.account.studentId ?? saved.account.username) } };
       while (pendingReset || pendingStateChange) {
@@ -1034,6 +1092,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
         if (notice) await resetStorage(notice);
         else await writer.refresh(true);
       }
+      if (!readOnly && legacyMigrationBlocked && (await writer.load()).value === null) await writer.reset();
       demo = getDemo?.();
       restoreView({ ready: true, ...networkState() });
       if (!readOnly) {
@@ -1044,23 +1103,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
   }
 
   function resetStorage(notice: NonNullable<AppState['storageReset']>) {
-    cancelLogin('direct');
-    cancelLogin('webvpn');
-    network?.fence?.();
-    legacyRecords.clear();
-    invalidate();
-    return writer.reset().then(async () => {
-      legacyMigrationBlocked = true;
-      legacySessionHandled = true;
-      if (!authRecords) {
-        await network?.restore(saved.prefs.route, saved.account?.username ?? null);
-        authRecords = network?.records?.();
-      }
-      storageReset = notice;
-      patch({ storageReset, ...networkState() });
-      automaticPublish(true);
-      return writer.save();
-    });
+    return writer.reset(notice);
   }
 
   async function resume() {
@@ -1173,7 +1216,10 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
       check: async site => {
         await init();
         if (demo) throw new Error('请退出演示模式后检查会话');
+        const fence = sessionFence(site);
         const result = await network.sessions!.check(site);
+        await writer.refresh();
+        if (fence !== sessionFence(site)) throw staleWrite;
         patch(networkState());
         return result;
       },
@@ -1215,13 +1261,15 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
         await init();
         if (demo) return 'ok';
         if (!network) return store.get().session.jwxt;
-        const revision = epoch;
+        const revision = epoch, fence = sessionFence('jwxt');
         if (checking?.generation === revision) return checking.result;
         const before = store.get().session;
         patch({ session: { ...before, jwxt: 'checking' } });
         const result = (async () => {
           try {
             const jwxt = await network.auth.check();
+            await writer.refresh();
+            if (fence !== sessionFence('jwxt')) throw staleWrite;
             if (revision !== epoch) throw new SessionExpiredError('jwxt', '账号或连接方式已切换');
             patch({ session: { ...network.session(), jwxt, checkedAt: now() } });
             return jwxt;
@@ -1438,7 +1486,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
         return update;
       },
     },
-    widgets: { async publish() { if (store.get().ready) await writer.refresh(); await publish(); } },
+    widgets: { async publish() { await init(); await publish(); } },
     mcp: {
       handle(message) {
         mcpHandler ??= import('./mcp/index.ts').then(async m => {
@@ -1465,12 +1513,9 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
         if (event.names.includes(ROOM_META_KEY)) void roomScope?.then(module => module.reloadMeta?.()).catch(() => {});
       }
       if (event.type === 'storageReset') {
-        storageEpoch++;
-        roomScope = undefined;
         const notice = { reason: event.reason, at: now() };
         if (!store.get().ready) {
           pendingReset = notice;
-          writer.discard();
         } else {
           const task = resetStorage(notice).finally(() => { if (resetting === task) resetting = undefined; });
           resetting = task;
@@ -1481,7 +1526,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
       if (event.type === 'network') patch({ network: { ...store.get().network, online: event.online } });
       if (event.type === 'resume') void resume().catch(() => {});
       if (event.type === 'pause') {
-        void writer.flush().catch(() => {});
+        void publishAfter(writer.flush()).catch(() => {});
         void customNotices?.flush?.().catch(() => {});
       }
     });

@@ -58,6 +58,7 @@ function runtime(atomic: boolean, migration = false, instant = false) {
     };
     if (instant) school.client.emap = async <T>(_app, path) => {
       const key = path.split('/').pop()!.slice(0, -3);
+      if (key === 'kxjscx') return { fields: ['SFKT'] } as T;
       const rows = school.responses[key] ?? [];
       return { code: '0', datas: { [key]: { rows, totalSize: rows.length } } } as T;
     };
@@ -66,7 +67,7 @@ function runtime(atomic: boolean, migration = false, instant = false) {
   const a = instance(), b = instance();
   return { a, b, disk, remote, popups, nextArticle() { article = '2001'; },
     archive: () => disk.values.get('core_state') as StateArchive | undefined,
-    async reset() { for (const key of [...disk.values.keys()]) await disk.host.store.delete(key); },
+    async reset() { for (const key of new Set(['core_state', ...disk.values.keys()])) await disk.host.store.delete(key); },
   };
 }
 
@@ -82,17 +83,17 @@ function holdSchedule(instance: ReturnType<typeof runtime>['a'], hold = gate()) 
 function holdWrite(instance: ReturnType<typeof runtime>['a'], atomic: boolean, key: string) {
   const held = gate(), { store } = instance.host;
   let first = true;
-  async function pause(name: string) {
-    if (name !== key || !first) return;
+  async function pause(name: string, value: unknown) {
+    if (!first || name !== key && (name !== 'core_state' || !(value as StateArchive).auxiliary?.[key])) return;
     first = false;
     await held.hold();
   }
   if (atomic) {
     const compare = store.compareAndSet!;
-    store.compareAndSet = async (...args) => { await pause(args[0]); return compare(...args); };
+    store.compareAndSet = async (...args) => { await pause(args[0], args[2]); return compare(...args); };
   } else {
     const write = store.set;
-    store.set = async (...args) => { await pause(args[0]); return write(...args); };
+    store.set = async (...args) => { await pause(...args); return write(...args); };
   }
   return held;
 }
@@ -199,7 +200,8 @@ for (const atomic of [false, true]) {
     await r.b.app.init();
     held.release();
     await pending;
-    assert.equal(r.disk.values.has(key), false);
+    assert.equal(await r.disk.host.store.get(key), null);
+    assert.equal(r.archive()?.auxiliary?.[key], undefined);
   });
 }
 
@@ -241,7 +243,7 @@ async function model(atomic: boolean, sequence: Action[]) {
   const events: { side: 0 | 1; event: HostEvent }[] = [];
   let generation = 0, forget = 0, credentialsAllowed = true, vpnAllowed = true, accountAllowed = true;
   let expectedTheme: 'light' | 'dark' | undefined;
-  let memberships = new Set<string>();
+  const memberships = new Map<string | null, Set<string>>();
   const pending = new Map<number, { finish: () => void; done: Promise<void> }>();
   const legacy = { async list() { return ['data/calendar.json']; },
     async read() { return Buffer.from('{"term":"2026-2027-1","first_monday":"2026-09-07"}').toString('base64'); } };
@@ -256,8 +258,12 @@ async function model(atomic: boolean, sequence: Action[]) {
     const rules = archive?.active.subscriptions ?? [], history = archive?.active.noticeMeta?.matches ?? [];
     assert.equal(rules.length, new Set(rules.map(s => JSON.stringify([s.keywords ?? [s.keyword], s.depts ?? [], s.sources, s.channel]))).size, 'I3 等价规则重复');
     assert.equal(history.length, new Set(history.map(hit => JSON.stringify([hit.ruleId, hit.id]))).size, 'I3 命中重复');
-    const actual = archive?.active.noticeMeta?.oaMembership?.['2000'] ?? [];
-    for (const channel of memberships) assert.ok(actual.includes(channel), 'I4 栏目归属丢失');
+    for (const [owner, expected] of memberships) {
+      const profile = (archive?.active.account?.username ?? null) === owner ? archive?.active :
+        archive?.inactive.find(([username]) => username === owner)?.[1];
+      const actual = profile?.noticeMeta?.oaMembership?.['2000'] ?? [];
+      for (const channel of expected) assert.ok(actual.includes(channel), 'I4 栏目归属丢失');
+    }
   }
   function signal(side: 0 | 1, event: HostEvent) { events.push({ side, event }); }
   function begin(side: 0 | 1, app: CoreApp, operation: () => Promise<unknown>, delayed: boolean, complete?: (result: unknown) => void) {
@@ -300,7 +306,7 @@ async function model(atomic: boolean, sequence: Action[]) {
         await r.reset();
         generation++;
         accountAllowed = credentialsAllowed = vpnAllowed = false;
-        memberships = new Set();
+        memberships.clear();
         expectedTheme = undefined;
         signal(0, resetEvent);
         signal(1, resetEvent);
@@ -350,8 +356,16 @@ async function model(atomic: boolean, sequence: Action[]) {
           }); break;
           case 'oa': {
             const channel = channels[(arg >> 1) % 2]!, start = generation;
-            await run(() => app.notices.list({ channel, refresh: true }), true, result => {
-              if (start === generation && (result as { id: string }[]).some(item => item.id === '2000')) memberships.add(channel.slice(3));
+            let owner: string | null = null;
+            await run(async () => {
+              await app.init();
+              owner = app.state.get().account?.username ?? null;
+              return app.notices.list({ channel, refresh: true });
+            }, true, result => {
+              if (start !== generation || !(result as { id: string }[]).some(item => item.id === '2000')) return;
+              const expected = memberships.get(owner) ?? new Set<string>();
+              expected.add(channel.slice(3));
+              memberships.set(owner, expected);
             });
             break;
           }
@@ -394,7 +408,7 @@ for (const atomic of [true, false]) {
       void run.catch(() => {});
       while (!complete) { t.mock.timers.tick(64); await turn(); }
       await run;
-    }), { seed, numRuns, verbose: true });
+    }), { seed, numRuns });
     t.diagnostic('seed=' + seed + ' · ' + numRuns + ' 序列 · ' + Math.round(performance.now() - start) + ' ms');
   });
 }
