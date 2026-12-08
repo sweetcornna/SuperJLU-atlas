@@ -1,5 +1,6 @@
 import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
+import { coreDefine } from '../build-common/version.mjs';
 
 const core = fileURLToPath(new URL('../../packages/core/', import.meta.url));
 await build({
@@ -18,4 +19,5 @@ await build({
   minify: true,
   legalComments: 'inline',
   globalName: 'SuperJLUCore',
+  define: coreDefine(),
 });
