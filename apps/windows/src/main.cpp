@@ -46,6 +46,16 @@ std::wstring windows_error(const HostError& error) {
     return std::wstring(error.code) + L": " + error.message;
 }
 
+std::wstring user_object_name(HANDLE object) {
+    DWORD size = 0;
+    GetUserObjectInformationW(object, UOI_NAME, nullptr, 0, &size);
+    std::wstring name(size / sizeof(wchar_t), L'\0');
+    check_win(GetUserObjectInformationW(object, UOI_NAME, name.data(), size, &size),
+              L"io", L"读取 Windows 桌面名称失败");
+    name.pop_back();
+    return name;
+}
+
 JsonObject reply(const IJsonValue& id, const std::function<IJsonValue()>& run) {
     const auto error = [&](const wchar_t* code, std::wstring_view message) {
         return object({{L"id", id}, {L"ok", boolean(false)},
@@ -362,20 +372,31 @@ private:
             if (!link_.empty()) {
                 const COPYDATASTRUCT payload{app_link, static_cast<DWORD>((link_.size() + 1) * sizeof(wchar_t)),
                                              link_.data()};
-                SendMessageW(other, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&payload));
+                if (SendMessageW(other, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&payload))) {
+                    PostMessageW(other, activate_window, 0, 0);
+                    return false;
+                }
+            } else if (PostMessageW(other, activate_window, 0, 0)) {
+                return false;
             }
-            PostMessageW(other, activate_window, 0, 0);
         }
-        return false;
+        const auto takeover = WaitForSingleObject(instance_.get(), INFINITE);
+        check_win(takeover == WAIT_OBJECT_0 || takeover == WAIT_ABANDONED, L"io", L"接管应用实例失败");
+        ResetEvent(window_created_.get());
+        return true;
     }
 
     void start_webview() {
         webview_stage_ = L"Environment";
         webview_starting_ = true;
         webview_started_ = utc_now();
-        // Reuse the headless browser cache without writing into the app data directory.
-        const auto profile = options_.headless ? local_data().parent_path() / L"EBWebView-headless" :
-            root_ / L"webview2";
+        auto profile = root_ / L"webview2";
+        if (options_.headless) {
+            DWORD session = 0;
+            check_win(ProcessIdToSessionId(GetCurrentProcessId(), &session), L"io", L"读取 Windows 会话失败");
+            profile = headless_profile(local_data().parent_path(), session,
+                user_object_name(GetProcessWindowStation()), user_object_name(GetThreadDesktop(GetCurrentThreadId())));
+        }
         const auto callback = Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
             [this](HRESULT status, ICoreWebView2Environment* environment) {
                 if (FAILED(status) || !environment) {
