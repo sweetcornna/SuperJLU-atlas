@@ -30,6 +30,7 @@ static void app_info(Host *host, HostReply reply, gpointer data)
     json_object_set_object_member(info, "safeArea", safe);
     JsonArray *caps = json_array_new();
     json_array_add_string_element(caps, "legacy-import");
+    json_array_add_string_element(caps, "store-cas");
     json_object_set_array_member(info, "capabilities", caps);
     if (host->desktop)
         desktop_info(host->desktop, caps, info);
@@ -107,10 +108,12 @@ static JsonNode *decode_gray(JsonArray *args, GError **error)
 }
 
 typedef struct {
+    Host *host;
     char *op;
     JsonArray *args;
     HostReply reply;
     gpointer data;
+    const char *reset;
 } WorkCall;
 
 static GThreadPool *storage_pool;
@@ -137,7 +140,7 @@ static void storage_thread(gpointer data, gpointer unused G_GNUC_UNUSED)
     g_autoptr(GTask) task = data;
     WorkCall *call = g_task_get_task_data(task);
     GError *error = NULL;
-    JsonNode *result = storage_run(call->op, call->args, &error);
+    JsonNode *result = storage_run(call->op, call->args, &call->host->storage_checked, &call->reset, &error);
     finish_work(task, result, error);
 }
 
@@ -146,15 +149,22 @@ static void work_done(GObject *object G_GNUC_UNUSED, GAsyncResult *result, gpoin
     g_autofree WorkCall *call = data;
     g_autoptr(GError) error = NULL;
     g_autoptr(JsonNode) node = g_task_propagate_pointer(G_TASK(result), &error);
+    if (call->reset && call->host->storage_event) {
+        JsonObject *event = json_object_new();
+        json_object_set_string_member(event, "type", "storageReset");
+        json_object_set_string_member(event, "reason", call->reset);
+        call->host->storage_event(event, call->host->storage_event_data);
+    }
     call->reply(node, error, call->data);
     g_clear_pointer(&call->args, json_array_unref);
     g_free(call->op);
 }
 
-static void queue_work(const char *op, JsonArray *args, HostReply reply, gpointer data, gboolean image)
+static void queue_work(Host *host, const char *op, JsonArray *args, HostReply reply, gpointer data, gboolean image)
 {
     WorkCall *call = g_new(WorkCall, 1);
-    *call = (WorkCall){g_strdup(op), args ? json_array_ref(args) : NULL, reply, data};
+    *call = (WorkCall){.host = host, .op = g_strdup(op), .args = args ? json_array_ref(args) : NULL,
+        .reply = reply, .data = data};
     GTask *task = g_task_new(NULL, NULL, work_done, call);
     g_task_set_task_data(task, call, NULL);
     if (image) {
@@ -176,6 +186,7 @@ void host_drain_storage(void)
 void host_dispatch(Host *host, const char *op, JsonArray *args, HostReply reply, gpointer data)
 {
     static const char *const storage_ops[] = {"store.get", "store.set", "store.delete", "store.list",
+        "store.getVersioned", "store.compareAndSet",
         "prefs.get", "prefs.set", "legacy.list", "legacy.read", NULL};
     if (g_str_equal(op, "info")) {
         if (!host->desktop || !desktop_defer_info(host->desktop, reply, data))
@@ -183,9 +194,9 @@ void host_dispatch(Host *host, const char *op, JsonArray *args, HostReply reply,
     } else if (g_str_equal(op, "http.request"))
         http_request(host, node_object(arg(args, 0)), reply, data);
     else if (g_strv_contains(storage_ops, op))
-        queue_work(op, args, reply, data, FALSE);
+        queue_work(host, op, args, reply, data, FALSE);
     else if (g_str_equal(op, "image.decodeGray"))
-        queue_work(op, args, reply, data, TRUE);
+        queue_work(host, op, args, reply, data, TRUE);
     else if (host->desktop)
         desktop_dispatch(host, op, args, reply, data);
     else if (g_str_equal(op, "notify.permission"))

@@ -13,7 +13,7 @@ function connectBridge(isolated) {
 
   let next = 0;
   const calls = new Map();
-  const writes = new Set();
+  const storage = new Set();
   addEventListener(replyEvent, event => {
     const { seq, reply } = JSON.parse(event.detail);
     const resolve = calls.get(seq);
@@ -23,9 +23,9 @@ function connectBridge(isolated) {
   function postMessage(request) {
     const seq = ++next;
     const result = new Promise(resolve => calls.set(seq, resolve));
-    if (request.op === 'store.set' || request.op === 'store.delete' || request.op === 'prefs.set') {
-      writes.add(result);
-      void result.then(() => writes.delete(result));
+    if (request.op.startsWith('store.') || request.op === 'prefs.set' || request.op === 'info') {
+      storage.add(result);
+      void result.then(() => storage.delete(result));
     }
     dispatchEvent(new CustomEvent(requestEvent, { detail: JSON.stringify({ seq, request }) }));
     return result;
@@ -38,8 +38,9 @@ function connectBridge(isolated) {
       dispatchEvent(new CustomEvent('superjlu:host-event', { detail: { type: 'pause' } }));
       // Core's pause listener enqueues writes in a Promise chain.
       await new Promise(resolve => setTimeout(resolve, 0));
-      while (writes.size) {
-        await Promise.all(writes);
+      // A CAS write begins with a read, so both operations must finish.
+      while (storage.size) {
+        await Promise.all(storage);
         await new Promise(resolve => setTimeout(resolve, 0));
       }
     },

@@ -1,10 +1,10 @@
 // Shared HostBridge adapter for test assets and the headless JavaScriptCore realm.
 (() => {
   const groups = {
-    http: ['request'], store: ['get', 'set', 'delete', 'list'], prefs: ['get', 'set'],
+    http: ['request'], store: ['get', 'set', 'delete', 'list', 'getVersioned', 'compareAndSet'], prefs: ['get', 'set'],
     legacy: ['list', 'read'], image: ['decodeGray'], open: ['url'], file: ['save', 'pick'],
     clipboard: ['write', 'read', 'clear'], notify: ['permission', 'schedule', 'show'],
-    widget: ['publish'], ui: ['setChrome', 'haptic', 'setBadge', 'ready'], back: ['handled'],
+    widget: ['publish'], ui: ['setChrome', 'haptic', 'setBadge', 'ready', 'failed'], back: ['handled'],
   };
   function create(transport, subscribe) {
     let id = 0;

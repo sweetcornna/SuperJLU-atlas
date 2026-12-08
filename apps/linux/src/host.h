@@ -10,11 +10,15 @@
 #define ORIGIN "superjlu-app://ui"
 
 typedef struct Desktop Desktop;
+typedef void (*HostEvent)(JsonObject *, gpointer);
 typedef struct {
     Desktop *desktop;
     SoupSession *session;
     gboolean dark;
     gboolean testpage;
+    gboolean storage_checked;
+    HostEvent storage_event;
+    gpointer storage_event_data;
     gint64 started;
 #if APP_DEBUG
     const char *simulator_base;
@@ -47,7 +51,8 @@ void reply_string(HostReply, gpointer, const char *);
 void reply_bytes(HostReply, gpointer, GBytes *);
 GUri *http_request_uri(Host *, const char *);
 void http_request(Host *, JsonObject *, HostReply, gpointer);
-JsonNode *storage_run(const char *, JsonArray *, GError **);
+JsonNode *storage_run(const char *, JsonArray *, gboolean *checked, const char **reset, GError **);
+guint storage_watch(GDBusConnection *, HostEvent, gpointer);
 void desktop_info(Desktop *, JsonArray *capabilities, JsonObject *info);
 gboolean desktop_defer_info(Desktop *, HostReply, gpointer);
 void desktop_dispatch(Host *, const char *, JsonArray *, HostReply, gpointer);

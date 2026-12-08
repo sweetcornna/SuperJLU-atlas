@@ -13,6 +13,10 @@
 #define ATLAS_SERVICE "superjlu-atlas"
 #define LEGACY_SERVICE "jlu-toolkit"
 #define KEY_ENTRY "storage-key"
+#define STORE_PATH "/io/github/sweetcornna/SuperJLU/Storage"
+#define STORE_INTERFACE APP_ID ".Storage"
+#define RECORD_HEADER 9
+#define MAX_REV G_GINT64_CONSTANT(9007199254740991)
 
 static const SecretSchema key_schema = {
     .name = "io.github.sweetcornna.SuperJLU.Storage",
@@ -61,7 +65,7 @@ static gboolean key_lookup(const char *service, gboolean create, guint8 key[KEY_
         return FALSE;
     }
     if (cause || !create) {
-        fail(error, CRYPTO, cause ? cause->message : "Secret Service key is missing");
+        fail(error, cause ? CRYPTO : NOT_FOUND, cause ? cause->message : "Secret Service key is missing");
         return FALSE;
     }
     if (!crypto_random(key, KEY_SIZE, &cause)) {
@@ -79,17 +83,15 @@ static gboolean key_lookup(const char *service, gboolean create, guint8 key[KEY_
     return item != NULL;
 }
 
-static GBytes *crypt_record(const char *service, const char *name, GBytes *bytes,
-                            gboolean encrypt, GError **error)
+static GBytes *legacy_decrypt(const char *name, GBytes *bytes, GError **error)
 {
     guint8 key[KEY_SIZE];
     g_autoptr(GError) cause = NULL;
     GBytes *result = NULL;
-    if (key_lookup(service, encrypt, key, error)) {
-        result = encrypt ? jlut_encrypt(key, name, bytes, &cause) : jlut_decrypt(key, name, bytes, &cause);
-        if (!result)
-            fail(error, CRYPTO, cause->message);
-    }
+    if (key_lookup(LEGACY_SERVICE, FALSE, key, &cause))
+        result = jlut_decrypt(key, name, bytes, &cause);
+    if (!result)
+        fail(error, CRYPTO, cause->message);
     gnutls_memset(key, 0, sizeof key);
     return result;
 }
@@ -112,61 +114,25 @@ static GBytes *read_file(const char *path, GError **error)
     return bytes;
 }
 
-static JsonNode *read_json(const char *path, const char *secret_name, GError **error)
+static JsonNode *parse_json(const char *data, gsize size, HostCode code, GError **error)
 {
-    g_autoptr(GBytes) bytes = read_file(path, error);
-    if (!bytes)
-        return NULL;
-    if (secret_name) {
-        g_autoptr(GBytes) plaintext = crypt_record(ATLAS_SERVICE, secret_name, bytes, FALSE, error);
-        if (!plaintext)
-            return NULL;
-        g_clear_pointer(&bytes, g_bytes_unref);
-        bytes = g_steal_pointer(&plaintext);
-    }
-    gsize size;
-    const char *data = g_bytes_get_data(bytes, &size);
     g_autoptr(GError) cause = NULL;
     g_autoptr(JsonParser) parser = json_parser_new();
-    if (!json_parser_load_from_data(parser, data ? data : "", size, &cause)) {
-        fail(error, IO, cause->message);
+    if (!size || !json_parser_load_from_data(parser, data, size, &cause) || !json_parser_get_root(parser)) {
+        fail(error, code, "Invalid JSON record");
         return NULL;
     }
     return json_node_copy(json_parser_get_root(parser));
 }
 
-static void write_json(const char *dir, const char *path, const char *secret_name,
-                       JsonNode *value, GError **error)
+static gboolean write_bytes(const char *path, const char *data, gsize size, GError **error)
 {
-    if (g_mkdir_with_parents(dir, 0700) < 0) {
-        fail(error, IO, g_strerror(errno));
-        return;
-    }
-    char *json = json_to_string(value, FALSE);
-    g_autoptr(GBytes) bytes = g_bytes_new_take(json, strlen(json));
-    if (secret_name) {
-        /* UI and independent CLI processes must not create different master keys. */
-        g_autofree char *lock_path = g_build_filename(dir, ".key-lock", NULL);
-        int fd = open(lock_path, O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_RDWR, 0600);
-        if (fd < 0 || flock(fd, LOCK_EX) < 0) {
-            fail(error, IO, g_strerror(errno));
-            if (fd >= 0)
-                close(fd);
-            return;
-        }
-        g_autoptr(GBytes) encrypted = crypt_record(ATLAS_SERVICE, secret_name, bytes, TRUE, error);
-        close(fd);
-        if (!encrypted)
-            return;
-        g_clear_pointer(&bytes, g_bytes_unref);
-        bytes = g_steal_pointer(&encrypted);
-    }
-    gsize size;
-    const char *data = g_bytes_get_data(bytes, &size);
     g_autoptr(GError) cause = NULL;
-    if (!g_file_set_contents_full(path, data, size,
-        G_FILE_SET_CONTENTS_CONSISTENT | G_FILE_SET_CONTENTS_DURABLE, 0600, &cause))
+    gboolean written = g_file_set_contents_full(path, data, size,
+        G_FILE_SET_CONTENTS_CONSISTENT | G_FILE_SET_CONTENTS_DURABLE, 0600, &cause);
+    if (!written)
         fail(error, IO, cause->message);
+    return written;
 }
 
 static int compare_names(gconstpointer a, gconstpointer b)
@@ -183,7 +149,7 @@ static JsonNode *sorted_names(GPtrArray *names)
     return json_array_node(array);
 }
 
-static JsonNode *list_store(const char *path, GError **error)
+static GPtrArray *record_names(const char *path, GError **error)
 {
     g_autoptr(GError) cause = NULL;
     g_autoptr(GDir) dir = g_dir_open(path, 0, &cause);
@@ -200,7 +166,120 @@ static JsonNode *list_store(const char *path, GError **error)
         if (valid_name(name))
             g_ptr_array_add(names, g_steal_pointer(&name));
     }
-    return sorted_names(names);
+    return g_steal_pointer(&names);
+}
+
+/* A zero byte cannot begin legacy JSON. The revision and tombstone share the
+ * same authenticated payload as the value, and a single rename commits them. */
+static gboolean decode_record(GBytes *clear, gint64 *rev, JsonNode **value, GError **error)
+{
+    gsize size;
+    const char *data = g_bytes_get_data(clear, &size);
+    *rev = 1;
+    if (size && !data[0]) {
+        guint64 number;
+        if (size < RECORD_HEADER) {
+            fail(error, CRYPTO, "Truncated record revision");
+            return FALSE;
+        }
+        memcpy(&number, data + 1, sizeof number);
+        number = GUINT64_FROM_LE(number);
+        if (!number || number > MAX_REV) {
+            fail(error, CRYPTO, "Invalid record revision");
+            return FALSE;
+        }
+        *rev = number;
+        size -= RECORD_HEADER;
+        data += RECORD_HEADER;
+        if (!size)
+            return TRUE;
+    }
+    *value = parse_json(data, size, CRYPTO, error);
+    return *value != NULL;
+}
+
+static char *record_path(const char *dir, const char *name)
+{
+    g_autofree char *file = g_strconcat(name, ".enc", NULL);
+    return g_build_filename(dir, file, NULL);
+}
+
+static gboolean load_record(const char *dir, const char *name, const guint8 key[KEY_SIZE],
+                            gint64 *rev, JsonNode **value, GError **error)
+{
+    g_autofree char *path = record_path(dir, name);
+    g_autoptr(GBytes) sealed = read_file(path, error);
+    *rev = 0;
+    if (!sealed)
+        return !*error;
+    g_autoptr(GError) cause = NULL;
+    g_autoptr(GBytes) clear = jlut_decrypt(key, name, sealed, &cause);
+    if (!clear) {
+        fail(error, CRYPTO, cause->message);
+        return FALSE;
+    }
+    return decode_record(clear, rev, value, error);
+}
+
+static gboolean save_record(const char *dir, const char *name, const guint8 key[KEY_SIZE],
+                            gint64 rev, JsonNode *value, GError **error)
+{
+    g_autofree char *json = value ? json_to_string(value, FALSE) : NULL;
+    gsize size = json ? strlen(json) : 0;
+    char *data = g_malloc(RECORD_HEADER + size);
+    data[0] = 0;
+    guint64 version = GUINT64_TO_LE((guint64)rev);
+    memcpy(data + 1, &version, sizeof version);
+    if (json)
+        memcpy(data + RECORD_HEADER, json, size);
+    g_autoptr(GBytes) clear = g_bytes_new_take(data, RECORD_HEADER + size);
+    g_autoptr(GError) cause = NULL;
+    g_autoptr(GBytes) sealed = jlut_encrypt(key, name, clear, &cause);
+    if (!sealed) {
+        fail(error, CRYPTO, cause->message);
+        return FALSE;
+    }
+    g_autofree char *path = record_path(dir, name);
+    const char *bytes = g_bytes_get_data(sealed, &size);
+    return write_bytes(path, bytes, size, error);
+}
+
+static void notify_change(const char *name)
+{
+    g_autoptr(GDBusConnection) bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
+    if (bus && g_dbus_connection_emit_signal(bus, NULL, STORE_PATH, STORE_INTERFACE, "Changed",
+            g_variant_new("(ss)", g_get_user_config_dir(), name), NULL))
+        g_dbus_connection_flush_sync(bus, NULL, NULL);
+}
+
+typedef struct { HostEvent event; gpointer data; } Watch;
+
+static void store_changed(GDBusConnection *bus, const char *sender, const char *path G_GNUC_UNUSED,
+                          const char *interface G_GNUC_UNUSED, const char *signal G_GNUC_UNUSED,
+                          GVariant *args, gpointer data)
+{
+    if (!g_variant_is_of_type(args, G_VARIANT_TYPE("(ss)")) ||
+        !g_strcmp0(sender, g_dbus_connection_get_unique_name(bus)))
+        return;
+    const char *name;
+    g_variant_get_child(args, 1, "&s", &name);
+    if (!valid_name(name))
+        return;
+    Watch *watch = data;
+    JsonObject *event = json_object_new();
+    JsonArray *names = json_array_new();
+    json_array_add_string_element(names, name);
+    json_object_set_string_member(event, "type", "storeChanged");
+    json_object_set_array_member(event, "names", names);
+    watch->event(event, watch->data);
+}
+
+guint storage_watch(GDBusConnection *bus, HostEvent event, gpointer data)
+{
+    Watch *watch = g_new(Watch, 1);
+    *watch = (Watch){event, data};
+    return g_dbus_connection_signal_subscribe(bus, NULL, STORE_INTERFACE, "Changed", STORE_PATH,
+        g_get_user_config_dir(), G_DBUS_SIGNAL_FLAGS_NONE, store_changed, watch, g_free);
 }
 
 static void list_legacy_dir(int fd, const char *prefix, GPtrArray *names)
@@ -292,11 +371,127 @@ static JsonNode *legacy_read(const char *root, const char *path, GError **error)
         return json_bytes(bytes);
 
     g_autofree char *name = g_strndup(parts[n - 1], strlen(parts[n - 1]) - 4);
-    g_autoptr(GBytes) clear = crypt_record(LEGACY_SERVICE, name, bytes, FALSE, error);
+    g_autoptr(GBytes) clear = legacy_decrypt(name, bytes, error);
     return clear ? json_bytes(clear) : NULL;
 }
 
-JsonNode *storage_run(const char *op, JsonArray *args, GError **error)
+static gboolean quarantine(const char *root, const char *dir, const char *reason,
+                           const char **reset, GError **error)
+{
+    g_autofree char *uuid = g_uuid_string_random();
+    g_autofree char *backup = g_strdup_printf("%s/store-reset-%s-%s", root, reason, uuid);
+    if (g_rename(dir, backup) < 0) {
+        fail(error, IO, g_strerror(errno));
+        return FALSE;
+    }
+    *reset = reason;
+    return TRUE;
+}
+
+static JsonNode *store_locked(const char *root, const char *dir, const char *op, JsonArray *args,
+                              guint8 key[KEY_SIZE], gboolean *checked, const char **reset,
+                              const char **changed, GError **error)
+{
+    const char *name = node_string(arg(args, 0));
+    gboolean list = g_str_equal(op, "store.list");
+    gboolean versioned = g_str_equal(op, "store.getVersioned");
+    gboolean cas = g_str_equal(op, "store.compareAndSet");
+    gboolean deleted = g_str_equal(op, "store.delete");
+    gboolean write = deleted || cas || g_str_equal(op, "store.set");
+    JsonNode *next = deleted ? NULL : arg(args, cas ? 2 : 1);
+    JsonNode *expect = arg(args, 1);
+    gint64 expected = node_int(expect);
+    if ((!list && !valid_name(name)) || (write && !deleted && !next) ||
+        (cas && (!expect || json_node_get_value_type(expect) != G_TYPE_INT64 ||
+                 expected < 0 || expected > MAX_REV))) {
+        fail(error, DENIED, "Invalid store arguments");
+        return NULL;
+    }
+
+    g_autoptr(GPtrArray) names = (!*checked || list) ? record_names(dir, error) : NULL;
+    if (*error)
+        return NULL;
+    g_autofree char *path = list ? NULL : record_path(dir, name);
+    gboolean exists = path && g_file_test(path, G_FILE_TEST_EXISTS);
+    gboolean have_key = FALSE;
+    if (write || exists || (names && names->len)) {
+        g_autoptr(GError) cause = NULL;
+        have_key = key_lookup(ATLAS_SERVICE, FALSE, key, &cause);
+        if (!have_key) {
+            if (!g_error_matches(cause, HOST_ERROR, NOT_FOUND)) {
+                g_propagate_error(error, g_steal_pointer(&cause));
+                return NULL;
+            }
+            if (!names)
+                names = record_names(dir, error);
+            if (!names)
+                return NULL;
+            if (names->len && !quarantine(root, dir, "key-missing", reset, error))
+                return NULL;
+        }
+    }
+
+    g_autoptr(JsonNode) value = NULL;
+    gint64 rev = 0;
+    g_autoptr(GPtrArray) live = list ? g_ptr_array_new_with_free_func(g_free) : NULL;
+    if (!*reset && names) {
+        for (guint i = 0; i < names->len; i++) {
+            const char *entry = names->pdata[i];
+            g_autoptr(JsonNode) item = NULL;
+            gint64 entry_rev;
+            if (!load_record(dir, entry, key, &entry_rev, &item, error))
+                break;
+            if (list && item)
+                g_ptr_array_add(live, g_strdup(entry));
+            if (!list && g_str_equal(entry, name)) {
+                value = g_steal_pointer(&item);
+                rev = entry_rev;
+            }
+        }
+    } else if (!*reset && exists) {
+        load_record(dir, name, key, &rev, &value, error);
+    }
+    if (g_error_matches(*error, HOST_ERROR, CRYPTO)) {
+        g_clear_error(error);
+        if (!quarantine(root, dir, "corrupt", reset, error))
+            return NULL;
+        g_clear_pointer(&value, json_node_unref);
+        if (live)
+            g_ptr_array_set_size(live, 0);
+        rev = 0;
+    }
+    if (*error)
+        return NULL;
+    *checked = TRUE;
+    if (list)
+        return sorted_names(live);
+    if (versioned) {
+        JsonObject *record = json_object_new();
+        json_object_set_int_member(record, "rev", rev);
+        json_object_set_member(record, "value", value ? g_steal_pointer(&value) : json_node_new(JSON_NODE_NULL));
+        return json_object_node(record);
+    }
+    if (!write)
+        return g_steal_pointer(&value);
+    if (cas && expected != rev)
+        return NULL;
+    if (rev == MAX_REV) {
+        fail(error, IO, "Store revision exceeds JavaScript's safe integer range");
+        return NULL;
+    }
+    if (!have_key && !key_lookup(ATLAS_SERVICE, TRUE, key, error))
+        return NULL;
+    if (g_mkdir_with_parents(dir, 0700) < 0) {
+        fail(error, IO, g_strerror(errno));
+        return NULL;
+    }
+    if (!save_record(dir, name, key, rev + 1, next, error))
+        return NULL;
+    *changed = name;
+    return cas ? json_node_init_int(json_node_alloc(), rev + 1) : NULL;
+}
+
+JsonNode *storage_run(const char *op, JsonArray *args, gboolean *checked, const char **reset, GError **error)
 {
     const char *name = node_string(arg(args, 0));
     if (g_str_has_prefix(op, "legacy.")) {
@@ -317,28 +512,51 @@ JsonNode *storage_run(const char *op, JsonArray *args, GError **error)
         }
         return sorted_names(names);
     }
-    gboolean secure = g_str_has_prefix(op, "store.");
-    g_autofree char *dir = g_build_filename(g_get_user_config_dir(), ATLAS_SERVICE,
-                                            secure ? "store" : "prefs", NULL);
-    if (g_str_equal(op, "store.list"))
-        return list_store(dir, error);
+    g_autofree char *root = g_build_filename(g_get_user_config_dir(), ATLAS_SERVICE, NULL);
+    if (g_str_has_prefix(op, "store.")) {
+        if (g_mkdir_with_parents(root, 0700) < 0) {
+            fail(error, IO, g_strerror(errno));
+            return NULL;
+        }
+        g_autofree char *lock = g_build_filename(root, ".store-lock", NULL);
+        int fd = open(lock, O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_RDWR, 0600);
+        if (fd < 0 || flock(fd, LOCK_EX) < 0) {
+            fail(error, IO, g_strerror(errno));
+            if (fd >= 0)
+                close(fd);
+            return NULL;
+        }
+        g_autofree char *dir = g_build_filename(root, "store", NULL);
+        guint8 key[KEY_SIZE];
+        const char *changed = NULL;
+        JsonNode *result = store_locked(root, dir, op, args, key, checked, reset, &changed, error);
+        gnutls_memset(key, 0, sizeof key);
+        close(fd);
+        if (changed)
+            notify_change(changed);
+        return result;
+    }
     if (!valid_name(name)) {
         fail(error, DENIED, "Invalid record name");
         return NULL;
     }
-    g_autofree char *file = g_strconcat(name, secure ? ".enc" : ".json", NULL);
+    g_autofree char *dir = g_build_filename(root, "prefs", NULL);
+    g_autofree char *file = g_strconcat(name, ".json", NULL);
     g_autofree char *path = g_build_filename(dir, file, NULL);
-    if (g_str_has_suffix(op, ".get"))
-        return read_json(path, secure ? name : NULL, error);
-    if (g_str_equal(op, "store.delete")) {
-        if (g_unlink(path) < 0 && errno != ENOENT)
-            fail(error, IO, g_strerror(errno));
-        return NULL;
+    if (g_str_equal(op, "prefs.get")) {
+        g_autoptr(GBytes) bytes = read_file(path, error);
+        gsize size;
+        const char *data = bytes ? g_bytes_get_data(bytes, &size) : NULL;
+        return bytes ? parse_json(data, size, IO, error) : NULL;
     }
     JsonNode *value = arg(args, 1);
-    if (value)
-        write_json(dir, path, secure ? name : NULL, value, error);
-    else
+    if (!value) {
         fail(error, DENIED, "Missing record value");
+    } else if (g_mkdir_with_parents(dir, 0700) < 0) {
+        fail(error, IO, g_strerror(errno));
+    } else {
+        g_autofree char *json = json_to_string(value, FALSE);
+        write_bytes(path, json, strlen(json), error);
+    }
     return NULL;
 }
