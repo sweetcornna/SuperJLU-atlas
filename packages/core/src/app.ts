@@ -1559,10 +1559,11 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     update: {
       async check() {
         await init();
-        const revision = epoch, updateRevision = saved.updateCheckRevision;
+        const revision = epoch, initial = archive(), updateRevision = initial.active.updateCheckRevision;
         const update = !demo && source().prefs.updateChannel !== 'off' && modules.update ? await modules.update.check() : null;
-        await writer.refresh();
-        if (revision !== epoch || updateRevision !== saved.updateCheckRevision || source().prefs.updateChannel === 'off') return null;
+        const latest = writer.archiveAt(await writer.load());
+        if (revision !== epoch || demo || !sameProfile(initial, latest) || updateRevision !== latest.active.updateCheckRevision ||
+            latest.active.prefs.updateChannel === 'off') return null;
         patch({ update });
         return update;
       },
