@@ -58,7 +58,7 @@ function requestVersion(meta: Fields) {
   return version;
 }
 
-export function createMcpHandler(app: SuperJLU, load = async () => { if (!app.state.get().ready) await app.init(); }) {
+export function createMcpHandler(app: SuperJLU, load: () => Promise<SuperJLU | void> = async () => { if (!app.state.get().ready) await app.init(); }) {
   const tools = toolsFor(app);
   const descriptions = Array.from(tools.values(), describeTool);
   const legacyDescriptions = descriptions.map(({ outputSchema: _output, ...tool }) => tool);
@@ -74,8 +74,16 @@ export function createMcpHandler(app: SuperJLU, load = async () => { if (!app.st
   let rateWindow = 0;
   let callsInWindow = 0;
 
+  let prepared: SuperJLU | void, preparedTools = tools;
   async function prepare() {
-    try { await load(); }
+    try {
+      const view = await load();
+      if (view !== prepared) {
+        prepared = view;
+        preparedTools = view && view !== app ? toolsFor(view) : tools;
+      }
+      return preparedTools;
+    }
     catch { throw new RpcError(-32603, '钥匙串或本地存储暂不可用，请稍后重试。'); }
   }
 
@@ -106,9 +114,9 @@ export function createMcpHandler(app: SuperJLU, load = async () => { if (!app.st
         const tool = tools.get(params.name);
         if (!tool) invalid('未知工具。');
         if (!takeToolCall()) return toolFailure('调用过于频繁，请稍后再试。');
-        await prepare();
+        const prepared = await prepare();
         if (cancelled()) return {};
-        const result = await executeTool(tool, (params.arguments ?? {}) as Fields);
+        const result = await executeTool(prepared.get(params.name)!, (params.arguments ?? {}) as Fields);
         return structured || !('structuredContent' in result) ? result : { content: result.content };
       }
       case 'resources/list':
@@ -120,8 +128,7 @@ export function createMcpHandler(app: SuperJLU, load = async () => { if (!app.st
         if (typeof uri !== 'string') invalid('缺少资源 URI。');
         const resource = resources.find(r => r.uri === uri);
         if (!resource) throw new RpcError(modern ? -32602 : -32002, 'Resource not found');
-        const tool = tools.get(resource.tool)!;
-        await prepare();
+        const tool = (await prepare()).get(resource.tool)!;
         if (cancelled()) return {};
         let value: Fields;
         try {

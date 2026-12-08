@@ -70,12 +70,12 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
   setIfMissing?(name: string, value: unknown): Promise<void>;
 }, at: string, current?: SavedState | null,
   importLegacyOa?: (value: LegacyOaFile) => Promise<void>,
-  save?: (state: SavedState) => Promise<void>,
+  save?: (state: SavedState, reduce: (latest: SavedState) => SavedState) => Promise<void>,
   decisions: { sessionHandled?: boolean; wasForgotten?(username: string): Promise<boolean> } = {}): Promise<{ state: SavedState; report: MigrationReport } | null> {
   if (!save) current ??= await persist.get<SavedState>(STATE_KEY);
   const previous = current?.migration ?? await persist.get<MigrationReport>(MIGRATION_KEY);
   if (previous?.complete || current && !previous) return null;
-  const state = current ? { ...current, prefs: { ...current.prefs } } : blankSaved();
+  const original = current ?? blankSaved();
   const report: MigrationReport = { complete: true, at, requiresLogin: previous?.requiresLogin, imported: previous?.imported.slice() ?? [], skipped: [], notes: previous?.notes?.slice() ?? [], issues: [] };
   const all = await legacy.list().catch(() => {
     report.issues.push({ path: '.', message: '无法读取旧版数据目录' });
@@ -155,59 +155,15 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
       teacher: s(item.new_teacher), appliedAt: s(item.applied_at),
     })) })),
   ]);
-  const selectedRoute = route === 'webvpn' || route === 'direct' ? route :
-    route === 'auto' && files.has('session-vpn.enc') ? 'webvpn' : state.prefs.route;
-  const defaults = defaultPrefs();
-  const edited = new Set(state.edited);
-  if (!edited.has('route') && (!current || state.prefs.route === defaults.route)) state.prefs.route = selectedRoute;
-  if (!edited.has('theme') && state.prefs.theme === defaults.theme && (theme?.theme === 'light' || theme?.theme === 'dark')) state.prefs.theme = theme.theme;
-  if (!edited.has('roomFavorites') && theme?.favorites && !state.prefs.roomFavorites.length) state.prefs.roomFavorites = theme.favorites;
-  if (!edited.has('applyAdjustments') && state.prefs.applyAdjustments === defaults.applyAdjustments && typeof settings?.apply_adjustments === 'boolean') {
-    state.prefs.applyAdjustments = settings.apply_adjustments;
-  }
-  const legacyTerm = summary || schoolCalendar?.termId || state.migration?.term || state.term;
-  state.term ||= legacyTerm;
-  if (validDay(s(settings?.first_monday))) {
-    state.termStarts = { [legacyTerm]: mondayOf(s(settings?.first_monday)), ...state.termStarts };
-  }
-  const synced = (key: keyof SavedState['sync']) => Boolean(state.sync[key]?.at && state.sync[key].status !== 'error');
-  if (state.term === legacyTerm) {
-    if (schoolCalendar && !state.schoolCalendar) state.schoolCalendar = schoolCalendar;
-    if (schedules && !state.schoolSlots.length && !synced('schedule')) state.schoolSlots = schedules;
-    if (adjustment && !state.adjustments.term && !synced('adjustments')) state.adjustments = adjustment;
-  }
-  if (grades && !state.schoolGrades.length && !synced('grades')) state.schoolGrades = grades;
-  if (periods && !state.periods.length && !synced('periods')) state.periods = periods;
-  if (exams && !state.exams.length && !synced('exams')) state.exams = exams;
-  if (imported && !state.imported) state.imported = imported;
-  const oldOverlay = overlay && readOverlay(JSON.stringify(overlay), legacyTerm);
-  function mergeOverlay(before: OverlayDoc): OverlayDoc {
-    if (!oldOverlay) return before;
-    const terms = { ...before.terms };
-    for (const [term, ops] of Object.entries(oldOverlay.terms)) {
-      const existing = termOverlay(before, term);
-      if (edited.has('overlay:' + term) || Object.hasOwnProperty.call(before.terms, term) && !existing.length) continue;
-      const ids = new Set(existing.map(op => op.id));
-      terms[term] = [...ops.filter(op => !ids.has(op.id)), ...existing];
-    }
-    return { version: 2, terms };
-  }
-  state.overlay = mergeOverlay(state.overlay);
-  if (state.overlayUndo) state.overlayUndo = { ...state.overlayUndo, before: mergeOverlay(state.overlayUndo.before) };
-  if (official?.items.length && !state.officialGpa) {
-    const timestamp = cache?.['official_gpa.json'];
-    const fetchedAt = isRow(timestamp) ? s(timestamp.updated_at) : '';
-    state.officialGpa = { ...official, fetchedAt: fetchedAt || at } satisfies OfficialGpa;
-  }
-  state.completion ??= completion ?? null;
-  state.plan ??= plan ?? null;
+  const changes: ((state: SavedState, edited: Set<string>, term: string) => void)[] = [];
+  const migrationTerm = (state: SavedState) => summary || schoolCalendar?.termId || state.migration?.term || state.term;
   await Promise.all([
-    ...(decisions.sessionHandled || state.account && await decisions.wasForgotten?.(state.account.username) ? [] :
+    ...(decisions.sessionHandled || original.account && await decisions.wasForgotten?.(original.account.username) ? [] :
       ['session', 'session-cas', 'session-vpn', 'session-pay', 'session-ilearn', 'session-xsxk', 'session-lib']).map(key =>
       read([key + '.enc', key + '.json'], async raw => {
         const value = json(raw);
         if (!Array.isArray(value.cookies)) throw new Error('会话格式无效');
-        const owner = state.account?.username;
+        const owner = original.account?.username;
         if (owner && normalizeUsername(s(value.username)) === owner) {
           if (await persist.get(key) === null) await persist.set(key, value);
         } else if (value.cookies.length) report.requiresLogin = true;
@@ -218,17 +174,17 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
       if (persist.setIfMissing) await persist.setIfMissing(GPA_ENDPOINT, path);
       else if (await persist.get(GPA_ENDPOINT) === null) await persist.set(GPA_ENDPOINT, path);
     }),
-    dataJson('schedule_overlay.undo', row => {
+    dataJson('schedule_overlay.undo', row => changes.push((state, edited, legacyTerm) => {
       const term = s(row.term) || legacyTerm;
       if (state.overlayUndo || edited.has('overlay:' + term)) return;
       state.overlayUndo = { term, before: { version: 2, terms: { ...state.overlay.terms,
         [term]: [...(readOverlay(JSON.stringify({ ops: row.ops }), term).terms[term] ?? []), ...(state.overlay.terms[term] ?? [])] } } };
-    }),
-    dataJson('oa_source_prefs', row => {
+    })),
+    dataJson('oa_source_prefs', row => changes.push((state, edited) => {
       const channels = stringList(row.order || row.enabled).map(noticeSource);
       if (!edited.has('noticeChannels') && channels.length) state.prefs.noticeChannels = [...new Set(channels)];
-    }),
-    dataJson('oa_subscriptions', row => {
+    })),
+    dataJson('oa_subscriptions', row => changes.push((state, edited) => {
       const introduced = flatMap(arrayRows(row.rules), rule => {
         const keywords = stringList(rule.keywords), depts = stringList(rule.depts);
         if (!keywords.length) return [];
@@ -241,7 +197,7 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
       const subscriptions = new Map<string, SavedState['subscriptions'][number]>(introduced.filter(item => !edited.has('subscription:' + item.id)).map(item => [item.id, item]));
       for (const item of state.subscriptions) subscriptions.set(item.id, item);
       state.subscriptions = [...subscriptions.values()];
-    }),
+    })),
     ...['oa_notices', 'college_news'].map(key => dataJson(key, async row => {
       if (key === 'oa_notices' && importLegacyOa) await importLegacyOa(row as LegacyOaFile);
       const channels = isRow(row.channels_items) ? row.channels_items : {};
@@ -250,28 +206,83 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
         id: s(item.id), source: key === 'oa_notices' ? 'oa' as const : noticeSource(channel), title: s(item.title), dept: s(item.dept),
         publishedAt: s(item.time).replace(' ', 'T') || null, pinned: Boolean(item.top && verified[channel]), url: s(item.url), read: false, matched: [],
       })));
-      const existing = new Map(state.notices.map(item => [item.id, item]));
-      for (const notice of notices) if (notice.id && !existing.has(notice.id)) existing.set(notice.id, notice);
-      state.notices = [...existing.values()];
+      changes.push(state => {
+        const existing = new Map(state.notices.map(item => [item.id, item]));
+        for (const notice of notices) if (notice.id && !existing.has(notice.id)) existing.set(notice.id, notice);
+        state.notices = [...existing.values()];
+      });
     })),
   ]);
   const [schemeKeys, schemeRules] = await Promise.all([
     dataJson('schemes', row => row), dataJson('scheme_rules', row => row),
   ]);
-  if (schemeKeys || schemeRules) {
-    const imported = restoreSchemes(schemeKeys as Parameters<typeof restoreSchemes>[0], schemeRules as Parameters<typeof restoreSchemes>[1]);
-    const schemes = new Map(state.schemes.map(scheme => [scheme.id, scheme]));
-    for (const scheme of imported) if (!edited.has('scheme:' + scheme.id) && !schemes.has(scheme.id)) schemes.set(scheme.id, scheme);
-    state.schemes = [...schemes.values()];
-  }
   report.skipped = all.filter(path => !checked.has(path));
   report.complete = !report.issues.length;
-  report.term = legacyTerm;
+  report.term = migrationTerm(original);
   if (report.requiresLogin) {
     const note = '旧版会话的账号归属无法确认。已保留离线资料，请重新登录。';
     report.notes = [...new Set([...report.notes ?? [], note])];
   }
-  state.migration = report;
-  await (save ? save(state) : persist.set(STATE_KEY, state));
+  function reduce(latest: SavedState): SavedState {
+    if (latest.migration?.complete) return latest;
+    const state = { ...latest, prefs: { ...latest.prefs } };
+    const selectedRoute = route === 'webvpn' || route === 'direct' ? route :
+      route === 'auto' && files.has('session-vpn.enc') ? 'webvpn' : state.prefs.route;
+    const defaults = defaultPrefs();
+    const edited = new Set(state.edited);
+    if (!edited.has('route') && (state.prefs.route === defaults.route)) state.prefs.route = selectedRoute;
+    if (!edited.has('theme') && state.prefs.theme === defaults.theme && (theme?.theme === 'light' || theme?.theme === 'dark')) state.prefs.theme = theme.theme;
+    if (!edited.has('roomFavorites') && theme?.favorites && !state.prefs.roomFavorites.length) state.prefs.roomFavorites = theme.favorites;
+    if (!edited.has('applyAdjustments') && state.prefs.applyAdjustments === defaults.applyAdjustments && typeof settings?.apply_adjustments === 'boolean') {
+      state.prefs.applyAdjustments = settings.apply_adjustments;
+    }
+    const legacyTerm = migrationTerm(state);
+    state.term ||= legacyTerm;
+    if (validDay(s(settings?.first_monday))) {
+      state.termStarts = { [legacyTerm]: mondayOf(s(settings?.first_monday)), ...state.termStarts };
+    }
+    const synced = (key: keyof SavedState['sync']) => Boolean(state.sync[key]?.at && state.sync[key].status !== 'error');
+    if (state.term === legacyTerm) {
+      if (schoolCalendar && !state.schoolCalendar) state.schoolCalendar = schoolCalendar;
+      if (schedules && !state.schoolSlots.length && !synced('schedule')) state.schoolSlots = schedules;
+      if (adjustment && !state.adjustments.term && !synced('adjustments')) state.adjustments = adjustment;
+    }
+    if (grades && !state.schoolGrades.length && !synced('grades')) state.schoolGrades = grades;
+    if (periods && !state.periods.length && !synced('periods')) state.periods = periods;
+    if (exams && !state.exams.length && !synced('exams')) state.exams = exams;
+    if (imported && !state.imported) state.imported = imported;
+    const oldOverlay = overlay && readOverlay(JSON.stringify(overlay), legacyTerm);
+    function mergeOverlay(before: OverlayDoc): OverlayDoc {
+      if (!oldOverlay) return before;
+      const terms = { ...before.terms };
+      for (const [term, ops] of Object.entries(oldOverlay.terms)) {
+        const existing = termOverlay(before, term);
+        if (edited.has('overlay:' + term) || Object.hasOwnProperty.call(before.terms, term) && !existing.length) continue;
+        const ids = new Set(existing.map(op => op.id));
+        terms[term] = [...ops.filter(op => !ids.has(op.id)), ...existing];
+      }
+      return { version: 2, terms };
+    }
+    state.overlay = mergeOverlay(state.overlay);
+    if (state.overlayUndo) state.overlayUndo = { ...state.overlayUndo, before: mergeOverlay(state.overlayUndo.before) };
+    if (official?.items.length && !state.officialGpa) {
+      const timestamp = cache?.['official_gpa.json'];
+      const fetchedAt = isRow(timestamp) ? s(timestamp.updated_at) : '';
+      state.officialGpa = { ...official, fetchedAt: fetchedAt || at } satisfies OfficialGpa;
+    }
+    state.completion ??= completion ?? null;
+    state.plan ??= plan ?? null;
+    for (const change of changes) change(state, edited, legacyTerm);
+    if (schemeKeys || schemeRules) {
+      const imported = restoreSchemes(schemeKeys as Parameters<typeof restoreSchemes>[0], schemeRules as Parameters<typeof restoreSchemes>[1]);
+      const schemes = new Map(state.schemes.map(scheme => [scheme.id, scheme]));
+      for (const scheme of imported) if (!edited.has('scheme:' + scheme.id) && !schemes.has(scheme.id)) schemes.set(scheme.id, scheme);
+      state.schemes = [...schemes.values()];
+    }
+    state.migration = report;
+    return state;
+  }
+  const state = reduce(original);
+  await (save ? save(state, reduce) : persist.set(STATE_KEY, state));
   return { state, report };
 }

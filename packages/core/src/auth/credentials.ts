@@ -7,6 +7,14 @@ export function normalizeUsername(username: string): string {
   return username.trim().replace(/@(?:mails?\.)?jlu\.edu\.cn$/i, '');
 }
 
+export function editCredentials(record: CredentialRecord | null | undefined, remember?: Credential, forget?: string): CredentialRecord | null {
+  const removed = remember?.username ?? forget;
+  const account = record?.username && record.password ? { username: record.username, password: record.password } : undefined;
+  const accounts = (record?.accounts ?? (account ? [account] : [])).filter(entry => entry.username !== removed);
+  if (remember) accounts.unshift(remember);
+  return accounts.length ? { ...accounts[0], accounts } : null;
+}
+
 export class Credentials {
   #persist: Persist;
   #accounts: Credential[] = [];
@@ -34,9 +42,6 @@ export class Credentials {
   install(record: CredentialRecord | null): void { this.#accounts = record?.accounts ?? []; }
 
   next(remember?: Credential, forget?: string): CredentialRecord | null {
-    const removed = remember?.username ?? (forget === undefined ? undefined : normalizeUsername(forget));
-    const accounts = this.#accounts.filter(entry => entry.username !== removed);
-    if (remember) accounts.unshift(remember);
-    return accounts.length ? { ...accounts[0], accounts } : null;
+    return editCredentials({ accounts: this.#accounts }, remember, forget === undefined ? undefined : normalizeUsername(forget));
   }
 }

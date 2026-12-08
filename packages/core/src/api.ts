@@ -195,7 +195,7 @@ export interface SuperJLU {
     saveScheme(s: { name: string; base: BuiltinSchemeId | null; selected: string[] }): Promise<Scheme>; deleteScheme(id: string): Promise<void>;
     importFile(name: string, base64: string): Promise<{ count: number; notes: string[] }>; useSource(s: 'school' | 'import'): Promise<void>;
   };
-  rooms: { meta(): Promise<RoomMeta>; query(q: RoomQuery): Promise<Room[]>; search?(q: RoomSearch): Promise<RoomSearchResult>; day(date: string, buildingId: string): Promise<RoomDay[]>; };
+  rooms: { setFavorite?(buildingId: string, favorite: boolean): Promise<void>; meta(): Promise<RoomMeta>; query(q: RoomQuery): Promise<Room[]>; search?(q: RoomSearch): Promise<RoomSearchResult>; day(date: string, buildingId: string): Promise<RoomDay[]>; };
   notices: {
     refresh(opts?: { more?: boolean }): Promise<void>; search(q: string): NoticeItem[];
     detail(id: string): Promise<NoticeDetail>; image(id: string): Promise<{ mime: string; data: string }>;

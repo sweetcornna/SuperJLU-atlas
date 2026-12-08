@@ -34,7 +34,15 @@ export function makeCasHost() {
   const revisions = new Map<string, number>();
   const attempts: { name: string; expected: number; written: number | null }[] = [];
   const info = host.info, { get, set, delete: remove } = host.store;
-  const rev = (name: string) => revisions.get(name) ?? 0;
+  let generation = 0;
+  const rev = (name: string) => revisions.get(name) ?? generation * 1_000_000;
+  host.store.clearAll = async () => {
+    generation++;
+    fixture.values.clear();
+    revisions.clear();
+    fixture.record.widgets.length = 0;
+    fixture.record.notifications.length = 0;
+  };
   host.info = async () => { const value = await info(); return { ...value, capabilities: [...value.capabilities, 'store-cas'] }; };
   const put: HostBridge['store']['set'] = (name, value) => { revisions.set(name, rev(name) + 1); return set(name, value); };
   host.store.set = put;
