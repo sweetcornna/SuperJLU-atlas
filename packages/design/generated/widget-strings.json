@@ -1,0 +1,18 @@
+{
+  "appName": "SuperJLU",
+  "now": "正在上",
+  "next": "下一节",
+  "today": "今天",
+  "tomorrow": "明天",
+  "week": "第{n}周",
+  "noClassToday": "今天没有课",
+  "doneToday": "今天的课已结束",
+  "restOfWeek": "本周剩余",
+  "exam": "考试",
+  "empty": "打开 SuperJLU 同步课表",
+  "updated": "更新于 {time}",
+  "minutesLeft": "还剩 {n} 分钟",
+  "startsIn": "{n} 分钟后",
+  "cancelled": "停课",
+  "moved": "调课"
+}

@@ -1,0 +1,12 @@
+{
+  "name": "@superjlu/design",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "SuperJLU 设计令牌（唯一来源 tokens.json）与多端生成器",
+  "scripts": {
+    "gen": "node scripts/gen.mjs",
+    "check": "node scripts/gen.mjs --check",
+    "test": "node --test \"test/*.test.mjs\""
+  }
+}
