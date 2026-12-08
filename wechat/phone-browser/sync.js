@@ -1,6 +1,6 @@
 // Runs only when the user selects their Safari bookmark on the school page.
 // No cloud endpoint, document.cookie, credentials collection, or remote code.
-module.exports=async function phoneBrowserSync(SchoolData){
+module.exports=async function phoneBrowserSync(SchoolData,bookmarkVersion){
   'use strict';
   const ORIGIN='https://iedu.jlu.edu.cn',START=ORIGIN+'/jwapp/sys/wdkb/*default/index.do';
   if(location.origin!==ORIGIN||!location.pathname.startsWith('/jwapp/sys/wdkb/')){
@@ -63,7 +63,7 @@ module.exports=async function phoneBrowserSync(SchoolData){
     if(!data.module_updated.courses)throw fail('本次课表未读到，未生成导入结果；请保持学校课表页已登录。');
     // SchoolData exports selected academic fields; its temporary student-ID
     // context and all browser cookies stay out of this packet.
-    const text='SUPERJLU-PHONE-1\n'+JSON.stringify({version:1,origin:ORIGIN,capturedAt:data.updated,data});
+    const text='SUPERJLU-PHONE-1\n'+JSON.stringify({version:1,bookmarkVersion,origin:ORIGIN,capturedAt:data.updated,data});
     message.textContent='本次读取完成：课程 '+data.courses.length+' 条，成绩 '+data.grades.length+' 条，考试 '+data.exams.length+' 条。'+(data.failures.length?'未读到 '+data.failures.length+' 个模块，可在小程序查看。':'');
     const area=document.createElement('textarea');area.readOnly=true;area.value=text;area.setAttribute('style','width:100%;height:160px;font-size:14px;box-sizing:border-box');area.setAttribute('aria-label','同步结果');panel.appendChild(area);
     const copy=document.createElement('button');copy.textContent='复制本次结果，回小程序导入';copy.setAttribute('style','display:block;background:#167c67;color:white;border:0;border-radius:12px;padding:16px;margin:16px 0');

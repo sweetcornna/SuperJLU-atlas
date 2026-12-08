@@ -10,7 +10,7 @@ import { exportIcs } from './ics/index.ts';
 import type { createJwxtBatch } from './jwxt/index.ts';
 import type { JwxtModule, JwxtResult, TermResult, TermSelection } from './jwxt/index.ts';
 import { renderCompletion, selectPlanCourses } from './jwxt/plan-view.ts';
-import { examStatus } from './jwxt/exam-status.ts';
+import { examStatus, pendingExam } from './jwxt/exam-status.ts';
 import type { LegacyOaFile } from './migrate/index.ts';
 import { clearSessionSite, createNetwork } from './net/assembly.ts';
 import type { NetworkChange, NetworkCommit } from './net/assembly.ts';
@@ -314,7 +314,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     for (const other of new Set([record.term, ...Object.keys(record.history ?? {})])) {
       if (other === term) continue;
       for (const exam of refreshedExams(record, other, at)) {
-        if (ids.has(exam.id) || exam.status === 'finished' || exam.status === 'unscheduled' && (!exam.date || exam.date < day)) continue;
+        if (ids.has(exam.id) || !pendingExam(exam.status, exam.date, day)) continue;
         exams.push(exam);
         ids.add(exam.id);
       }
@@ -602,22 +602,8 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
       if (revision !== epoch) return staleSync(requested);
       if (!examsOnly && 'value' in term && (initialTerm === saved.term || term.value === saved.term) &&
           (!selectedTerm || selectedTerm.order < order)) selectedTerm = { term: term.value, order };
-      function load<K extends TermModule>(key: K): Promise<TermResult<K> | undefined> {
-        if (!requested.includes(key)) return Promise.resolve(undefined);
-        if ('error' in term) return Promise.resolve({ error: term.error });
-        const id = JSON.stringify([term.value, key]);
-        const waiting = termRequests.get(id);
-        if (waiting) return waiting as Promise<TermResult<K>>;
-        const task = batch.fetch[key]().then(value => ({ value }), (error: unknown) => ({ error }))
-          .finally(() => { if (termRequests.get(id) === task) termRequests.delete(id); });
-        termRequests.set(id, task);
-        return task;
-      }
-      const [schedule, calendarResult, adjustments, exams] = await Promise.all([
-        load('schedule'), load('calendar'), load('adjustments'), load('exams'),
-      ]);
+      const responses = await batch.fetchTermModules(requested, term, termRequests, () => revision === epoch ? saved : undefined);
       const at = now();
-      const responses = { schedule, calendar: calendarResult, adjustments, exams };
       if (revision !== epoch) return staleSync(requested);
       let result = staleSync(requested);
       // 同步结果写盘失败仍在暂停时重试（R2-12），但带重试键（课表类批次共用 term，其余用模块名 / 学期号，均与设置键不重名）：

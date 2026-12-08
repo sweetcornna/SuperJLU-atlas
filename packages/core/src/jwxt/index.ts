@@ -4,7 +4,8 @@ import { NetworkError, ParseError } from '../internal.ts';
 import type { ArchivedTerm, SavedState, TermSyncTimes } from '../state.ts';
 import type { TimetableAdjustment, TimetableSlot } from '../timetable/index.ts';
 import { readOverlay, termOverlay } from '../timetable/overlay.ts';
-import { localISO } from '../timetable/time.ts';
+import { dayDiff, localISO } from '../timetable/time.ts';
+import { pendingExam } from './exam-status.ts';
 import { fetchOfficial, unavailable } from './official.ts';
 import type { EmapCall } from './official.ts';
 import { normalizePlan, parseCompletion, planNodes } from './plan.ts';
@@ -42,8 +43,24 @@ export type JwxtModule = keyof JwxtResult;
 export type TermSelection = { value: string; unconfirmed?: true };
 type TermModule = 'schedule' | 'calendar' | 'adjustments' | 'exams';
 export type TermResult<K extends TermModule> = { value: JwxtResult[K] } | { error: unknown };
-type TermResponses = { [K in TermModule]: TermResult<K> | undefined };
+type TermResponses = { [K in TermModule]: TermResult<K> | undefined } & {
+  previousExams?: TermResult<'exams'> & { term: string };
+};
 const validTerm = (value: string) => /^\d{4}-\d{4}-[123]$/.test(value);
+
+function previousExamTerm(record: SavedState, current: string, calendar: Calendar | undefined, at: string): string | undefined {
+  const [first, next, semester] = current.split('-');
+  const previous = semester === '1' ? `${Number(first) - 1}-${first}-2` : `${first}-${next}-${Number(semester) - 1}`;
+  const oldExams = previous === record.term ? record.exams : record.history?.[previous]?.exams ?? [];
+  const day = at.slice(0, 10);
+  if (oldExams.some(exam => pendingExam(examStatus(exam, at), exam.date, day))) return previous;
+
+  const saved = current === record.term ? record.schoolCalendar : record.history?.[current]?.calendar;
+  // 单刷考试无校历时，用常规开学月份估计，避免为判定交界期另发校历请求。
+  const start = calendar?.termStart ?? saved?.termStart ??
+    (semester === '1' ? `${first}-09-01` : `${next}-${semester === '2' ? '03' : '07'}-01`);
+  return Math.abs(dayDiff(day, start)) <= 6 * 7 ? previous : undefined;
+}
 
 export function saveTermHistory(record: SavedState, term: string, updates: ArchivedTerm, syncedAt: TermSyncTimes) {
   const previous = record.history?.[term];
@@ -88,7 +105,7 @@ function switchTerm(record: SavedState, term: string) {
 
 export function applyTermSync(record: SavedState, term: TermSelection | { error: unknown }, responses: TermResponses, at: string,
   examsOnly: boolean, archiveOnly: boolean, coversToday: () => boolean, errorFor: (error: unknown) => UserError): boolean {
-  const { schedule, calendar, adjustments, exams } = responses;
+  const { schedule, calendar, adjustments, exams, previousExams } = responses;
   const entries = [['schedule', schedule], ['calendar', calendar], ['adjustments', adjustments], ['exams', exams]] as const;
   const responseTerm = (value: JwxtResult[TermModule]) => 'termId' in value ? value.termId
     : 'term' in value ? value.term : 'value' in term ? term.value : '';
@@ -135,6 +152,18 @@ export function applyTermSync(record: SavedState, term: TermSelection | { error:
     ...(adjustments && 'value' in adjustments && { adjustments: adjustments.value }),
     ...(exams && 'value' in exams && receivedTerm === currentTerm && { exams: exams.value }),
   });
+  if (previousExams) {
+    const { term: previous } = previousExams;
+    if ('value' in previousExams) {
+      if (record.term === previous) {
+        record.exams = previousExams.value;
+        record.termSyncedAt.exams = at;
+      } else saveTermHistory(record, previous, { exams: previousExams.value }, { exams: at });
+    } else if (exams && 'value' in exams) {
+      const error = errorFor(previousExams.error);
+      record.sync.exams = { status: 'error', at, error: { ...error, message: '上学期考试更新失败：' + error.message } };
+    }
+  }
   return true;
 }
 
@@ -228,6 +257,15 @@ export function createJwxtBatch(client: SchoolClient, persist: Persist, clock: C
     })();
   }
 
+  async function examsForTerm(xnxq: string) {
+    const params = { XNXQDM: xnxq, '*order': '-KSRQ,-KSSJMS' };
+    const owner = 'exams', app = 'studentWdksapApp';
+    const data = await optional(load(owner, app, 'WdksapController/cxxsksap', 'cxxsksap', { requestParamStr: JSON.stringify(params) }), null) ??
+      await load(owner, app, 'modules/wdksap/wdksap', 'wdksap', params);
+    const at = now();
+    return data.rows.map(row => parseExam(row, s(row.XNXQDM) || xnxq)).filter(present).map(exam => ({ ...exam, status: examStatus(exam, at) }));
+  }
+
   const fetch: { [K in JwxtModule]: () => Promise<JwxtResult[K]> } = {
     async schedule() {
       const { value: xnxq } = await term('schedule');
@@ -237,12 +275,7 @@ export function createJwxtBatch(client: SchoolClient, persist: Persist, clock: C
     grades,
     async exams() {
       const { value: xnxq } = await term('exams');
-      const params = { XNXQDM: xnxq, '*order': '-KSRQ,-KSSJMS' };
-      const owner = 'exams', app = 'studentWdksapApp';
-      const data = await optional(load(owner, app, 'WdksapController/cxxsksap', 'cxxsksap', { requestParamStr: JSON.stringify(params) }), null) ??
-        await load(owner, app, 'modules/wdksap/wdksap', 'wdksap', params);
-      const at = now();
-      return data.rows.map(row => parseExam(row, s(row.XNXQDM) || xnxq)).filter(present).map(exam => ({ ...exam, status: examStatus(exam, at) }));
+      return examsForTerm(xnxq);
     },
     async calendar() {
       const { value } = await term('calendar');
@@ -297,5 +330,35 @@ export function createJwxtBatch(client: SchoolClient, persist: Persist, clock: C
       return { term: value, items: [...personal.rows.map(parseAdjustment), ...campus.rows.map(parseCampusAdjustment)].filter(present) };
     },
   };
-  return { fetch, term, calls, student: () => student };
+
+  async function fetchTermModules(requested: readonly TermModule[], selection: TermSelection | { error: unknown },
+    pending: Map<string, Promise<TermResult<TermModule>>>, state: () => SavedState | undefined): Promise<TermResponses> {
+    function loadTerm<K extends TermModule>(target: string, key: K, read: () => Promise<JwxtResult[K]>): Promise<TermResult<K>> {
+      const id = JSON.stringify([target, key]);
+      const waiting = pending.get(id);
+      if (waiting) return waiting as Promise<TermResult<K>>;
+      const task = read().then(value => ({ value }), (error: unknown) => ({ error }))
+        .finally(() => { if (pending.get(id) === task) pending.delete(id); });
+      pending.set(id, task);
+      return task;
+    }
+    function load<K extends TermModule>(key: K): Promise<TermResult<K> | undefined> {
+      if (!requested.includes(key)) return Promise.resolve(undefined);
+      if ('error' in selection) return Promise.resolve({ error: selection.error });
+      return loadTerm(selection.value, key, fetch[key]);
+    }
+    const calendarTask = load('calendar');
+    const previousTask = requested.includes('exams') && 'value' in selection && !selection.unconfirmed
+      ? calendarTask.then(async result => {
+        const record = state();
+        if (!record) return;
+        const previous = previousExamTerm(record, selection.value, result && 'value' in result ? result.value : undefined, now());
+        if (previous) return { ...await loadTerm(previous, 'exams', () => examsForTerm(previous)), term: previous };
+      }) : undefined;
+    const [schedule, calendar, adjustments, exams, previousExams] = await Promise.all([
+      load('schedule'), calendarTask, load('adjustments'), load('exams'), previousTask,
+    ]);
+    return { schedule, calendar, adjustments, exams, previousExams };
+  }
+  return { fetch, term, fetchTermModules, calls, student: () => student };
 }

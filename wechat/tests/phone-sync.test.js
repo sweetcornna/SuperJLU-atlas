@@ -1,4 +1,5 @@
 const test=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm');
+const {readFileSync}=require('node:fs');
 const {boot,page,event}=require('./helpers');
 const {parse}=require('../miniprogram/services/phone-sync');
 const {calculate,selection}=require('../miniprogram/utils/grades');
@@ -24,7 +25,9 @@ function browserHarness({badOrigin=false,denyTerm=false,denyGrades=false,exams=[
 test('generated Safari bookmark reads school-only live endpoints and exports selected academic data through a user click',async()=>{
  const h=browserHarness();await h.run();assert.ok(h.requests.length>=10);assert.ok(h.requests.every(r=>r.url.startsWith(origin+'/jwapp/sys/')&&r.options.credentials==='same-origin'&&r.options.referrer.startsWith(origin+'/jwapp/sys/')));
  const area=h.all.find(e=>e.tag==='textarea');assert.ok(area);assert.equal(area.value.includes('private-student-id'),false);assert.equal(area.value.includes('private-plan-id'),false);assert.equal(h.copies.length,0);
+ assert.equal(JSON.parse(area.value.slice('SUPERJLU-PHONE-1\n'.length)).bookmarkVersion,2);
  const result=parse(area.value);assert.equal(result.snapshot.courses[0].name,'测试课程');assert.equal(result.snapshot.grades.length,1);assert.equal(result.snapshot.exams.length,1);assert.equal(result.snapshot.calendar.first_monday,'2026-08-31');assert.deepEqual(result.snapshot.failures,[]);
+ assert.equal(result.preview.bookmarkOutdated,false);
  await h.all.find(e=>e.tag==='button'&&e.textContent.startsWith('复制本次')).onclick();assert.equal(h.copies[0],area.value);
 });
 test('Safari bookmark refuses other origins and never exports a rejected school response as success',async()=>{
@@ -103,9 +106,15 @@ test('phone packet validation rejects stale, oversized, malformed and incomplete
  const missing=structuredClone(p);missing.data.module_updated={};assert.throws(()=>parse(encode(missing)),/没有成功读取课表/);
  const extra=structuredClone(p);extra.secret='private-token';extra.data.courses[0].student='private-id';assert.equal(JSON.stringify(parse(encode(extra))).includes('private-'),false);
 });
-test('phone import previews without writes, requires consent and confirmation, then replaces all old account data',async()=>{
+test('C10-4：无版本或低版本书签显示升级提示，仍可确认导入',async()=>{
  const {app,storage,calls}=await boot('real');const p=page('browser-sync'),old={courses:[{name:'old account'}],grades:[{name:'old grade'}],updated:'old'};await storage.set('cache.real',old);await storage.set('selection.real',{old:true});
- wx.getClipboardData=o=>o.success({data:encode(fixture())});p.paste();assert.equal(p.data.preview.courses,1);assert.equal((await storage.get('cache.real')).updated,'old');p.apply();assert.match(p.data.error,/同意/);
+ const markup=readFileSync(require.resolve('../miniprogram/pages/browser-sync/index.wxml'),'utf8');
+ assert.ok(markup.includes('wx:if="{{preview.bookmarkOutdated}}">书签已更新，请替换书签后重新读取以获得完整成绩'));
+ for(const bookmarkVersion of [undefined,1]){
+  wx.getClipboardData=o=>o.success({data:encode({...fixture(),bookmarkVersion})});
+  p.paste();assert.equal(p.data.preview.bookmarkOutdated,true);assert.equal(p.data.preview.courses,1);
+ }
+ assert.equal((await storage.get('cache.real')).updated,'old');p.apply();assert.match(p.data.error,/同意/);
  p.agree(event({},['local']));p.apply();assert.equal((await storage.get('cache.real')).updated,'old');await calls.findLast(c=>c[0]==='modal')[1].success({confirm:true});
  assert.equal(app.globalData.snapshot.courses[0].name,'测试课程');assert.equal(app.globalData.snapshot.grades.length,0);assert.equal(app.globalData.schoolLoggedIn,false);assert.equal(await storage.get('selection.real'),undefined);assert.equal(p.packet,null);
  assert.equal(calls.findLast(c=>c[0]==='clipboard')[1].data,'');assert.match(p.data.clipboardStatus,/已清除/);
@@ -168,7 +177,9 @@ test('phone packet variations preserve grade identities and date-only exams and 
   p.data.exams=[{name:'考试'+i,...(i%2?{date:day}:{start:day+'T00:00'})}];
   p.data.module_updated.exams=p.capturedAt;
   p.data.cohort=2000+i;
-  const {snapshot}=parse(encode(p));
+  p.bookmarkVersion=[undefined,1,2,3][i%4];
+  const {snapshot,preview}=parse(encode(p));
+  assert.equal(preview.bookmarkOutdated,i%4<2);
   const expected=makeGrades(p.data.grades.map(g=>({name:g.name,credit:g.credit,term:g.term,scoreText:g.score,nature:g.nature,reportedPoint:g.jw_point})));
   assert.deepEqual(snapshot.grades.map(g=>g.key),expected.map(g=>g.key));
   const [exam]=examList(snapshot.exams,Date.parse(day+'T23:59:00+08:00'));

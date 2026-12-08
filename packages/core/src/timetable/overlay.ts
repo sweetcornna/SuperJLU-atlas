@@ -203,11 +203,11 @@ export function applyOverlay(base: TimetableSlot[], ops: LegacyOp[]) {
       }
       if (operation.op !== 'edit' && operation.op !== 'hide') throw new Error();
       const subset = operation.weeks?.length ? uniqueWeeks(operation.weeks.map(Number)) : null;
-      const target = findTarget(slots, operation);
+      const targets = matchingTargets(slots, operation);
       let hits = 0;
       let changed = false;
       const next = flatMap(slots, slot => {
-        const selected = slot === target ? slot.weeks.filter(week => !subset || subset.includes(week)) : [];
+        const selected = targets.includes(slot) ? slot.weeks.filter(week => !subset || subset.includes(week)) : [];
         if (!selected.length) return [slot];
         hits++;
         const saved = operation.base;
@@ -278,26 +278,34 @@ export function changeOverlay(ops: LegacyOp[], slots: TimetableSlot[], action: O
   return [...ops, decodeOp({ ...target, op: 'edit', set })];
 }
 
-function findTarget(slots: TimetableSlot[], item: Target) {
+function matchingTargets(slots: TimetableSlot[], item: Target) {
   const exact = item.slotId && slots.find(slot => slot.id === item.slotId);
-  if (exact) return exact;
-  const matches = slots.filter(slot => {
+  if (exact) return [exact];
+  const match = targetPattern.exec(item.target)!;
+  const [weekday, start, end] = match.slice(1).map(Number);
+  let matches = slots.filter(slot => {
     if (slot.source !== 'school') return false;
     if (!item.jxbid || !slot.classId) return !item.slotId && keyFor(slot) === item.target;
-    if (item.jxbid !== slot.classId) return false;
-    if (item.base) return datesEqual(item.base.weeks, slot.weeks);
-    // Older backups may have only the class and timetable position.
-    const match = targetPattern.exec(item.target);
-    return !item.slotId && !!match && Number(match[1]) === slot.weekday &&
-      Number(match[2]) === slot.periods[0] && Number(match[3]) === slot.periods[1];
+    return item.jxbid === slot.classId && weekday === slot.weekday && start === slot.periods[0] && end === slot.periods[1];
   });
-  return matches.length === 1 ? matches[0] : undefined;
+  // v1 edits cover all official rows at that position, subject to the selected weeks.
+  if (!item.slotId || matches.length <= 1) return matches;
+  const saved = item.base;
+  if (saved) {
+    const weeks = matches.filter(slot => datesEqual(saved.weeks, slot.weeks));
+    if (weeks.length) matches = weeks;
+    if (matches.length > 1) {
+      const rooms = matches.filter(slot => saved.location === slot.place);
+      if (rooms.length) matches = rooms;
+    }
+  }
+  return matches.length === 1 ? matches : [];
 }
 
 function resolveEdit(item: LegacyOp, action: 'ack' | 'detach', slots: TimetableSlot[]): LegacyOp | null {
   if (item.op === 'add') throw new Error('此操作适用于教务课表修改');
   if (action === 'ack') {
-    const current = findTarget(slots, item);
+    const [current] = matchingTargets(slots, item);
     return current ? { ...item, quiet: undefined, base: { weeks: current.weeks, location: current.place, teacher: current.teacher } }
       : { ...item, quiet: true };
   }
