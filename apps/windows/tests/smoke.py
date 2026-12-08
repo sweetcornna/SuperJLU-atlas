@@ -3,6 +3,7 @@ import base64
 import ctypes
 from ctypes import wintypes
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import gzip
 import json
 from pathlib import Path
 import subprocess
@@ -45,6 +46,14 @@ class Fake(BaseHTTPRequestHandler):
             self.send_header("Location", "/target")
             self.send_header("Set-Cookie", "two=2; Path=/")
             self.finish_body()
+        elif self.path == "/gzip":
+            self.send_response(200)
+            self.send_header("Content-Encoding", "gzip")
+            self.finish_body(gzip.compress(b"a" * 65536))
+        elif self.path == "/gzip-over-default":
+            self.send_response(200)
+            self.send_header("Content-Encoding", "gzip")
+            self.finish_body(gzip.compress(b"a" * (24 * 1024 * 1024 + 1)))
         elif self.path == "/parallel":
             try:
                 self.parallel.wait(timeout=3)
