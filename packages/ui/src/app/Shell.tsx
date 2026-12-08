@@ -110,6 +110,10 @@ export function Shell() {
         )}
         <main class="main" id="main">
           {!st.network.online && <div class="offline-pill t-footnote" role="status"><svg class="icon sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-wifi-off" /></svg>离线 · 显示的是本机数据</div>}
+          {st.persistence?.state === 'error' && (
+            // 契约 v1.1：本机写盘失败（核心会在 pause 等时机重试）。不打扰：不挡操作、不弹窗，只在顶部挂一枚提示
+            <div class={'save-pill t-footnote' + (st.network.online ? '' : ' below')} role="status"><svg class="icon sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-alert" /></svg>修改未保存 · 正在重试<span class="vh">：最近的修改没有写入本机存储，应用会自动重试{st.persistence.message ? '（' + st.persistence.message + '）' : ''}</span></div>
+          )}
           {st.demo && <div class="demo-pill t-caption" role="status">演示数据</div>}
           {n.visited.map(id => <TabView key={id} id={id} active={id === n.tab} stack={n.stacks[id]} />)}
         </main>

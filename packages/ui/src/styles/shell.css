@@ -27,8 +27,11 @@ html[data-form=desktop] .pushed .page-head{padding-top:calc(var(--top-inset) + 5
 .nav-tabs .page{padding-bottom:calc(var(--tabbar-h) + var(--safe-bottom) + var(--sp-6))}
 html[data-form=desktop] .page{padding-bottom:var(--sp-10)}
 
-.offline-pill,.demo-pill{position:absolute;z-index:calc(var(--z-sticky) + 2);left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:var(--sp-1);padding:4px var(--sp-3);border-radius:var(--r-pill);pointer-events:none}
+.offline-pill,.demo-pill,.save-pill{position:absolute;z-index:calc(var(--z-sticky) + 2);left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:var(--sp-1);padding:4px var(--sp-3);border-radius:var(--r-pill);pointer-events:none}
 .offline-pill{top:calc(var(--safe-top) + 4px);background:var(--ink);color:var(--bg)}
+.save-pill{top:calc(var(--safe-top) + 4px);background:var(--warn-soft);color:var(--ink);box-shadow:inset 0 0 0 1px var(--warn);white-space:nowrap}
+.save-pill .icon{color:var(--warn)}
+.save-pill.below{top:calc(var(--safe-top) + 40px)}
 .demo-pill{top:calc(var(--safe-top) + var(--top-inset) + 4px);background:var(--warn-soft);color:var(--warn);font-weight:600}
 html[data-form=desktop] .demo-pill{top:auto;bottom:16px;left:auto;right:16px;transform:none}
 

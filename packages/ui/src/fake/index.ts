@@ -40,7 +40,7 @@ function gradesFrom(rows: typeof D.GRADE_ROWS): Grade[] {
  *   exams: 'none'  已登录但教务没有考试安排
  *   errors: { 模块: 错误码 }   启动时这些模块处于同步失败
  */
-export interface FakeKnobs { grades?: number; academic?: 'ok' | 'unknown' | 'fail'; exams?: 'none'; errors?: Partial<Record<ModuleId, UserError['code']>> }
+export interface FakeKnobs { grades?: number; academic?: 'ok' | 'unknown' | 'fail'; exams?: 'none'; errors?: Partial<Record<ModuleId, UserError['code']>>; persistence?: 'error' | 'pending' }
 const knobs = (): FakeKnobs => ((globalThis as { __SJ_FAKE__?: FakeKnobs }).__SJ_FAKE__ ?? {});
 
 /** FakeApp 的极简 CSV 导入（逗号分隔、UTF-8、无引号转义）：只为前端开发看导入报告；真实解析见 packages/core/src/import。 */
@@ -130,6 +130,7 @@ export function createSuperJLU(host: HostBridge, opts: FakeOptions = {}): SuperJ
   for (const [m, code] of Object.entries(knob.errors ?? {}) as [ModuleId, UserError['code']][]) {
     initial.sync = { ...initial.sync, [m]: { status: 'error', at: syncedAt, error: err(code, code === 'offline' ? '网络不可用，显示的是上次同步的数据' : code === 'session-expired' ? '登录已过期，显示的是上次同步的数据' : '教务暂时无法访问，请稍后重试') } };
   }
+  if (knob.persistence) initial.persistence = { state: knob.persistence, ...(knob.persistence === 'error' ? { message: '磁盘空间不足（FakeApp 模拟）' } : {}) };
   const state = createStore(initial);
   let schoolGrades = initial.grades;
   const set = (patch: Partial<AppState>) => state.update(s => ({ ...s, ...patch }));
