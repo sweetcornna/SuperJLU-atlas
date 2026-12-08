@@ -3,6 +3,7 @@
 namespace {
 std::vector<int> calls;
 bool fail_flush;
+std::vector<DWORD> replace_errors;
 
 BOOL flush(HANDLE file) {
     calls.push_back(1);
@@ -13,6 +14,12 @@ BOOL flush(HANDLE file) {
 
 BOOL replace(LPCWSTR from, LPCWSTR to, DWORD flags) {
     calls.push_back(2);
+    if (!replace_errors.empty()) {
+        const auto error = replace_errors.front();
+        replace_errors.erase(replace_errors.begin());
+        SetLastError(error);
+        return FALSE;
+    }
     return MoveFileExW(from, to, flags);
 }
 }
@@ -43,4 +50,21 @@ void test_durable_write(const atlas::fs::path& directory) {
     require(rejected && calls == std::vector{1}, L"test", L"R3W-10: replaced after failed flush");
     require(read_file(path) == Bytes{'o', 'l', 'd'}, L"test", L"R3W-10: lost existing record");
     fail_flush = false;
+
+    calls.clear();
+    replace_errors = {ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION};
+    atomic_write(path, "new");
+    require(calls == std::vector{1, 2, 2, 2} && read_file(path) == Bytes{'n', 'e', 'w'},
+            L"test", L"R6W-2: transient replacement failure lost the write");
+
+    calls.clear();
+    replace_errors = {ERROR_DISK_FULL};
+    rejected = false;
+    try {
+        atomic_write(path, "other");
+    } catch (const HostError& error) {
+        rejected = error.message.find(path.native()) != std::wstring::npos;
+    }
+    require(rejected && calls == std::vector{1, 2} && read_file(path) == Bytes{'n', 'e', 'w'},
+            L"test", L"R6W-2: permanent replacement error must report the target");
 }

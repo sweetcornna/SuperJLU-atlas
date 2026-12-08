@@ -283,6 +283,16 @@ async function run() {
     }
   });
   const ok = results.every(result => result.ok);
+  await test('R6W-4 store.clearAll clears an already empty archive', async () => {
+    await call('store.clearAll');
+    const old = await call('store.getVersioned', 'absent');
+    check(old.value === null && (await call('store.list')).length === 0, '活动档案没有清空');
+    await call('store.clearAll');
+    const current = await call('store.getVersioned', 'absent');
+    check(current.rev > old.rev && await call('store.compareAndSet', 'absent', old.rev, 1) === null,
+      '空档案重置没有递增代次');
+    check(events.some(event => event.type === 'storeChanged' && event.names.includes('core_state')), '没有通知档案变更');
+  });
   document.getElementById('status').textContent = `${results.filter(test => test.ok).length} / ${results.length} 项通过`;
   await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   await call('test.complete', { ok, results, events });

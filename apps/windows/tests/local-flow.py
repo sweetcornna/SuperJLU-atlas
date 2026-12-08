@@ -2,6 +2,7 @@
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import base64
+from contextlib import contextmanager
 import ctypes
 from concurrent.futures import ThreadPoolExecutor
 from ctypes import wintypes
@@ -49,6 +50,22 @@ def wait_for(process, predicate, detail):
         if process.poll() is not None or monotonic() >= deadline:
             raise AssertionError(detail)
         Event().wait(.05)
+
+
+@contextmanager
+def held_file(path, share):
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                                  ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    kernel.CreateFileW.restype = wintypes.HANDLE
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel.CreateFileW(str(path), 0x80000000, share, None, 3, 0, None)
+    if handle == ctypes.c_void_p(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        yield
+    finally:
+        kernel.CloseHandle(handle)
 
 
 def generate_legacy():
@@ -177,10 +194,30 @@ def run(exe, base, backend):
     print("PASS R3W-11 v1 Python files, encrypted account, schedule, edits, grades and subscriptions, "
           f"migration report, GUI restart and {len(original)} identical v1 SHA-256 hashes", flush=True)
 
-    # A real CLI writer runs while the GUI holds its previously loaded archive.
+    # The old atomic replacement of this diagnostic log fails under a reader
+    # that shares reading and writing but does not allow deletion.
+    cli_log = root / "startup-headless.log"
+    cli_log.write_text("R6W-2 fixture\n", encoding="utf-8")
+    with held_file(cli_log, 3):
+        help_result = subprocess.run([exe, "--local-cli", root, "--help"],
+                                     text=True, encoding="utf-8", capture_output=True, timeout=30)
+    assert help_result.returncode == 0 and help_result.stdout, ("R6W-2 startup-headless.log", help_result)
+    assert "process_start_to_ui_ready_ms=" in cli_log.read_text(encoding="utf-8")
+    print("PASS R6W-2: CLI startup diagnostics under a reader that denies replacement", flush=True)
+
+    # A filesystem change arrives while another encrypted record is exclusively open.
+    watch_probe = root / "store/v-watch-probe.enc"
+    write_record(watch_probe, key, "watch-probe", {})
     process = gui("storage")
     try:
         wait_for(process, (root / "storage-checkpoint.json").exists, "GUI did not load its initial archive")
+        with held_file(watch_probe, 0):
+            gone = root / "store/v-gone.enc"
+            write_record(gone, key, "gone", {})
+            Event().wait(.5)
+            assert process.poll() is None, "R6W-1: a sharing violation closed the GUI"
+        wait_for(process, (root / "rescan-checkpoint.json").exists,
+                 "R6W-1: GUI did not rescan after the file was released")
         def add(keyword):
             result = subprocess.run(
                 [exe, "--local-cli", root, "oa", "subscribe", "add", "-k", keyword, "--json"],
@@ -198,7 +235,7 @@ def run(exe, base, backend):
         if process.poll() is None:
             process.kill()
             process.wait()
-    print("PASS storeChanged + store-cas: resident GUI and two CLI writers retained all changes", flush=True)
+    print("PASS R6W-1/2 storeChanged + store-cas: GUI recovered and two CLI writers retained all changes", flush=True)
     readonly_mcp("saved profile", {"迁移离线订阅", "CLI 外部写入", "CLI 同时写入"})
 
     csv = legacy / "data/schedule.csv"
@@ -305,6 +342,21 @@ def run(exe, base, backend):
                 reset_app.kill()
                 reset_app.wait()
     print("PASS storageReset: corrupt and key-missing ciphertext preserved in quarantine", flush=True)
+
+    for mode in ("cli", "tray"):
+        data = bytearray(archive_path.read_bytes())
+        data[-1] ^= 1
+        archive_path.write_bytes(data)
+        if mode == "cli":
+            cli = subprocess.run([exe, "--local-cli", root, "--help"], capture_output=True, timeout=30)
+            assert cli.returncode == 0, cli
+        else:
+            assert gui("tray-measure").wait(timeout=30) == 0
+        recovered_key = base64.b64decode(backend.get_password(root.name, "storage-key"))
+        assert archive_path.exists(), f"R6W-3 {mode}: core did not persist a reset"
+        assert read_record(archive_path, recovered_key, "core_state")["storageReset"]["reason"] == "corrupt", mode
+        assert json.loads((root / "storage-generation.json").read_text())["pending"] is False, mode
+    print("PASS R6W-3: GUI, CLI and tray core persisted the cold-start reset", flush=True)
 
 
 if __name__ == "__main__":

@@ -56,10 +56,17 @@ static void test_recovery(const fs::path& root, const std::wstring& service) {
     fs::rename(path, quarantined);
     check_win(CredDeleteW(service.c_str(), CRED_TYPE_GENERIC, 0), L"test", L"remove synthetic key");
     atomic_write(root / L"storage-generation.json",
-                 R"({"generation":2,"phase":"key","reason":"key-missing","pending":true})");
+                 R"({"generation":2,"phase":"isolate","reason":"key-missing","pending":true})");
+    expect(WaitForSingleObject(changes.event(), 5000) == WAIT_OBJECT_0, L"R6W-5: missing isolation notification");
+    set_storage_test_directory_status(ERROR_SUCCESS, ERROR_SUCCESS, true);
+    expect(changes.take().reset_changed && gui.reset_state().generation == 2,
+           L"R6W-5: interrupted isolation did not invalidate the resident archive");
     cli.recover();
     expect(cli.pending_reset() == L"key-missing" && read_credential(service).has_value() &&
            fs::exists(quarantined), L"R5W-4: startup did not finish the interrupted isolation");
+    expect(WaitForSingleObject(changes.event(), 5000) == WAIT_OBJECT_0, L"R6W-5: missing recovery notification");
+    set_storage_test_directory_status(ERROR_SUCCESS, ERROR_SUCCESS, true);
+    expect(changes.take().reset_changed, L"R6W-5: completed isolation did not renew the tray");
     const auto key = read_credential(service);
     cli.set(L"core_state", object({{L"storageReset", object({{L"reason", str(L"key-missing")}})}}), true);
     expect(!gui.pending_reset() && gui.reset_state().generation == 2 && gui.reset_state().reason == L"key-missing",
