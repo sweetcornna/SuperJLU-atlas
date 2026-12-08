@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Native GTK/WebKit integration with private XDG directories and a private D-Bus session."""
 import base64
-from configparser import ConfigParser
 import json
 import os
 from pathlib import Path
@@ -13,9 +12,10 @@ from uuid import uuid4
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from keyring.backends.SecretService import Keyring
-from secretstorage import dbus_init, get_default_collection, search_items
+from secretstorage import dbus_init, get_default_collection
 
 from mcp_readonly import check_mcp_readonly
+from r5_reset import atlas_item, atlas_key, check_storage_reset
 
 exe, output = (Path(arg).resolve() for arg in sys.argv[1:])
 output.mkdir(parents=True, exist_ok=True)
@@ -65,19 +65,6 @@ def until(check, label, seconds=15):
 
 def call(*args):
     return subprocess.check_output(args, text=True, stderr=subprocess.STDOUT)
-
-
-def atlas_item(profile, bus):
-    binding = ConfigParser()
-    binding.read(profile / 'superjlu-atlas/.store-profile')
-    profile_id = binding['Store']['key']
-    item, = get_default_collection(bus).search_items({'service': 'superjlu-atlas', 'profile': profile_id})
-    return item
-
-
-def atlas_key(profile):
-    with dbus_init() as bus:
-        return base64.b64decode(atlas_item(profile, bus).get_secret())
 
 
 def descendant(pid, command):
@@ -247,70 +234,7 @@ with (output / 'app.log').open('w') as log, (output / 'mock.log').open('w') as f
                     app.wait(timeout=10)
         (output / 'portal-case').unlink()
         print('R6L-4 · portal delivery at unknown permission and explicit delivery rejection')
-        for reason in ('corrupt', 'key-missing'):
-            test_config = config.parent / reason
-            env = {**os.environ, 'XDG_CONFIG_HOME': str(test_config)}
-            subprocess.run([exe.with_name('storage-service-test'), '--call', 'store.set', '["core_state", {}]'],
-                           env=env, check=True, capture_output=True)
-            state = test_config / 'superjlu-atlas/store/core_state.enc'
-            if reason == 'key-missing':
-                with dbus_init() as secret_bus:
-                    item = atlas_item(test_config, secret_bus)
-                    attributes = item.get_attributes()
-                    match = {'service': attributes['service'], 'profile': attributes['profile']}
-                    item.delete()
-                    assert not list(search_items(secret_bus, match)), 'key deletion was not visible'
-            else:
-                raw = state.read_bytes()
-                state.write_bytes(raw[:-1] + bytes([raw[-1] ^ 1]))
-            damaged = state.read_bytes()
-            probe = state.parents[1] / 'prefs/startup-reset-check.json'
-            probe.parent.mkdir()
-            probe.write_text('true')
-            early_log = output / f'{reason}-early.log'
-            with early_log.open('w') as stream:
-                started = time.monotonic()
-                app = subprocess.Popen([exe, '--testpage'], env=env, stdout=stream, stderr=stream)
-                try:
-                    def first_reply():
-                        for line in early_log.read_text().splitlines():
-                            if line.startswith('R5L-3 '):
-                                return line
-                        if app.poll() is not None:
-                            raise RuntimeError(f'{reason}: app exited with status {app.returncode}')
-
-                    line = until(first_reply, f'{reason} first storage reply')
-                    assert line == f'R5L-3 before first read reply: {reason}', line
-                    assert 'ui.ready' not in early_log.read_text()
-                    elapsed = (time.monotonic() - started) * 1000
-                finally:
-                    app.kill()
-                    app.wait(timeout=10)
-            print(f'R5L-3 · {reason} delivered before the first read reply ({elapsed:.0f} ms); killed before ui.ready',
-                  flush=True)
-            with (output / f'{reason}.log').open('w') as reset_log:
-                app = subprocess.Popen([exe], env=env, stdout=reset_log, stderr=reset_log)
-                try:
-                    until(lambda: 'SuperJLU ui.ready' in (output / f'{reason}.log').read_text(), reason)
-
-                    def reset_saved():
-                        if not state.exists():
-                            return False
-                        raw = state.read_bytes()
-                        clear = AESGCM(atlas_key(test_config)).decrypt(raw[5:17], raw[17:], b'jlu-toolkit:core_state')
-                        binding = ConfigParser()
-                        binding.read(state.parents[1] / '.store-profile')
-                        archive = json.loads(clear[9:])
-                        return archive.get('storageReset', {}).get('reason') == reason and (
-                            archive.get('legacyMigrationBlocked') and not binding.getboolean('Store', 'pending'))
-
-                    until(reset_saved, f'{reason} persisted by the real UI core and acknowledged')
-                    archived, = state.parents[1].glob(f'store-reset-{reason}-*/core_state.enc')
-                    assert archived.read_bytes() == damaged
-                    print(f'R5L-3 · {reason} survives process death and is acknowledged after ui.ready')
-                finally:
-                    app.terminate()
-                    app.wait(timeout=10)
+        check_storage_reset(exe, output)
     finally:
         if app and app.poll() is None:
             app.terminate()
