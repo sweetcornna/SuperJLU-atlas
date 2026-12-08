@@ -22,9 +22,10 @@ final class StoreEvents {
     // Accessed only on the state executor.
     private final Map<String, byte[]> known = new HashMap<>();
     private FileObserver parent, records, control;
+    private long revisionBase;
     private boolean closed;
 
-    record Change(Map<String, String> sources, HostStore.ResetNotice reset) {}
+    record Change(Map<String, String> sources, HostStore.ResetNotice reset, boolean generationChanged) {}
 
     StoreEvents(HostStore store, Executor worker, Consumer<Change> deliver) {
         this.store = store;
@@ -48,7 +49,8 @@ final class StoreEvents {
                         if (store.publicDir.getName().equals(path)) worker.execute(() -> scan(null, flags, false));
                     });
                     control = watch(store.controlDir, (flags, path) -> {
-                        if ("storage-reset.moving".equals(path) || "storage-reset.pending".equals(path)) {
+                        if ("storage-reset.moving".equals(path) || "storage-reset.pending".equals(path)
+                                || store.generation.getName().equals(path)) {
                             worker.execute(() -> scan(null, 0, false));
                         }
                     });
@@ -75,6 +77,9 @@ final class StoreEvents {
                 } else {
                     collect(name, event, changed);
                 }
+                long base = store.revisionBase();
+                boolean generationChanged = base != revisionBase;
+                revisionBase = base;
                 if (initial) return null;
                 HostStore.ResetNotice reset = null;
                 try {
@@ -82,9 +87,11 @@ final class StoreEvents {
                 } catch (Exception error) {
                     Log.e("SuperJLUStore", "Could not read storage reset notice", error);
                 }
-                return new Change(changed, reset);
+                return new Change(changed, reset, generationChanged);
             });
-            if (change != null && (!change.sources().isEmpty() || change.reset() != null)) deliver.accept(change);
+            if (change != null && (change.generationChanged() || !change.sources().isEmpty() || change.reset() != null)) {
+                deliver.accept(change);
+            }
         } catch (Exception error) {
             Log.e("SuperJLUStore", "Could not observe store changes", error);
         }

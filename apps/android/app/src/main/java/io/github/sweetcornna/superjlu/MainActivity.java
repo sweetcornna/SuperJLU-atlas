@@ -48,6 +48,7 @@ public final class MainActivity extends Activity {
     private String inFlightResetId;
     private final LinkedHashMap<String, JSONObject> pendingEvents = new LinkedHashMap<>();
     private final LinkedHashSet<String> pendingStoreNames = new LinkedHashSet<>();
+    private boolean pendingStoreGeneration;
     private JSONObject network;
     private ConnectivityManager connectivity;
     private HostProtocol bridge;
@@ -388,6 +389,7 @@ public final class MainActivity extends Activity {
     private void onStoreChanged(StoreEvents.Change change) {
         if (isDestroyed()) return;
         if (uiReady) sendStorageReset(change.reset());
+        pendingStoreGeneration |= change.generationChanged();
         change.sources().forEach((name, source) -> {
             if (!bridge.storeSource.equals(source)) pendingStoreNames.add(name);
         });
@@ -395,9 +397,10 @@ public final class MainActivity extends Activity {
     }
 
     private void flushStoreNames() {
-        if (!uiReady || pendingStoreNames.isEmpty()) return;
+        if (!uiReady || pendingStoreNames.isEmpty() && !pendingStoreGeneration) return;
         sendEvent(WireJson.object("type", "storeChanged", "names", new JSONArray(pendingStoreNames)));
         pendingStoreNames.clear();
+        pendingStoreGeneration = false;
     }
 
     private void dispatchStorageReset() {

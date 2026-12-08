@@ -112,6 +112,7 @@ final class HostProtocol {
             case "store.set" -> run(app.state, reply, () -> { app.store.set(a.getString(0), a.get(1), storeSource); return null; });
             case "store.delete" -> run(app.state, reply, () -> { app.store.delete(a.getString(0), storeSource); return null; });
             case "store.list" -> readStore(reply, () -> app.store.list());
+            case "store.clearAll" -> run(app.state, reply, () -> { app.store.clearAll(); return null; });
             case "store.getVersioned" -> readStore(reply, () -> {
                 var record = app.store.getVersioned(a.getString(0));
                 return WireJson.object("value", record.value(), "rev", record.rev());
@@ -132,10 +133,6 @@ final class HostProtocol {
             case "prefs.get" -> run(app.state, reply, () -> app.store.pref(a.getString(0)));
             case "prefs.set" -> run(app.state, reply, () -> {
                 String name = a.getString(0);
-                if (name.equals("android-reset-local-storage") && a.getBoolean(1)) {
-                    app.store.resetLocal();
-                    return null;
-                }
                 app.store.pref(name, a.get(1));
                 if (name.equals("lockscreennextclass")) {
                     Widgets.refresh(app);

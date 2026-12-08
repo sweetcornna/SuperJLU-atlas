@@ -72,6 +72,7 @@ public final class HostRegression extends Instrumentation {
                 case "R6A-5" -> commitForgottenAccount();
                 case "R6A-5-restart" -> finishForgottenAccountCleanup();
                 case "R6A-6" -> damagedLegacyHeaderCannotBlockManualReset();
+                case "clear-all-key-missing", "clear-all-corrupt", "clear-all-empty" -> clearAllFromWebView();
                 case "S3" -> staleCasCannotCrossAReset();
                 case "S7" -> silentFileChangesReachPage();
                 case "v13-ui-failed-reload" -> failedPageCanReloadAndReconnect();
@@ -186,7 +187,7 @@ public final class HostRegression extends Instrumentation {
 
         writer = new HostStore(fixture);
         long previous = writer.getVersioned("sample").rev();
-        writer.resetLocal();
+        writer.clearAll();
         writer.set("sample", "fresh", null);
         check(reader.compareAndSet("sample", previous, "stale", null) == null, "old CAS survived manual reset");
         check(reader.getVersioned("sample").rev() > previous, "manual reset reused a revision");
@@ -220,6 +221,112 @@ public final class HostRegression extends Instrumentation {
         check(oldStore.get("sample") == JSONObject.NULL, "old JLUT2 file was not isolated");
         oldStore.set("sample", "new", null);
         check(oldStore.getVersioned("sample").rev() > legacyRevision, "legacy revision reused");
+    }
+
+    private void clearAllFromWebView() throws Exception {
+        String fixtureId = java.util.UUID.randomUUID().toString();
+        var fixture = storeFixture(fixtureId);
+        var store = new HostStore(fixture);
+        boolean empty = name.equals("clear-all-empty");
+        if (!empty) store.set("sample", "old account", null);
+        long stale = store.getVersioned("sample").rev();
+        long staleMissing = store.getVersioned("unused").rev();
+        var archive = archiveFixture(fixture, "previous", 0);
+        var pending = new File(fixture.getNoBackupFilesDir(), "storage-reset.pending");
+        Files.write(pending.toPath(), WireJson.object("reason", "corrupt", "directory", archive.getName())
+                .toString().getBytes(StandardCharsets.UTF_8));
+
+        app().store = store;
+        store.pref("lockscreennextclass", true);
+        check(store.recordScheduleNotice(123L), "fixture notice history");
+        launch();
+        waitFor(() -> "\"function\"".equals(webValue("typeof fixtureCall")));
+        webValue("fixtureCall('ui.ready'); true");
+        waitFor(this::pageVisible);
+        app().state.submit(() -> {
+            Widgets.publish(app(), WireJson.object("v", 2, "timezone", "Asia/Shanghai",
+                    "generatedAt", Instant.now().toString(), "termStart", "2026-01-01",
+                    "sessions", new JSONArray(), "strings", new JSONObject(), "theme", new JSONObject()));
+            Reminders.replace(app(), new JSONArray().put(reminder("clear-all-future", 180)));
+            Reminders.show(app(), reminder("clear-all-posted", 0));
+            return null;
+        }).get();
+        var wrapped = new File(fixture.getFilesDir(), "host/storage-key.wrapped");
+        var binding = StoreCodec.binding(Files.readAllBytes(wrapped.toPath()));
+        var deviceKeys = java.security.KeyStore.getInstance("AndroidKeyStore");
+        deviceKeys.load(null);
+        check(deviceKeys.containsAlias(binding.alias()), "fixture wrapping alias missing");
+        check(alarmScheduled("ReminderReceiver") && alarmScheduled(WidgetReceiver.TICK), "fixture alarms missing");
+        waitFor(() -> notification("clear-all-posted") != null);
+
+        var sockets = new ArrayBlockingQueue<android.os.Messenger>(1);
+        var events = new ArrayBlockingQueue<Bundle>(8);
+        var connection = new android.content.ServiceConnection() {
+            public void onServiceConnected(android.content.ComponentName name, android.os.IBinder binder) {
+                sockets.add(new android.os.Messenger(binder));
+            }
+            public void onServiceDisconnected(android.content.ComponentName name) {}
+        };
+        check(activity.bindService(new Intent(activity, StoreRaceService.class), connection,
+                android.content.Context.BIND_AUTO_CREATE), "bind observer process");
+        try {
+            var observer = sockets.poll(5, TimeUnit.SECONDS);
+            check(observer != null, "observer process did not bind");
+            var request = android.os.Message.obtain(null, StoreRaceService.WATCH);
+            request.getData().putString("fixture", fixtureId);
+            request.replyTo = new android.os.Messenger(new android.os.Handler(android.os.Looper.getMainLooper(), response -> {
+                events.add(response.getData());
+                return true;
+            }));
+            observer.send(request);
+            var ready = events.poll(5, TimeUnit.SECONDS);
+            check(ready != null && ready.containsKey("pid") && ready.getInt("pid") != android.os.Process.myPid(),
+                    "file observer is not in a second process");
+
+            if (name.equals("clear-all-key-missing")) {
+                byte[] missing = StoreCodec.bind(java.util.UUID.randomUUID(), binding.envelope());
+                check(!deviceKeys.containsAlias(StoreCodec.binding(missing).alias()), "bound alias exists");
+                Files.write(wrapped.toPath(), missing);
+            } else if (!empty) {
+                Files.write(wrapped.toPath(), new byte[]{0});
+            }
+
+            webValue("fixtureEvents.length = 0; window.clearStarted = performance.now();"
+                    + "fixtureCall('store.clearAll').then("
+                    + "() => window.cleared = performance.now() - clearStarted, e => window.clearError = e); true");
+            waitFor(() -> "true".equals(webValue("window.cleared !== undefined || window.clearError !== undefined")));
+            check("null".equals(webValue("window.clearError ?? null")), "clearAll failed: " + webValue("window.clearError"));
+            var event = events.poll(5, TimeUnit.SECONDS);
+            check(event != null && event.containsKey("names"), "no storeChanged in observer process");
+            var names = Arrays.asList(event.getStringArray("names"));
+            check(empty ? names.isEmpty() : names.contains("sample"), "wrong changed names: " + names);
+            waitFor(() -> empty ? "true".equals(webValue("fixtureEvents.some(e => e.type === 'storeChanged' && !e.names.length)"))
+                    : storeEventIncludes("sample"));
+            android.util.Log.i("SuperJLUClearAll", name + " bridge_ms=" + webValue("window.cleared"));
+
+            check(!archive.exists() && !pending.exists(), "clearAll kept an archive or its reset marker");
+            check(!new File(fixture.getNoBackupFilesDir(), "storage-reset.moving").exists(), "clearAll left a journal");
+            check(!wrapped.exists() && !new File(fixture.getFilesDir(), "host/widget-snapshot.enc").exists()
+                    && !new File(fixture.getFilesDir(), "host/reminders.enc").exists(), "clearAll kept native files");
+            check(deviceKeys.containsAlias(binding.alias()), "clearAll removed the wrapping alias");
+            check(!alarmScheduled("ReminderReceiver") && !alarmScheduled(WidgetReceiver.TICK), "clearAll left alarms registered");
+            waitFor(() -> notification("clear-all-posted") == null);
+            check(store.recordScheduleNotice(123L), "clearAll kept schedule notice history");
+            var reopened = new HostStore(fixture);
+            check(reopened.list().length() == 0 && reopened.pendingReset() == null, "reopened old archive or notice");
+            check(reopened.getVersioned("sample").rev() > stale && reopened.getVersioned("unused").rev() > staleMissing,
+                    "clearAll did not advance the archive generation");
+            check(reopened.compareAndSet("sample", stale, "stale", null) == null
+                    && reopened.compareAndSet("unused", staleMissing, "stale", null) == null, "stale CAS wrote after clearAll");
+        } finally {
+            activity.unbindService(connection);
+        }
+    }
+
+    private boolean alarmScheduled(String tag) throws Exception {
+        String dump = shell("dumpsys alarm");
+        return dump.substring(0, dump.indexOf("Past-due non-wakeup alarms")).lines()
+                .anyMatch(line -> line.contains("tag=*walarm*:") && line.contains(tag));
     }
 
     private static void damageTag(File record) throws Exception {
@@ -485,7 +592,7 @@ public final class HostRegression extends Instrumentation {
         check(!new File(fixture.getNoBackupFilesDir(), "storage-reset.pending").exists(), "made a reset marker");
         keys.missing = false;
         check("saved".equals(new HostStore(fixture, keys).get("sample")), "could not read after recovery");
-        app().store.resetLocal();
+        app().store.clearAll();
         keys.unwrapFailures = 4;
         var failed = bridge(new HostProtocol(activity, operations()), "store.set", "sample", "new");
         check("crypto".equals(failed.getJSONObject("error").getString("code")), failed.toString());
@@ -620,7 +727,7 @@ public final class HostRegression extends Instrumentation {
         java.nio.ByteBuffer.wrap(blob).putLong(5, StoreCodec.MAX_REVISION);
         Files.write(record.toPath(), blob);
         var reopened = new HostStore(fixture, keys);
-        reopened.resetLocal();
+        reopened.clearAll();
         check(!record.exists(), "bad legacy record remained active");
         check(reopened.getVersioned("core_state").rev() == (1L << 32), "reset trusted an unauthenticated revision");
     }

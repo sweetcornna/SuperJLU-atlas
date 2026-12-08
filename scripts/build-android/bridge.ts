@@ -1,4 +1,5 @@
 import { createAndroidHost } from '../../packages/ui/src/bridge/android.ts';
+import { HostCallError, timeoutFor } from '../../packages/ui/src/bridge/rpc.ts';
 import type { AppInfo, HostBridge } from '../../packages/core/src/host.ts';
 import './android.css';
 
@@ -6,8 +7,13 @@ export function detectHostKind() { return 'android'; }
 
 export async function createHost(_kind: string, applySafeArea: (insets: AppInfo['safeArea']) => void) {
   const host = createAndroidHost(window, applySafeArea);
+  const clearAll = bindClearAll(window);
   // The native marker is acknowledged when the core's reset notice reaches disk.
   let receipt: { id: string; reason: string } | undefined;
+  host.store.clearAll = async () => {
+    await clearAll();
+    receipt = undefined;
+  };
   host.on(event => {
     if (event.type === 'storageReset' && 'resetId' in event && typeof event.resetId === 'string') {
       receipt = { id: event.resetId, reason: event.reason };
@@ -23,6 +29,40 @@ export async function createHost(_kind: string, applySafeArea: (insets: AppInfo[
   };
   watchFrameLoads(document, host);
   return host;
+}
+
+function bindClearAll(w: Window): () => Promise<void> {
+  const op = 'store.clearAll';
+  let sequence = 0;
+  const connected = new Promise<MessagePort>(resolve => {
+    function connect(event: MessageEvent) {
+      if (event.source || event.data !== 'superjlu:port' || !event.ports?.[0]) return;
+      w.removeEventListener('message', connect);
+      resolve(event.ports[0]);
+    }
+    w.addEventListener('message', connect);
+  });
+  return async () => {
+    const port = await connected;
+    // The shared RPC bridge owns numeric IDs on this port.
+    const id = `${op}:${++sequence}`;
+    return new Promise<void>((resolve, reject) => {
+      function receive(event: MessageEvent) {
+        const reply = JSON.parse(event.data);
+        if (reply.id !== id) return;
+        port.removeEventListener('message', receive);
+        clearTimeout(timer);
+        if (reply.ok) resolve();
+        else reject(new HostCallError(reply.error.code, reply.error.message, op));
+      }
+      const timer = setTimeout(() => {
+        port.removeEventListener('message', receive);
+        reject(new HostCallError('timeout', '宿主调用超时：' + op, op));
+      }, timeoutFor(op, []));
+      port.addEventListener('message', receive);
+      port.postMessage(JSON.stringify({ id, op, args: [] }));
+    });
+  };
 }
 
 // Chromium can block an iframe's navigation under CSP before WebView sees it. Hand off clicked links

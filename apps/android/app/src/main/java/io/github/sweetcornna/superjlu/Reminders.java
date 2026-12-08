@@ -88,8 +88,7 @@ final class Reminders {
 
     private static void arm(Context context, JSONArray pending) throws Exception {
         var alarm = context.getSystemService(AlarmManager.class);
-        var tick = PendingIntent.getBroadcast(context, 0, new Intent(context, ReminderReceiver.class),
-                PendingIntent.FLAG_IMMUTABLE);
+        var tick = tick(context);
         long earliest = Long.MAX_VALUE;
         for (int i = 0; i < pending.length(); i++) {
             earliest = Math.min(earliest, SchoolTime.parse(pending.getJSONObject(i).getString("at")));
@@ -102,6 +101,16 @@ final class Reminders {
         if (exact) alarm.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, earliest, tick);
         else alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, earliest, tick);
         if (BuildConfig.DEBUG) Log.i("SuperJLUReminder", "scheduled=" + pending.length() + " exact=" + exact + " next=" + earliest);
+    }
+
+    private static PendingIntent tick(Context context) {
+        return PendingIntent.getBroadcast(context, 0, new Intent(context, ReminderReceiver.class),
+                PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    static void clear(Context context) {
+        context.getSystemService(AlarmManager.class).cancel(tick(context));
+        manager(context).cancelAll();
     }
 
     static void show(Context context, JSONObject data) throws Exception {
