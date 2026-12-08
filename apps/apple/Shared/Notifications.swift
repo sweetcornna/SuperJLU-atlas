@@ -108,27 +108,32 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
     }
 
     #if os(iOS)
+    typealias BackgroundRefreshHandler = @MainActor (@escaping (Bool) -> Void) -> Task<Void, Never>
+
     func registerBackgroundRefresh() {
         guard !test else { return }
-        BGTaskScheduler.shared.register(forTaskWithIdentifier: Self.refreshID, using: .main) { task in
-            let operation = Task { @MainActor in
-                do {
-                    try await self.refreshFromBackground {
-                        self.arrangeRefill(true, at: .now.addingTimeInterval(15 * 60))
-                    }
-                    task.setTaskCompleted(success: !Task.isCancelled)
-                } catch {
-                    self.logger.error("Reminder refresh failed: \(error.localizedDescription, privacy: .public)")
-                    task.setTaskCompleted(success: false)
-                }
+        registerBackgroundRefresh({ identifier, handler in
+            BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: .main) { task in
+                let operation = handler(task.setTaskCompleted)
+                task.expirationHandler = { operation.cancel() }
             }
-            task.expirationHandler = { operation.cancel() }
-        }
+        }, arrange: arrangeRefill)
     }
 
-    func refreshFromBackground(scheduleNext: () -> Void) async throws {
-        scheduleNext()
-        try await resumeSchedule()
+    func registerBackgroundRefresh(_ register: (String, @escaping BackgroundRefreshHandler) -> Void,
+                                   arrange: @escaping (Bool, Date?) -> Void) {
+        register(Self.refreshID) { complete in
+            Task { @MainActor in
+                arrange(true, .now.addingTimeInterval(15 * 60))
+                do {
+                    try await self.resumeSchedule()
+                    complete(!Task.isCancelled)
+                } catch {
+                    self.logger.error("Reminder refresh failed: \(error.localizedDescription, privacy: .public)")
+                    complete(false)
+                }
+            }
+        }
     }
 
     func badge(_ count: Int) async throws {
