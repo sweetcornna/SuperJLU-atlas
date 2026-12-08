@@ -18,7 +18,8 @@ public:
     explicit ReminderPlan(Storage& cache) : cache_(cache) {}
     void restore(const IJsonValue& saved);
     void reset(uint64_t generation);
-    void replace(const JsonArray& values);
+    void replace(const JsonArray& values, std::optional<uint64_t> basis = {});
+    bool reconcile(const std::function<void()>& apply);
     void deliver(uint64_t now, const std::function<bool(const JsonObject&)>& send);
     uint64_t next(uint64_t now) const;
 
@@ -30,11 +31,13 @@ private:
     };
 
     static std::vector<Entry> parse_plan(const JsonArray& values, const std::set<std::wstring>& delivered);
-    void save(const std::vector<Entry>& pending);
+    bool load(const IJsonValue& saved);
+    IJsonValue payload(const std::vector<Entry>& pending) const;
     Storage& cache_;
     uint64_t generation_ = 0;
     std::vector<Entry> pending_;
     std::set<std::wstring> delivered_;
+    IJsonValue basis_ = nil();
     uint64_t retry_at_ = 0;
 };
 

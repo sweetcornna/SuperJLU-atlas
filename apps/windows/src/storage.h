@@ -2,6 +2,7 @@
 #include "common.h"
 
 #include <array>
+#include <functional>
 #include <map>
 #include <set>
 
@@ -35,6 +36,7 @@ struct StorageReset {
 struct StoreChange {
     std::set<std::wstring> names;
     std::optional<StorageReset> reset;
+    bool tray = false;
 };
 
 class StoreChanges {
@@ -51,6 +53,7 @@ private:
     using Stamp = std::pair<uint64_t, DWORD>;
     fs::path directory_;
     std::map<std::wstring, Stamp> known_;
+    std::map<std::wstring, Stamp> known_tray_;
     uint64_t generation_ = 0;
     bool complete_ = true;
     bool watching_ = false;
@@ -72,9 +75,18 @@ public:
     std::optional<uint64_t> compare_and_set(std::wstring_view name, uint64_t revision, const IJsonValue& value);
     JsonArray list(StorageReset* reset = nullptr) const;
     IJsonValue get_cache(std::wstring_view name) const;
-    void set_cache(std::wstring_view name, const IJsonValue& value, uint64_t generation);
+    void set_cache(std::wstring_view name, const IJsonValue& value, uint64_t generation,
+                   std::optional<uint64_t> basis = {});
+    using CacheSave = std::function<void(const IJsonValue&)>;
+    bool use_cache(std::wstring_view name, uint64_t generation,
+                   const std::function<void(const IJsonValue&, const CacheSave&)>& action,
+                   std::optional<uint64_t> basis = {});
+    bool while_current(uint64_t generation, const std::function<void()>& action);
+    // Called during a while_current/use_cache delivery, with the archive lock held.
+    void remember_toast(uint64_t generation, std::wstring_view tag);
+    void revoke_toasts(const std::function<void(std::wstring_view)>& remove);
     void recover(std::wstring_view package_family = {});
-    void clear_for_user();
+    void clear_for_user(std::wstring_view package_family = {});
     void expire_quarantine();
     StorageReset reset_state() const;
     std::optional<std::wstring> pending_reset() const;
@@ -88,10 +100,15 @@ private:
     std::wstring legacy_key_service_;
     bool read_only_;
     Key master_key() const;
+    void check_basis(std::optional<uint64_t> basis, uint64_t floor, bool rebase) const;
+    void write_cache(std::wstring_view name, const IJsonValue& value,
+                     std::optional<uint64_t> basis) const;
     void begin_msix_migration(std::wstring_view family);
     void finish_recovery();
+    StoreRecord read_record(std::wstring_view name, uint64_t floor, bool cache = false,
+                            bool rebase = false) const;
     StoreRecord read_record(std::wstring_view name, const std::optional<Key>& key,
-                            uint64_t floor = 0, bool cache = false) const;
+                            uint64_t floor = 0, bool cache = false, bool rebase = false) const;
     std::optional<uint64_t> commit(std::wstring_view name, std::optional<uint64_t> expected,
                                   const IJsonValue& value, bool present);
     fs::path record(std::wstring_view name, bool secret) const;

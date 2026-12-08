@@ -113,12 +113,14 @@ static void test_recovery(const fs::path& root, const std::wstring& service) {
     const auto blocked = read.wait_for(std::chrono::milliseconds(100)) == std::future_status::timeout;
     check_win(UnlockFileEx(file.get(), 0, 1, 0, &region), L"test", L"unlock storage fixture");
     expect(read.get() > 0 && blocked, L"R5W-2: storage read ignored the shared file lock");
-    cli.set_cache(L"snapshot", object({}), 2);
-    const auto partial = root / L"storage-quarantine/3";
+    const auto forgotten_generation = cli.reset_state().generation;
+    cli.set_cache(L"snapshot", object({}), forgotten_generation);
+    const auto partial = root / L"storage-quarantine" / std::to_wstring(forgotten_generation + 1);
     fs::create_directories(partial);
     fs::rename(root / L"store", partial / L"store");
-    atomic_write(root / L"storage-generation.json",
-                 R"({"generation":3,"phase":"isolate","reason":"corrupt","pending":true})");
+    atomic_write(root / L"storage-generation.json", utf8(object({
+        {L"generation", num(static_cast<double>(forgotten_generation + 1))}, {L"phase", str(L"isolate")},
+        {L"reason", str(L"corrupt")}, {L"pending", boolean(true)}})));
     cli.recover();
     expect(fs::exists(partial / L"tray/store/v-snapshot.enc") && !fs::exists(root / L"tray/store"),
            L"R5W-4: interrupted recovery skipped the remaining tray cache");
@@ -298,6 +300,20 @@ void test_tray_state(const fs::path& dir) {
     const auto plan = array({object({{L"id", str(L"class-1")}, {L"title", str(L"课程")},
         {L"body", str(L"教室")}, {L"at", str(L"2026-01-05T13:00:00")}})});
 
+    const auto basis = gui.get_versioned(L"core_state").revision;
+    gui.set_cache(L"snapshot", snapshot, 0, basis);
+    gui.set(L"core_state", str(L"仅改变档案"), true);
+    expect(gui.get_cache(L"snapshot").GetObject().GetNamedNumber(L"basis") == static_cast<double>(basis),
+           L"S8: unrelated writes invalidated a published snapshot");
+    bool stale = false;
+    try {
+        gui.set_cache(L"snapshot", object({}), 0, basis);
+    } catch (const HostError& error) {
+        stale = std::wstring_view(error.code) == L"conflict";
+    }
+    expect(stale && gui.get_cache(L"snapshot").GetObject().GetNamedNumber(L"v") == 2,
+           L"S8: stale basis overwrote the snapshot");
+
     cache.set_cache(L"snapshot", snapshot, 0);
     cache.set_cache(L"reminders", plan, 0);
     const auto snapshot_file = dir / L"tray-test/tray/store/v-snapshot.enc";
@@ -363,6 +379,12 @@ void test_tray_state(const fs::path& dir) {
     rollback.deliver(due - 1, deliver);
     rollback.deliver(due, deliver);
     expect(delivered == 1, L"R3W-5: clock rollback repeated a delivered ID");
+    const auto new_plan = array({object({{L"id", str(L"class-2")}, {L"title", str(L"新计划")},
+        {L"body", str(L"教室")}, {L"at", str(L"2026-01-05T13:00:00")}})});
+    reminders.replace(new_plan);
+    rollback.replace(JsonArray());
+    reminders.deliver(due, [&](const auto&) { ++delivered; return true; });
+    expect(delivered == 1, L"S8: replaced reminders were delivered from stale memory");
     std::cout << "R3W-5 unavailable delivery, restart, and clock rollback\n";
 
     BalloonSlot balloon;

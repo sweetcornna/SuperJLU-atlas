@@ -16,7 +16,7 @@ npm(['ci']);
 npm(['run', 'build', '-w', '@superjlu/core']);
 
 const { build } = await import('esbuild');
-const { options, UI } = await import('../../packages/ui/scripts/build.mjs');
+const { options, injectPreload, UI } = await import('../../packages/ui/scripts/build.mjs');
 const { guard } = await import('../build-common/guard.mjs');
 const { genIcons, ROOT } = await import('../../packages/design/scripts/gen.mjs');
 const uiOutput = join(output, 'ui');
@@ -37,10 +37,12 @@ const result = await build({
         contents: 'export function createMockHost() { throw new Error("WebView2 host required"); }',
       }));
     },
-  })],
+  }), ...ui.plugins],
 });
-const html = readFileSync(join(UI, 'src/index.html'), 'utf8');
-writeFileSync(join(uiOutput, 'index.html'), html.replace('<!--SPRITE-->', genIcons(join(ROOT, 'icons')).compact));
+const html = readFileSync(join(UI, 'src/index.html'), 'utf8')
+  .replace('<!--SPRITE-->', genIcons(join(ROOT, 'icons')).compact);
+writeFileSync(join(uiOutput, 'index.html'),
+  injectPreload(html, result.metafile, { outdir: uiOutput, absWorkingDir: root }));
 
 const slash = value => value.replaceAll('\\', '/');
 let rc = `1 24 "${slash(join(windows, 'res/superjlu.manifest'))}"\n`;

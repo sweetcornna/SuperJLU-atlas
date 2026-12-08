@@ -7,6 +7,7 @@
 #include <appmodel.h>
 #include <winrt/Windows.Data.Xml.Dom.h>
 #include <winrt/Windows.UI.Notifications.h>
+#include <winrt/Windows.UI.ViewManagement.h>
 #include <sj_theme.h>
 #include "widget-strings.generated.h"
 
@@ -155,6 +156,7 @@ JsonObject app_info(bool headless, bool debug) {
                    {L"appVersion", str(ATLAS_VERSION)}, {L"build", str(ATLAS_BUILD)},
                    {L"locale", str(locale)}, {L"colorScheme", str(system_dark() ? L"dark" : L"light")},
                    {L"reduceMotion", boolean(!animations)}, {L"debug", boolean(debug)},
+                   {L"textScale", num(winrt::Windows::UI::ViewManagement::UISettings{}.TextScaleFactor())},
                    {L"capabilities", capabilities},
                    {L"safeArea", object({{L"top", num(0)}, {L"right", num(0)}, {L"bottom", num(0)}, {L"left", num(0)}})}});
 }
@@ -360,12 +362,10 @@ void Tray::add() {
     if (added_) {
         data.uVersion = NOTIFYICON_VERSION_4;
         Shell_NotifyIconW(NIM_SETVERSION, &data);
-        refresh();
-        advance_balloons();
     }
 }
 
-void Tray::publish(const JsonObject& snapshot, const std::function<void()>& save) {
+void Tray::validate_snapshot(const JsonObject& snapshot) {
     require(snapshot.GetNamedNumber(L"v", 0) == 2 &&
             snapshot.GetNamedString(L"timezone", L"") == L"Asia/Shanghai",
             L"unsupported", L"托盘不支持该版本的课表快照");
@@ -378,19 +378,25 @@ void Tray::publish(const JsonObject& snapshot, const std::function<void()>& save
         course.GetNamedString(L"title");
         course.GetNamedString(L"place");
     }
+}
+
+void Tray::publish(const JsonObject& snapshot) {
+    validate_snapshot(snapshot);
     const auto through = snapshot.GetNamedValue(L"coveredThrough", nil());
-    auto covered = through.ValueType() == JsonValueType::Null ? L"" : std::wstring(through.GetString());
-    save();
-    covered_through_ = std::move(covered);
-    sessions_ = sessions;
+    covered_through_ = through.ValueType() == JsonValueType::Null ? L"" : std::wstring(through.GetString());
+    sessions_ = snapshot.GetNamedArray(L"sessions");
     has_snapshot_ = true;
     refresh();
 }
 
-void Tray::reset() {
+void Tray::clear_snapshot() {
     has_snapshot_ = false;
     covered_through_.clear();
     sessions_.Clear();
+    refresh();
+}
+
+void Tray::reset() {
     balloons_.clear();
     if (balloon_.busy()) {
         auto data = tray_data(window_);
@@ -398,7 +404,7 @@ void Tray::reset() {
         Shell_NotifyIconW(NIM_MODIFY, &data);
         balloon_.closed();
     }
-    refresh();
+    clear_snapshot();
 }
 
 void Tray::tip(std::wstring_view text) const {
@@ -432,7 +438,7 @@ bool Tray::notification_allowed() const {
                      : added_;
 }
 
-void Tray::show(const JsonObject& item) {
+void Tray::show(const JsonObject& item, const RememberToast& remember) {
     require(notification_allowed(), L"io", L"Windows 通知暂不可用");
     item.GetNamedString(L"title");
     item.GetNamedString(L"body");
@@ -440,10 +446,10 @@ void Tray::show(const JsonObject& item) {
         balloons_.push_back(item);
         return;
     }
-    require(try_show(item), L"io", L"显示 Windows 通知失败");
+    require(try_show(item, remember), L"io", L"显示 Windows 通知失败");
 }
 
-bool Tray::try_show(const JsonObject& item) {
+bool Tray::try_show(const JsonObject& item, const RememberToast& remember) {
     if (!notification_allowed()) return false;
     const auto link = item.GetNamedString(L"deepLink", L"");
     if (packaged_) {
@@ -456,7 +462,14 @@ bool Tray::try_show(const JsonObject& item) {
         const auto texts = root.GetElementsByTagName(L"text");
         texts.Item(0).InnerText(item.GetNamedString(L"title"));
         texts.Item(1).InnerText(item.GetNamedString(L"body"));
-        ToastNotificationManager::CreateToastNotifier().Show(ToastNotification(xml));
+        GUID guid{};
+        winrt::check_hresult(CoCreateGuid(&guid));
+        wchar_t tag[40]{};
+        StringFromGUID2(guid, tag, static_cast<int>(std::size(tag)));
+        ToastNotification toast(xml);
+        toast.Tag(tag);
+        remember(tag);
+        ToastNotificationManager::CreateToastNotifier().Show(toast);
         return true;
     }
     if (balloon_.busy()) return false;
@@ -471,21 +484,18 @@ bool Tray::try_show(const JsonObject& item) {
 }
 
 void Tray::advance_balloons() {
-    if (!balloons_.empty() && try_show(balloons_.front())) balloons_.pop_front();
+    if (!balloons_.empty() && try_show(balloons_.front(), {})) balloons_.pop_front();
 }
 
 std::wstring Tray::balloon_event(UINT message) {
     if (message == NIN_BALLOONSHOW) balloon_.shown();
-    if (message == NIN_BALLOONUSERCLICK) {
-        auto link = balloon_.clicked();
-        advance_balloons();
-        return link;
-    }
-    if (message == NIN_BALLOONHIDE || message == NIN_BALLOONTIMEOUT) {
-        balloon_.closed();
-        advance_balloons();
-    }
+    if (message == NIN_BALLOONUSERCLICK) return balloon_.clicked();
+    if (message == NIN_BALLOONHIDE || message == NIN_BALLOONTIMEOUT) balloon_.closed();
     return {};
+}
+
+void Tray::revoke_toast(std::wstring_view tag) {
+    ToastNotificationManager::History().Remove(winrt::hstring(tag));
 }
 
 void Tray::toggle_startup() {

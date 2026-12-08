@@ -13,6 +13,7 @@
 #include <winrt/Windows.Networking.Connectivity.h>
 #include <winrt/Windows.ApplicationModel.h>
 #include <winrt/Windows.ApplicationModel.Activation.h>
+#include <winrt/Windows.UI.ViewManagement.h>
 #include <wrl.h>
 
 #include <algorithm>
@@ -37,6 +38,7 @@ constexpr UINT activate_window = WM_APP + 4;
 constexpr UINT network_changed = WM_APP + 5;
 constexpr UINT fatal_window = WM_APP + 6;
 constexpr UINT open_external = WM_APP + 7;
+constexpr UINT text_scale_changed = WM_APP + 8;
 constexpr ULONG_PTR app_link = 0x534a4c55;
 constexpr COLORREF light_background = SJ_COLORREF(SJ_LIGHT_BG);
 constexpr COLORREF dark_background = SJ_COLORREF(SJ_DARK_BG);
@@ -273,6 +275,7 @@ public:
     }
 
     ~App() {
+        text_scale_subscription_.revoke();
         if (network_token_.value) NetworkInformation::NetworkStatusChanged(network_token_);
         close_webview();
         std::scoped_lock guard(worker_replies_->lock);
@@ -285,9 +288,11 @@ public:
         if (!options_.mcp()) {
             recover_storage();
             store_changes_.emplace(root_);
-            const auto reset = storage_.reset_state();
-            generation_ = reset.generation;
-            storage_complete_ = reset.complete;
+            if (!storage_error_) {
+                const auto reset = storage_.reset_state();
+                generation_ = reset.generation;
+                storage_complete_ = reset.complete;
+            }
             reminders_.reset(generation_);
         }
         emit_link();
@@ -330,13 +335,8 @@ public:
         if (!options_.headless) {
             tray_ = std::make_unique<Tray>(window_, packaged_app());
             tray_->add();
-            const bool snapshot = !storage_error_ && restore_tray_record(storage_, L"snapshot", [this](const auto& saved) {
-                publish_snapshot(saved.GetObject(), false);
-            });
-            const bool reminders = !storage_error_ && restore_tray_record(storage_, L"reminders",
-                [this](const auto& saved) { reminders_.restore(saved); });
-            if (!snapshot || !reminders) tray_refresh_due_ = utc_now();
-            arm_notification();
+            reconcile_tray();
+            retract_toasts();
             if constexpr (debug_build) {
                 if (options_.local_test == L"tray-measure") tray_refresh_due_ = utc_now();
             }
@@ -347,6 +347,8 @@ public:
                 NetworkStatusChangedEventHandler([target = window_](const auto&) {
                     PostMessageW(target, network_changed, 0, 0);
                 }));
+            text_scale_subscription_ = ui_settings_.TextScaleFactorChanged(winrt::auto_revoke,
+                [target = window_](const auto&, const auto&) { PostMessageW(target, text_scale_changed, 0, 0); });
         }
 
         const DWORD handles = store_changes_ ? 1 : 0;
@@ -854,13 +856,65 @@ private:
         if (taskbar_ready_ && badge_) set_badge(window_, *badge_);
     }
 
-    void publish_snapshot(const JsonObject& snapshot, bool persist = true) {
-        const auto next = tray_refresh_time(snapshot);
-        tray_->publish(snapshot, [&] {
-            if (persist) storage_.set_cache(L"snapshot", snapshot, view_generation_);
+    static std::optional<uint64_t> publication_basis(const JsonArray& args) {
+        const auto basis = arg(args, 1);
+        if (basis.ValueType() == JsonValueType::Null) return std::nullopt;
+        const auto value = basis.GetNumber();
+        require(value >= 0 && value <= static_cast<double>(max_store_revision) &&
+                std::trunc(value) == value, L"denied", L"无效的发布修订号");
+        return static_cast<uint64_t>(value);
+    }
+
+    bool restore_snapshot() {
+        bool restored = false;
+        storage_.use_cache(L"snapshot", generation_, [&](const auto& saved, const auto&) {
+            try {
+                if (saved.ValueType() != JsonValueType::Null) {
+                    const auto snapshot = saved.GetObject();
+                    const auto next = tray_refresh_time(snapshot);
+                    tray_->publish(snapshot);
+                    tray_refresh_due_ = next;
+                    restored = true;
+                }
+            } catch (const HostError& error) {
+                OutputDebugStringW(error.message.c_str());
+            } catch (const winrt::hresult_error& error) {
+                OutputDebugStringW(error.message().c_str());
+            }
+            if (!restored) tray_->clear_snapshot();
         });
-        tray_refresh_due_ = next;
+        return restored;
+    }
+
+    void reconcile_tray() {
+        if (!tray_ || storage_error_ || !storage_complete_) return;
+        const auto snapshot = restore_snapshot();
+        const auto reminders = reminders_.reconcile([this] { arm_notification(); });
+        if (!snapshot || !reminders) tray_refresh_due_ = utc_now();
         arm_tray_refresh();
+    }
+
+    void retract_toasts() {
+        if (!tray_ || !tray_->packaged() || storage_error_) return;
+        try {
+            storage_.revoke_toasts(Tray::revoke_toast);
+        } catch (const HostError& error) {
+            OutputDebugStringW(error.message.c_str());
+        } catch (const winrt::hresult_error& error) {
+            OutputDebugStringW(error.message().c_str());
+        } catch (const fs::filesystem_error& error) {
+            OutputDebugStringA(error.what());
+        }
+    }
+
+    void refresh_tray_tip() {
+        if (!tray_ || storage_error_) return;
+        if (!storage_.while_current(generation_, [&] { tray_->refresh(); }))
+            apply_storage_reset(storage_.reset_state());
+    }
+
+    void remember_toast(std::wstring_view tag) {
+        storage_.remember_toast(generation_, tag);
     }
 
     void arm_at(UINT_PTR timer, uint64_t due, uint64_t now) {
@@ -911,7 +965,7 @@ private:
         if (!storage_complete_) return;
         reminders_.deliver(now, [this](const auto& item) {
             try {
-                return tray_->try_show(item);
+                return tray_->try_show(item, [this](auto tag) { remember_toast(tag); });
             } catch (const HostError& error) {
                 OutputDebugStringW(windows_error(error).c_str());
             } catch (const winrt::hresult_error& error) {
@@ -944,8 +998,10 @@ private:
         }
         if (op == L"store.clearAll") {
             require(!options_.mcp(), L"denied", L"MCP 档案为只读");
-            storage_.clear_for_user();
+            storage_.clear_for_user(options_.test_dir.empty() ? package_family() : std::wstring{});
             storage_error_.reset();
+            apply_storage_reset(storage_.reset_state());
+            retract_toasts();
             return nil();
         }
         if (op.starts_with(L"store.") && storage_error_) throw *storage_error_;
@@ -1008,21 +1064,33 @@ private:
                 clipboard_expiry_ = {now + std::min(ticks, UINT64_MAX - now), sequence};
                 expire_clipboard();
             }
+        } else if (op == L"widget.publish" || op == L"notify.schedule") {
+            require(!options_.mcp(), L"denied", L"MCP 档案为只读");
+            if (storage_error_) throw *storage_error_;
+            apply_storage_reset(storage_.reset_state());
+            const auto basis = publication_basis(args);
+            if (op == L"widget.publish") {
+                const auto snapshot = args.GetObjectAt(0);
+                Tray::validate_snapshot(snapshot);
+                tray_refresh_time(snapshot);
+                storage_.set_cache(L"snapshot", snapshot, view_generation_, basis);
+                if (tray_ && restore_snapshot()) arm_tray_refresh();
+            } else {
+                require(basis || view_generation_ == generation_, L"io", L"本地存储已重置，旧托盘提醒未保存");
+                reminders_.replace(args.GetArrayAt(0), basis);
+                if (tray_) reminders_.reconcile([this] { arm_notification(); });
+            }
         } else if (options_.headless) return headless_call(op, args);
         else if (op == L"file.save") return save_file(window_, args.GetObjectAt(0));
         else if (op == L"file.pick") return pick_file(window_, args.GetObjectAt(0));
-        else if (op == L"widget.publish") publish_snapshot(args.GetObjectAt(0));
         else if (op == L"notify.permission") return str(tray_->notification_allowed() ? L"granted" : L"denied");
         else if (op == L"notify.show") {
-            apply_storage_reset(storage_.reset_state());
-            require(storage_complete_ && view_generation_ == generation_,
+            require(storage_.while_current(view_generation_, [&] {
+                tray_->show(args.GetObjectAt(0), [this](auto tag) {
+                    storage_.remember_toast(view_generation_, tag);
+                });
+            }),
                     L"io", L"本地存储已重置，旧托盘通知未发送");
-            tray_->show(args.GetObjectAt(0));
-        }
-        else if (op == L"notify.schedule") {
-            require(view_generation_ == generation_, L"io", L"本地存储已重置，旧托盘提醒未保存");
-            reminders_.replace(args.GetArrayAt(0));
-            arm_notification();
         } else if (tray_refreshing_ && op == L"stdio.args") return object({{L"tray", boolean(true)}});
         else if (tray_refreshing_ && op == L"tray.refresh.complete") {
             const auto ok = arg(args, 0).ValueType() == JsonValueType::Null;
@@ -1053,8 +1121,8 @@ private:
 #if ATLAS_DEBUG_BRIDGE
         } else if (options_.simulator_test && op == L"test.balloonAfterReset") {
             const auto item = object({{L"title", str(L"离线测试")}, {L"body", str(L"测试托盘气泡")}});
-            tray_->show(item);
-            tray_->show(item);
+            tray_->show(item, {});
+            tray_->show(item, {});
             storage_.clear_for_user();
             window_message(tray_message, 0, NIN_BALLOONTIMEOUT);
             return boolean(tray_->balloon_pending_for_test());
@@ -1183,7 +1251,7 @@ private:
         const auto new_generation = reset.generation != generation_;
         generation_ = reset.generation;
         storage_complete_ = reset.complete;
-        if (tray_ && new_generation) {
+        if (tray_ && (new_generation || !reset.complete)) {
             tray_->reset();
             reminders_.reset(generation_);
             badge_ = 0;
@@ -1203,6 +1271,7 @@ private:
         const auto changed = store_changes_->take(notified);
         if (changed.reset) {
             apply_storage_reset(*changed.reset);
+            retract_toasts();
             if (changed.reset->complete && ready_ && web_ && !tray_refreshing_) {
                 if (!webview_visible_) winrt::check_hresult(web_.as<ICoreWebView2_3>()->Resume());
                 if (const auto payload = prepare_reset_event(*changed.reset)) {
@@ -1211,6 +1280,7 @@ private:
                 }
             }
         }
+        if (changed.tray || !changed.names.empty()) reconcile_tray();
         JsonArray names;
         for (const auto& name : changed.names) {
             if (tray_only_ && name == L"core_state") {
@@ -1303,7 +1373,7 @@ private:
         case WM_POWERBROADCAST:
             if (wparam == PBT_APMSUSPEND) event(object({{L"type", str(L"pause")}}));
             if (wparam == PBT_APMRESUMEAUTOMATIC) {
-                if (tray_) tray_->refresh();
+                refresh_tray_tip();
                 send_due();
                 event(object({{L"type", str(L"resume")}}));
             }
@@ -1325,7 +1395,8 @@ private:
         case WM_TIMER:
             if (wparam == tray_timer && tray_) {
                 const auto now = utc_now();
-                tray_->refresh();
+                refresh_tray_tip();
+                retract_toasts();
                 if (tray_refresh_due_ && tray_refresh_due_ <= now) refresh_tray();
                 if (!storage_error_ && quarantine_prune_due_ <= now) {
                     storage_.expire_quarantine();
@@ -1338,7 +1409,7 @@ private:
             if (wparam == tray_refresh_timer) refresh_tray();
             return 0;
         case WM_TIMECHANGE:
-            if (tray_) tray_->refresh();
+            refresh_tray_tip();
             arm_notification();
             arm_tray_refresh();
             return 0;
@@ -1361,8 +1432,13 @@ private:
             if (LOWORD(lparam) == NIN_SELECT || LOWORD(lparam) == NIN_KEYSELECT) activate();
             if (LOWORD(lparam) == NIN_BALLOONSHOW || LOWORD(lparam) == NIN_BALLOONHIDE ||
                 LOWORD(lparam) == NIN_BALLOONTIMEOUT || LOWORD(lparam) == NIN_BALLOONUSERCLICK) {
-                auto clicked = tray_->balloon_event(LOWORD(lparam));
-                if (LOWORD(lparam) == NIN_BALLOONUSERCLICK) {
+                std::wstring clicked;
+                const auto current = storage_.while_current(generation_, [&] {
+                    clicked = tray_->balloon_event(LOWORD(lparam));
+                    if (LOWORD(lparam) != NIN_BALLOONSHOW) tray_->advance_balloons();
+                });
+                if (!current) apply_storage_reset(storage_.reset_state());
+                if (current && LOWORD(lparam) == NIN_BALLOONUSERCLICK) {
                     link_ = std::move(clicked);
                     activate();
                     emit_link();
@@ -1374,6 +1450,7 @@ private:
         case wake_worker: drain_worker(); return 0;
         case activate_window: activate(); return 0;
         case network_changed: emit_network(); return 0;
+        case text_scale_changed: event(object({{L"type", str(L"resume")}})); return 0;
         case fatal_window: launch_error(); return 0;
         case open_external: {
             if (external_urls_.empty()) return 0;
@@ -1402,6 +1479,9 @@ private:
         default:
             if (message == taskbar_created_ && tray_) {
                 tray_->add();
+                if (!storage_error_ && !storage_.while_current(generation_, [&] { tray_->advance_balloons(); }))
+                    apply_storage_reset(storage_.reset_state());
+                refresh_tray_tip();
                 send_due();
             }
             if (message == taskbar_button_created_) {
@@ -1498,6 +1578,8 @@ private:
     std::optional<std::wstring> stdin_reading_;
     std::optional<std::pair<uint64_t, DWORD>> clipboard_expiry_;
     winrt::event_token network_token_{};
+    winrt::Windows::UI::ViewManagement::UISettings ui_settings_;
+    winrt::Windows::UI::ViewManagement::UISettings::TextScaleFactorChanged_revoker text_scale_subscription_;
     winrt::handle window_created_;
     winrt::handle instance_;
     std::unique_ptr<Tray> tray_;

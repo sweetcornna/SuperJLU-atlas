@@ -31,16 +31,22 @@ public:
     ~Tray();
     void add();
     void reset();
-    void publish(const JsonObject& snapshot, const std::function<void()>& save);
+    void clear_snapshot();
+    static void validate_snapshot(const JsonObject& snapshot);
+    void publish(const JsonObject& snapshot);
     void refresh();
     UINT menu();
     bool measure(MEASUREITEMSTRUCT& item) const;
     bool draw(const DRAWITEMSTRUCT& item) const;
     void toggle_startup();
     bool notification_allowed() const;
-    void show(const JsonObject& item);
-    bool try_show(const JsonObject& item);
+    using RememberToast = std::function<void(std::wstring_view)>;
+    void show(const JsonObject& item, const RememberToast& remember);
+    bool try_show(const JsonObject& item, const RememberToast& remember);
+    void advance_balloons();
     std::wstring balloon_event(UINT message);
+    bool packaged() const { return packaged_; }
+    static void revoke_toast(std::wstring_view tag);
     bool available() const { return added_; }
 #if ATLAS_DEBUG_BRIDGE
     bool balloon_pending_for_test() const { return balloon_.busy(); }
@@ -48,7 +54,6 @@ public:
 
 private:
     void tip(std::wstring_view next) const;
-    void advance_balloons();
     HWND window_;
     bool packaged_;
     bool has_snapshot_ = false;
