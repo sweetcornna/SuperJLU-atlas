@@ -51,12 +51,12 @@ superjlu route webvpn
 - 登录时终端关闭密码与微信验证码的回显。核心自动识别图形码，再提示到「智慧吉大」查看统一身份认证消息。对 App 已保存的账号，密码提示处按回车可使用已保存的密码。
 - `status` 默认读取本地会话，`--check` 才联网确认。`sessions clear` 退出当前账号并清除关联会话和该账号的同步缓存，可加 `--forget-password` 清除已保存的密码。
 - `sync --what` 支持 `all`、`schedule`、`grades`、`exams`、`calendar`、`periods`、`officialGpa`、`completion`、`plan`、`adjustments`、`notices`。有会话时直接使用。`--force-login` 进入交互登录。脚本可以先登录，再运行 `sync --json`。
-- GPA 可按方案 ID 或名称计算。`--rule` 可取 `jlu-2016`、`jlu-new`、`reported`、`auto`；省略时使用 App 设置。新版规则的核实状态可用 `gpa --list-rules` 查看。可用逗号分隔多个学期。`gpa --official` 展示上次同步的教务官方绩点。
+- GPA 可按方案 ID 或名称计算。`--rule` 可取 `jlu-2016`、`jlu-new`、`reported`、`auto`。省略时使用 App 设置。新版规则的核实状态可用 `gpa --list-rules` 查看。可用逗号分隔多个学期。`gpa --official` 展示上次同步的教务官方绩点。
 - `oa notices` 和 `college <栏目>` 默认读缓存，`--refresh` 刷新 App 中关注的栏目。`oa watch` 默认每 30 分钟检查一次，支持 `--interval` 与 `--once`。按 Ctrl+C 退出持续检查。
 
 ### 机器输出与退出码
 
-`--json` 将单次结果写为一行 UTF-8 JSON。失败时返回包含 `error.code` 和 `error.message` 的对象，`status` 与 `sync` 在返回非零退出码时也可输出各自的状态数据。持续运行的 `oa watch --json` 每次检查输出一行。登录提示走终端错误输出，`ics --json` 返回 `{"ics":"…"}`。
+`--json` 将单次结果写为一行 UTF-8 JSON。失败时返回包含 `error.code` 和 `error.message` 的对象，`status`、`sync` 与 `campus --probe` 在返回非零退出码时也可输出各自的状态数据。持续运行的 `oa watch --json` 每次检查输出一行。登录提示走终端错误输出，`ics --json` 返回 `{"ics":"…"}`。
 
 | 退出码 | 含义 |
 | --- | --- |
@@ -103,6 +103,6 @@ Cursor 可将相同的 `mcpServers` 配置放到项目的 `.cursor/mcp.json`，�
 | 成绩概要 | `superjlu://grades/summary` |
 | 未结束考试 | `superjlu://exams/upcoming` |
 
-列表型工具通常默认返回 20 条，每页最多 50 条。用响应里的 `nextOffset` 作为下一次调用的 `offset`，到 `null` 为止。长条目会缩小当页条数；通知正文每段最多 4,000 个 UTF-16 代码单元，用 `nextTextOffset` 继续读。服务进程每 60 秒计数窗口接受 120 次工具调用。空教室工具每次查一个日期或一个教学周的某一天，查询多个教学周可用 CLI 的 `rooms --weeks`。
+列表型工具通常默认返回 20 条，每页最多 50 条。用响应里的 `nextOffset` 作为下一次调用的 `offset`，到 `null` 为止。长条目会缩小当页条数。通知正文每段最多 4,000 个 UTF-16 代码单元，用 `nextTextOffset` 继续读。服务进程每 60 秒计数窗口接受 120 次工具调用。空教室工具每次查一个日期或一个教学周的某一天，查询多个教学周可用 CLI 的 `rooms --weeks`。
 
 MCP 支持 `2026-07-28` 的 `server/discover` 和逐请求版本声明，也接受旧客户端的 `initialize`。客户端取消查询后服务停止发送该请求的结果，已发出的校园请求由核心结束。所有协议版本均有 JSON 文本结果。MCP 自 `2025-06-18` 起也会收到 `structuredContent`。[MCP 版本规范](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning)
