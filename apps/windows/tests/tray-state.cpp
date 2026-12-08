@@ -297,7 +297,24 @@ void test_r7_storage(std::wstring_view bug, const fs::path& directory) {
     const std::unique_ptr<const wchar_t, decltype(remove_key)> credential(service.c_str(), remove_key);
     write_credential(service, Key{});
     const auto account = directory / guid;
-    if (bug == L"R7W-S10") return test_intent_replay(account, service);
+    if (bug == L"R7W-S10") {
+        test_intent_replay(account, service);
+        const auto root = account / L"water";
+        const auto watermark = root / L"storage-generation.watermark";
+        Storage profile(root, {}, service);
+        profile.clear_for_user();
+        const auto raw = read_file(watermark).value();
+        for (size_t offset = 0; offset < raw.size(); ++offset) {
+            const auto previous = profile.reset_state().generation;
+            auto damaged = raw;
+            damaged[offset] ^= 0x01;
+            atomic_write(watermark, damaged);
+            profile.clear_for_user();
+            expect(profile.reset_state().generation == previous + 1,
+                   L"S9: one-bit watermark corruption allocated the wrong generation");
+        }
+        return;
+    }
     constexpr auto family = L"SuperJLU.Atlas_R7Fixture";
     const auto shared = account / L"SuperJLU/Atlas";
     const auto source = account / L"Packages" / family / L"LocalCache/Local/SuperJLU/Atlas";
@@ -457,6 +474,14 @@ void test_tray_state(const fs::path& dir) {
     }), L"R3W-2: good snapshot not restored");
     cache.set_cache(L"reminders", plan, 0);
     std::cout << "R3W-2 corrupt tray cache recovery is independent and read only\n";
+
+    StoreChanges tray_changes(dir / L"tray-test");
+    const auto timestamp = fs::last_write_time(reminders_file);
+    cache.set_cache(L"reminders", JsonArray(), 0);
+    fs::last_write_time(reminders_file, timestamp);
+    expect(WaitForSingleObject(tray_changes.event(), 5000) == WAIT_OBJECT_0 && tray_changes.take().tray,
+           L"S8: replacement with the same timestamp did not wake the reminder scheduler");
+    cache.set_cache(L"reminders", plan, 0);
 
     expect(tray_refresh_time(snapshot) == notification_time(L"2026-01-12T00:00"),
            L"R3W-4: did not schedule school term boundary");

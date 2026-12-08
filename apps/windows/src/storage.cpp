@@ -445,13 +445,18 @@ struct RevisionHeader {
     bool versioned;
 };
 
-std::optional<RevisionHeader> revision_header(const fs::path& path) {
+std::optional<RevisionHeader> revision_header(const fs::path& path, bool file_identity = false) {
     winrt::file_handle file(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
         nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
     if (!file) {
         const auto error = GetLastError();
         if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) return std::nullopt;
         fail(L"io", L"打开变更存档失败 (" + std::to_wstring(error) + L") " + path.native());
+    }
+    if (file_identity) {
+        BY_HANDLE_FILE_INFORMATION info{};
+        check_win(GetFileInformationByHandle(file.get(), &info), L"io", L"读取托盘缓存文件标识失败");
+        return RevisionHeader{(uint64_t{info.nFileIndexHigh} << 32) | info.nFileIndexLow, 0, false};
     }
     std::array<BYTE, header_size> header{};
     DWORD size = 0;
@@ -641,7 +646,8 @@ StoreChange StoreChanges::scan() {
     std::map<std::wstring, Stamp> tray;
     for (const auto* name : {L"snapshot", L"reminders"}) {
         try {
-            if (const auto stamp = revision_header(directory_ / L"tray/store" / (std::wstring(L"v-") + name + L".enc")))
+            if (const auto stamp = revision_header(
+                    directory_ / L"tray/store" / (std::wstring(L"v-") + name + L".enc"), true))
                 tray.emplace(name, Stamp{stamp->revision, stamp->writer});
         } catch (const HostError& error) {
             OutputDebugStringW(error.message.c_str());
