@@ -18,8 +18,7 @@ Preact + @preact/signals + esbuild。iOS / Android / macOS / Windows / Linux 五
 | `npm run test:unit` / `test:e2e` | 只跑其中一段 |
 | `npm run test:v1` | 在 v1 上复现 ui-B1 / ui-B9（需要 uv 与仓库 .venv；隔离 HOME、不碰钥匙串、只连回环） |
 | `npm run perf` | 首帧（导航开始 → ui.ready）、tab 切换、翻周耗时（Chromium，桌面 / iPhone 尺寸 / 4× CPU 降速）；200 门成绩下首次进入成绩/考试/学业的最长主线程任务与含这三页的 tab 切换 |
-| `npm run shots` | 截图到 `docs/rewrite/shots/fe1`（新）与 `docs/rewrite/shots/v1`（旧）；`--only=fe1` 只截新 UI |
-| `node scripts/shots-pages-a.mjs` | 成绩/考试/学业页截图到 `docs/rewrite/shots/fe-pages-a`（iPhone 15 / Pixel 8 / macOS / Windows × 浅/深 × 6 个状态），用 ImageMagick 量化到 ≤ 120 KB/张；先 `npm run build` |
+| `npm run shots` | 最终截图到 `docs/rewrite/shots/final`（iPhone 15 / Pixel 8 / macOS / Windows × 浅/深 × 课表、课程详情、成绩、考试、学业、教室、通知、更多、登录，外加 2 张 200% 文字）与 v1 对照到 `docs/rewrite/shots/v1`；全部 WebP（cwebp，手机缩到 1.5 倍宽），每张 ≤ 80 KB，整个 `docs/rewrite/shots` 超过 3 MB 即失败。`--only=final` / `--only=v1` 只截一组；`--recompress-v1` 不重拍、只把 v1 里的 PNG 转成 WebP |
 | `npm run typecheck` | `tsc` 严格类型检查（`src/`，`#core` = FakeApp） |
 | `npm run typecheck:real` | 同上，`#core` 指向真实核心（合入后可用） |
 
