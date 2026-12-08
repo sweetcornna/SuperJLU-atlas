@@ -15,6 +15,10 @@ gboolean autostart_enabled(const char *path)
         return FALSE;
     if (g_key_file_get_boolean(file, G_KEY_FILE_DESKTOP_GROUP, G_KEY_FILE_DESKTOP_KEY_HIDDEN, NULL))
         return FALSE;
+    const char *gnome_enabled = "X-GNOME-Autostart-enabled";
+    if (g_key_file_has_key(file, G_KEY_FILE_DESKTOP_GROUP, gnome_enabled, NULL) &&
+        !g_key_file_get_boolean(file, G_KEY_FILE_DESKTOP_GROUP, gnome_enabled, NULL))
+        return FALSE;
     g_autofree char *exec = g_key_file_get_string(file, G_KEY_FILE_DESKTOP_GROUP,
         G_KEY_FILE_DESKTOP_KEY_EXEC, NULL);
     g_auto(GStrv) argv = NULL;
