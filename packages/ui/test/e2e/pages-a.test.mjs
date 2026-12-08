@@ -126,6 +126,7 @@ test('成绩：出错路径——登录过期、离线、未登录空状态、�
     const banner = page.locator('.page.grades .banner').first();
     assert.match(await banner.innerText(), re);
     if (btn) assert.equal(await banner.getByRole('button', { name: btn }).count(), 1);
+    await page.locator('.gr-row').first().waitFor(); // 列表在汇总卡之后分批画出
     assert.ok(await page.locator('.gr-row').count() > 0, '仍显示上次同步的成绩');
     await clean(diag);
     await ctx.close();
