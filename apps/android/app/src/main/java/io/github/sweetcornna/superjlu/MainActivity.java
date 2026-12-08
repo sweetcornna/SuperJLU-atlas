@@ -31,6 +31,7 @@ import java.util.LinkedHashMap;
 
 public final class MainActivity extends Activity {
     private static final int NOTIFICATION_REQUEST = 40;
+    private static final long SPLASH_TIMEOUT_MS = 5000;
     private static final String PORT_MESSAGE = "superjlu:port";
 
     final Handler main = new Handler(android.os.Looper.getMainLooper());
@@ -51,6 +52,14 @@ public final class MainActivity extends Activity {
     private HostProtocol.Reply notificationPermission;
     private int top, left, right, bottom;
     private int loopbackPort;
+    private String entry;
+    private String deepLink;
+    private boolean resumed;
+    private int background;
+    private final Runnable startupFallback = () -> {
+        showPage();
+        if (!uiReady) resumeSchedules();
+    };
 
     private final ConnectivityManager.NetworkCallback networkCallback = new ConnectivityManager.NetworkCallback() {
         @Override public void onAvailable(Network active) { networkChanged(); }
@@ -63,24 +72,13 @@ public final class MainActivity extends Activity {
         super.onCreate(saved);
         app = (ShellApp) getApplication();
         dark = systemWasDark = systemDark();
-        web = new WebView(this);
         system = new SystemOperations(this);
-        bridge = new HostProtocol(this, system);
-        var settings = web.getSettings();
-        settings.setUserAgentString(settings.getUserAgentString() + " SuperJLU-Android");
-        settings.setJavaScriptEnabled(true);
-        settings.setDomStorageEnabled(true);
-        settings.setAllowFileAccess(false);
-        settings.setAllowContentAccess(false);
-        settings.setMixedContentMode(android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        android.webkit.CookieManager.getInstance().setAcceptCookie(false);
+        system.restore(saved);
 
         root = new FrameLayout(this);
         splash = new View(this);
         splash.setClickable(true);
         splash.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        root.addView(web, new FrameLayout.LayoutParams(-1, -1));
         root.addView(splash, new FrameLayout.LayoutParams(-1, -1));
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().setDecorFitsSystemWindows(false);
@@ -100,28 +98,76 @@ public final class MainActivity extends Activity {
             }
             return insets;
         });
-        paint(dark, getColor(R.color.sj_bg), dark);
         setContentView(root);
+        paint(dark, getColor(R.color.sj_bg), dark);
 
         if (Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                     android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::sendBack);
         }
-        receiveLink(getIntent());
-        String path = "/";
-        if (BuildConfig.DEBUG) {
-            WebView.setWebContentsDebuggingEnabled(true);
-            int port = getIntent().getIntExtra("superjlu.simulatorPort", 0);
-            if (port > 0 && port <= 65535) loopbackPort = port;
-            if (getIntent().getBooleanExtra("superjlu.testpage", false)) path = "/testpage/index.html";
-            else if (loopbackPort != 0) path += "?androidSimulatorPort=" + loopbackPort;
+        if (saved != null) deepLink = saved.getString("deepLink");
+        if (saved == null) receiveLink(getIntent());
+        if (saved != null && saved.containsKey("entry")) {
+            entry = saved.getString("entry");
+            loopbackPort = saved.getInt("loopbackPort");
+        } else {
+            String path = "/";
+            if (BuildConfig.DEBUG) {
+                int port = getIntent().getIntExtra("superjlu.simulatorPort", 0);
+                if (port > 0 && port <= 65535) loopbackPort = port;
+                if ("quiet".equals(getIntent().getStringExtra("superjlu.testCase"))) path = "/testpage/quiet.html";
+                else if (getIntent().getBooleanExtra("superjlu.testpage", false)) path = "/testpage/index.html";
+                else if (loopbackPort != 0) path += "?androidSimulatorPort=" + loopbackPort;
+            }
+            entry = WebAssets.ORIGIN + path;
         }
-        String entry = WebAssets.ORIGIN + path;
-        web.setWebViewClient(new WebAssets(this, entry, this::connectPort, system));
-        web.loadUrl(entry);
+        createWebView();
         connectivity = getSystemService(ConnectivityManager.class);
         connectivity.registerDefaultNetworkCallback(networkCallback);
         networkChanged();
+    }
+
+    private void createWebView() {
+        web = new WebView(this);
+        bridge = new HostProtocol(this, system);
+        var settings = web.getSettings();
+        settings.setUserAgentString(settings.getUserAgentString() + " SuperJLU-Android");
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setMixedContentMode(android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        android.webkit.CookieManager.getInstance().setAcceptCookie(false);
+        if (BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(true);
+        web.setBackgroundColor(background);
+        web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        root.addView(web, 0, new FrameLayout.LayoutParams(-1, -1));
+        splash.setVisibility(View.VISIBLE);
+        web.setWebViewClient(new WebAssets(this, entry, this::connectPort, system));
+        if (deepLink != null) event(WireJson.object("type", "deepLink", "url", deepLink));
+        web.loadUrl(entry);
+        main.postDelayed(startupFallback, SPLASH_TIMEOUT_MS);
+    }
+
+    private void destroyWebView() {
+        main.removeCallbacks(startupFallback);
+        bridge.close();
+        if (port != null) port.close();
+        port = null;
+        root.removeView(web);
+        web.destroy();
+        web = null;
+        uiReady = false;
+        backPending = false;
+    }
+
+    void rendererGone(WebView failed) {
+        if (failed != web) return;
+        destroyWebView();
+        event(WireJson.object("type", resumed ? "resume" : "pause"));
+        event(WireJson.object("type", "colorScheme", "value", dark ? "dark" : "light"));
+        if (network != null) event(network);
+        createWebView();
     }
 
     private void connectPort() {
@@ -131,6 +177,7 @@ public final class MainActivity extends Activity {
         port = mine;
         mine.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
             @Override public void onMessage(WebMessagePort endpoint, WebMessage message) {
+                if (port != mine) return;
                 bridge.receive(message.getData(), response -> {
                     if (port == mine) mine.postMessage(new WebMessage(response.toString()));
                 });
@@ -175,9 +222,10 @@ public final class MainActivity extends Activity {
     @SuppressWarnings("deprecation")
     private void paint(boolean useDark, int background, boolean lightIcons) {
         dark = useDark;
+        this.background = background;
         root.setBackgroundColor(background);
         splash.setBackgroundColor(background);
-        web.setBackgroundColor(background);
+        if (web != null) web.setBackgroundColor(background);
         var window = getWindow();
         if (Build.VERSION.SDK_INT >= 30) {
             var bars = window.getInsetsController();
@@ -204,14 +252,29 @@ public final class MainActivity extends Activity {
         for (JSONObject event : pendingEvents.values()) sendEvent(event);
         pendingEvents.clear();
         Log.i("SuperJLUStartup", "ui.ready process_ms=" + (SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime()));
-        web.postVisualStateCallback(0, new WebView.VisualStateCallback() {
+        showAfterFrame(true);
+    }
+
+    void failed() {
+        showAfterFrame(false);
+    }
+
+    private void showAfterFrame(boolean ready) {
+        WebView page = web;
+        page.postVisualStateCallback(0, new WebView.VisualStateCallback() {
             @Override public void onComplete(long id) {
-                splash.setVisibility(View.GONE);
-                web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
-                reportFullyDrawn();
-                resumeSchedules();
+                if (web != page) return;
+                main.removeCallbacks(startupFallback);
+                showPage();
+                if (ready) reportFullyDrawn();
+                if (resumed) resumeSchedules();
             }
         });
+    }
+
+    private void showPage() {
+        splash.setVisibility(View.GONE);
+        web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
     }
 
     @Override public void onConfigurationChanged(Configuration newConfig) {
@@ -226,16 +289,19 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        resumed = true;
         event(WireJson.object("type", "resume"));
-        if (uiReady) resumeSchedules();
+        if (splash.getVisibility() == View.GONE) resumeSchedules();
     }
 
     private void resumeSchedules() {
         app.state.execute(() -> {
             try {
-                Widgets.refresh(app);
                 Widgets.ensureMidnight(app);
-                Reminders.deliver(app);
+                if (Widgets.restore(app)) main.post(() -> {
+                    if (resumed && !isDestroyed()) android.widget.Toast
+                            .makeText(this, WidgetSnapshot.UPDATE_PROMPT, android.widget.Toast.LENGTH_LONG).show();
+                });
             } catch (Exception error) {
                 Log.e("SuperJLUWidget", "Resume reschedule failed", error);
             }
@@ -243,18 +309,23 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        resumed = false;
         event(WireJson.object("type", "pause"));
         super.onPause();
     }
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        setIntent(intent);
         receiveLink(intent);
     }
 
     private void receiveLink(Intent intent) {
         Uri url = intent.getData();
-        if (url != null && "superjlu".equals(url.getScheme())) event(WireJson.object("type", "deepLink", "url", url.toString()));
+        if (url != null && Intent.ACTION_VIEW.equals(intent.getAction()) && "superjlu".equals(url.getScheme())) {
+            deepLink = url.toString();
+            event(WireJson.object("type", "deepLink", "url", deepLink));
+        }
     }
 
     private void networkChanged() {
@@ -360,10 +431,15 @@ public final class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         connectivity.unregisterNetworkCallback(networkCallback);
-        if (port != null) port.close();
-        port = null;
-        root.removeView(web);
-        web.destroy();
+        destroyWebView();
         super.onDestroy();
+    }
+
+    @Override protected void onSaveInstanceState(Bundle saved) {
+        super.onSaveInstanceState(saved);
+        saved.putString("entry", entry);
+        saved.putInt("loopbackPort", loopbackPort);
+        saved.putString("deepLink", deepLink);
+        system.saveState(saved);
     }
 }

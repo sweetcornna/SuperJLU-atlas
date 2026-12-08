@@ -21,7 +21,26 @@ import java.util.zip.InflaterInputStream;
 final class RawHttp {
     private static final int DEFAULT_MAX_BYTES = 24 * 1024 * 1024;
 
-    static JSONObject request(JSONObject req, int timeout, long began, int loopbackPort) throws Exception {
+    static final class Connection {
+        private HttpURLConnection active;
+        private boolean cancelled;
+
+        synchronized void attach(HttpURLConnection connection) throws SocketTimeoutException {
+            if (cancelled) throw new SocketTimeoutException();
+            active = connection;
+        }
+
+        synchronized void cancel() {
+            cancelled = true;
+            if (active != null) active.disconnect();
+        }
+
+        synchronized void detach() {
+            active = null;
+        }
+    }
+
+    static JSONObject request(JSONObject req, int timeout, long began, int loopbackPort, Connection exchange) throws Exception {
         var url = HostAllowlist.requestUrl(req.getString("url"), loopbackPort);
         long maxBytes = req.optLong("maxBytes", DEFAULT_MAX_BYTES);
         if (maxBytes < 0) throw new IllegalArgumentException("响应大小限制无效");
@@ -37,7 +56,10 @@ final class RawHttp {
         try {
             connection.setInstanceFollowRedirects(false);
             connection.setUseCaches(false);
-            int remaining = (int) Math.max(1, began + timeout - SystemClock.elapsedRealtime());
+            long deadline = began + timeout;
+            long remainingMs = deadline - SystemClock.elapsedRealtime();
+            if (remainingMs <= 0) throw new SocketTimeoutException();
+            int remaining = (int) remainingMs;
             connection.setConnectTimeout(remaining);
             connection.setReadTimeout(remaining);
             connection.setRequestMethod(method);
@@ -50,13 +72,18 @@ final class RawHttp {
             if (connection.getRequestProperty("Accept-Encoding") == null) {
                 connection.setRequestProperty("Accept-Encoding", "gzip, deflate");
             }
+            byte[] upload = null;
             if (!req.isNull("body")) {
                 if (!method.equals("POST")) throw new HostFailure("unsupported", "Android 仅支持 POST 请求体");
-                byte[] body = WireJson.bytes(req.getString("body"));
+                upload = WireJson.bytes(req.getString("body"));
                 connection.setDoOutput(true);
-                connection.setFixedLengthStreamingMode(body.length);
+                connection.setFixedLengthStreamingMode(upload.length);
+            }
+            exchange.attach(connection);
+            if (SystemClock.elapsedRealtime() >= deadline) throw new SocketTimeoutException();
+            if (upload != null) {
                 try (var output = connection.getOutputStream()) {
-                    output.write(body);
+                    output.write(upload);
                 }
             }
 
@@ -83,7 +110,7 @@ final class RawHttp {
                 try (InputStream input = status >= 400 ? connection.getErrorStream() : connection.getInputStream()) {
                     if (input != null) {
                         try (InputStream decoded = decode(input, codings)) {
-                            body = readBody(decoded, maxBytes, began + timeout);
+                            body = readBody(decoded, maxBytes, deadline);
                         }
                     }
                 }
@@ -97,6 +124,7 @@ final class RawHttp {
                     if (!name.equals("content-encoding") && !name.equals("content-length")) responseHeaders.put(pair);
                 }
             }
+            if (SystemClock.elapsedRealtime() >= deadline) throw new SocketTimeoutException();
             return WireJson.object("status", status, "headers", responseHeaders, "body", WireJson.base64(body),
                     "url", req.getString("url"), "timing", WireJson.object("ttfbMs", ttfb,
                             "totalMs", SystemClock.elapsedRealtime() - began));
@@ -114,6 +142,7 @@ final class RawHttp {
             throw new HostFailure("network", "HTTP 连接失败");
         } finally {
             connection.disconnect();
+            exchange.detach();
         }
     }
 

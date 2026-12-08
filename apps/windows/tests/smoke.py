@@ -54,6 +54,22 @@ class Fake(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Encoding", "gzip")
             self.finish_body(gzip.compress(b"a" * (24 * 1024 * 1024 + 1)))
+        elif self.path == "/brotli":
+            # Brotli stream for {"ok":true,"fixture":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}
+            self.send_response(200)
+            self.send_header("Content-Encoding", "br")
+            self.finish_body(bytes.fromhex("1b3700f82d126c9bc4db4f4843171c225f8bc8e1ed4db337bcd2e9abb4b51629a3ab9392cc525421b04bae281bac1343"))
+        elif self.path == "/occupy-clipboard":
+            if not user32.OpenClipboard(None):
+                self.send_response(500)
+                self.finish_body()
+                return
+            try:
+                self.send_response(200)
+                self.finish_body()
+                Event().wait(.7)
+            finally:
+                user32.CloseClipboard()
         elif self.path == "/parallel":
             try:
                 self.parallel.wait(timeout=3)
@@ -61,6 +77,13 @@ class Fake(BaseHTTPRequestHandler):
             except BrokenBarrierError:
                 self.send_response(500)
             self.finish_body()
+        elif self.path.endswith("-navigation"):
+            # WebView2 may start a GET before the cancellation reply. The test
+            # checks that the foreign document cannot replace the page or call native info.
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.finish_body(b"<script>window.chrome?.webview?.postMessage("
+                             b"{id:'remote-probe',op:'info',args:[]})</script>")
         else:
             if self.path in ("/target", "/page-must-not-fetch"):
                 type(self).unwanted.append(self.path)
@@ -76,6 +99,7 @@ class Fake(BaseHTTPRequestHandler):
 
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
+user32.OpenClipboard.argtypes = [wintypes.HWND]
 user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
 user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
 user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]

@@ -4,12 +4,19 @@ import java.text.SimpleDateFormat;
 import java.util.Calendar;
 import java.util.GregorianCalendar;
 import java.util.Locale;
-import java.util.SimpleTimeZone;
 import java.util.TimeZone;
 import java.util.regex.Pattern;
 
 final class SchoolTime {
     private static final TimeZone ZONE = TimeZone.getTimeZone("Asia/Shanghai");
+    private static final TimeZone UTC = TimeZone.getTimeZone("UTC");
+    private static final ThreadLocal<GregorianCalendar> PARSER = new ThreadLocal<>() {
+        @Override protected GregorianCalendar initialValue() {
+            var calendar = new GregorianCalendar(ZONE, Locale.ROOT);
+            calendar.setLenient(false);
+            return calendar;
+        }
+    };
     private static final Pattern ISO = Pattern.compile(
             "(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2})(?::(\\d{2})(?:\\.(\\d+))?)?(Z|[+-]\\d{2}:\\d{2})?");
 
@@ -17,19 +24,15 @@ final class SchoolTime {
         var parts = ISO.matcher(iso);
         if (!parts.matches()) throw new IllegalArgumentException("需要 ISO 日期时间");
         String offset = parts.group(8);
-        TimeZone zone = ZONE;
-        if (offset != null) {
-            int minutes = 0;
-            if (!offset.equals("Z")) {
-                int hours = Integer.parseInt(offset.substring(1, 3));
-                int remainder = Integer.parseInt(offset.substring(4, 6));
-                if (hours > 23 || remainder > 59) throw new IllegalArgumentException("ISO 时区偏移无效");
-                minutes = (offset.charAt(0) == '-' ? -1 : 1) * (hours * 60 + remainder);
-            }
-            zone = new SimpleTimeZone(minutes * 60_000, offset);
+        int minutes = 0;
+        if (offset != null && !offset.equals("Z")) {
+            int hours = Integer.parseInt(offset.substring(1, 3));
+            int remainder = Integer.parseInt(offset.substring(4, 6));
+            if (hours > 23 || remainder > 59) throw new IllegalArgumentException("ISO 时区偏移无效");
+            minutes = (offset.charAt(0) == '-' ? -1 : 1) * (hours * 60 + remainder);
         }
-        var date = new GregorianCalendar(zone, Locale.ROOT);
-        date.setLenient(false);
+        var date = PARSER.get();
+        date.setTimeZone(offset == null ? ZONE : UTC);
         date.clear();
         date.set(Integer.parseInt(parts.group(1)), Integer.parseInt(parts.group(2)) - 1,
                 Integer.parseInt(parts.group(3)), Integer.parseInt(parts.group(4)), Integer.parseInt(parts.group(5)),
@@ -37,7 +40,7 @@ final class SchoolTime {
         if (parts.group(7) != null) {
             date.set(Calendar.MILLISECOND, Integer.parseInt((parts.group(7) + "00").substring(0, 3)));
         }
-        return date.getTimeInMillis();
+        return date.getTimeInMillis() - minutes * 60_000L;
     }
 
     static String format(long instant, String pattern) {

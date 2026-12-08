@@ -20,7 +20,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install test tools
-        run: python -m pip install cryptography keyring==25.7.0
+        run: python -m pip install cryptography keyring==25.7.0 psutil
       - name: Build smoke executable
         id: build
         run: |
@@ -32,12 +32,25 @@ jobs:
           ctest --test-dir build/windows-debug-bridge -C Release --output-on-failure
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python apps/windows/tests/interop.py build/windows-debug-bridge/Release/atlas-native-tests.exe build/windows-debug-bridge/generated/interop
+      - name: R3W-9 Refuse to package a test executable
+        run: |
+          $rejected = $false
+          try {
+            apps/windows/packaging/package.ps1 -Exe build/windows-debug-bridge/Release/superjlu.exe -Output build/rejected-package
+          } catch {
+            if ($_.Exception.Message -notmatch 'release build marker') { throw }
+            $rejected = $true
+          }
+          if (!$rejected -or (Test-Path build/rejected-package)) { throw 'A debug executable reached packaging' }
       - name: Run WebView2 bridge and official core CLI/MCP
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: python apps/windows/tests/smoke.py build/windows-debug-bridge/Release/superjlu.exe build/windows-evidence
       - name: Sign in and synchronize against the school simulator
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: node apps/windows/tests/acceptance.mjs build/windows-debug-bridge/Release/superjlu.exe build/windows-evidence
+      - name: Migrate real v1 data and verify shared storage and tray renewal
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: python apps/windows/tests/local-flow.py build/windows-debug-bridge/Release/superjlu.exe
       - name: Upload Windows test page and logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -77,13 +90,14 @@ jobs:
           apps/windows/packaging/package.ps1 -Exe build/windows-release/Release/superjlu.exe -Output build/windows-package
       - name: Measure release startup and test single instance
         run: python apps/windows/tests/release-smoke.py build/windows-package/superjlu.exe
-      - name: Prepare the old shell and official v1.3.4 for comparison
+      - name: Prepare the uncompressed shell and official v1.3.4 for comparison
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          git fetch --depth=1 origin 2dad70cba83d2290987e622bd6ad9e4f5de4261e
+          git fetch --depth=1 origin d84d9b3749f6488cef087732925c33dceec39032
           git worktree add --detach .claude/worktrees/windows-before FETCH_HEAD
           cmake -S .claude/worktrees/windows-before/apps/windows -B build/windows-before -A x64 -DBUILD_TESTING=OFF
           cmake --build build/windows-before --config Release --parallel
+          .claude/worktrees/windows-before/apps/windows/packaging/package.ps1 -Exe build/windows-before/Release/superjlu.exe -Output build/windows-before-package
           Invoke-WebRequest 'https://github.com/Aohpup/SuperJLU/releases/download/v1.3.4/SuperJLU.exe' -OutFile build/SuperJLU-v1.exe
           $hash = (Get-FileHash -Algorithm SHA256 build/SuperJLU-v1.exe).Hash
           if ($hash -ne 'a72dfdda42994e616d5da792c28ece549123991ab7fa0078e57462ea180599f9') {
@@ -93,7 +107,7 @@ jobs:
           New-NetFirewallRule -DisplayName 'SuperJLU v1 benchmark loopback only' -Program (Resolve-Path build/SuperJLU-v1.exe).Path -Direction Outbound -Action Block -RemoteAddress '1.0.0.0-126.255.255.255','128.0.0.0-223.255.255.255','2000::/3','fc00::/7','fe80::/10' | Out-Null
       - name: Compare cold starts, memory and tray modes on the same runner
         run: |
-          python apps/windows/tests/benchmark.py build/SuperJLU-v1.exe build/windows-before/Release/superjlu.exe build/windows-package/superjlu.exe build/windows-package/benchmark.json
+          python apps/windows/tests/benchmark.py build/SuperJLU-v1.exe build/windows-before-package/superjlu.exe build/windows-package/superjlu.exe build/windows-package/benchmark.json build/windows-before-package/SuperJLU-Atlas-x64.msix build/windows-package/SuperJLU-Atlas-x64.msix
       - name: Upload Windows portable executable and MSIX
         if: always()
         uses: actions/upload-artifact@v4

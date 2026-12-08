@@ -86,12 +86,17 @@ async function run() {
     const head = await http('/inspect', [], 'HEAD');
     check(utf8(post.body) === 'atlas' && head.status === 200 && head.body === '', '请求方法或请求体错误');
   });
-  await test('REV2-9 解压后响应上限', async () => {
+  await test('REV2-9 / R3W-8 原生解压后响应上限', async () => {
     const args = { method: 'GET', url: local + '/gzip', headers: [], timeoutMs: 5000 };
     const response = await http('/gzip', [], 'GET', null, 65536);
     check(atob(response.body) === 'a'.repeat(65536), '刚好达到上限的 gzip 响应应完整解压');
     await errorCode('io', 'http.request', { ...args, maxBytes: 65535 });
     await errorCode('io', 'http.request', { ...args, url: local + '/gzip-over-default' });
+  });
+  await test('R3W-3 拒绝未解码的 Brotli 响应', async () => {
+    const args = { method: 'GET', url: local + '/brotli', headers: [], timeoutMs: 5000 };
+    await errorCode('io', 'http.request', { ...args, maxBytes: 1024 });
+    await errorCode('io', 'http.request', { ...args, maxBytes: 16 });
   });
   await test('WinHTTP 并发', async () => {
     const responses = await Promise.all([http('/parallel'), http('/parallel')]);
@@ -168,6 +173,12 @@ async function run() {
     check(await call('clipboard.read') === '新值', '旧计时器清除了新内容');
     await call('clipboard.clear');
   });
+  await test('R3W-13 剪贴板在到期时暂被占用', async () => {
+    await call('clipboard.write', '合成的短期剪贴板内容', { sensitive: true, expireSeconds: 0.4 });
+    check((await http('/occupy-clipboard')).status === 200, '替身未能占用剪贴板');
+    await wait(1000);
+    check(await call('clipboard.read') === '', '占用解除后未清除到期内容');
+  });
   await test('widget.publish', async () => {
     const time = Date.now();
     const snapshot = {
@@ -208,6 +219,48 @@ async function run() {
   await test('open.url', async () => {
     await errorCode('denied', 'open.url', 'file:///C:/Windows/System32');
     await call('open.url', local + '/external');
+  });
+  await test('R3W-12 子框消息、外部导航和重定向', async () => {
+    const probe = { id: 'top-probe', op: 'info', args: [] };
+    channel.postMessage(probe);
+    window.postMessage({ ...probe, id: 'window-probe' }, '*');
+    const frames = [];
+    try {
+      for (const sandbox of [false, true]) {
+        const frame = document.createElement('iframe');
+        if (sandbox) frame.sandbox = 'allow-scripts';
+        frames.push(frame);
+        const seen = new Promise(resolve => {
+          function report(event) {
+            if (event.source !== frame.contentWindow || event.data?.attempted !== true) return;
+            window.removeEventListener('message', report);
+            resolve();
+          }
+          window.addEventListener('message', report);
+        });
+        frame.src = 'frame.html?' + (sandbox ? 'sandbox-probe' : 'frame-probe');
+        document.body.append(frame);
+        await Promise.race([seen, wait(2000).then(() => { throw new Error('合成子框未执行'); })]);
+      }
+      frames[0].src = local + '/frame-navigation';
+      window.open(local + '/popup-navigation');
+      location.href = local + '/main-navigation';
+      await wait(150);
+      location.href = 'redirect?port=' + port;
+      await wait(400);
+      const actual = await call('test.navigation');
+      check(JSON.stringify(actual.info) === '["top-probe"]', JSON.stringify(actual.info));
+      for (const [kind, path] of [
+        ['frame', '/frame-navigation'], ['popup', '/popup-navigation'],
+        ['main', '/main-navigation'], ['redirect', '/redirect-navigation'],
+      ]) {
+        check(actual.external.some(entry => entry.kind === kind && entry.url === local + path),
+          JSON.stringify(actual.external));
+      }
+      check(location.pathname.endsWith('/index.html'), '主框离开了内嵌入口');
+    } finally {
+      frames.forEach(frame => frame.remove());
+    }
   });
   const ok = results.every(result => result.ok);
   document.getElementById('status').textContent = `${results.filter(test => test.ok).length} / ${results.length} 项通过`;

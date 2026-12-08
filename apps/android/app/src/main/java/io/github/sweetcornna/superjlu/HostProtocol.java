@@ -8,7 +8,9 @@ import org.json.JSONObject;
 import java.io.IOException;
 import java.security.GeneralSecurityException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
@@ -16,6 +18,8 @@ final class HostProtocol {
     private final MainActivity activity;
     private final ShellApp app;
     private final SystemOperations system;
+    private final java.util.Set<HttpExchange> requests = ConcurrentHashMap.newKeySet();
+    private boolean closed;
 
     HostProtocol(MainActivity activity, SystemOperations system) {
         this.activity = activity;
@@ -31,6 +35,8 @@ final class HostProtocol {
             this.id = id;
             this.send = send;
         }
+
+        boolean isOpen() { return !closed; }
 
         void success(Object value) {
             finish(WireJson.object("id", id, "ok", true, "result", value == null ? JSONObject.NULL : value));
@@ -62,11 +68,14 @@ final class HostProtocol {
         }
 
         private void finish(JSONObject result) {
-            activity.main.post(() -> send.accept(result));
+            activity.main.post(() -> {
+                if (isOpen()) send.accept(result);
+            });
         }
     }
 
     void receive(String message, Consumer<JSONObject> response) {
+        if (closed) return;
         Reply reply = new Reply(JSONObject.NULL, response);
         try {
             var request = new JSONObject(message);
@@ -107,6 +116,7 @@ final class HostProtocol {
                     try {
                         byte[] buffer = WireJson.bytes(data.getString("data"));
                         activity.main.post(() -> {
+                            if (!reply.isOpen()) return;
                             try { system.save(data, buffer, reply); }
                             catch (Exception error) { reply.error(error); }
                         });
@@ -126,6 +136,7 @@ final class HostProtocol {
             case "ui.setChrome" -> { activity.chrome(a.getJSONObject(0)); reply.success(null); }
             case "ui.haptic" -> { system.haptic(a.getString(0)); reply.success(null); }
             case "ui.ready" -> { activity.ready(); reply.success(null); }
+            case "ui.failed" -> { activity.failed(); reply.success(null); }
             case "back.handled", "host.back.handled" -> { activity.handledBack(a.getBoolean(0)); reply.success(null); }
             case "legacy.list", "legacy.read", "ui.setBadge" ->
                     throw new HostFailure("unsupported", "Android 不支持此操作");
@@ -140,23 +151,47 @@ final class HostProtocol {
         });
     }
 
+    void close() {
+        closed = true;
+        for (HttpExchange request : requests) {
+            app.deadlines.execute(() -> request.cancel("cancelled", "页面已关闭"));
+        }
+    }
+
     private void http(JSONObject request, Reply reply) throws Exception {
         int timeout = request.getInt("timeoutMs");
         if (timeout <= 0) throw new IllegalArgumentException("超时必须大于零");
         long began = SystemClock.elapsedRealtime();
-        var result = new CompletableFuture<JSONObject>();
-        var work = app.network.submit(() -> {
-            try { result.complete(RawHttp.request(request, timeout, began, activity.loopbackPort())); }
-            catch (Exception error) { result.completeExceptionally(error); }
-        });
-        var deadline = app.deadlines.schedule(() -> {
-            if (result.completeExceptionally(new HostFailure("timeout", "HTTP 请求超时"))) work.cancel(true);
-        }, timeout, TimeUnit.MILLISECONDS);
-        result.whenComplete((value, error) -> {
+        var exchange = new HttpExchange();
+        requests.add(exchange);
+        var deadline = app.deadlines.schedule(() -> exchange.cancel("timeout", "HTTP 请求超时"),
+                timeout, TimeUnit.MILLISECONDS);
+        exchange.result.whenComplete((value, error) -> {
             deadline.cancel(false);
+            requests.remove(exchange);
             if (error == null) reply.success(value);
             else reply.error((Exception) error);
         });
+        app.network.execute(() -> {
+            try {
+                JSONObject response = RawHttp.request(request, timeout, began, activity.loopbackPort(), exchange.connection);
+                if (exchange.done.compareAndSet(false, true)) exchange.result.complete(response);
+            } catch (Exception error) {
+                if (exchange.done.compareAndSet(false, true)) exchange.result.completeExceptionally(error);
+            }
+        });
+    }
+
+    private static final class HttpExchange {
+        final RawHttp.Connection connection = new RawHttp.Connection();
+        final CompletableFuture<JSONObject> result = new CompletableFuture<>();
+        final AtomicBoolean done = new AtomicBoolean();
+
+        void cancel(String code, String message) {
+            if (!done.compareAndSet(false, true)) return;
+            connection.cancel();
+            result.completeExceptionally(new HostFailure(code, message));
+        }
     }
 
     private interface Work { Object run() throws Exception; }

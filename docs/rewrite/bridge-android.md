@@ -2,29 +2,31 @@
 
 包名为 `io.github.sweetcornna.superjlu`。最低 API 24，编译和目标 API 36。宿主使用 Java 和 Android 系统 API。release 启用 R8 与资源裁剪，APK 中没有原生库。
 
-## WebView 与消息
+## PROTOCOL · WebView 与消息
 
 Android WebView 的 UA 包含 `SuperJLU-Android`。入口页加载完时，宿主向 `https://appassets.superjlu.invalid` 转移一个 `MessagePort`，消息为 `superjlu:port`。前端在 `event.ports[0]` 接口收发 JSON 字符串。请求为 `{id, op, args}`，回复为 `{id, ok, result}` 或 `{id, ok, error}`，二进制用标准 Base64。
 
-冷启动时，宿主保留深链接以及最近的前后台、网络和主题事件，在 `ui.ready` 一起发送。返回键交给前端的 `back.handled`。首帧提交后撤启动遮罩，并调用 `reportFullyDrawn()`。安全区按 dp 通过 `info` 和 `superjlu:safe-area` 传给页面，键盘占用空间由窗口处理。
+启动器、通知、小组件和 `superjlu://` 深链都进入同一个 Activity。系统通过 `onNewIntent` 把新深链交给现有页面。冷启动时，宿主保留最近的深链、前后台、网络和主题事件，在 `ui.ready` 时发送。返回键交给前端的 `back.handled`。安全区按 dp 通过 `info` 和 `superjlu:safe-area` 传给页面，键盘占用空间由窗口处理。
 
-静态资源从 APK 在本地 HTTPS 来源提供。宿主拦截主框和子框的外部导航，HTTP(S) 由系统浏览器处理。资源拦截也拒绝外部请求。主文档只加载自带脚本，通知正文由前端放进 sandbox iframe。参见 [WebViewClient 文档](https://developer.android.com/reference/android/webkit/WebViewClient)。
+前端渲染出启动失败页后可发送 `{id, op: "ui.failed", args: []}`。宿主在当前帧提交后撤掉遮罩。若建页后五秒仍未收到可显示的帧，宿主直接撤掉遮罩。`reportFullyDrawn()` 仅随成功的 `ui.ready` 路径记录。WebView 渲染进程退出后，宿主关闭原端口及其活动请求，创建新页面并重新发送当前深链、前后台、网络和主题状态。
+
+静态资源从 APK 在本地 HTTPS 来源提供。宿主拦截主框和子框的外部导航，HTTP(S) 外链交给通用浏览器。系统尚未设置默认浏览器时，若有多个候选项，宿主只列出通用浏览器。资源拦截也拒绝外部请求。主文档只加载自带脚本，通知正文由前端放进 sandbox iframe。参见 [WebViewClient 文档](https://developer.android.com/reference/android/webkit/WebViewClient)。
 
 ## 宿主能力
 
-- HTTP 使用系统 TLS 和单跳 HttpURLConnection。宿主禁用 Cookie 存储、缓存和自动重定向。按索引保留重复响应头及其相对顺序。缺省支持 gzip、deflate，解压流达到 `maxBytes` 后再收到一个字节即报 `io`，缺省 24 MiB。解码后的响应移除原压缩编码和长度头。白名单与网络安全 XML 从核心生成。
+- HTTP 使用系统 TLS 和单跳 HttpURLConnection。宿主禁用 Cookie 存储、缓存和自动重定向。按索引保留重复响应头及其相对顺序。缺省支持 gzip、deflate，解压流达到 `maxBytes` 后再收到一个字节即报 `io`，缺省 24 MiB。解码后的响应移除原压缩编码和长度头。整体超时或消息端口关闭时，宿主取消活动连接。白名单与网络安全 XML 从核心生成。
 - `image.decodeGray` 缺省返回灰度。传 `{mask: 'rgb-lt-50'}` 时，三个通道均小于 50 的像素为 0，其余为 255。
-- `store.*` 以 JLUT1 加密落盘。AndroidKeyStore 的 AES-256 密钥以 JLUK1 包裹随机主密钥。数据分别存于 `files/store` 和 `files/host`。非敏感偏好走 `prefs.*`。
-- 文件操作使用系统文档选择器。文件保存无系统处理器时打开系统分享。剪贴板有效期只清除本应用此次写入的内容，失焦时到期的条目在下次获焦时清除。
+- `store.*` 以 JLUT1 加密落盘。AndroidKeyStore 的 AES-256 密钥以 JLUK1 包裹随机主密钥。数据分别存于 `files/store` 和 `files/host`。加密文件及包裹密钥使用同目录临时文件，写入同步后用原子重命名提交。提交或删除失败会返回 `io`。非敏感偏好走 `prefs.*`。
+- 文件操作使用系统文档选择器。导出内容暂存在应用的私有缓存，Activity 重建后仍能写到选中的文档。若选择文件时页面重建，宿主会提示用户再次发起同一种导入，并可确认继续使用刚选中的文件。文件保存无系统处理器时打开系统分享。剪贴板有效期只清除本应用此次写入的内容，失焦时到期的条目在下次获焦时清除。
 - Android 的能力表包含小组件、通知、定时提醒、文件读写、分享和触感。旧版目录读取、托盘及后台教务同步属于其他宿主的能力。
 
 ## 小组件与提醒
 
-三种 RemoteViews 读取同一加密快照。浅深色、字号、间距和圆角使用 `packages/design/generated/android`。核心的快照文案与主题来自 `widget-strings.json` 和 `widget-theme.json`。今日组件显示当天完整课表，本周组件显示本周未结束课程，下一节组件用系统 Chronometer 显示倒计时。日期按 Asia/Shanghai 计算。系统如果推迟刷新，下一节组件可能暂时保留刚结束的课程。
+三种 RemoteViews 读取同一加密快照。浅深色、字号、间距和圆角使用 `packages/design/generated/android`。核心的快照文案与主题来自 `widget-strings.json` 和 `widget-theme.json`。今日组件显示当天完整课表，本周组件显示本周未结束课程，下一节组件用系统 Chronometer 显示倒计时。日期按 Asia/Shanghai 计算。系统如果推迟刷新，下一节组件可能暂时保留刚结束的课程。旧快照可省略 `termBoundary`。存在这个字段时，宿主在上海时间对应日期零点后清空旧课表展示，并通过小组件、已授权的系统通知及前台提示显示「打开 SuperJLU 更新课表」。宿主从加密快照读取失败时清空旧显示，提醒队列独立恢复。
 
 课程边界用 `RTC_WAKEUP` 和 `setAndAllowWhileIdle`。系统小组件更新周期为 30 分钟，另有午夜任务。回到应用、开机、改时间、切换时区和更新应用时重新登记。强行停止应用后，需重新打开应用恢复调度。
 
-通知分为「上课提醒」「通知更新」「下一节课」三个系统渠道。上课提醒整体替换，通知更新根据 ID 替换同一条通知。Android 13 及以上在启用提醒时申请通知权限。Android 12 及以上可在「更多 → 小组件与后台设置 → 准时提醒」授权精确闹钟。未授权时用允许在空闲时投递的非精确闹钟，时刻可能被系统推迟。授权广播会重排待发提醒。参见 [Android 闹钟文档](https://developer.android.com/develop/background-work/services/alarms)。
+通知分为「上课提醒」「通知更新」「下一节课」三个系统渠道。上课提醒整体替换。系统延迟投递时，宿主只提醒计划时间过去不足 15 分钟的课程。到期记录先在队列中消费，再投递通知，避免在重启后重复响铃。通知更新根据 ID 替换同一条通知。Android 13 及以上在启用提醒时申请通知权限。Android 12 及以上可在「更多 → 小组件与后台设置 → 准时提醒」授权精确闹钟。未授权时用允许在空闲时投递的非精确闹钟，时刻可能被系统推迟。授权广播会重排待发提醒。参见 [Android 闹钟文档](https://developer.android.com/develop/background-work/services/alarms)。
 
 部分厂商 ROM 若拦截后台唤醒，需用户在系统界面操作。「更多 → 小组件与后台设置」按厂商品牌显示说明，并尝试打开对应后台管理页。厂商页面随系统版本变化，入口失效时打开应用信息页。
 
@@ -76,9 +78,54 @@ Android 的 CI 和发布任务都继续运行 Gradle。两个 Android 任务在 
           cache: npm
 ```
 
-CI 的 Android 构建步之后可以直接运行 `python3 apps/android/tests/release_apk.py apps/android/app/build/outputs/apk/release/app-release-unsigned.apk`。
+CI 的 Android 构建步之后从仓库根目录运行清单与 APK 检查。发布工作流在 `Package and optionally sign the APK` 之后、上传前，对最终包运行同一检查。
 
-## 本轮验收
+```sh
+python3 apps/android/tests/widget_manifest.py apps/android/app/src/main/AndroidManifest.xml
+python3 apps/android/tests/release_apk.py apps/android/app/build/outputs/apk/release/app-release-unsigned.apk
+# release.yml 使用打包步骤的 RELEASE_VERSION
+python3 apps/android/tests/release_apk.py "dist/android/SuperJLU-${RELEASE_VERSION}.apk"
+```
+
+第 3 轮设备回归使用同一台模拟器。先启动本地 HTTP 夹具和学校模拟器，设置文中两个反向转发端口。
+
+```sh
+apps/android/gradlew -p apps/android assembleDebug assembleDebugAndroidTest testDebugUnitTest
+adb -s emulator-5554 install -r apps/android/app/build/outputs/apk/debug/app-debug.apk
+adb -s emulator-5554 install -r apps/android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb -s emulator-5554 shell pm grant io.github.sweetcornna.superjlu android.permission.POST_NOTIFICATIONS
+adb -s emulator-5554 shell pm set-app-links --package io.github.sweetcornna.superjlu.test 2 127.0.0.1
+python3 apps/android/tests/task_reuse.py
+for case in R3A-3 R3A-3-timeout R3A-4 R3A-5 R3A-6 R3A-7 R3A-9 R3A-10 R3A-11; do
+    adb -s emulator-5554 shell am force-stop io.github.sweetcornna.superjlu
+    adb -s emulator-5554 shell am instrument -w -e case "$case" \
+        io.github.sweetcornna.superjlu.test/io.github.sweetcornna.superjlu.HostRegression
+done
+```
+
+桥自测另外覆盖 R3A-8 的整体超时断开，以及 R3A-12 的主框、同源子框、不透明来源子框和外部框架探针。
+
+## 第 3 轮验收
+
+Android 15 的 `emulator-5554` 上，跨任务复用、9 个设备回归用例及桥自测 20 项全部通过。核心的 229 个用例、类型检查和构建通过。Android 5 个 JVM 用例通过，Lint 为 0 个错误、101 个警告。正式 APK 通过 v2/v3 校验，清单和 APK 内容检查通过。
+
+| 指标 | 修改前 `d84d9b3` | 第 3 轮 |
+| --- | ---: | ---: |
+| 正式签名 APK | 256,917 B | 261,013 B |
+| 未签名 release APK | 238,642 B | 243,826 B |
+| Debug APK | 327,216 B | 390,156 B |
+| `am start -W` 冷启动中位数 | 484 ms | 311 ms |
+| 宿主 `ui.ready` 冷启动中位数 | 676 ms | 593 ms |
+| 截屏趋稳中位数 | 1,217 ms | 1,073 ms |
+| 应用及所属 WebView PSS | 155,189 KiB | 158,550 KiB |
+
+冷启动两组各取五次系统报告为 `COLD` 的样本。两组离线运行，保留同一份已同步的模拟器课表，使用同等 R8 构建和模拟器本地测试签名。PSS 为最后一次启动后单次读取。
+
+- 模拟器登录 747 ms、全量同步 667 ms，共 37 次 HTTP 请求，10 个模块均成功。页面有 37 条课位、79 条成绩和 12 场考试。
+- 256 KiB 快照含 1,437 条课位。从加密文件读取、解密、解析的 11 次测量中位数为 25.5 ms，最大 47.6 ms。平均累计分配 5,340,811 B，发生在后台串行线程。
+- HTTP 整体期限设置为 400 ms 时，夹具在修复前于 665 ms 观察到连接关闭，修复后为 399 ms。渲染进程退出测试中，新 WebView 替换后 2 ms 内已观察到旧端口的连接关闭。
+
+## 上一轮集成验收
 
 使用 `emulator-5554` 的 sjlu35，Android 15。组合验收使用 Android 分支 `e4a8294`、核心 `2049126` 和共享登录页 `7b50913`。验证在临时检出完成。Android 分支的交付差异只包含 Android 宿主、构建脚本及本文。
 

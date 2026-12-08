@@ -374,3 +374,23 @@ test('F-6：列表日期和医院链接失配时在 50 ms 内完成', () => {
   assert.deepEqual(parseCollegeList(`<a href="${href}">医院快讯</a>`, 'college:jdyy-kx'), []);
   assert.ok(performance.now() - at < budget(50));
 });
+
+test('R3-11：长医院通知 URL 的 MCP 列表 ID 可直接读取正文', async () => {
+  const { makeHost } = await import('../app/fake.ts');
+  const { createSuperJLU } = await import('../../src/index.ts');
+  const { toolsFor, executeTool } = await import('../../src/mcp/tools.ts');
+  const { host } = makeHost();
+  const article = '/news/unumbered.html?q=' + 'x'.repeat(1100);
+  host.http.request = async req => ({ status: 200, url: req.url, headers: [], body: Buffer.from(
+    req.url.includes('/news/unumbered') ? '<div class=text>正文可读</div>' :
+      `<div class=li><a href="${article}"><p class=p>医院通知</p></a></div>`).toString('base64') });
+  const app = createSuperJLU(host);
+  await app.settings.set('noticeChannels', ['college:zrlyyy-tzgg']);
+  await app.notices.refresh();
+  const tools = toolsFor(app);
+  const list = await executeTool(tools.get('search_notices'), { keyword: '医院通知' });
+  const { id } = list.structuredContent.items[0];
+  assert.ok(id.length <= 100);
+  const detail = await executeTool(tools.get('notice_detail'), { id });
+  assert.equal(detail.structuredContent.text, '正文可读');
+});

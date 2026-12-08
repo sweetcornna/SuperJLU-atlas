@@ -148,6 +148,7 @@ void atomic_write(const fs::path& file, std::span<const BYTE> bytes) {
     check_win(static_cast<bool>(output), L"io", L"创建临时文件失败");
     try {
         write_all(output.get(), bytes);
+        check_win(FlushFileBuffers(output.get()), L"io", L"将临时文件写入磁盘失败");
         output.close();
         check_win(MoveFileExW(temp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH),
                   L"io", L"替换文件失败");

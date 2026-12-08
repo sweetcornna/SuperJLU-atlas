@@ -24,10 +24,12 @@ const defaultStarts = ['08:00', '08:55', '10:00', '10:55', '13:30', '14:25', '15
 export const defaultPeriods: Period[] = defaultStarts.map((start, index) => ({
   n: index + 1, start, end: minuteTime(minuteOf(start) + 45),
 }));
-export function mergePeriods(periods: Period[]): Period[] {
-  const all = new Map(defaultPeriods.map(period => [period.n, period]));
-  for (const period of periods) all.set(period.n, period);
-  return [...all.values()].sort((a, b) => a.n - b.n);
+export function mergePeriods(periods: Period[], slots: CourseSlot[] = []): Period[] {
+  if (!periods.length) return defaultPeriods;
+  const personal = new Set(slots.filter(slot => slot.source === 'user').flatMap(slot => slot.periods));
+  const used = new Set(periods.map(period => period.n));
+  return [...periods, ...defaultPeriods.filter(period => personal.has(period.n) && !used.has(period.n))]
+    .sort((a, b) => a.n - b.n);
 }
 
 export function bitmapWeeks(bitmap: string): number[] {

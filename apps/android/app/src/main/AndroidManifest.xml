@@ -5,12 +5,26 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="http" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
+    </queries>
+
     <application android:name=".ShellApp" android:label="SuperJLU"
         android:icon="@drawable/app_icon" android:theme="@style/AppTheme"
         android:networkSecurityConfig="@xml/network_security" android:allowBackup="false"
         android:dataExtractionRules="@xml/host_data_extraction" android:supportsRtl="true">
         <activity android:name=".MainActivity" android:exported="true"
-            android:launchMode="singleTop" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
+            android:launchMode="singleTask" android:taskAffinity="${applicationId}"
+            android:documentLaunchMode="never" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

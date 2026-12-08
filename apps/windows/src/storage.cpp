@@ -200,14 +200,27 @@ Storage::Storage(fs::path root, fs::path legacy, std::wstring service, std::wstr
     : root_(std::move(root)), legacy_(std::move(legacy)), service_(std::move(service)),
       legacy_key_service_(std::move(legacy_key_service)) {}
 
+namespace {
+constexpr std::wstring_view core_state = L"core_state";
+
+class StorageLock {
+public:
+    explicit StorageLock(std::wstring name)
+        : mutex_(CreateMutexW(nullptr, FALSE, name.c_str())) {
+        check_win(static_cast<bool>(mutex_), L"io", L"创建存储锁失败");
+        const auto result = WaitForSingleObject(mutex_.get(), INFINITE);
+        check_win(result == WAIT_OBJECT_0 || result == WAIT_ABANDONED, L"io", L"等待存储锁失败");
+    }
+    ~StorageLock() { ReleaseMutex(mutex_.get()); }
+    StorageLock(const StorageLock&) = delete;
+private:
+    winrt::handle mutex_;
+};
+}  // namespace
+
 const Key& Storage::master_key(bool create) {
     if (key_) return *key_;
-    winrt::handle mutex(CreateMutexW(nullptr, FALSE, (L"Local\\" + service_ + L".StorageKey").c_str()));
-    check_win(static_cast<bool>(mutex), L"crypto", L"创建主密钥锁失败");
-    const auto acquired = WaitForSingleObject(mutex.get(), INFINITE);
-    check_win(acquired == WAIT_OBJECT_0 || acquired == WAIT_ABANDONED, L"crypto", L"等待主密钥锁失败");
-    const auto release = [](void* handle) { ReleaseMutex(handle); };
-    const std::unique_ptr<void, decltype(release)> guard(mutex.get(), release);
+    const StorageLock lock(L"Local\\" + service_ + L".StorageKey");
     key_ = read_credential(service_);
     if (!key_) {
         require(create, L"crypto", L"找不到 Windows 凭据中的主密钥");
@@ -226,8 +239,37 @@ fs::path Storage::record(std::wstring_view name, bool secret) const {
            (L"v-" + std::wstring(name) + (secret ? L".enc" : L".json"));
 }
 
+winrt::file_handle Storage::open_core() const {
+    const auto file = record(core_state, true);
+    winrt::file_handle handle(CreateFileW(file.c_str(), GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (!handle && (GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND))
+        return {};
+    check_win(static_cast<bool>(handle), L"io", L"打开核心存档失败");
+    return handle;
+}
+
+Storage::Revision Storage::revision(HANDLE file) {
+    if (!file || file == INVALID_HANDLE_VALUE) return {};
+    BY_HANDLE_FILE_INFORMATION info{};
+    check_win(GetFileInformationByHandle(file, &info), L"io", L"读取核心存档版本失败");
+    return {info.dwVolumeSerialNumber, (uint64_t(info.nFileIndexHigh) << 32) | info.nFileIndexLow,
+        (uint64_t(info.ftLastWriteTime.dwHighDateTime) << 32) | info.ftLastWriteTime.dwLowDateTime};
+}
+
+bool Storage::core_changed() const {
+    return core_revision_ && revision(open_core().get()) != *core_revision_;
+}
+
 IJsonValue Storage::get(std::wstring_view name, bool secret) {
-    const auto data = read_file(record(name, secret));
+    std::optional<Bytes> data;
+    if (secret && name == core_state) {
+        const auto file = open_core();
+        core_revision_ = revision(file.get());
+        if (file) data = read_handle(file.get());
+    } else {
+        data = read_file(record(name, secret));
+    }
     if (!data) return nil();
     const auto plain = secret ? decrypt(master_key(false), winrt::to_string(name), *data) : *data;
     return parse(std::string(plain.begin(), plain.end()));
@@ -237,15 +279,27 @@ void Storage::set(std::wstring_view name, const IJsonValue& value, bool secret) 
     const auto path = record(name, secret);
     const auto plain = utf8(value);
     if (secret) {
+        std::optional<StorageLock> commit;
+        if (name == core_state) {
+            commit.emplace(L"Local\\" + service_ + L".CoreCommit");
+            require(!core_changed(), L"io", L"存档已被另一进程修改，请重新加载后再保存");
+        }
         const auto bytes = std::span(reinterpret_cast<const BYTE*>(plain.data()), plain.size());
         atomic_write(path, encrypt(master_key(true), random_nonce(), winrt::to_string(name), bytes));
+        if (commit) core_revision_ = revision(open_core().get());
     } else {
         atomic_write(path, plain);
     }
 }
 
 void Storage::remove(std::wstring_view name) {
+    std::optional<StorageLock> commit;
+    if (name == core_state) {
+        commit.emplace(L"Local\\" + service_ + L".CoreCommit");
+        require(!core_changed(), L"io", L"存档已被另一进程修改，请重新加载后再删除");
+    }
     fs::remove(record(name, true));
+    if (commit) core_revision_ = Revision{};
 }
 
 JsonArray Storage::list() const {

@@ -20,7 +20,7 @@ test('teaching weeks are core calendar days in Shanghai, including before semest
 test('week, day and next course use core periods, with an ongoing class before a later class', () => {
   const c = (name, start, end, weeks) => ({ name, weekday: 1, start, end, weeks });
   const snapshot = { courses: [c('odd', 3, 4, [1, 3]), c('all', 1, 2, [1, 2, 3]), c('overlap', 2, 2, [1])],
-    periods: { 1: ['08:10','08:50'], 2: ['08:55','09:40'] } };
+    periods: { 1: ['08:10','08:50'], 2: ['08:55','09:40'], 3: ['10:00','10:45'], 4: ['10:55','11:40'] } };
   const schedule = a.schedule(snapshot, '2026-09-07');
   assert.deepEqual(schedule.week(2).map(course => course.name), ['all']);
   assert.deepEqual(schedule.week(3).map(course => course.name), ['all','odd']);

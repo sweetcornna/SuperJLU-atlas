@@ -16,6 +16,7 @@ export function widgetSnapshot(now: Date, calendar: Calendar | null, sessions: S
   const end = addDays(start.slice(0, 10), 14) + 'T00:00:00';
   return {
     v: 2, generatedAt: start, timezone: 'Asia/Shanghai', termStart: calendar?.termStart ?? null,
+    termBoundary: calendar?.termStart && calendar.weeks ? addDays(calendar.termStart, calendar.weeks * 7) : null,
     sessions: sessions.filter(session => session.start && session.end > today && session.start < end &&
       session.adjusted?.kind !== 'cancelled').map(session => ({
       start: session.start, end: session.end, title: session.name, place: session.place, teacher: session.teacher || undefined,

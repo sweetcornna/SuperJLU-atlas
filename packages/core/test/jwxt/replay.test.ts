@@ -122,3 +122,29 @@ test('core-B9/B35：查询学期不可用时先保留缓存，有学期才发考
   await createJwxtBatch(client, persist, fixedClock, { term: '2026-2027-1' }).fetch.exams();
   assert.equal(JSON.parse(String(calls.at(-1)?.form.requestParamStr)).XNXQDM, '2026-2027-1');
 });
+
+test('R3-3：成绩分页拒绝重复记录，保留不同编号的重修', async () => {
+  const { client, persist } = fake();
+  const emap = client.emap.bind(client);
+  let repeated = true;
+  client.emap = async <T>(app: string, path: string, form?: Record<string, string | number>) => {
+    if (!path.endsWith('/xscjcx.do')) return emap<T>(app, path, form);
+    const grade = { KCM: '数学', XF: 2, ZCJ: 90, WID: repeated ? 'same' : String(form?.pageNumber) };
+    return { datas: { xscjcx: { rows: [grade], totalSize: 3 } } } as T;
+  };
+  await assert.rejects(() => createJwxtBatch(client, persist, fixedClock).fetch.grades(), /分页/);
+  repeated = false;
+  assert.equal((await createJwxtBatch(client, persist, fixedClock).fetch.grades()).length, 3);
+});
+
+test('R3-4：缺少课组编号时按唯一名称归入基础课组', async () => {
+  const { client, persist, replies } = fake();
+  replies['/jwapp/sys/xywccx/modules/xywccx/cxscfakzkc.do'] = {
+    datas: { cxscfakzkc: { rows: [{ KCH: 'MA', KCM: '微积分', KZM: '基础课组', XF: 3, ZCJ: 85 }] } },
+  };
+  replies['/jwapp/sys/xsfacx/modules/pyfacxepg/kzcx.do'] = {
+    datas: { kzcx: { rows: [{ KZH: 'G', KZM: '基础课组', YQXF: 3 }] } },
+  };
+  const plan = await createJwxtBatch(client, persist, fixedClock).fetch.plan();
+  assert.deepEqual(renderCompletion(null, plan, [], [])?.groups.map(g => [g.name, g.earned]), [['基础课组', 3]]);
+});

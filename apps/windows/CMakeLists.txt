@@ -32,13 +32,14 @@ add_custom_command(OUTPUT "${generated}/allowlist.generated.h"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/allowlist.cmake"
     DEPENDS "${allowlist}" cmake/allowlist.cmake VERBATIM)
 
-add_library(atlas-native STATIC src/common.cpp src/storage.cpp src/http.cpp "${generated}/allowlist.generated.h")
+add_library(atlas-native STATIC src/common.cpp src/storage.cpp src/http.cpp src/tray-state.cpp
+    "${generated}/allowlist.generated.h")
 target_include_directories(atlas-native PUBLIC src PRIVATE "${generated}")
 target_link_libraries(atlas-native PUBLIC bcrypt crypt32 advapi32 shell32 ole32 winhttp windowsapp)
 
 include(CTest)
 if(BUILD_TESTING)
-    add_executable(atlas-native-tests tests/native.cpp)
+    add_executable(atlas-native-tests tests/native.cpp tests/durable-write.cpp tests/tray-state.cpp)
     target_link_libraries(atlas-native-tests PRIVATE atlas-native)
     add_test(NAME native-bridge COMMAND atlas-native-tests
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/vectors/jlut1.json" "${generated}/interop")

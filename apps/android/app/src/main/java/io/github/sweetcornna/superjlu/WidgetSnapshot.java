@@ -9,22 +9,26 @@ import java.util.Comparator;
 import java.util.List;
 
 public final class WidgetSnapshot {
+    public static final String UPDATE_PROMPT = "打开 SuperJLU 更新课表";
+
     public record Session(long start, long end, String title, String place, String color) {}
 
     private final List<Session> sessions;
     private final JSONObject strings;
     private final JSONObject theme;
     private final boolean hasSchedule;
+    private final long termBoundary;
 
-    private WidgetSnapshot(List<Session> sessions, JSONObject strings, JSONObject theme, boolean hasSchedule) {
+    private WidgetSnapshot(List<Session> sessions, JSONObject strings, JSONObject theme, boolean hasSchedule, long termBoundary) {
         this.sessions = sessions;
         this.strings = strings;
         this.theme = theme;
         this.hasSchedule = hasSchedule;
+        this.termBoundary = termBoundary;
     }
 
     static WidgetSnapshot empty() {
-        return new WidgetSnapshot(Collections.emptyList(), new JSONObject(), new JSONObject(), false);
+        return new WidgetSnapshot(Collections.emptyList(), new JSONObject(), new JSONObject(), false, Long.MAX_VALUE);
     }
 
     static WidgetSnapshot parse(JSONObject data) throws JSONException {
@@ -34,7 +38,9 @@ public final class WidgetSnapshot {
         }
         SchoolTime.parse(data.getString("generatedAt"));
         JSONArray raw = data.getJSONArray("sessions");
-        var sessions = new ArrayList<Session>();
+        long termBoundary = data.isNull("termBoundary") ? Long.MAX_VALUE
+                : SchoolTime.parse(data.getString("termBoundary") + "T00:00:00");
+        var sessions = new ArrayList<Session>(raw.length());
         for (int i = 0; i < raw.length(); i++) {
             JSONObject row = raw.getJSONObject(i);
             long start = SchoolTime.parse(row.getString("start"));
@@ -44,8 +50,10 @@ public final class WidgetSnapshot {
         }
         sessions.sort(Comparator.comparingLong(Session::start));
         return new WidgetSnapshot(sessions, data.getJSONObject("strings"), data.getJSONObject("theme"),
-                !data.isNull("termStart") || !sessions.isEmpty());
+                !data.isNull("termStart") || !sessions.isEmpty(), termBoundary);
     }
+
+    public boolean needsUpdate(long now) { return now >= termBoundary; }
 
     public boolean hasSchedule() { return hasSchedule; }
 
@@ -58,6 +66,7 @@ public final class WidgetSnapshot {
     }
 
     public Session next(long now) {
+        if (needsUpdate(now)) return null;
         for (Session session : sessions) {
             if (session.end() > now) return session;
         }
@@ -65,6 +74,7 @@ public final class WidgetSnapshot {
     }
 
     public List<Session> today(long now) {
+        if (needsUpdate(now)) return Collections.emptyList();
         long start = SchoolTime.today(now), end = SchoolTime.nextMidnight(now);
         var result = new ArrayList<Session>();
         for (Session session : sessions) {
@@ -78,6 +88,7 @@ public final class WidgetSnapshot {
     }
 
     public List<Session> week(long now) {
+        if (needsUpdate(now)) return Collections.emptyList();
         long start = SchoolTime.monday(now), end = SchoolTime.nextMonday(now);
         var result = new ArrayList<Session>();
         for (Session session : sessions) {
@@ -88,6 +99,8 @@ public final class WidgetSnapshot {
 
     public long nextBoundary(long now) {
         long boundary = SchoolTime.nextMidnight(now);
+        if (needsUpdate(now)) return boundary;
+        boundary = Math.min(boundary, termBoundary);
         for (Session session : sessions) {
             if (session.start() > now) boundary = Math.min(boundary, session.start());
             if (session.end() > now) boundary = Math.min(boundary, session.end());

@@ -13,7 +13,7 @@ exe = Path(sys.argv[1]).resolve()
 binary = exe.read_bytes()
 for marker in (b"atlas-e2e", b"__mockHost", b"__atlas/test/", b"test.complete"):
     assert marker not in binary and marker.decode().encode("utf-16le") not in binary, marker
-for flag in ("--simulator", "--self-test", "--simulator-test"):
+for flag in ("--simulator", "--self-test", "--simulator-test", "--local-test", "--local-cli"):
     probe = subprocess.run([exe, flag, exe.parent / "unexpected-debug-data", "1"],
                            text=True, encoding="utf-8", capture_output=True, timeout=30)
     assert probe.returncode != 0 and flag in probe.stderr, probe
