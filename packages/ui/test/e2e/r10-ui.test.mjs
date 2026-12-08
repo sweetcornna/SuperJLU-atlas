@@ -2,11 +2,36 @@
 // UI10-3 的「修改已生效、核心仍给提示」只有真实核心会产生（FakeApp 的导入只在失败时给 issue），另见 r10-ui-real.test.mjs。
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { launch, startServer, open } from './helpers.mjs';
+import { relative } from 'node:path';
+import { build } from 'esbuild';
+import { DIST, options } from '../../scripts/build.mjs';
+import { launch, startServer, open, url } from './helpers.mjs';
 
 let browser, srv;
 before(async () => { browser = await launch(); srv = await startServer(); });
 after(async () => { await browser?.close(); await srv?.close(); });
+
+/** FakeApp 的开发构建（内存产物，带 window.__sj），用来数界面实际发出的核心调用次数。 */
+let devFiles;
+async function openDev(t, opts) {
+  devFiles ??= build({ ...options({ core: 'fake', dev: true, mock: true }), write: false })
+    .then(b => new Map(b.outputFiles.map(f => ['/' + relative(DIST, f.path), f.contents])));
+  const files = await devFiles;
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  t.after(() => ctx.close());
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.route('**/*', route => {
+    const request = new URL(route.request().url());
+    if (request.origin !== new URL(srv.url).origin) return route.abort();
+    const body = files.get(request.pathname);
+    return body ? route.fulfill({ body: Buffer.from(body), contentType: request.pathname.endsWith('.css') ? 'text/css' : 'text/javascript' }) : route.continue();
+  });
+  await page.goto(url(srv.url, opts));
+  await page.waitForSelector('html[data-ready]');
+  return { page, errors };
+}
 
 const faults = (page, f) => page.evaluate(v => window.__mockHost.prefs.set('fake_faults', v), f);
 async function clean(diag, ctx) {
@@ -89,4 +114,34 @@ test('UI10-2 会话恢复有效（「验证教务会话」，不经登录表单�
   assert.equal((await day.locator('.page-title').innerText()).trim(), building, '原楼宇');
   assert.match(await day.locator('.page-sub').innerText(), /今天/, '原日期');
   await clean(diag, ctx);
+});
+
+test('UI10-2 会话真的过期（jwxt=expired）后在该页走登录表单：会话恢复与登录成功同时到达，也只按原楼宇、原日期重查一次', async t => {
+  const { page, errors } = await openDev(t, { platform: 'macos', seed: 'error' });
+  await page.evaluate(() => {
+    const r = window.__sj.app.rooms, day = r.day.bind(r);
+    window.__days = [];
+    r.day = (d, b) => { window.__days.push([d, b]); return day(d, b); };
+  });
+  await page.locator('[data-tab="rooms"]').first().click();
+  await page.waitForSelector('.rooms-form');
+  await page.getByRole('radio', { name: '前卫南区' }).click();
+  await page.getByRole('button', { name: '查询空教室' }).click();
+  await page.waitForSelector('.rooms-sum h2');
+  await faults(page, { roomsDay: 'session' });
+  await page.locator('.rooms-results .row').first().click();
+  const day = page.locator('.stack-page.pushed');
+  const expired = day.locator('.banner', { hasText: '登录已过期' });
+  await expired.waitFor();
+  assert.equal(await page.evaluate(() => window.__sj.app.state.get().session.jwxt), 'expired', '前提：教务会话确实是过期状态');
+  const first = await page.evaluate(() => window.__days.slice());
+  assert.equal(first.length, 1);
+  await faults(page, {});
+  await expired.getByRole('button', { name: '重新登录' }).click();
+  await loginSaved(page);
+  await day.locator('.rday').waitFor({ timeout: 3000 });
+  await page.waitForTimeout(500);
+  assert.equal(await expired.count(), 0, '不再显示登录已过期');
+  assert.deepEqual(await page.evaluate(() => window.__days.slice(1)), first, '重查一次，楼宇和日期与原来相同');
+  assert.deepEqual(errors, []);
 });
