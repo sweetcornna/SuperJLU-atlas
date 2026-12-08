@@ -18,13 +18,13 @@ allowlist = custom_target('allowlist', output: 'allowlist.h', command: [python,
   files('tools/allowlist.py'), meson.current_source_dir() / '../../packages/core/src/allowlist.ts', '@OUTPUT@'],
   build_always_stale: true)
 
-gio = dependency('gio-2.0')
+gio = dependency('gio-2.0', version: '>=2.80')
 json = dependency('json-glib-1.0')
 secret = dependency('libsecret-1')
 crypto = dependency('gnutls')
 executable('superjlu', 'src/main.c', 'src/host.c', 'src/desktop.c', 'src/tray.c', 'src/storage.c',
   'src/crypto.c', 'src/http.c', 'src/headless.c', assets, allowlist,
-  dependencies: [gio, dependency('gio-unix-2.0'), json, secret, crypto, dependency('gtk4', version: '>=4.10'),
+  dependencies: [gio, dependency('gio-unix-2.0'), json, secret, crypto, dependency('gtk4', version: '>=4.12'),
     dependency('webkitgtk-6.0', version: '>=2.42'), dependency('javascriptcoregtk-6.0'),
     dependency('libsoup-3.0'), dependency('gdk-pixbuf-2.0')], install: true)
 install_data('data/io.github.sweetcornna.SuperJLU.desktop', install_dir: get_option('datadir') / 'applications')

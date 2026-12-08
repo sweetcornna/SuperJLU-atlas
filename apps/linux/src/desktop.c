@@ -508,9 +508,14 @@ void desktop_dispatch(Host *host, const char *op, JsonArray *args, HostReply rep
         gdk_clipboard_set_content(system_clipboard(desktop), NULL);
         reply(NULL, NULL, data);
     } else if (g_str_equal(op, "clipboard.read")) {
+        GdkClipboard *clipboard = system_clipboard(desktop);
+        if (!gdk_content_formats_contain_gtype(gdk_clipboard_get_formats(clipboard), G_TYPE_STRING)) {
+            reply_string(reply, data, "");
+            return;
+        }
         Action *action = g_new(Action, 1);
         *action = (Action){reply, data};
-        gdk_clipboard_read_text_async(system_clipboard(desktop), NULL, clipboard_read, action);
+        gdk_clipboard_read_text_async(clipboard, NULL, clipboard_read, action);
     } else if (g_str_equal(op, "notify.permission")) {
         reply_string(reply, data, notifications_available(desktop) ? "granted" : "denied");
     } else if (notifications_available(desktop) && g_str_equal(op, "notify.show")) {
@@ -559,6 +564,7 @@ static void resource_request(WebKitURISchemeRequest *request, gpointer data)
     webkit_uri_scheme_response_set_status(response, 200, NULL);
     webkit_uri_scheme_response_set_content_type(response, content_type);
     SoupMessageHeaders *headers = soup_message_headers_new(SOUP_MESSAGE_HEADERS_RESPONSE);
+    soup_message_headers_append(headers, "Content-Type", content_type);
     soup_message_headers_append(headers, "Content-Security-Policy", CSP);
     soup_message_headers_append(headers, "X-Content-Type-Options", "nosniff");
     webkit_uri_scheme_response_set_http_headers(response, headers);
@@ -644,8 +650,10 @@ static void startup(GApplication *app, gpointer data)
     desktop->web = g_object_new(WEBKIT_TYPE_WEB_VIEW, "web-context", context,
         "network-session", session, NULL);
     webkit_web_context_register_uri_scheme(context, "superjlu-app", resource_request, desktop, NULL);
-    if (desktop->host->testpage)
+    if (desktop->host->testpage) {
+        g_object_bind_property(desktop->web, "title", desktop->window, "title", G_BINDING_DEFAULT);
         g_object_set(webkit_web_view_get_settings(desktop->web), "enable-write-console-messages-to-stdout", TRUE, NULL);
+    }
     WebKitSecurityManager *security = webkit_web_context_get_security_manager(context);
     webkit_security_manager_register_uri_scheme_as_secure(security, "superjlu-app");
     webkit_security_manager_register_uri_scheme_as_cors_enabled(security, "superjlu-app");

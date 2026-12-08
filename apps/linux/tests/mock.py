@@ -62,6 +62,21 @@ interfaces = '''<node>
 <arg type="a{sv}" direction="in"/></method>
 <method name="RemoveNotification"><arg type="s" direction="in"/><arg type="s" direction="in"/></method>
 </interface>
+<interface name="org.freedesktop.portal.Notification">
+<property name="version" type="u" access="read"/>
+<method name="AddNotification"><arg type="s" direction="in"/><arg type="a{sv}" direction="in"/></method>
+<method name="RemoveNotification"><arg type="s" direction="in"/></method>
+</interface>
+<interface name="org.freedesktop.portal.ProxyResolver">
+<method name="Lookup"><arg type="s" direction="in"/><arg type="as" direction="out"/></method>
+</interface>
+<interface name="org.freedesktop.portal.NetworkMonitor">
+<property name="version" type="u" access="read"/>
+<method name="GetAvailable"><arg type="b" direction="out"/></method>
+<method name="GetMetered"><arg type="b" direction="out"/></method>
+<method name="GetConnectivity"><arg type="u" direction="out"/></method>
+<method name="GetStatus"><arg type="a{sv}" direction="out"/></method>
+</interface>
 <interface name="org.freedesktop.portal.Settings">
 <method name="Read"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="v" direction="out"/></method>
 <signal name="SettingChanged"><arg type="s"/><arg type="s"/><arg type="v"/></signal>
@@ -83,8 +98,20 @@ def invoke(connection, sender, path, interface, method, args, invocation):
         invocation.return_value(None)
     elif method in ('AddNotification', 'RemoveNotification'):
         with (root / 'notifications.txt').open('a') as log:
-            log.write(f'{method} {args[1]}\n')
+            key = args[0] if interface == 'org.freedesktop.portal.Notification' else args[1]
+            log.write(f'{method} {key}\n')
         invocation.return_value(None)
+    elif method == 'Lookup':
+        invocation.return_value(GLib.Variant('(as)', (['direct://'],)))
+    elif method == 'GetAvailable':
+        invocation.return_value(GLib.Variant('(b)', (True,)))
+    elif method == 'GetMetered':
+        invocation.return_value(GLib.Variant('(b)', (False,)))
+    elif method == 'GetConnectivity':
+        invocation.return_value(GLib.Variant('(u)', (4,)))
+    elif method == 'GetStatus':
+        invocation.return_value(GLib.Variant('(a{sv})', ({'available': GLib.Variant('b', True),
+            'metered': GLib.Variant('b', False), 'connectivity': GLib.Variant('u', 4)},)))
     elif method == 'Read':
         invocation.return_value(GLib.Variant('(v)', (GLib.Variant('u', 1),)))
     elif method in counts or method == 'OpenURI':
@@ -98,7 +125,7 @@ def invoke(connection, sender, path, interface, method, args, invocation):
         invocation.return_value(GLib.Variant('(o)', (request,)))
         cancelled = counts.get(method) == (2 if method == 'SaveFile' else 3)
         selection = root / ('export.txt' if method == 'SaveFile' else 'pick.txt')
-        items = {} if cancelled or method == 'OpenURI' else {'uris': GLib.Variant('as', [selection.as_uri()])}
+        items = {} if method == 'OpenURI' else {'uris': GLib.Variant('as', [] if cancelled else [selection.as_uri()])}
         def respond():
             connection.emit_signal(sender, request, 'org.freedesktop.portal.Request', 'Response',
                                    GLib.Variant('(ua{sv})', (1 if cancelled else 0, items)))
@@ -108,11 +135,13 @@ def invoke(connection, sender, path, interface, method, args, invocation):
 def prop(*args):
     return GLib.Variant('u', 4)
 
-for name, path, iface in zip(
-    ['org.kde.StatusNotifierWatcher', 'org.gtk.Notifications', 'org.freedesktop.portal.Desktop', None, None],
-    ['/StatusNotifierWatcher', '/org/gtk/Notifications', portal, portal, portal],
-    Gio.DBusNodeInfo.new_for_xml(interfaces).interfaces,
-):
+for iface in Gio.DBusNodeInfo.new_for_xml(interfaces).interfaces:
+    if iface.name == 'org.kde.StatusNotifierWatcher':
+        name, path = iface.name, '/StatusNotifierWatcher'
+    elif iface.name == 'org.gtk.Notifications':
+        name, path = iface.name, '/org/gtk/Notifications'
+    else:
+        name, path = ('org.freedesktop.portal.Desktop' if iface.name.endswith('.Settings') else None), portal
     bus.register_object(path, iface, invoke, prop, None)
     if name:
         bus.call_sync('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus', 'RequestName',

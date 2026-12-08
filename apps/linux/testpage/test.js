@@ -23,7 +23,10 @@ async function test(name, run) {
 }
 
 function equal(actual, expected) {
-  if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+  const normalize = value => Array.isArray(value) ? value.map(normalize) :
+    value && typeof value === 'object'
+      ? Object.fromEntries(Object.keys(value).sort().map(key => [key, normalize(value[key])])) : value;
+  if (JSON.stringify(normalize(actual)) !== JSON.stringify(normalize(expected))) {
     throw new Error(`${JSON.stringify(actual)} ≠ ${JSON.stringify(expected)}`);
   }
 }

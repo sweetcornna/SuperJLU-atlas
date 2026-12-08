@@ -132,7 +132,7 @@ void http_request(Host *host, JsonObject *req, HostReply reply, gpointer data)
         soup_message_headers_append(out, name, value);
     }
     if (!host->session)
-        host->session = soup_session_new();
+        host->session = g_object_new(SOUP_TYPE_SESSION, "timeout", 0, NULL);
     Http *http = g_new0(Http, 1);
     *http = (Http){.message = g_steal_pointer(&message), .cancel = g_cancellable_new(),
         .start = g_get_monotonic_time(), .url = g_strdup(url), .reply = reply, .data = data};

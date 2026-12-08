@@ -4,7 +4,7 @@ Release:        1%{?dist}
 Summary:        SuperJLU desktop application
 License:        MIT
 URL:            https://github.com/sweetcornna/SuperJLU-atlas
-Requires:       gtk4 >= 4.10
+Requires:       gtk4 >= 4.12
 Requires:       webkitgtk6.0 >= 2.42
 Requires:       libsecret
 Requires:       glib-networking

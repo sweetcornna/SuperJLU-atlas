@@ -66,7 +66,9 @@ with (output / 'app.log').open('w') as log, (output / 'mock.log').open('w') as f
             until(lambda: 'ui.ready' in (output / 'app.log').read_text(), 'ui.ready')
             subprocess.run([exe, '--testpage', 'superjlu://tab/schedule'], check=True, timeout=10)
             mock.send_signal(signal.SIGUSR1)
-            until((output / 'result.txt').is_file, 'results', 35)
+            until(lambda: (output / 'result.txt').is_file() or app.poll() is not None, 'results', 35)
+            if app.poll() is not None:
+                raise RuntimeError(f'App exited early with status {app.returncode}\n{(output / "app.log").read_text()}')
         finally:
             subprocess.run(['import', '-window', 'root', str(output / 'hostbridge.png')], check=True)
         results = (output / 'result.txt').read_text()
