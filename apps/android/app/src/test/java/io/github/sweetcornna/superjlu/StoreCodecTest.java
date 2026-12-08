@@ -24,7 +24,6 @@ public class StoreCodecTest {
             long revision = 1 + seeded.nextLong((1L << 53) - 1);
             boolean deleted = seeded.nextBoolean();
             byte[] blob = StoreCodec.sealRecord(key, "test", nonce, value, revision, deleted);
-            assertEquals(revision, StoreCodec.legacyRevision(Arrays.copyOf(blob, StoreCodec.RECORD_HEADER)));
             var record = StoreCodec.openRecord(key, "test", blob);
             assertEquals(revision, record.rev());
             assertEquals(deleted, record.deleted());
@@ -40,6 +39,29 @@ public class StoreCodecTest {
         assertEquals(1L, oldRecord.rev());
         assertFalse(oldRecord.deleted());
         assertArrayEquals(new byte[]{1}, oldRecord.data());
+    }
+
+    @Test public void wrappingBindingRoundTripsGenerationsAndRejectsTruncation() throws Exception {
+        var rng = new java.util.Random(42);
+        var key = new SecretKeySpec(new byte[32], "AES");
+        for (int i = 0; i < 128; i++) {
+            var generation = new java.util.UUID(rng.nextLong(), rng.nextLong());
+            byte[] nonce = new byte[12], master = new byte[32];
+            rng.nextBytes(nonce);
+            rng.nextBytes(master);
+            var cipher = StoreCodec.cipher();
+            cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(128, nonce));
+            byte[] envelope = StoreCodec.wrap(cipher, master);
+            byte[] blob = StoreCodec.bind(generation, envelope);
+            var binding = StoreCodec.binding(blob);
+            assertEquals(StoreCodec.LEGACY_ALIAS + "-" + generation, binding.alias());
+            assertArrayEquals(master, StoreCodec.unwrap(key, binding.envelope()));
+            for (int length = 0; length < blob.length; length++) {
+                byte[] truncated = Arrays.copyOf(blob, length);
+                assertThrows(GeneralSecurityException.class, () -> StoreCodec.binding(truncated));
+            }
+            assertEquals(StoreCodec.LEGACY_ALIAS, StoreCodec.binding(envelope).alias());
+        }
     }
 
     private static byte[] bytes(JSONObject vector, String key) throws Exception {

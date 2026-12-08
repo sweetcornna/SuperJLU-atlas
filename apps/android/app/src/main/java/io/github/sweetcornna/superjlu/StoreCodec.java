@@ -4,6 +4,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.util.Arrays;
+import java.util.UUID;
 import javax.crypto.Cipher;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
@@ -11,6 +12,9 @@ import javax.crypto.spec.GCMParameterSpec;
 final class StoreCodec {
     private static final byte[] DATA_MAGIC = "JLUT1".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] RECORD_MAGIC = "JLUT2".getBytes(StandardCharsets.US_ASCII);
+    static final String LEGACY_ALIAS = "jlu-toolkit-storage";
+    private static final byte[] BINDING_MAGIC = "JLUK2".getBytes(StandardCharsets.US_ASCII);
+    private static final int BINDING_HEADER = BINDING_MAGIC.length + 2 * Long.BYTES;
     private static final byte[] KEY_MAGIC = "JLUK1".getBytes(StandardCharsets.US_ASCII);
     private static final int NONCE_SIZE = 12;
     private static final int TAG_SIZE = 16;
@@ -19,6 +23,30 @@ final class StoreCodec {
     static final long MAX_REVISION = (1L << 53) - 1;
 
     record Record(long rev, boolean deleted, byte[] data) {}
+    record Binding(String alias, byte[] envelope) {}
+
+    static String wrappingAlias(UUID generation) {
+        return LEGACY_ALIAS + "-" + generation;
+    }
+
+    static byte[] bind(UUID generation, byte[] envelope) {
+        return ByteBuffer.allocate(BINDING_HEADER + envelope.length).put(BINDING_MAGIC)
+                .putLong(generation.getMostSignificantBits()).putLong(generation.getLeastSignificantBits())
+                .put(envelope).array();
+    }
+
+    static Binding binding(byte[] blob) throws GeneralSecurityException {
+        if (Arrays.equals(BINDING_MAGIC, Arrays.copyOf(blob, BINDING_MAGIC.length))) {
+            check(blob, BINDING_MAGIC, BINDING_HEADER);
+            var header = ByteBuffer.wrap(blob, BINDING_MAGIC.length, 2 * Long.BYTES);
+            var generation = new UUID(header.getLong(), header.getLong());
+            byte[] envelope = Arrays.copyOfRange(blob, BINDING_HEADER, blob.length);
+            checkWrapped(envelope);
+            return new Binding(wrappingAlias(generation), envelope);
+        }
+        checkWrapped(blob);
+        return new Binding(LEGACY_ALIAS, blob);
+    }
 
     static Cipher cipher() throws GeneralSecurityException {
         return Cipher.getInstance("AES/GCM/NoPadding");
@@ -74,14 +102,6 @@ final class StoreCodec {
         return new Record(revision, flags == 1, cipher.doFinal(blob, offset, blob.length - offset));
     }
 
-    static long legacyRevision(byte[] header) {
-        if (header.length < RECORD_HEADER || !Arrays.equals(RECORD_MAGIC, Arrays.copyOf(header, RECORD_MAGIC.length))) {
-            return 0;
-        }
-        long revision = ByteBuffer.wrap(header, RECORD_MAGIC.length, Long.BYTES).getLong();
-        return revision > 0 && revision <= MAX_REVISION ? revision : 0;
-    }
-
     static byte[] wrap(Cipher cipher, byte[] master) throws GeneralSecurityException {
         byte[] nonce = cipher.getIV(), encrypted = cipher.doFinal(master);
         return ByteBuffer.allocate(KEY_MAGIC.length + 1 + nonce.length + encrypted.length)
@@ -89,15 +109,20 @@ final class StoreCodec {
     }
 
     static byte[] unwrap(SecretKey key, byte[] blob) throws GeneralSecurityException {
-        int lengthOffset = KEY_MAGIC.length;
-        check(blob, KEY_MAGIC, lengthOffset + 1);
-        int nonceSize = Byte.toUnsignedInt(blob[lengthOffset]), offset = lengthOffset + 1;
-        if (nonceSize == 0 || blob.length != offset + nonceSize + 32 + TAG_SIZE) {
-            throw new GeneralSecurityException("JLUK1 长度无效");
-        }
+        int nonceSize = checkWrapped(blob), offset = KEY_MAGIC.length + 1;
         Cipher cipher = cipher();
         cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, blob, offset, nonceSize));
         return cipher.doFinal(blob, offset + nonceSize, blob.length - offset - nonceSize);
+    }
+
+    private static int checkWrapped(byte[] blob) throws GeneralSecurityException {
+        int lengthOffset = KEY_MAGIC.length;
+        check(blob, KEY_MAGIC, lengthOffset + 1);
+        int nonceSize = Byte.toUnsignedInt(blob[lengthOffset]);
+        if (nonceSize == 0 || blob.length != lengthOffset + 1 + nonceSize + 32 + TAG_SIZE) {
+            throw new GeneralSecurityException("JLUK1 长度无效");
+        }
+        return nonceSize;
     }
 
     private static void check(byte[] blob, byte[] magic, int minimum) throws GeneralSecurityException {

@@ -63,6 +63,8 @@ public final class HostRegression extends Instrumentation {
                 case "R5A-5" -> resetSurvivesUnacknowledgedPage();
                 case "R5A-5-restart" -> resetReachesCoreOnRestart();
                 case "R6A-4" -> lateReminderUsesClassStart();
+                case "R6A-1" -> ambiguousLegacyKeyLookupPreservesArchive();
+                case "R6A-6" -> damagedLegacyHeaderCannotBlockManualReset();
                 case "S3" -> staleCasCannotCrossAReset();
                 case "S7" -> silentFileChangesReachPage();
                 case "v13-ui-failed-reload" -> failedPageCanReloadAndReconnect();
@@ -268,7 +270,8 @@ public final class HostRegression extends Instrumentation {
 
     private static SecretKey fixtureMaster(android.content.Context fixture, FaultyKeys keys) throws Exception {
         var wrapped = new File(fixture.getFilesDir(), "host/storage-key.wrapped");
-        return new SecretKeySpec(StoreCodec.unwrap(keys.get(), Files.readAllBytes(wrapped.toPath())), "AES");
+        var binding = StoreCodec.binding(Files.readAllBytes(wrapped.toPath()));
+        return new SecretKeySpec(StoreCodec.unwrap(keys.get(binding.alias()), binding.envelope()), "AES");
     }
 
     private static byte[] fixtureRecord(SecretKey key, String name, long rev, String value) throws Exception {
@@ -359,8 +362,11 @@ public final class HostRegression extends Instrumentation {
         check("new".equals(bridge(protocol, "store.get", key).getString("result")), "new archive not readable");
         var deviceKeys = java.security.KeyStore.getInstance("AndroidKeyStore");
         deviceKeys.load(null);
-        var wrapping = (SecretKey) deviceKeys.getKey("jlu-toolkit-storage", null);
-        byte[] originalKey = StoreCodec.unwrap(wrapping, intact);
+        var originalBinding = StoreCodec.binding(intact);
+        var replacement = StoreCodec.binding(Files.readAllBytes(wrapped.toPath()));
+        check(!replacement.alias().equals(originalBinding.alias()), "reused the old wrapping alias");
+        var wrapping = (SecretKey) deviceKeys.getKey(originalBinding.alias(), null);
+        byte[] originalKey = StoreCodec.unwrap(wrapping, originalBinding.envelope());
         Arrays.fill(originalKey, (byte) 0);
         check(Arrays.stream(fixture.getNoBackupFilesDir().listFiles()).anyMatch(dir ->
                 new File(dir, "store/" + key + ".enc").isFile()
@@ -384,17 +390,26 @@ public final class HostRegression extends Instrumentation {
     }
 
     private static final class FaultyKeys implements HostStore.WrappingKeys {
-        private final SecretKey key = new SecretKeySpec(new byte[32], "AES");
+        final SecretKey legacyKey = new SecretKeySpec(new byte[32], "AES");
+        final java.util.Map<String, SecretKey> generated = new java.util.HashMap<>();
         int calls, lookupFailures, nullReads, unwrapFailures;
-        boolean missing, unavailable, presentButNull;
+        boolean missing, unavailable, presentButNull, legacy;
+        @Override public boolean canConfirmMissing() { return !legacy; }
 
-        @Override public SecretKey get() throws UnrecoverableKeyException {
+        @Override public SecretKey get(String alias) throws UnrecoverableKeyException {
             calls++;
             if (unavailable || lookupFailures-- > 0) throw new UnrecoverableKeyException("fixture");
             if (missing || presentButNull || nullReads-- > 0) return null;
+            return StoreCodec.LEGACY_ALIAS.equals(alias) ? legacyKey : generated.get(alias);
+        }
+        @Override public boolean contains(String alias) { return !missing && (presentButNull || nullReads < 0); }
+        @Override public SecretKey generate(String alias) throws java.security.GeneralSecurityException {
+            var generator = javax.crypto.KeyGenerator.getInstance("AES");
+            generator.init(256);
+            SecretKey key = generator.generateKey();
+            generated.put(alias, key);
             return key;
         }
-        @Override public boolean contains() { return !missing && (presentButNull || nullReads < 0); }
         @Override public byte[] unwrap(SecretKey key, byte[] bytes) throws java.security.GeneralSecurityException {
             if (unwrapFailures-- > 0) throw new InvalidKeyException("fixture");
             return HostStore.WrappingKeys.super.unwrap(key, bytes);
@@ -443,6 +458,39 @@ public final class HostRegression extends Instrumentation {
                 StandardCharsets.UTF_8)).getString("reason")), "wrong reset reason");
     }
 
+    private void ambiguousLegacyKeyLookupPreservesArchive() throws Exception {
+        var fixture = storeFixture();
+        var keys = new FaultyKeys();
+        new HostStore(fixture, keys).set("sample", "saved", null);
+        var master = fixtureMaster(fixture, keys);
+        var wrapped = new File(fixture.getFilesDir(), "host/storage-key.wrapped");
+        var cipher = StoreCodec.cipher();
+        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, keys.legacyKey);
+        byte[] legacy = StoreCodec.wrap(cipher, master.getEncoded());
+        Files.write(wrapped.toPath(), legacy);
+        keys.legacy = true;
+        keys.missing = true; // Legacy Android can return this same null/false pair for failed IPC.
+        app().store = new HostStore(fixture, keys);
+        launch();
+        var response = bridge(new HostProtocol(activity, operations()), "store.get", "sample");
+        check("crypto".equals(response.optJSONObject("error") == null ? "" :
+                response.getJSONObject("error").getString("code")), response.toString());
+        check(new File(fixture.getFilesDir(), "store/sample.enc").isFile(), "lost active record");
+        check(!new File(fixture.getNoBackupFilesDir(), "storage-reset.pending").exists(), "made a reset marker");
+        keys.missing = false;
+        check("saved".equals(new HostStore(fixture, keys).get("sample")), "could not read after recovery");
+        app().store.resetLocal();
+        keys.unwrapFailures = 4;
+        var failed = bridge(new HostProtocol(activity, operations()), "store.set", "sample", "new");
+        check("crypto".equals(failed.getJSONObject("error").getString("code")), failed.toString());
+        check(!wrapped.exists(), "unverified replacement was committed");
+        app().store.set("sample", "new", null);
+        check("new".equals(new HostStore(fixture, keys).get("sample")), "verified replacement did not reopen");
+        check(keys.generated.size() == 3 && keys.generated.keySet().stream()
+                .allMatch(alias -> alias.startsWith(StoreCodec.LEGACY_ALIAS + "-")), "alias was reused");
+        check(Arrays.equals(master.getEncoded(), StoreCodec.unwrap(keys.legacyKey, legacy)), "legacy key was lost");
+    }
+
     private void lateReminderUsesClassStart() throws Exception {
         var app = app();
         app.store = new HostStore(storeFixture());
@@ -462,6 +510,21 @@ public final class HostRegression extends Instrumentation {
         }).get();
         waitFor(() -> notification("still-useful") != null);
         check(notification("too-late") == null, "posted an obsolete class reminder");
+    }
+
+    private void damagedLegacyHeaderCannotBlockManualReset() throws Exception {
+        var fixture = storeFixture();
+        var keys = new FaultyKeys();
+        var store = new HostStore(fixture, keys);
+        store.set("core_state", "old", null);
+        var record = new File(fixture.getFilesDir(), "store/core_state.enc");
+        byte[] blob = Files.readAllBytes(record.toPath());
+        java.nio.ByteBuffer.wrap(blob).putLong(5, StoreCodec.MAX_REVISION);
+        Files.write(record.toPath(), blob);
+        var reopened = new HostStore(fixture, keys);
+        reopened.resetLocal();
+        check(!record.exists(), "bad legacy record remained active");
+        check(reopened.getVersioned("core_state").rev() == (1L << 32), "reset trusted an unauthenticated revision");
     }
 
     private void inexactAlarmAllowsIdle() throws Exception {
