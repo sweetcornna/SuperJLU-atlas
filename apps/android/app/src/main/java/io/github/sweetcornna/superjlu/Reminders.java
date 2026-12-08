@@ -20,6 +20,7 @@ final class Reminders {
     private static final int POST_ID = 1;
     private static final int LOCK_ID = 2;
     private static final int SCHEDULE_UPDATE_ID = 3;
+    private static final long INEXACT_ALARM_WINDOW_MS = 10 * 60_000L;
     private static final long DELIVERY_WINDOW_MS = 15 * 60_000L;
 
     static void createChannels(Context context) {
@@ -86,7 +87,7 @@ final class Reminders {
         }
         boolean exact = Build.VERSION.SDK_INT < 31 || alarm.canScheduleExactAlarms();
         if (exact) alarm.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, earliest, tick);
-        else alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, earliest, tick);
+        else alarm.setWindow(AlarmManager.RTC_WAKEUP, earliest, INEXACT_ALARM_WINDOW_MS, tick);
         if (BuildConfig.DEBUG) Log.i("SuperJLUReminder", "scheduled=" + pending.length() + " exact=" + exact + " next=" + earliest);
     }
 
