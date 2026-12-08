@@ -2,7 +2,6 @@
 // 画完之后通知宿主 ui.failed(code, reason?)（见 bridge/PROTOCOL.md §5），原生据此撤下启动遮罩——否则用户只会看到永久空白。
 // 恢复操作：重新启动（重载页面）、导出诊断信息、重置本地数据（二次确认后清空 host.store）。纯 DOM：这时 Preact 外壳还没起来。
 import type { AppInfo, HostBridge } from '../types.ts';
-import type { UiFailedExt } from '../bridge/rpc.ts';
 
 export type BootPhase = 'host' | 'core-load' | 'init' | 'render';
 
@@ -112,6 +111,6 @@ export function showBootError({ phase, err, host, info }: BootFailure, doc: Docu
   app.textContent = '';
   app.append(page);
   // 和 ui.ready 一样等首帧画出来再通知（原生撤遮罩后不会露出空白）；旧外壳不认识这个 op 时回 unsupported，忽略
-  const failed = (host?.ui as Partial<UiFailedExt> | undefined)?.failed;
+  const failed = host?.ui.failed; // 契约 v1.3 HostBridge.ui.failed?
   if (failed) requestAnimationFrame(() => requestAnimationFrame(() => { failed(phase, failureReason(err) ?? undefined).catch(() => {}); }));
 }

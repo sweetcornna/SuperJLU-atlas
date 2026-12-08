@@ -66,7 +66,7 @@ export function timeoutFor(op: string, args: unknown[]): number {
  * host.ts 之外的扩展（PROTOCOL.md §5「启动失败」；已在 FE2 回复里提契约变更请求）：
  * 启动失败、错误页画好后调用，原生据此撤下启动遮罩。code = 失败阶段，reason = 错误自带的短代码（可省）。
  */
-export interface UiFailedExt { failed(code: string, reason?: string): Promise<void> }
+export type UiFailedExt = { failed: NonNullable<HostBridge['ui']['failed']> }; // 契约 v1.3 已写入 host.ts（可选方法）；RpcHost / MockHost 上总是有
 
 export interface RpcHost extends HostBridge {
   ui: HostBridge['ui'] & UiFailedExt;
