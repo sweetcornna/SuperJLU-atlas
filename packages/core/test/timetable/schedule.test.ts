@@ -4,6 +4,9 @@ import fc from 'fast-check';
 import { exportIcs } from '../../src/ics/index.ts';
 import { applyAdjustments, attendance, defaultPeriods, parseWeeks, sessionsForWeek, slotFrom } from '../../src/timetable/index.ts';
 import { applyOverlay, changeOverlay, readOverlay } from '../../src/timetable/overlay.ts';
+import { createSuperJLU } from '../../src/app.ts';
+import { blankSaved, STATE_KEY } from '../../src/state.ts';
+import { makeHost } from '../app/fake.ts';
 
 test('core-B2：带周字的单双周仍按奇偶筛选', () => {
   assert.deepEqual(parseWeeks('第1-8单周、2-8（双周）'), [1, 2, 3, 4, 5, 6, 7, 8]);
@@ -69,4 +72,46 @@ test('REV3-10：改周次沿用课次 UID，导出的修改仍使用 v1 能读�
   assert.deepEqual(ops.map(op => op.op), ['hide', 'add']);
   assert.deepEqual(updated.map(slot => slot.weeks), [[1, 3]]);
   assert.equal(uid(updated), uid([original]));
+});
+
+const backupCourse = { name: '个人课', teacher: '老师', location: '一教', weekday: 1, start: 1, end: 2, weeks: [1] };
+const backupAdd = { id: 'a', op: 'add', course: backupCourse };
+const backupTarget = { id: 'e', target: '数学|1|1-2', weeks: null };
+
+test('F-3：任一学期含非法备份字段时拒绝整个导入，不改已有课表或存档', async () => {
+  const { host, values } = makeHost();
+  const app = createSuperJLU(host);
+  await app.schedule.importOverlay(JSON.stringify({ version: 1, ops: [backupAdd] }));
+  const before = app.schedule.exportOverlay();
+  const saved = structuredClone(values.get(STATE_KEY));
+  for (const [field, invalid] of [
+    ['颜色', { ...backupAdd, course: { name: '个人课', weekday: 1, start: 1, end: 2, weeks: [1], color: 123 } }],
+    ['颜色', { ...backupAdd, course: { ...backupCourse, color: 'c12' } }],
+    ['课程名', { ...backupAdd, course: { ...backupCourse, name: '课'.repeat(61) } }],
+    ['星期', { ...backupAdd, course: { ...backupCourse, weekday: '1' } }],
+    ['周次', { ...backupAdd, course: { ...backupCourse, weeks: [1, 31] } }],
+    ['节次', { ...backupAdd, course: { ...backupCourse, end: 21 } }],
+    ['备注', { ...backupAdd, course: { ...backupCourse, note: {} } }],
+    ['课次', { ...backupAdd, origins: { 31: 'origin' } }],
+    ['周次', { ...backupTarget, op: 'hide', weeks: [] }],
+    ['教学班', { ...backupTarget, op: 'hide', jxbid: {} }],
+    ['节次', { ...backupTarget, op: 'edit', set: { start: 2, end: 1 } }],
+    ['教室', { ...backupTarget, op: 'edit', set: { location: 7 } }],
+    ['字段', { ...backupTarget, op: 'edit', set: { unrelated: true } }],
+  ] as const) {
+    await assert.rejects(app.schedule.importOverlay(JSON.stringify({ terms: { T: [backupAdd, invalid] } })), new RegExp('第 2 条.*' + field));
+    assert.equal(app.schedule.exportOverlay(), before);
+    assert.deepEqual(values.get(STATE_KEY), saved);
+  }
+});
+
+test('F-3：启动跳过缓存中损坏的修改并保留有效邻项', async () => {
+  const { host, values } = makeHost();
+  const valid = { ...backupAdd, id: 'valid', course: { ...backupCourse, color: 'c11' } };
+  const bad = { ...backupAdd, id: 'bad', course: { ...backupCourse, color: 123 } };
+  values.set(STATE_KEY, { ...blankSaved(), term: 'T', termStarts: { T: '2026-09-07' },
+    overlay: { version: 2, terms: { T: [bad, valid] } } });
+  const app = createSuperJLU(host);
+  await app.init();
+  assert.deepEqual(app.schedule.week(1).map(s => [s.slotId, s.color]), [['user:valid', 'c11']]);
 });

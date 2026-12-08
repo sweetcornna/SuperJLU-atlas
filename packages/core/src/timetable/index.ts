@@ -59,6 +59,10 @@ export function hashText(text: string): string {
 }
 
 const colors = ['#9b503f', '#566f5d', '#615995', '#906822', '#466d8b', '#9b516f', '#845e41'];
+export function isCourseColor(color: unknown): color is string {
+  return typeof color === 'string' && (/^c(?:[0-9]|1[01])$/.test(color) || color.length === 7 && colors.includes(color.toLowerCase()));
+}
+
 export function slotFrom(source: Omit<TimetableSlot, 'id' | 'color'> & { id?: string; color?: string }): TimetableSlot {
   const key = JSON.stringify([source.classId || source.name, source.weekday, ...source.periods, source.place, source.teacher]);
   const hue = Number.parseInt(hashText(source.name), 36) % colors.length;
