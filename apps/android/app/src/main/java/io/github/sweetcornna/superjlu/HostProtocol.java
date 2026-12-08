@@ -40,10 +40,18 @@ final class HostProtocol {
         boolean isOpen() { return !closed; }
 
         void success(Object value) {
-            finish(WireJson.object("id", id, "ok", true, "result", value == null ? JSONObject.NULL : value));
+            success(value, null);
+        }
+
+        void success(Object value, HostStore.ResetNotice reset) {
+            finish(WireJson.object("id", id, "ok", true, "result", value == null ? JSONObject.NULL : value), reset, null);
         }
 
         void error(Exception error) {
+            error(error, null);
+        }
+
+        void error(Exception error, String rejectedReset) {
             String code, message;
             if (error instanceof HostFailure host) {
                 code = host.code;
@@ -65,12 +73,17 @@ final class HostProtocol {
                 message = "系统操作失败";
                 android.util.Log.e("SuperJLUBridge", "Host operation failed", error);
             }
-            finish(WireJson.object("id", id, "ok", false, "error", WireJson.object("code", code, "message", message)));
+            finish(WireJson.object("id", id, "ok", false, "error", WireJson.object("code", code, "message", message)),
+                    null, rejectedReset);
         }
 
-        private void finish(JSONObject result) {
+        private void finish(JSONObject result, HostStore.ResetNotice reset, String rejectedReset) {
             activity.main.post(() -> {
-                if (isOpen()) send.accept(result);
+                if (!isOpen()) return;
+                if (reset != null || rejectedReset != null) {
+                    activity.beforeStoreReply(HostProtocol.this, reset, rejectedReset);
+                }
+                send.accept(result);
             });
         }
     }
@@ -95,21 +108,27 @@ final class HostProtocol {
         switch (op) {
             case "info" -> reply.success(activity.info());
             case "http.request" -> http(a.getJSONObject(0), reply);
-            case "store.get" -> run(app.state, reply, () -> app.store.get(a.getString(0)));
+            case "store.get" -> readStore(reply, () -> app.store.get(a.getString(0)));
             case "store.set" -> run(app.state, reply, () -> { app.store.set(a.getString(0), a.get(1), storeSource); return null; });
             case "store.delete" -> run(app.state, reply, () -> { app.store.delete(a.getString(0), storeSource); return null; });
-            case "store.list" -> run(app.state, reply, () -> app.store.list());
-            case "store.getVersioned" -> run(app.state, reply, () -> {
+            case "store.list" -> readStore(reply, () -> app.store.list());
+            case "store.getVersioned" -> readStore(reply, () -> {
                 var record = app.store.getVersioned(a.getString(0));
                 return WireJson.object("value", record.value(), "rev", record.rev());
             });
-            case "store.compareAndSet" -> run(app.state, reply, () -> {
+            case "store.compareAndSet" -> {
+                String name = a.getString(0);
                 if (!(a.get(1) instanceof Number n) || n.doubleValue() != n.longValue()
                         || n.longValue() < 0 || n.longValue() > StoreCodec.MAX_REVISION) {
                     throw new IllegalArgumentException("存储修订号无效");
                 }
-                return app.store.compareAndSet(a.getString(0), n.longValue(), a.get(2), storeSource);
-            });
+                Object value = a.get(2);
+                String receipt = HostStore.resetReceipt(name, value);
+                app.state.execute(() -> {
+                    try { reply.success(app.store.compareAndSet(name, n.longValue(), value, storeSource)); }
+                    catch (Exception error) { reply.error(error, receipt); }
+                });
+            }
             case "prefs.get" -> run(app.state, reply, () -> app.store.pref(a.getString(0)));
             case "prefs.set" -> run(app.state, reply, () -> {
                 String name = a.getString(0);
@@ -162,6 +181,23 @@ final class HostProtocol {
                     throw new HostFailure("unsupported", "Android 不支持此操作");
             default -> throw new HostFailure("unsupported", "未知宿主操作");
         }
+    }
+
+    private void readStore(Reply reply, Work read) {
+        app.state.execute(() -> {
+            try {
+                Object value = read.run();
+                HostStore.ResetNotice reset = null;
+                try {
+                    reset = app.store.pendingReset();
+                } catch (Exception error) {
+                    android.util.Log.e("SuperJLUBridge", "Could not read storage reset notice", error);
+                }
+                reply.success(value, reset);
+            } catch (Exception error) {
+                reply.error(error);
+            }
+        });
     }
 
     private static void run(Executor executor, Reply reply, Work work) {

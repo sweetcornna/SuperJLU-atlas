@@ -62,6 +62,10 @@ public final class HostRegression extends Instrumentation {
                 case "R5A-4" -> updateNoticeOncePerCoverage();
                 case "R5A-5" -> resetSurvivesUnacknowledgedPage();
                 case "R5A-5-restart" -> resetReachesCoreOnRestart();
+                case "R6A-2" -> resetPrecedesReadReply();
+                case "R6A-2-replay" -> failedResetReceiptCanReplay();
+                case "R6A-3" -> sameHeaderReplacementReachesPage(false);
+                case "R6A-3-marker" -> sameHeaderReplacementReachesPage(true);
                 case "R6A-4" -> lateReminderUsesClassStart();
                 case "R6A-1" -> ambiguousLegacyKeyLookupPreservesArchive();
                 case "R6A-6" -> damagedLegacyHeaderCannotBlockManualReset();
@@ -489,6 +493,72 @@ public final class HostRegression extends Instrumentation {
         check(keys.generated.size() == 3 && keys.generated.keySet().stream()
                 .allMatch(alias -> alias.startsWith(StoreCodec.LEGACY_ALIAS + "-")), "alias was reused");
         check(Arrays.equals(master.getEncoded(), StoreCodec.unwrap(keys.legacyKey, legacy)), "legacy key was lost");
+    }
+
+    private void resetPrecedesReadReply() throws Exception {
+        for (String op : new String[]{"store.getVersioned", "store.get", "store.list"}) {
+            var fixture = storeFixture();
+            app().store = new HostStore(fixture);
+            app().store.set("core_state", "old", null);
+            damageTag(new File(fixture.getFilesDir(), "store/core_state.enc"));
+            launch();
+            waitFor(() -> "\"function\"".equals(webValue("typeof fixtureCall")));
+            webValue("fixtureCall('" + op + "','core_state').then(() => document.body.dataset.seen = "
+                    + "fixtureEvents.some(e => e.type === 'storageReset')); true");
+            waitFor(() -> !webValue("document.body.dataset.seen").equals("null"));
+            check("\"true\"".equals(webValue("document.body.dataset.seen")), op + " replied before storageReset");
+            check(new File(fixture.getNoBackupFilesDir(), "storage-reset.pending").isFile(), "delivery removed marker");
+            runOnMainSync(() -> activity.finish());
+            waitFor(activity::isDestroyed);
+        }
+    }
+
+    private void failedResetReceiptCanReplay() throws Exception {
+        var fixture = storeFixture();
+        app().store = new HostStore(fixture);
+        app().store.set("core_state", "old", null);
+        damageTag(new File(fixture.getFilesDir(), "store/core_state.enc"));
+        check(app().store.get("core_state") == JSONObject.NULL, "fixture did not reset");
+        launch();
+        waitFor(() -> "\"function\"".equals(webValue("typeof fixtureCall")));
+        webValue("fixtureCall('ui.ready'); true");
+        waitFor(() -> "1".equals(webValue("fixtureEvents.filter(e => e.type === 'storageReset').length")));
+        var blocked = new File(fixture.getFilesDir(), "store/core_state.enc.new");
+        HostStore.mkdir(blocked);
+        Files.write(new File(blocked, "entry").toPath(), new byte[]{1});
+        webValue("fixtureCall('store.getVersioned','core_state').then(({rev}) => {"
+                + "window.resetRev = rev; window.resetRecord = {storageReset: {reason: 'corrupt'}, "
+                + "_androidStorageReset: fixtureEvents.find(e => e.type === 'storageReset').resetId};"
+                + "return fixtureCall('store.compareAndSet','core_state',resetRev,resetRecord);"
+                + "}).catch(e => document.body.dataset.failure = e.code); true");
+        waitFor(() -> "\"io\"".equals(webValue("document.body.dataset.failure")));
+        check(new File(blocked, "entry").delete() && blocked.delete(), "could not restore write access");
+        webValue("fixtureCall('store.get','core_state'); true");
+        waitFor(() -> "2".equals(webValue("fixtureEvents.filter(e => e.type === 'storageReset').length")));
+        webValue("fixtureCall('store.compareAndSet','core_state',resetRev,resetRecord); true");
+        waitFor(() -> !new File(fixture.getNoBackupFilesDir(), "storage-reset.pending").exists());
+    }
+
+    private void sameHeaderReplacementReachesPage(boolean failReadMarker) throws Exception {
+        var fixture = storeFixture();
+        app().store = new HostStore(fixture);
+        app().store.set("observed", "old", null);
+        launch();
+        waitFor(() -> "\"function\"".equals(webValue("typeof fixtureCall")));
+        webValue("fixtureCall('ui.ready'); true");
+        waitFor(this::pageVisible);
+
+        var record = new File(fixture.getFilesDir(), "store/observed.enc");
+        var stage = new File(record.getPath() + ".new");
+        if (failReadMarker) {
+            Files.write(new File(fixture.getNoBackupFilesDir(), "storage-reset.pending").toPath(), new byte[]{'{'});
+            app().store.set("observed", "new", null);
+        } else {
+            Files.copy(record.toPath(), stage.toPath());
+            damageTag(stage);
+            silentMove(stage, record);
+        }
+        waitFor(() -> storeEventIncludes("observed"));
     }
 
     private void lateReminderUsesClassStart() throws Exception {

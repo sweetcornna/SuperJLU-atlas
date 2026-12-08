@@ -45,7 +45,7 @@ public final class MainActivity extends Activity {
     private boolean backPending;
     private boolean uiReady;
     private WebMessagePort port;
-    private String sentResetId;
+    private String inFlightResetId;
     private final LinkedHashMap<String, JSONObject> pendingEvents = new LinkedHashMap<>();
     private final LinkedHashSet<String> pendingStoreNames = new LinkedHashSet<>();
     private JSONObject network;
@@ -167,7 +167,7 @@ public final class MainActivity extends Activity {
         bridge.close();
         if (port != null) port.close();
         port = null;
-        sentResetId = null;
+        inFlightResetId = null;
         uiReady = false;
         backPending = false;
     }
@@ -416,10 +416,17 @@ public final class MainActivity extends Activity {
         });
     }
 
+    void beforeStoreReply(HostProtocol source, HostStore.ResetNotice reset, String rejectedReset) {
+        if (bridge != source) return;
+        if (rejectedReset != null && rejectedReset.equals(inFlightResetId)) inFlightResetId = null;
+        sendStorageReset(reset);
+    }
+
     private void sendStorageReset(HostStore.ResetNotice reset) {
-        if (reset == null || reset.id().equals(sentResetId)) return;
-        sentResetId = reset.id();
+        if (port == null || reset == null || reset.id().equals(inFlightResetId)) return;
         sendEvent(WireJson.object("type", "storageReset", "reason", reset.reason(), "resetId", reset.id()));
+        // Suppress duplicates while the page can still commit its receipt. Only disk confirms delivery.
+        inFlightResetId = reset.id();
     }
 
     // API 33 and later use the OnBackInvokedCallback registered above.

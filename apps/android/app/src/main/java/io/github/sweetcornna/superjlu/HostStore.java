@@ -138,9 +138,9 @@ final class HostStore {
             long next = current + 1;
             byte[] blob = StoreCodec.sealRecord(key(), name, nonce(), encode(value), next, deleted);
             if (base == 0 && next >= REVISION_SPAN) rememberLegacyRevision(next);
-            write(file(publicDir, name), blob);
+            long inode = write(file(publicDir, name), blob, source != null);
             if (source == null) localWrites.remove(name);
-            else localWrites.put(name, new LocalWrite(Arrays.copyOf(blob, StoreCodec.RECORD_PREFIX), source));
+            else localWrites.put(name, new LocalWrite(Arrays.copyOf(blob, StoreCodec.RECORD_PREFIX), inode, source));
             if (name.equals(CORE_STATE) && value instanceof JSONObject archive && archive.has(RESET_RECEIPT)) {
                 try {
                     acknowledgeReset(readReset(), archive);
@@ -170,8 +170,13 @@ final class HostStore {
 
     record ResetNotice(String id, String reason) {}
 
+    static String resetReceipt(String name, Object value) {
+        return name.equals(CORE_STATE) && value instanceof JSONObject archive
+                ? archive.optString(RESET_RECEIPT, null) : null;
+    }
+
     ResetNotice pendingReset() throws Exception {
-        return withLock(this::pendingResetLocked);
+        return pending.exists() ? withLock(this::pendingResetLocked) : null;
     }
 
     ResetNotice pendingResetLocked() throws Exception {
@@ -504,7 +509,7 @@ final class HostStore {
         return new File(file.getPath() + suffix);
     }
 
-    private record LocalWrite(byte[] prefix, String source) {}
+    private record LocalWrite(byte[] prefix, long inode, String source) {}
 
     byte[] recordPrefix(String name) throws IOException {
         File record = file(publicDir, name);
@@ -512,9 +517,16 @@ final class HostStore {
         return readPrefix(backup.isFile() ? backup : record, StoreCodec.RECORD_PREFIX);
     }
 
-    String recordSource(String name, byte[] prefix) {
+    String recordSource(String name, byte[] prefix, boolean mayBeLocal) {
         var local = localWrites.get(name);
-        if (local != null && Arrays.equals(local.prefix(), prefix)) return local.source();
+        if (local == null) return null;
+        if (mayBeLocal && Arrays.equals(local.prefix(), prefix)) {
+            try {
+                if (Os.stat(file(publicDir, name).getPath()).st_ino == local.inode()) return local.source();
+            } catch (ErrnoException changed) {
+                // An external writer moved the file again between the scan and source check.
+            }
+        }
         localWrites.remove(name);
         return null;
     }
@@ -573,16 +585,23 @@ final class HostStore {
     }
 
     private static void write(File file, byte[] bytes) throws IOException {
+        write(file, bytes, false);
+    }
+
+    private static long write(File file, byte[] bytes, boolean trackSource) throws IOException {
         mkdir(file.getParentFile());
         recoverBackup(file);
         File staging = sibling(file, ".new");
         try {
+            long inode;
             try (var stream = new FileOutputStream(staging)) {
                 stream.write(bytes);
                 stream.getFD().sync();
+                inode = trackSource ? Os.fstat(stream.getFD()).st_ino : 0;
             }
             rename(staging, file);
-        } catch (IOException error) {
+            return inode;
+        } catch (IOException | ErrnoException error) {
             try { unlink(staging); }
             catch (IOException cleanup) { error.addSuppressed(cleanup); }
             throw new IOException("无法提交存储文件", error);

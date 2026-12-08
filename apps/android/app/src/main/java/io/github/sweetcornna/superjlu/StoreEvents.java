@@ -30,45 +30,59 @@ final class StoreEvents {
         this.store = store;
         this.worker = worker;
         this.deliver = deliver;
-        worker.execute(() -> scan(null, false, true));
+        worker.execute(() -> scan(null, 0, true));
     }
 
     void refresh() {
-        worker.execute(() -> scan(null, false, false));
+        worker.execute(() -> scan(null, 0, false));
     }
 
-    private void scan(String name, boolean inPlace, boolean initial) {
+    private void scan(String name, int event, boolean initial) {
         if (closed) return;
         try {
             Change change = store.withLock(() -> {
                 if (initial) {
                     File files = store.publicDir.getParentFile();
                     HostStore.mkdir(files);
-                    parent = watch(files, (event, path) -> {
-                        if (store.publicDir.getName().equals(path)) refresh();
+                    parent = watch(files, (flags, path) -> {
+                        if (store.publicDir.getName().equals(path)) worker.execute(() -> scan(null, flags, false));
                     });
-                    control = watch(store.controlDir, (event, path) -> {
+                    control = watch(store.controlDir, (flags, path) -> {
                         if ("storage-reset.moving".equals(path) || "storage-reset.pending".equals(path)) {
-                            worker.execute(() -> scan(null, false, false));
+                            worker.execute(() -> scan(null, 0, false));
                         }
                     });
                 }
                 var changed = new LinkedHashMap<String, String>();
                 if (name == null) {
-                    // Watch the new inode before listing it. The parent watch survives directory moves.
-                    if (records != null) records.stopWatching();
-                    records = watch(store.publicDir, (event, path) -> {
-                        if (path == null || (event & FileObserver.CREATE) != 0) return;
-                        String record = HostStore.recordName(path);
-                        if (record != null) worker.execute(() -> scan(record, (event & FileObserver.CLOSE_WRITE) != 0, false));
-                    });
+                    // Keep watching the same inode during marker checks and foreground refreshes.
+                    if (event != 0 && records != null) {
+                        records.stopWatching();
+                        records = null;
+                    }
+                    if (records == null && store.publicDir.isDirectory()) {
+                        records = watch(store.publicDir, (flags, path) -> {
+                            if (path == null || (flags & FileObserver.CREATE) != 0) return;
+                            String record = HostStore.recordName(path);
+                            if (record != null) worker.execute(() -> scan(record, flags, false));
+                        });
+                    }
                     var names = HostStore.recordNames(store.publicDir);
                     names.addAll(known.keySet());
-                    for (String record : names) collect(record, false, changed);
+                    // A moved directory can contain files with the same headers as the last scan.
+                    boolean directoryChanged = (event & (FileObserver.MOVED_TO | FileObserver.MOVED_FROM | FileObserver.DELETE)) != 0;
+                    for (String record : names) collect(record, directoryChanged ? FileObserver.DELETE : 0, changed);
                 } else {
-                    collect(name, inPlace, changed);
+                    collect(name, event, changed);
                 }
-                return initial ? null : new Change(changed, store.pendingResetLocked());
+                if (initial) return null;
+                HostStore.ResetNotice reset = null;
+                try {
+                    reset = store.pendingResetLocked();
+                } catch (Exception error) {
+                    Log.e("SuperJLUStore", "Could not read storage reset notice", error);
+                }
+                return new Change(changed, reset);
             });
             if (change != null && (!change.sources().isEmpty() || change.reset() != null)) deliver.accept(change);
         } catch (Exception error) {
@@ -76,11 +90,12 @@ final class StoreEvents {
         }
     }
 
-    private void collect(String name, boolean inPlace, Map<String, String> changed) throws Exception {
+    private void collect(String name, int event, Map<String, String> changed) throws Exception {
         byte[] latest = store.recordPrefix(name);
         byte[] previous = latest == null ? known.remove(name) : known.put(name, latest);
-        if (!Arrays.equals(previous, latest) || inPlace) {
-            changed.put(name, inPlace ? null : store.recordSource(name, latest));
+        if (event != 0 || !Arrays.equals(previous, latest)) {
+            boolean mayBeLocal = event == 0 || (event & FileObserver.MOVED_TO) != 0;
+            changed.put(name, store.recordSource(name, latest, mayBeLocal));
         }
     }
 
