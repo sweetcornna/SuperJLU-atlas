@@ -237,7 +237,7 @@ export function createStateWriter(storage: HostBridge['store'], hasCas: HasCas, 
   let timer: ReturnType<typeof setTimeout> | undefined;
   let revision = 0, persisted = 0, sequence = 0;
   let committed: DiskRead = { value: null };
-  let baseline: StateArchive;
+  let baseline = read();
   let observing: Promise<boolean> | undefined;
   let writing = false;
   let tail = Promise.resolve();
@@ -284,7 +284,9 @@ export function createStateWriter(storage: HostBridge['store'], hasCas: HasCas, 
   async function merge(latest: DiskRead): Promise<boolean> {
     if (sameRead(committed, latest)) return false;
     const next = archiveAt(latest);
-    if ((next.storageGeneration ?? 0) !== currentGeneration() || [...guards.values()].some(valid => !valid(next))) {
+    const joining = committed.value === null && latest.value !== null && latest.rev === undefined &&
+      !baseline.legacyMigrationBlocked && !next.legacyMigrationBlocked;
+    if (!joining && (next.storageGeneration ?? 0) !== currentGeneration() || [...guards.values()].some(valid => !valid(next))) {
       discard();
       committed = latest;
       baseline = next;
