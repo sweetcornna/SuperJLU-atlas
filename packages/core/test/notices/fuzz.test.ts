@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import test from 'node:test';
 import { parseCollegeDetail, parseCollegeList } from '../../src/notices/college.ts';
-import { oaAttachmentUrl, parseOaDetail, parseOaList } from '../../src/notices/oa.ts';
+import { oaAttachmentUrl, parseOaDetail, parseOaList, parseOaTime } from '../../src/notices/oa.ts';
 import { parseHtml } from '../../src/html/index.ts';
 import { parseRoom, parseRoomProtocol, roomForm } from '../../src/rooms/index.ts';
 import { compareVersions } from '../../src/update/index.ts';
@@ -58,12 +58,23 @@ test('fast-check：教室行和元数据容忍异常字段，日期表单保持�
 });
 
 test('fast-check：语义化版本的比较次序反对称', () => {
-  const version = fc.tuple(fc.nat(), fc.nat(), fc.nat(), fc.option(fc.nat(), { nil: undefined }))
-    .map(([a, b, c, pre]) => `${a}.${b}.${c}${pre === undefined ? '' : '-rc.' + pre}`);
+  const version = fc.tuple(fc.array(fc.nat(), { minLength: 1, maxLength: 3 }), fc.option(fc.nat(), { nil: undefined }))
+    .map(([digits, pre]) => digits.join('.') + (pre === undefined ? '' : '-rc.' + pre));
   fc.assert(fc.property(version, version, (a, b) => {
     const order = compareVersions(a, b);
     assert.ok(order !== null);
     assert.equal(order + compareVersions(b, a)!, 0);
     assert.equal(compareVersions(a + '+build', a), 0);
   }), { numRuns: 250 });
+});
+
+test('fast-check：OA 日期保留合法时分，拒绝越界小时和分钟', () => {
+  const dates = fc.date({ min: new Date('2000-01-01'), max: new Date('2099-12-31'), noInvalidDate: true });
+  fc.assert(fc.property(dates, fc.integer({ min: 24, max: 99 }), fc.integer({ min: 60, max: 99 }), (date, hour, minute) => {
+    const day = date.toISOString().slice(0, 10);
+    const stamp = date.toISOString().slice(0, 16);
+    assert.equal(parseOaTime(stamp, date), stamp);
+    assert.equal(parseOaTime(`${day} ${hour}:00`, date), null);
+    assert.equal(parseOaTime(`${day} 23:${minute}`, date), null);
+  }));
 });

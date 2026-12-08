@@ -50,7 +50,7 @@ export function createCampusModule({ client, browserVpnUrl }: Context): SuperJLU
     async jump(id) {
       const link = links.find(entry => entry.id === id);
       if (!link) throw new ParseError('campus.jump', '未知校园服务');
-      const viaVpn = link.needsVpnOffCampus && client.route === 'webvpn';
+      const viaVpn = (link.needsVpnOffCampus || id === 'ilearn') && client.route === 'webvpn';
       const service = services.get(id);
       let url = link.url;
       if (service) {

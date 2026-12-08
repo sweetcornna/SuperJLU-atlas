@@ -18,18 +18,18 @@ interface Context {
 
 const schoolHttps = (url: URL) => url.protocol === 'https:' && /(?:^|\.)jlu\.edu\.cn$/.test(url.hostname);
 
-export function createNetworkModule({ host, clock, setRoute, simulatorBase }: Context): SuperJLU['network'] {
+export function createNetworkModule({ host, setRoute, simulatorBase }: Context): SuperJLU['network'] {
   return {
     async check() {
       const items = await Promise.all(targets.map(async ([name, url]) => {
-        const started = clock.now().getTime();
+        const started = performance.now();
         try {
           const r = await anonymousGet(host, url, [], 6000, schoolHttps, simulatorBase);
-          return { name, ok: r.status >= 200 && r.status < 400, ms: clock.now().getTime() - started, detail: `HTTP ${r.status}` };
+          return { name, ok: r.status >= 200 && r.status < 400, ms: Math.round(performance.now() - started), detail: `HTTP ${r.status}` };
         } catch (cause) {
           const code = (cause as { code?: string } | null)?.code;
           const detail = code === 'timeout' ? '连接超时' : code === 'tls' ? 'HTTPS 连接失败' : '暂时无法连接';
-          return { name, ok: false, ms: clock.now().getTime() - started, detail };
+          return { name, ok: false, ms: Math.round(performance.now() - started), detail };
         }
       }));
       if (items[0]?.ok && items[3]?.ok) for (const i of [items[1], items[2]]) {

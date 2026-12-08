@@ -1,4 +1,5 @@
 import { decodeEntities, elements, hasClass, parseHtml, MAX_DEPTH, textContent, tokenize, voidTags } from '../html/index.ts';
+import { upgradeSchoolUrl } from '../allowlist.ts';
 import type { Document, Element, HtmlToken } from '../html/index.ts';
 
 export interface Attachment { name: string; url: string }
@@ -28,7 +29,7 @@ export function schoolHost(name: string): boolean {
 
 function mediaUrl(raw: string | undefined, base: string): string {
   const u = httpUrl(raw, base);
-  return u && (schoolHost(u.hostname) || u.hostname === new URL(base).hostname) ? u.href : '';
+  return u && (schoolHost(u.hostname) || u.hostname === new URL(base).hostname) ? upgradeSchoolUrl(u).href : '';
 }
 
 const escapeText = (s: string) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
@@ -40,7 +41,7 @@ function safeStart(tag: string, attrs: Record<string, string>, base: string): st
     return href ? `<a href="${escapeAttr(href.href)}" target="_blank" rel="noopener noreferrer">` : '<a>';
   }
   if (tag === 'img') {
-    const src = mediaUrl(attrs.src?.trim() || base, base);
+    const src = mediaUrl(attrs.src, base);
     return src ? `<img src="${escapeAttr(src)}" alt="${escapeAttr(attrs.alt ?? '')}" loading="lazy">` : '';
   }
   if (tag === 'td' || tag === 'th') {

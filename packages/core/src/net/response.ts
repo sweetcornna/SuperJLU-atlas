@@ -1,5 +1,14 @@
 import type { HttpResponse } from '../host.ts';
 import type { Response } from '../internal.ts';
+import { NetworkError } from '../internal.ts';
+
+export function enforceBodyLimit(raw: HttpResponse, maxBytes: number): void {
+  // HostBridge transports standard base64, including padding for a partial final group.
+  const tail = raw.body.endsWith('==') ? 2 : Number(raw.body.endsWith('='));
+  if (Math.floor(raw.body.length * 3 / 4) - tail > maxBytes) {
+    throw new NetworkError('http', '服务器响应体过大', raw.status);
+  }
+}
 
 export function encodeBase64(bytes: Uint8Array): string {
   let binary = '';
@@ -27,6 +36,13 @@ function decoder(contentType: string | undefined): TextDecoder {
     if (error instanceof RangeError) return UTF8;
     throw error;
   }
+}
+
+export function responseHead(body: string, contentType: string): string {
+  // Base64 groups encode three bytes each. Decode only the groups spanning the prefix.
+  const limit = 8192;
+  const prefix = body.slice(0, Math.ceil(limit / 3) * 4);
+  return decoder(contentType).decode(decodeBase64(prefix).subarray(0, limit));
 }
 
 export function decodeResponse(raw: HttpResponse, url: string): Response {

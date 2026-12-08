@@ -1,5 +1,7 @@
 import type { HostBridge, HttpResponse } from '../host.ts';
 import { NetworkError } from '../internal.ts';
+import { enforceBodyLimit } from '../net/response.ts';
+import { upgradeSchoolUrl } from '../allowlist.ts';
 
 const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 const base64Index = new Int8Array(128).fill(-1);
@@ -50,6 +52,7 @@ export async function anonymousGet(
   timeoutMs: number,
   allowRedirect?: (url: URL) => boolean,
   simulatorBase?: string,
+  maxBytes?: number,
 ): Promise<HttpResponse> {
   let simulation: URL | undefined;
   if (simulatorBase) {
@@ -59,14 +62,15 @@ export async function anonymousGet(
       throw new NetworkError('http', '学校模拟器需要调试构建和有效的 HTTP 地址');
     }
   }
-  const deadline = Date.now() + timeoutMs;
+  const deadline = performance.now() + timeoutMs;
   for (let hops = 0; ; hops++) {
-    const remaining = deadline - Date.now();
+    const remaining = Math.ceil(deadline - performance.now());
     if (remaining <= 0) throw new NetworkError('timeout', '连接超时');
     const target = new URL(url);
     target.hash = '';
     const wire = simulation ? simulation.href.replace(/\/$/, '') + '/' + target.hostname + target.pathname + target.search : target.href;
     const r = await host.http.request({ method: 'GET', url: wire, headers, timeoutMs: remaining });
+    if (maxBytes !== undefined) enforceBodyLimit(r, maxBytes);
     const location = r.headers.find(([k]) => k.toLowerCase() === 'location')?.[1];
     if (!allowRedirect || !redirects.has(r.status) || !location) return r;
     let next = new URL(location, url);
@@ -75,6 +79,7 @@ export async function anonymousGet(
       const mapped = next.pathname.slice(prefix.length + 1);
       if (next.pathname.startsWith(prefix + '/')) next = new URL('https://' + mapped + next.search);
     }
+    next = upgradeSchoolUrl(next);
     if (!allowRedirect(next) || next.username || next.password) {
       throw new NetworkError('http', '服务器返回了不受支持的跳转');
     }

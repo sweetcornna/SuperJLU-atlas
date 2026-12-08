@@ -2,10 +2,12 @@ import type { SessionState } from '../api.ts';
 import type { RequestOptions, Response, Route, SchoolClient } from '../internal.ts';
 import { NetworkError, ParseError, SessionExpiredError } from '../internal.ts';
 import type { Sessions } from '../auth/sessions.ts';
+import { readLoginPage, schoolFault } from '../auth/html.ts';
 import { isVpnHost, routeUrl, VPN_SERVICE } from '../vpn/route.ts';
 import type { CookieJar } from './cookies.ts';
 import { CAS_SERVICE, IEDU_ORIGIN, PORTAL, casLoginUrl, emapIndex, looksLikeLogin, siteFor } from './sites.ts';
 import { CasRedirect, mayReplay, Transport } from './transport.ts';
+import type { TransportOptions } from './transport.ts';
 import { parseUrl } from './url.ts';
 
 export class NetworkClient implements SchoolClient {
@@ -24,7 +26,7 @@ export class NetworkClient implements SchoolClient {
   rewrite(url: string): string { return routeUrl(url, this.route).href; }
   stats() { return this.#transport.stats(); }
 
-  request(method: 'GET' | 'POST', url: string, opts: RequestOptions = {}): Promise<Response> {
+  request(method: 'GET' | 'POST', url: string, opts: TransportOptions = {}): Promise<Response> {
     return this.#request(method, url, opts);
   }
 
@@ -80,6 +82,17 @@ export class NetworkClient implements SchoolClient {
       });
       if (epoch !== this.#sessions.epoch || this.#sessions.jar(route) !== stale) return false;
       const final = new URL(reply.url);
+      if (reply.status === 429 || reply.status >= 500) {
+        throw new NetworkError('http', `统一认证 HTTP ${reply.status}`, reply.status);
+      }
+      if (siteFor(final) === 'cas' && reply.status === 200) {
+        const html = reply.text();
+        const page = readLoginPage(html);
+        if (schoolFault(page.message)) throw new NetworkError('http', page.message, reply.status);
+        if (!page.loginForm && !page.fields.has('lt') && schoolFault(html)) {
+          throw new NetworkError('http', '统一认证中心异常，请稍后再试', reply.status);
+        }
+      }
       if (route === 'webvpn' && (isVpnHost(final.hostname) || final.searchParams.get('service') === VPN_SERVICE)) {
         await this.#sessions.markVpnExpired();
         throw new NetworkError('need-vpn', '应用内 WebVPN 会话不可用，请重新连接。');
@@ -88,7 +101,6 @@ export class NetworkClient implements SchoolClient {
         await this.#sessions.refreshed(route, jar);
         return true;
       }
-      if (reply.status >= 500) throw new NetworkError('http', `统一认证 HTTP ${reply.status}`, reply.status);
     }
     this.#expired.add(stale);
     await this.#sessions.markExpired(route);
@@ -118,11 +130,11 @@ export class NetworkClient implements SchoolClient {
     let apps = this.#entries.get(jar);
     if (!apps) this.#entries.set(jar, apps = new Map());
     const active = apps.get(app);
-    if (active && (active.cookie === undefined || active.cookie === jar.header(url))) return active.pending;
+    if (active && (active.cookie === undefined || active.cookie === jar.get('_WEU', url))) return active.pending;
     const record: { pending: Promise<void>; cookie?: string } = {
       pending: this.#openApp(app, route).then(() => {
-        if (jar.get('_WEU', url)) record.cookie = jar.header(url);
-        else apps.delete(app);
+        record.cookie = jar.get('_WEU', url);
+        if (!record.cookie) apps.delete(app);
       }, error => { apps.delete(app); throw error; }),
     };
     apps.set(app, record);

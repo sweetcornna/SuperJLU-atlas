@@ -13,7 +13,9 @@ test('CAS recognizes wrong credentials, second factor and ordinary business HTML
   </form>`);
   assert.equal(page.fields.get('lt'), 'LT-合成');
   assert.deepEqual(page.remember, [['rememberMe', 'true']]);
-  assert.equal(loginFormAction(page, ''), 'https://cas.jlu.edu.cn/tpass/login?service=x&p=y');
+  const base = 'https://cas.jlu.edu.cn/tpass/login';
+  assert.equal(loginFormAction(page, base), base + '?service=x&p=y');
+  assert.equal(loginFormAction(readLoginPage('<form id=loginForm action="login?service=x">'), base), base + '?service=x');
   assert.match(friendlyCasError(page.message, false), /CA认证中心异常.*校外 WebVPN/);
   assert.doesNotMatch(friendlyCasError(page.message, true), /校外 WebVPN/);
   assert.throws(() => loginFormAction(readLoginPage('<form id="loginForm" action="https://oa.jlu.edu.cn/">'), ''));

@@ -27,7 +27,10 @@ test('免登只向 CAS 请求一次，票据交给外部浏览器；校外校园
   assert.equal(j.viaVpn, true);
   assert.equal(new URL(j.url).searchParams.get('ticket'), 'ST-mock');
   assert.equal((await campus.jump('pay')).viaVpn, true);
-  assert.equal((await campus.jump('ilearn')).viaVpn, false);
+  const ilearn = await campus.jump('ilearn');
+  assert.equal(ilearn.viaVpn, true, 'REV2-11');
+  assert.equal(new URL(ilearn.url).host, 'vpn.jlu.edu.cn');
+  assert.equal(new URL(ilearn.url).searchParams.get('ticket'), 'ST-mock');
   const vpn = await campus.jump('vpn');
   assert.equal(vpn.viaVpn, false);
   assert.equal(new URL(vpn.url).searchParams.get('cas_login'), 'true');

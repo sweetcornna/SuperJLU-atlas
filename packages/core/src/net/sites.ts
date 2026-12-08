@@ -1,4 +1,5 @@
 import type { Site } from '../internal.ts';
+import { tokenize } from '../html/index.ts';
 import { isVpnHost } from '../vpn/route.ts';
 import { parseUrl } from './url.ts';
 
@@ -34,15 +35,29 @@ export function siteFor(url: URL): Site | undefined {
 }
 
 export function isCasLogin(url: URL): boolean {
-  return url.hostname === 'cas.jlu.edu.cn' && url.pathname.includes('/tpass/login');
+  return url.hostname === 'cas.jlu.edu.cn' && /^\/tpass\/login(?:;jsessionid=[^/]*)?\/?$/i.test(url.pathname);
 }
 
 export function looksLikeLogin(url: URL, text: string): boolean {
   if (isCasLogin(url)) return true;
+  return hasLoginForm(text, true) ||
+    (url.hostname === 'cas.jlu.edu.cn' && text.includes('二次认证'));
+}
+
+export function hasLoginForm(text: string, casOnly = false): boolean {
   const head = text.slice(0, 8192).trimStart();
-  if (head.startsWith('{') || head.startsWith('[')) return false;
-  return /\bid\s*=\s*(?:"loginform"|'loginform'|loginform\b)/i.test(head) ||
-    head.includes('二次认证') || (/\/tpass\/login/i.test(head) && /password/i.test(head));
+  if (!head.includes('<') || head.startsWith('{') || head.startsWith('[')) return false;
+  let inForm = false;
+  for (const token of tokenize(head)) {
+    if (token.type === 'end' && token.tag === 'form') inForm = false;
+    if (token.type !== 'start') continue;
+    if (token.tag === 'form') inForm = !token.selfClosing && (!casOnly || token.attrs.id?.toLowerCase() === 'loginform');
+    if (inForm && token.tag === 'input') {
+      const type = token.attrs.type?.toLowerCase();
+      if (type === 'password' || casOnly && type !== 'hidden' && /^(?:wxcode|captcha|code)$/i.test(token.attrs.name ?? token.attrs.id ?? '')) return true;
+    }
+  }
+  return false;
 }
 
 export function looksLikeVpnLogin(url: URL, text: string): boolean {

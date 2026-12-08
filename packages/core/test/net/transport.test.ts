@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { isAllowed } from '../../src/allowlist.ts';
+import { HOST_ALLOWLIST, isAllowed, upgradeSchoolUrl } from '../../src/allowlist.ts';
 import type { HostBridge, HttpRequest } from '../../src/host.ts';
 import { NetworkError, SessionExpiredError } from '../../src/internal.ts';
-import { CookieJar } from '../../src/net/cookies.ts';
+import { CookieJar, parseSetCookie } from '../../src/net/cookies.ts';
 import { Transport } from '../../src/net/transport.ts';
 import { encodeVpnUrl } from '../../src/vpn/route.ts';
 
@@ -70,7 +70,7 @@ test('eight redirect hops, duplicate Set-Cookie, relative and routed CAS redirec
 });
 
 test('expired sessions, raw and no-follow requests, and debug simulator isolation', async () => {
-  const clean = stub(() => ({ status: 200, body: '<form id="loginForm">' }));
+  const clean = stub(() => ({ status: 200, body: '<form id="loginForm"><input type=password>' }));
   await assert.rejects(clean.transport.request(clean.jar, 'direct', 'GET', iedu + '/'), SessionExpiredError);
   assert.equal((await clean.transport.request(clean.jar, 'direct', 'GET', iedu + '/', { raw: true })).status, 200);
   const dto = stub(() => ({ status: 200, body: '{"msg":"二次认证"}' }));
@@ -126,4 +126,71 @@ test('the request deadline includes a host call that does not settle', async () 
   await assert.rejects(transport.request(new CookieJar(), 'direct', 'GET', iedu + '/', { timeoutMs: 5 }),
     (error: NetworkError) => error.kind === 'timeout');
   assert.equal(transport.stats().requests, 1);
+});
+
+test('REV1-2 only authentication forms or the CAS login URL expire the requesting site', async () => {
+  const oa = 'https://oa.jlu.edu.cn/defaultroot/';
+  for (const body of [
+    '<a class="font14">关于二次认证的通知</a>',
+    '<a href="/tpass/login">Change password</a>',
+    '<form id="loginForm"></form><input type="password">',
+    '<form id="loginForm"><input type=hidden name=code></form>',
+    '<!-- <form id="loginForm"><input type="password"></form> -->',
+  ]) {
+    const fake = stub(() => ({ status: 200, body }));
+    assert.equal((await fake.transport.request(fake.jar, 'direct', 'GET', oa)).status, 200, body);
+  }
+  for (const [url, body, site] of [
+    [oa, '<form ID=loginForm><input NAME=WxCode></form>', 'oa'],
+    [cas, '', 'cas'],
+  ]) {
+    const fake = stub(() => ({ status: 200, body }));
+    await assert.rejects(fake.transport.request(fake.jar, 'direct', 'GET', url), { site });
+  }
+});
+
+test('REV1-3 schools upgrade HTTP redirects before attaching the Cookie header', async () => {
+  const fake = stub(req => req.url.endsWith('/start')
+    ? { status: 302, headers: [['location', iedu.replace('https:', 'http:') + '/next']] }
+    : { status: 200 });
+  fake.jar.set('session=test; Path=/', iedu);
+  await fake.transport.request(fake.jar, 'direct', 'GET', iedu + '/start');
+  assert.equal(fake.calls[1].url, iedu + '/next');
+  assert.equal(Object.fromEntries(fake.calls[1].headers).Cookie, 'session=test');
+  // The headless Apple URL class exposes protocol as a read-only property.
+  const readOnly = new URL('http://oa.jlu.edu.cn/defaultroot/');
+  Object.defineProperty(readOnly, 'protocol', { get: () => 'http:' });
+  assert.equal(upgradeSchoolUrl(readOnly).href, 'https://oa.jlu.edu.cn/defaultroot/');
+});
+
+test('REV1-5 skip binary login inspection and cap response bytes before parsing', async () => {
+  const body = '<form id="loginForm"><input type=password></form>';
+  const binary = stub(() => ({ status: 200, body, headers: [['content-type', 'application/pdf']] }));
+  assert.equal((await binary.transport.request(binary.jar, 'direct', 'GET', iedu)).status, 200);
+  const late = stub(() => ({ status: 200, body: '吉'.repeat(2800) + body }));
+  assert.equal((await late.transport.request(late.jar, 'direct', 'GET', iedu)).status, 200);
+  const small = stub(() => ({ status: 200, body: '你好!' }));
+  const options = { raw: true, maxBytes: 7 };
+  assert.equal((await small.transport.request(small.jar, 'direct', 'GET', iedu, options)).text(), '你好!');
+  await assert.rejects(small.transport.request(small.jar, 'direct', 'GET', iedu, { ...options, maxBytes: 6 } as typeof options), /响应.*过大/);
+  const huge = stub(() => ({ status: 200, body: 'x'.repeat(24 * 1024 * 1024 + 1) }));
+  await assert.rejects(huge.transport.request(huge.jar, 'direct', 'GET', iedu, { raw: true }), /响应.*过大/);
+});
+
+test('REV1-9 WebVPN network errors identify the connected host', async () => {
+  const fake = stub(() => { throw { code: 'network', message: 'DNS failure' }; });
+  await assert.rejects(fake.transport.request(fake.jar, 'webvpn', 'GET', iedu), /vpn\.jlu\.edu\.cn:443/);
+});
+
+test('REV1-13 every allowed host rejects cookie domains above its registrable boundary', () => {
+  const parents = new Set(['jlu.edu.cn', 'jdyy.cn', 'jdey.com.cn', 'zrlyyy.com', 'github.com', 'githubusercontent.com']);
+  for (const rule of HOST_ALLOWLIST) {
+    const url = new URL('https://' + rule.replace(/^\*/, 'test'));
+    const labels = url.hostname.split('.');
+    while (!parents.has(labels.join('.')) && labels.length) labels.shift();
+    assert.ok(labels.length, rule);
+    for (labels.shift(); labels.length; labels.shift()) {
+      assert.equal(parseSetCookie('a=1; Domain=' + labels.join('.'), url), null, rule);
+    }
+  }
 });

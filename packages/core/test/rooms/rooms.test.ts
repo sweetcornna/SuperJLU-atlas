@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createRoomsModule, ROOM_PERIODS, ROOM_META_TTL_MS } from '../../src/rooms/index.ts';
+import { NetworkError } from '../../src/internal.ts';
 import { fakeClient, memory, now, response } from '../network/fake.ts';
 
 const fixture = (name: string) => JSON.parse(readFileSync(new URL('../../../../tests/fixtures/replay/' + name, import.meta.url), 'utf8'));
@@ -92,4 +93,46 @@ test('教室全局字典沿用 kxjas 会话，走 /jwapp/code 而非应用模块
     return response('[{"id":"B1","name":"某楼","XXXQDM":"01"}]', url);
   };
   assert.deepEqual((await createRoomsModule(ctx).meta()).buildings, [{ id: 'B1', name: '某楼', campusId: '01' }]);
+});
+
+test('REV2-1 malformed rows abort a day instead of marking a room occupied', async () => {
+  const { ctx } = setup();
+  const emap = ctx.client.emap;
+  ctx.client.emap = async <T>(app: string, path: string, form: Record<string, string | number> = {}) => {
+    if (!path.endsWith('/cxkxjs.do')) return emap<T>(app, path, form);
+    const rows = String(form.KSJC) === '1' ? [{}] : [rawRows[0]];
+    return { rows, totalSize: 1 } as T;
+  };
+  await assert.rejects(createRoomsModule(ctx).day('2026-10-20', 'B1'), /教室记录.*无法/);
+});
+
+test('REV2-1 partially overlapping pages require all distinct records before completing', async () => {
+  const { ctx } = setup();
+  const emap = ctx.client.emap;
+  const rows = rawRows.slice(0, 205);
+  ctx.client.emap = async <T>(app: string, path: string, form: Record<string, string | number> = {}) => {
+    if (!path.endsWith('/cxkxjs.do')) return emap<T>(app, path, form);
+    const pages = [rows.slice(0, 200), rows.slice(198, 203), rows.slice(202)];
+    return { rows: pages[Number(form.pageNumber) - 1] ?? [], totalSize: rows.length } as T;
+  };
+  const day = await createRoomsModule(ctx).day('2026-10-20', 'B1');
+  assert.equal(day.length, 205);
+  assert.ok(day.every(room => room.busy.length === 0));
+});
+
+test('REV2-7 building dictionaries can require pId rather than the room query campus field', async () => {
+  const { ctx } = setup();
+  const emap = ctx.client.emap;
+  ctx.client.emap = async <T>(app: string, path: string, form: Record<string, string | number> = {}) => {
+    if (path === 'modules/code/xq.do') return [{ id: '01', name: '甲校区' }, { id: '02', name: '乙校区' }] as T;
+    if (path === 'modules/code/jxl.do') {
+      if (form.XXXQDM) throw new NetworkError('http', '不支持此父级参数', 400);
+      return [{ id: 'B1', name: '某楼' }, { id: 'B2', name: '另一栋楼' }]
+        .filter((_, index) => !form.pId || form.pId === '0' + (index + 1)) as T;
+    }
+    return emap<T>(app, path, form);
+  };
+  const mod = createRoomsModule(ctx);
+  assert.deepEqual((await mod.meta()).buildings.map(b => [b.id, b.campusId]), [['B1', '01'], ['B2', '02']]);
+  assert.ok((await mod.day('2026-10-20', 'B1')).length > 0);
 });

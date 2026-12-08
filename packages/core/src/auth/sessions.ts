@@ -173,6 +173,10 @@ export class Sessions {
   }
 
   async acceptLogin(route: Route, jar: CookieJar, username?: string, validateJwxt = true): Promise<void> {
+    const previous = {
+      slots: { ...this.#slots }, cas: this.#cas, casUsername: this.#casUsername,
+      vpn: this.#vpn, vpnExpired: this.#vpnExpired, route: this.#route,
+    };
     const other = route === 'direct' ? 'webvpn' : 'direct';
     const known = this.#slots[other].username;
     if (username && username !== known) {
@@ -192,9 +196,23 @@ export class Sessions {
       this.#vpnExpired = false;
     }
     this.#route = route;
-    this.#epoch++;
+    const epoch = ++this.#epoch;
     this.#syncCookies();
-    await this.save();
+    try {
+      await this.save();
+    } catch (error) {
+      if (this.#epoch === epoch) {
+        this.#slots = previous.slots;
+        this.#cas = previous.cas;
+        this.#casUsername = previous.casUsername;
+        this.#vpn = previous.vpn;
+        this.#vpnExpired = previous.vpnExpired;
+        this.#route = previous.route;
+        this.#epoch++;
+        this.#syncCookies();
+      }
+      throw error;
+    }
   }
 
   async refreshed(route: Route, jar: CookieJar): Promise<void> {

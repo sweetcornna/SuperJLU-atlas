@@ -1,12 +1,15 @@
 import type { NoticeDetail, NoticeItem, NoticeSource, Subscription, SuperJLU } from '../api.ts';
 import type { HostBridge } from '../host.ts';
-import { NetworkError, ParseError } from '../internal.ts';
+import { NetworkError, ParseError, SessionExpiredError } from '../internal.ts';
 import type { Clock, Persist, Response, SchoolClient } from '../internal.ts';
 import { anonymousGet, decodeBase64, encodeBase64 } from '../network/public-http.ts';
 import { cleanHtml, httpUrl, imageLinks, legacyAttachment, mergeAttachments } from './article.ts';
 import type { Article, Attachment } from './article.ts';
-import { collegeChannels, parseCollegeDetail, parseCollegeList } from './college.ts';
-import { cachedOaTime, OA_BASE, OA_CHANNEL, parseOaDetail, parseOaList, safeOaUrl, shanghaiTime } from './oa.ts';
+import { collegeChannels, parseCollegeDetail, parseCollegeList, restoreCollegeIdentity } from './college.ts';
+import { cachedOaTime, isOaImage, OA_BASE, OA_CHANNEL, OA_LIST, oaDetailUrl, oaNeedsLogin, parseOaDetail, parseOaList,
+  safeOaAttachment, safeOaUrl, shanghaiTime } from './oa.ts';
+import { upgradeSchoolUrl } from '../allowlist.ts';
+import type { TransportOptions } from '../net/transport.ts';
 
 interface Context {
   client: SchoolClient; persist: Persist; clock: Clock; host: HostBridge;
@@ -18,15 +21,17 @@ interface Context {
 interface Cache {
   items: NoticeItem[];
   subscriptions: Subscription[];
-  details: Record<string, Article>;
+  details: Record<string, CachedArticle>;
   pins_verified: Record<string, boolean>;
   oaChannelById: Record<string, string>;
   nextSubscription: number;
 }
 
+type CachedArticle = Article & { oaVersion?: number };
+
 interface LegacyRow {
   id: string; title?: string; dept?: string; time?: string; url?: string; top?: boolean;
-  text?: string; html?: string; attachments?: Attachment[];
+  text?: string; html?: string; attachments?: Attachment[]; dv?: number;
 }
 
 interface LegacyOa {
@@ -37,9 +42,13 @@ interface LegacyOa {
 }
 
 const cacheKey = 'notices';
+const OA_DETAIL_VERSION = 2;
+const COLLEGE_MAX_BYTES = 2_000_000;
+const oaOrigin = new URL(OA_BASE).origin;
 const referer = { Referer: OA_BASE };
 const accept: [string, string][] = [['Accept', 'text/html,image/*,*/*'], ['Accept-Language', 'zh-CN,zh;q=0.9']];
 const descending = (a: string, b: string) => a === b ? 0 : a > b ? -1 : 1;
+const articleKey = (item: NoticeItem) => restoreCollegeIdentity(item).id;
 
 function noticeOrder(a: NoticeItem, b: NoticeItem) {
   const byDate = Number(b.pinned) - Number(a.pinned) || descending(a.publishedAt ?? '', b.publishedAt ?? '');
@@ -62,6 +71,13 @@ function requireOk(status: number) {
   if (status < 200 || status >= 300) throw new NetworkError('http', '通知请求失败', status);
 }
 
+function checkedOaAttachments(entries: Attachment[]): Attachment[] {
+  return mergeAttachments(entries.flatMap(entry => {
+    const url = safeOaAttachment(entry.url);
+    return url ? [{ ...entry, url }] : [];
+  }));
+}
+
 function imageMime(b: Uint8Array): string {
   if (b[0] === 137 && b[1] === 80 && b[2] === 78 && b[3] === 71 && b[4] === 13 && b[5] === 10 && b[6] === 26 && b[7] === 10) return 'image/png';
   if (b[0] === 255 && b[1] === 216 && b[2] === 255) return 'image/jpeg';
@@ -77,15 +93,28 @@ export function createNoticesModule(ctx: Context) {
   let load: Promise<void> | undefined;
   let lastSave = Promise.resolve();
   let page = 0;
+  let lastPage: number | null = null;
   let hasMore = true;
   let refreshTask: { more: boolean; result: Promise<void> } | undefined;
-  const pendingDetails = new Map<string, Promise<Article>>();
+  const pendingDetails = new Map<string, Promise<CachedArticle>>();
 
   function init(): Promise<void> {
     return load ??= ctx.persist.get<Cache>(cacheKey).then(saved => {
-      if (saved) cache = { ...saved, oaChannelById: saved.oaChannelById ?? {}, details: Object.assign(Object.create(null), saved.details),
-        items: saved.items.map(item => item.source === 'oa' && !saved.pins_verified[saved.oaChannelById?.[item.id] ?? OA_CHANNEL]
-          ? { ...item, pinned: false } : item) };
+      if (!saved) return;
+      const items = new Map<string, NoticeItem>();
+      const details: Cache['details'] = Object.create(null);
+      for (const old of saved.items) {
+        const identity = restoreCollegeIdentity(old);
+        // Keep the public ID copied into older app-state snapshots. Match and store by stable identity.
+        const item = { ...old, url: identity.url };
+        if (!items.get(identity.id)?.read) items.set(identity.id, item.source === 'oa' &&
+          !saved.pins_verified[saved.oaChannelById?.[item.id] ?? OA_CHANNEL] ? { ...item, pinned: false } : item);
+        // Bodies under old row numbers have no trustworthy URL association.
+        const article = saved.details?.[identity.id];
+        if (article) details[identity.id] = item.source === 'oa'
+          ? { ...article, attachments: checkedOaAttachments(article.attachments) } : article;
+      }
+      cache = { ...saved, oaChannelById: saved.oaChannelById ?? {}, details, items: [...items.values()].sort(noticeOrder) };
     });
   }
 
@@ -98,15 +127,38 @@ export function createNoticesModule(ctx: Context) {
     return lastSave;
   }
 
-  async function oaGet(url: string): Promise<Response> {
-    const response = await ctx.client.request('GET', url, { site: 'oa', headers: referer });
+  async function oaGet(url: string, image = false): Promise<Response> {
+    const raw = httpUrl(url, OA_BASE);
+    if (!raw) throw new ParseError('notice.oa', 'OA 请求地址无效');
+    const start = upgradeSchoolUrl(raw);
+    const params = (u: URL) => JSON.stringify(Array.from(u.searchParams).sort());
+    const query = params(start);
+    const validate = (target: URL) => {
+      if (oaNeedsLogin(target)) throw new SessionExpiredError('oa');
+      if (target.origin !== oaOrigin || target.username || target.password ||
+          !(image ? isOaImage(target) : target.pathname === start.pathname && params(target) === query)) {
+        throw new ParseError('notice.oa', 'OA 返回了不支持的请求地址');
+      }
+    };
+    validate(start);
+    const options: TransportOptions = { site: 'oa', headers: referer, onRedirect: validate };
+    const response = await ctx.client.request('GET', start.href, options);
+    validate(new URL(response.url));
     requireOk(response.status);
     return response;
   }
 
+  async function oaPage(url: string): Promise<string> {
+    const response = await oaGet(url);
+    const html = pageText(response.bytes(), response.headers.get('content-type')?.[0]);
+    if (oaNeedsLogin(new URL(response.url), html)) throw new SessionExpiredError('oa');
+    return html;
+  }
+
   async function readCollege(url: string, timeout: number) {
-    const origin = new URL(url).hostname;
-    const r = await anonymousGet(ctx.host, url, accept, timeout, u => u.protocol === 'https:' && u.hostname === origin, ctx.simulatorBase);
+    const target = upgradeSchoolUrl(new URL(url));
+    const r = await anonymousGet(ctx.host, target.href, accept, timeout,
+      u => u.protocol === 'https:' && u.origin === target.origin, ctx.simulatorBase, COLLEGE_MAX_BYTES);
     requireOk(r.status);
     return r;
   }
@@ -125,39 +177,54 @@ export function createNoticesModule(ctx: Context) {
     let cursor = start - 1;
     let next = true;
     let verified = false;
+    let total = more ? lastPage : null;
     // v1 refreshes up to five pages so pinned results cannot crowd out the entire refresh.
-    for (let n = start; n < start + 5 && next; n++) {
-      const url = OA_BASE + `PortalInformation!jldxList.action?channelId=${OA_CHANNEL}&startPage=${n}`;
-      const r = await oaGet(url);
-      const data = parseOaList(pageText(r.bytes(), r.headers.get('content-type')?.[0]), ctx.clock.now());
-      const before = items.size;
-      for (const row of data.items) {
-        if (!row.id || !row.url || items.has(row.id)) continue;
-        const { id, title, dept, publishedAt, pinned, url: detailUrl } = row;
-        // The detail link can contain a sub-channel. Pin confirmation belongs to the fetched list.
-        channelIds[id] = OA_CHANNEL;
-        items.set(id, { id, title, dept, publishedAt, source: 'oa', url: detailUrl,
-          pinned: n === 1 && pinned, read: false, matched: [] });
+    try {
+      for (let n = start; n < start + 5 && next; n++) {
+        const url = OA_LIST + `?channelId=${OA_CHANNEL}&startPage=${n}`;
+        const data = parseOaList(await oaPage(url), ctx.clock.now());
+        const before = items.size;
+        for (const row of data.items) {
+          if (!row.id || !row.url || items.has(row.id)) continue;
+          const { id, title, dept, publishedAt, pinned } = row;
+          // Pin confirmation belongs to the fetched list, including articles from sub-channels.
+          channelIds[id] = OA_CHANNEL;
+          items.set(id, { id, title, dept, publishedAt, source: 'oa', url: oaDetailUrl(id, row.channel || OA_CHANNEL),
+            pinned: n === 1 && pinned, read: false, matched: [] });
+        }
+        if (n === 1) verified = items.size > 0;
+        cursor = n;
+        if (data.totalPages !== null) total = Math.max(total ?? 0, data.totalPages);
+        next = total === null ? data.items.length > 0 : n < total;
+        if (total === null && next && before === items.size) break;
       }
-      if (n === 1) verified = items.size > 0;
-      cursor = n;
-      next = items.size > before && (data.totalPages === null || n < data.totalPages);
+    } catch (error) {
+      if (cursor < start || !(error instanceof NetworkError)) throw error;
+      // Let the app publish the successful pages. The next "more" starts at the failed page.
+    } finally {
+      if (cursor >= start) {
+        cache = { ...cache, oaChannelById: { ...cache.oaChannelById, ...channelIds },
+          pins_verified: verified ? { ...cache.pins_verified, [OA_CHANNEL]: true } : cache.pins_verified };
+        merge('oa', [...items.values()], verified);
+        page = cursor;
+        lastPage = total;
+        hasMore = next;
+      }
     }
-    cache = { ...cache, oaChannelById: { ...cache.oaChannelById, ...channelIds },
-      pins_verified: verified ? { ...cache.pins_verified, [OA_CHANNEL]: true } : cache.pins_verified };
-    merge('oa', [...items.values()], verified);
-    page = cursor;
-    hasMore = next;
   }
 
   function merge(source: NoticeSource, added: NoticeItem[], verified = false) {
-    const old = new Map(cache.items.map(i => [i.id, i]));
+    const old = new Map(cache.items.map(i => [articleKey(i), i]));
+    const publicIds = new Set(cache.items.map(i => i.id));
     if (verified) for (const [id, item] of old) {
       if (item.source === 'oa' && item.pinned && (cache.oaChannelById[id] ?? OA_CHANNEL) === OA_CHANNEL) old.set(id, { ...item, pinned: false });
     }
     for (const item of added) {
       const previous = old.get(item.id);
-      old.set(item.id, { ...item, read: previous?.read ?? false, pinned: item.pinned || (!verified && !!previous?.pinned) });
+      // A new numeric article can share an old public row number.
+      const id = previous?.id ?? (publicIds.has(item.id) ? `${source.slice(8)}:${item.url}` : item.id);
+      publicIds.add(id);
+      old.set(item.id, { ...item, id, read: previous?.read ?? false, pinned: item.pinned || (!verified && !!previous?.pinned) });
     }
     const items = [...old.values()].map(i => i.source === source ? { ...i, matched: matched(i) } : i);
     cache = { ...cache, items: items.sort(noticeOrder) };
@@ -188,22 +255,25 @@ export function createNoticesModule(ctx: Context) {
     return result;
   }
 
-  async function fetchDetail(item: NoticeItem): Promise<Article> {
-    const previous = cache.details[item.id];
+  async function fetchDetail(item: NoticeItem): Promise<CachedArticle> {
+    const key = articleKey(item);
+    const previous = cache.details[key];
     let found: Article;
     if (item.source === 'oa') {
-      const r = await oaGet(item.url);
-      const parsed = parseOaDetail(pageText(r.bytes(), r.headers.get('content-type')?.[0]));
-      found = { ...parsed, attachments: parsed.attachments.filter(a => safeOaUrl(a.url)) };
+      const channel = httpUrl(item.url, OA_BASE)?.searchParams.get('channelId');
+      const url = oaDetailUrl(item.id, channel || (cache.oaChannelById[item.id] ?? OA_CHANNEL));
+      found = parseOaDetail(await oaPage(url));
     } else {
       const r = await readCollege(item.url, 15_000);
       found = parseCollegeDetail(pageText(decodeBase64(r.body), r.headers.find(([k]) => k === 'content-type')?.[1]), item.url);
     }
-    const detail = { html: found.html || previous?.html || '', text: found.text || previous?.text || '',
+    const attachments = mergeAttachments(found.attachments, previous?.attachments ?? []);
+    const detail: CachedArticle = { html: found.html || previous?.html || '', text: found.text || previous?.text || '',
       images: found.html ? found.images : previous?.images ?? [],
       // X1: a refresh returning no attachment links must not erase the cached list.
-      attachments: mergeAttachments(found.attachments, previous?.attachments ?? []) };
-    cache = { ...cache, details: { ...cache.details, [item.id]: detail } };
+      attachments: item.source === 'oa' ? checkedOaAttachments(attachments) : attachments,
+      ...(item.source === 'oa' ? { oaVersion: OA_DETAIL_VERSION } : {}) };
+    cache = { ...cache, details: { ...cache.details, [key]: detail } };
     await save();
     return detail;
   }
@@ -212,8 +282,8 @@ export function createNoticesModule(ctx: Context) {
     await init();
     const item = cache.items.find(i => i.id === id);
     if (!item) throw new ParseError('notice.detail', '本地没有这条通知');
-    let article = cache.details[id];
-    if (!article?.html && item.url) {
+    let article = cache.details[articleKey(item)];
+    if (item.url && (!article?.html || item.source === 'oa' && (article.oaVersion ?? 0) < OA_DETAIL_VERSION)) {
       let pending = pendingDetails.get(id);
       if (!pending) {
         pending = fetchDetail(item).finally(() => pendingDetails.delete(id));
@@ -222,7 +292,7 @@ export function createNoticesModule(ctx: Context) {
       try {
         article = await pending;
       } catch (error) {
-        if (!article?.text && !article?.attachments.length) throw error;
+        if (!article?.html && !article?.text && !article?.attachments.length) throw error;
       }
     }
     const current = cache.items.find(i => i.id === id) ?? item;
@@ -233,11 +303,11 @@ export function createNoticesModule(ctx: Context) {
   async function image(id: string) {
     await init();
     const hash = id.lastIndexOf('#');
-    const key = id.slice(0, hash);
+    const item = cache.items.find(item => item.id === id.slice(0, hash));
     const index = id.slice(hash + 1);
-    const url = /^\d+$/.test(index) && hash >= 0 ? cache.details[key]?.images[Number(index)] : undefined;
+    const url = item && hash >= 0 && /^\d+$/.test(index) ? cache.details[articleKey(item)]?.images[Number(index)] : undefined;
     if (!url) throw new ParseError('notice.image', '未知的通知图片');
-    const bytes = safeOaUrl(url) ? (await oaGet(url)).bytes() : decodeBase64((await readCollege(url, 15_000)).body);
+    const bytes = safeOaUrl(url) ? (await oaGet(url, true)).bytes() : decodeBase64((await readCollege(url, 15_000)).body);
     return { mime: imageMime(bytes), data: encodeBase64(bytes) };
   }
 
@@ -284,11 +354,11 @@ export function createNoticesModule(ctx: Context) {
     async importLegacyOa(legacy: LegacyOa) {
       await init();
       const byId = new Map(cache.items.map(i => [i.id, i]));
-      const details: Record<string, Article> = Object.assign(Object.create(null), cache.details);
+      const details: Cache['details'] = Object.assign(Object.create(null), cache.details);
       const channelIds = { ...cache.oaChannelById };
       for (const [channel, rows] of Object.entries(legacy.channels_items ?? {})) for (const row of rows) {
         if (!/^\d+$/.test(row.id) || byId.has(row.id)) continue;
-        const url = safeOaUrl(row.url);
+        const url = safeOaUrl(row.url) ? oaDetailUrl(row.id, httpUrl(row.url, OA_BASE)?.searchParams.get('channelId') || channel) : '';
         channelIds[row.id] = channel;
         byId.set(row.id, { id: row.id, source: 'oa', title: row.title ?? '', dept: row.dept ?? '',
           publishedAt: cachedOaTime(row.time ?? '', legacy.channels_updated?.[channel] ?? legacy.updated),
@@ -296,9 +366,10 @@ export function createNoticesModule(ctx: Context) {
         const html = cleanHtml(row.html ?? '', url || OA_BASE);
         const attachments = (row.attachments ?? []).flatMap(a => {
           const valid = legacyAttachment(a, OA_BASE);
-          return valid && safeOaUrl(valid.url) ? [valid] : [];
+          return valid ? [valid] : [];
         });
-        if (html || row.text || attachments.length) details[row.id] = { html, text: row.text ?? '', attachments, images: imageLinks(html) };
+        if (html || row.text || attachments.length) details[row.id] = { html, text: row.text ?? '',
+          attachments: checkedOaAttachments(attachments), images: imageLinks(html), oaVersion: row.dv };
       }
       cache = { ...cache, items: [...byId.values()].sort(noticeOrder), details, oaChannelById: channelIds,
         pins_verified: { ...legacy.pins_verified, ...cache.pins_verified } };

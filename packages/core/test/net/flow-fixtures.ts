@@ -128,7 +128,7 @@ export function createFixtureServer(debug = true) {
           }
           const cas = CAS + '?service=' + encodeURIComponent(url.href);
           if (!cookie.includes(`JSESSIONID=edu-${generation}`)) {
-            if (fake.expiredJwxtAsHtml && request.method === 'POST') return reply(200, '<form id="loginForm">');
+            if (fake.expiredJwxtAsHtml && request.method === 'POST') return reply(200, '<form id="loginForm"><input type=password>');
             return redirect(cas);
           }
           if (url.pathname.includes('index.do')) {

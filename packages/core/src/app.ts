@@ -16,6 +16,7 @@ import { createNetwork } from './net/index.ts';
 import { createNoticesModule } from './notices/index.ts';
 import { createRoomsModule } from './rooms/index.ts';
 import { createAcademicModule } from './academic/index.ts';
+import type { AcademicSession } from './academic/index.ts';
 import { createCampusModule } from './campus/index.ts';
 import { createNetworkModule } from './network/index.ts';
 import { createUpdateModule } from './update/index.ts';
@@ -51,7 +52,8 @@ export interface ModuleContext {
   termId(): string | null;
   browserVpnUrl(url: string): string;
   setRoute(route: Route): Promise<void>;
-  onCalculated(): Promise<void>;
+  sessionEpoch(): number;
+  onCalculated(session: AcademicSession): Promise<void>;
 }
 export type NoticesAssembly = SuperJLU['notices'] & {
   init?(): Promise<void>;
@@ -241,7 +243,15 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
     termId: () => store.get().calendar?.termId || null,
     browserVpnUrl: encodeVpnUrl,
     setRoute: route => setSetting('route', route),
-    async onCalculated() { await Promise.all([sync.module('completion'), sync.module('plan')]); },
+    sessionEpoch: () => epoch,
+    async onCalculated(session) {
+      const studentId = saved.account?.studentId;
+      if (session.epoch !== epoch || studentId && studentId !== session.studentId) {
+        throw new SessionExpiredError('jwxt', '账号或连接方式已切换');
+      }
+      const batch = newBatch();
+      await Promise.all([startModule('completion', batch), startModule('plan', batch)]);
+    },
   };
   const modules = {
     notices: dependencies.createNoticesModule?.(ctx),

@@ -95,3 +95,51 @@ test('v1 session and standalone CAS records resume with the saved account', asyn
   assert.equal(fake.exchanges, 1);
   assert.equal(fake.storage.get('session').version, 2);
 });
+
+test('REV1-6 EMAP re-enters only when the _WEU cookie changes', async () => {
+  const fake = createFixtureServer();
+  fake.requireSecondFactor = false;
+  const original = fake.host.http.request;
+  let posts = 0;
+  fake.host.http.request = async req => {
+    const reply = await original(req);
+    if (req.url.endsWith('/sample.do')) {
+      reply.headers.push(['set-cookie', ++posts === 2 ? '_WEU=other; Path=/; Secure' : 'route=r' + posts + '; Path=/']);
+    }
+    return reply;
+  };
+  const net = createNetwork(fake.host, fake.persist);
+  assert.equal((await net.auth.start('student', 'good', false)).step, 'success');
+  fake.requests.length = 0;
+  for (let n = 0; n < 3; n++) await net.client.emap('wdkb', 'modules/sample.do');
+  assert.deepEqual(fake.requests.map(req => req.method), ['GET', 'POST', 'POST', 'GET', 'POST']);
+});
+
+test('REV1-8 CAS throttling and school error pages leave a healthy session eligible for renewal', async () => {
+  const fake = createFixtureServer();
+  fake.requireSecondFactor = false;
+  const original = fake.host.http.request;
+  let fault: { status: number; body: string } | undefined;
+  fake.host.http.request = async req => {
+    if (fault && req.url.startsWith('https://cas.jlu.edu.cn/tpass/login')) {
+      return { ...fault, url: req.url, headers: [], body: Buffer.from(fault.body).toString('base64') };
+    }
+    return original(req);
+  };
+  const net = createNetwork(fake.host, fake.persist);
+  assert.equal((await net.auth.start('student', 'good', false)).step, 'success');
+  fake.invalidateJwxt();
+  const request = () => net.client.request('GET', 'https://iedu.jlu.edu.cn/');
+  fault = { status: 429, body: '' };
+  await assert.rejects(request(), { kind: 'http', status: 429 });
+  assert.equal(net.session().jwxt, 'ok');
+  fault = { status: 200, body: '<div id=errorMsg>认证中心异常，请稍后再试</div>' };
+  await assert.rejects(request(), /认证中心异常/);
+  assert.equal(net.session().jwxt, 'ok');
+  fault = { status: 200, body: '认证中心异常，请稍后再试' };
+  await assert.rejects(request(), { kind: 'http', status: 200 });
+  assert.equal(net.session().jwxt, 'ok');
+  fault = undefined;
+  assert.equal((await request()).status, 200);
+  assert.equal(fake.exchanges, 1);
+});
