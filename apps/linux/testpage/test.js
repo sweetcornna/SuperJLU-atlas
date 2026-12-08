@@ -1,0 +1,151 @@
+const events = [];
+const host = __superjluCreateHost(request => webkit.messageHandlers.superjlu.postMessage(request), listener => {
+  const handler = event => listener(event.detail);
+  addEventListener('superjlu-host-event', handler);
+  return () => removeEventListener('superjlu-host-event', handler);
+});
+const off = host.on(event => events.push(event));
+const results = document.getElementById('results');
+const status = document.getElementById('status');
+let failures = 0;
+
+async function test(name, run) {
+  const row = results.appendChild(document.createElement('li'));
+  row.textContent = name;
+  try {
+    await run();
+    row.textContent += ' ✓';
+  } catch (error) {
+    failures++;
+    row.dataset.result = 'fail';
+    row.textContent += ` — ${error}`;
+  }
+}
+
+function equal(actual, expected) {
+  if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+    throw new Error(`${JSON.stringify(actual)} ≠ ${JSON.stringify(expected)}`);
+  }
+}
+
+async function rejects(promise, code) {
+  try {
+    await promise;
+  } catch (error) {
+    equal(error.code, code);
+    return;
+  }
+  throw new Error(`expected ${code}`);
+}
+
+function pause(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
+const config = await host.info();
+const url = 'http://127.0.0.1:18123';
+const request = (path, extra = {}) => host.http.request({
+  method: 'GET', url: `${url}${path}`, headers: [], timeoutMs: 1500, ...extra,
+});
+const capabilities = config.capabilities;
+const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNg+M/wHwAEAQH/cetH5QAAAABJRU5ErkJggg==';
+const snapshot = { v: 2, generatedAt: '2026-08-15T10:00:00', timezone: 'Asia/Shanghai', termStart: null,
+  sessions: [{ start: '2026-08-15T11:00:00', end: '2026-08-15T12:00:00', title: '示例课表', place: '教室',
+    periods: [1, 2], color: '#ab5e46', week: 1 }], exams: [], theme: { light: {}, dark: {} }, strings: {} };
+
+await test('info', async () => {
+  equal(config.platform, 'linux');
+  equal(config.debug, true);
+  equal(config.colorScheme, 'dark');
+  for (const cap of ['file-save', 'file-pick', 'legacy-import', 'tray', 'notifications', 'schedule-notifications']) {
+    equal(capabilities.includes(cap), true);
+  }
+  for (const cap of ['widgets', 'haptics', 'share', 'background-sync']) equal(capabilities.includes(cap), false);
+});
+await test('ui.setChrome', () => host.ui.setChrome({ colorScheme: config.colorScheme, background: '#262624' }));
+await test('ui.ready', () => host.ui.ready());
+await test('http.request · raw redirect and cookies', async () => {
+  const result = await request('/redirect');
+  equal(result.status, 302);
+  equal(result.url, `${url}/redirect`);
+  equal(result.headers.filter(([name]) => name === 'set-cookie'), [['set-cookie', 'one=1'], ['set-cookie', 'two=2']]);
+  equal(result.headers.filter(([name]) => name.startsWith('x-test')), [['x-test-a', 'one'], ['x-test-b', 'two']]);
+  equal((await request('/cookie')).body, '');
+  equal((await request('/cookie', { headers: [['Cookie', 'manual=1']] })).body, btoa('manual=1'));
+  const post = await request('/echo', { method: 'POST', headers: [['Content-Type', 'text/plain']], body: 'AAEC' });
+  equal(post.body, 'AAEC');
+  equal((await request('/cookie', { method: 'HEAD' })).body, '');
+  equal((await request('/cache')).body, btoa('1'));
+  equal((await request('/cache')).body, btoa('2'));
+  await rejects(request('/slow', { timeoutMs: 45 }), 'timeout');
+  await rejects(request('/', { url: 'https://jlu.edu.cn.invalid/' }), 'denied');
+});
+await test('store.get', async () => equal(await host.store.get('absent'), null));
+await test('store.set', async () => {
+  const set = host.store.set('cross', { text: 'C → Python', n: 12 });
+  const get = host.store.get('cross');
+  await set;
+  equal(await get, { text: 'C → Python', n: 12 });
+});
+await test('store.list', async () => equal(await host.store.list(), ['cross']));
+await test('store.delete', async () => {
+  await host.store.set('trash', [true, 'value']);
+  await host.store.delete('trash');
+  equal(await host.store.get('trash'), null);
+});
+await test('prefs.set', () => host.prefs.set('appearance', 'dark'));
+await test('prefs.get', async () => equal(await host.prefs.get('appearance'), 'dark'));
+await test('legacy.list', async () => equal(await host.legacy.list(), ['data/cache.json', 'session-jwxt.enc']));
+await test('legacy.read', async () => {
+  equal(atob(await host.legacy.read('data/cache.json')), '{"legacy":true}');
+  equal(atob(await host.legacy.read('session-jwxt.enc')), '{"from":"Python"}');
+  equal(await host.legacy.read('missing'), null);
+  await rejects(host.legacy.read('../outside'), 'denied');
+  await rejects(host.legacy.read('outside'), 'denied');
+});
+await test('image.decodeGray', async () => equal(await host.image.decodeGray(png), { width: 1, height: 1, pixels: 'lg==' }));
+await test('open.url', async () => {
+  await rejects(host.open.url('file:///etc/passwd'), 'denied');
+  await host.open.url(`${url}/external`, { preferInApp: true });
+});
+await test('file.save', async () => {
+  equal(await host.file.save({ name: 'export.txt', mime: 'text/plain', data: 'Zm9v' }), 'saved');
+  equal(await host.file.save({ name: 'cancel.txt', mime: 'text/plain', data: '' }), 'cancelled');
+});
+await test('file.pick', async () => {
+  equal(await host.file.pick({ accept: ['.txt'], maxBytes: 16 }), { name: 'pick.txt', data: 'cGljaw==' });
+  await rejects(host.file.pick({ accept: ['text/plain'], maxBytes: 2 }), 'denied');
+  equal(await host.file.pick({ accept: [], maxBytes: 16 }), null);
+});
+await test('clipboard.write', () => host.clipboard.write('测试', { sensitive: true, expireSeconds: 1 }));
+await test('clipboard.read', async () => equal(await host.clipboard.read(), '测试'));
+await test('clipboard.clear', async () => {
+  await host.clipboard.clear();
+  equal(await host.clipboard.read(), '');
+  await host.clipboard.write('temporary', { expireSeconds: 1 });
+  await pause(2300);
+  equal(await host.clipboard.read(), '');
+});
+await test('notify.permission', async () => equal(await host.notify.permission(true), 'granted'));
+await test('notify.show', () => host.notify.show({ id: 'shown', title: '测试通知', body: '立即显示', deepLink: 'superjlu://tab/schedule' }));
+await test('notify.schedule', async () => {
+  const at = new Date(Date.now() + 400).toISOString();
+  await host.notify.schedule([{ id: 'cancelled', at, title: '替换通知', body: '' }]);
+  await host.notify.schedule([{ id: 'scheduled', at, title: '定时通知', body: '' }]);
+});
+await test('widget.publish', async () => {
+  await rejects(host.widget.publish({ ...snapshot, v: 1 }), 'denied');
+  await host.widget.publish(snapshot);
+});
+await test('ui.haptic', () => rejects(host.ui.haptic('selection'), 'unsupported'));
+await test('ui.setBadge', () => rejects(host.ui.setBadge(1), 'unsupported'));
+await test('back.handled', () => rejects(host.back.handled(true), 'unsupported'));
+await test('HostEvent.deepLink', async () => {
+  for (let i = 0; i < 30 && !events.some(event => event.type === 'deepLink'); i++) await pause(100);
+  equal(events.find(event => event.type === 'deepLink')?.url, 'superjlu://tab/schedule');
+});
+await test('HostEvent.colorScheme', async () => {
+  equal(events.find(event => event.type === 'colorScheme')?.value, 'light');
+});
+off();
+status.textContent = failures ? `${failures} 项失败` : `${results.children.length} 项全部通过`;
+document.title = `${failures ? 'FAIL' : 'PASS'} Linux HostBridge (${results.children.length})`;
+await request('/result', { method: 'POST', headers: [['Content-Type', 'text/plain']],
+  body: btoa(unescape(encodeURIComponent([...results.children].map(row => row.textContent).join('\n')))) });

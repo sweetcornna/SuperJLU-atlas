@@ -1,0 +1,7 @@
+:root { color-scheme: light dark; background: #faf9f5; color: #262624; font: 16px system-ui, sans-serif; }
+@media (prefers-color-scheme: dark) { :root { background: #262624; color: #faf9f5; } }
+main { max-width: 860px; margin: 2rem auto; padding: 0 1.5rem; }
+h1 { font: 2rem Georgia, 'Noto Sans CJK SC', serif; }
+ol { columns: 2; line-height: 1.55; padding-left: 1.5rem; }
+li { break-inside: avoid; overflow-wrap: anywhere; }
+[data-result="fail"] { color: #bc5438; }

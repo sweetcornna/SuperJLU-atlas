@@ -1,0 +1,4 @@
+:root { color-scheme: light dark; background: #faf9f5; color: #262624; font: 16px system-ui, sans-serif; }
+@media (prefers-color-scheme: dark) { :root { background: #262624; color: #faf9f5; } }
+main { margin: 14vh auto; width: min(36rem, 80%); }
+h1 { font: 3rem Georgia, serif; }

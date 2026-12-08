@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""Native GTK/WebKit integration with private XDG directories and a private D-Bus session."""
+import base64
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import time
+
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from keyring.backends.SecretService import Keyring
+
+exe, output = (Path(arg).resolve() for arg in sys.argv[1:])
+output.mkdir(parents=True, exist_ok=True)
+config = Path(os.environ['XDG_CONFIG_HOME'])
+assert (config.parent / 'private-test-session').is_file()
+assert 'DBUS_SESSION_BUS_ADDRESS' in os.environ
+legacy = config / 'jlu-toolkit'
+(legacy / 'data').mkdir(parents=True)
+(legacy / 'data/cache.json').write_text('{"legacy":true}')
+(output / 'pick.txt').write_text('pick')
+(legacy / 'outside').symlink_to(output / 'pick.txt')
+keyring = Keyring()
+input_key = os.urandom(32)
+keyring.set_password('jlu-toolkit', 'storage-key', base64.b64encode(input_key).decode())
+nonce = os.urandom(12)
+sealed = b'JLUT1' + nonce + AESGCM(input_key).encrypt(nonce, b'{"from":"Python"}', b'jlu-toolkit:session-jwxt')
+(legacy / 'session-jwxt.enc').write_bytes(sealed)
+
+# The external browser is a test-only desktop handler. Its command never opens a URL.
+applications = Path(os.environ['XDG_DATA_HOME']) / 'applications'
+applications.mkdir(parents=True)
+handler = output / 'capture-link'
+handler.write_text(f'#!/bin/sh\nprintf "%s\\n" "$1" > "{output / "external.txt"}"\n')
+handler.chmod(0o755)
+(applications / 'capture.desktop').write_text('[Desktop Entry]\nName=Test browser\nType=Application\n'
+    f'Exec={handler} %u\nMimeType=x-scheme-handler/http;x-scheme-handler/https;\n')
+(config / 'mimeapps.list').write_text('[Default Applications]\nx-scheme-handler/http=capture.desktop\n'
+                                       'x-scheme-handler/https=capture.desktop\n')
+
+
+def until(check, label, seconds=15):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        value = check()
+        if value:
+            return value
+        time.sleep(0.05)
+    raise RuntimeError(f'Timed out waiting for {label}')
+
+
+def call(*args):
+    return subprocess.check_output(args, text=True, stderr=subprocess.STDOUT)
+
+
+with (output / 'app.log').open('w') as log, (output / 'mock.log').open('w') as fake_log:
+    mock = subprocess.Popen([sys.executable, str(Path(__file__).with_name('mock.py')), str(output)],
+                            stdout=fake_log, stderr=fake_log)
+    app = None
+    try:
+        until((output / 'mock-ready').is_file, 'fake desktop and server')
+        app = subprocess.Popen([exe, '--testpage'], stdout=log, stderr=log)
+        try:
+            until(lambda: 'ui.ready' in (output / 'app.log').read_text(), 'ui.ready')
+            subprocess.run([exe, '--testpage', 'superjlu://tab/schedule'], check=True, timeout=10)
+            mock.send_signal(signal.SIGUSR1)
+            until((output / 'result.txt').is_file, 'results', 35)
+        finally:
+            subprocess.run(['import', '-window', 'root', str(output / 'hostbridge.png')], check=True)
+        results = (output / 'result.txt').read_text()
+        print(results, flush=True)
+        assert all(row.endswith('✓') for row in results.splitlines())
+        assert 'PASS Linux HostBridge' in call('xwininfo', '-root', '-tree')
+        assert (output / 'external.txt').read_text().strip() == 'http://127.0.0.1:18123/external'
+        assert (output / 'export.txt').read_bytes() == b'foo'
+        assert (legacy / 'session-jwxt.enc').read_bytes() == sealed
+        key = base64.b64decode(keyring.get_password('superjlu-atlas', 'storage-key'))
+        assert len(key) == 32 and key != input_key
+        written = (config / 'superjlu-atlas/store/cross.enc').read_bytes()
+        assert written[:5] == b'JLUT1'
+        assert json.loads(AESGCM(key).decrypt(written[5:17], written[17:], b'jlu-toolkit:cross')) == {'text': 'C → Python', 'n': 12}
+        print('SecretService: Python → C and C → Python; AES-GCM authenticated both ways')
+        owner, item = (output / 'tray.txt').read_text().split()
+        tooltip = call('gdbus', 'call', '--session', '--dest', owner, '--object-path', item,
+                       '--method', 'org.freedesktop.DBus.Properties.Get', 'org.kde.StatusNotifierItem', 'ToolTip')
+        assert '示例课表 · 教室' in tooltip
+        menu = call('gdbus', 'call', '--session', '--dest', owner, '--object-path', '/StatusNotifierMenu',
+                    '--method', 'com.canonical.dbusmenu.GetLayout', '0', '1', '[]')
+        assert '打开 SuperJLU' in menu and '退出' in menu
+        notices_path = output / 'notifications.txt'
+        until(lambda: notices_path.is_file() and 'AddNotification scheduled' in notices_path.read_text(),
+              'scheduled notification')
+        notices = notices_path.read_text()
+        assert 'AddNotification shown' in notices and 'AddNotification cancelled' not in notices
+        print('D-Bus: single-instance deep link, StatusNotifierItem menu and scheduled replacement')
+        call('gdbus', 'call', '--session', '--dest', owner, '--object-path', '/StatusNotifierMenu',
+             '--method', 'com.canonical.dbusmenu.Event', '2', 'clicked', "<''>", '0')
+        assert app.wait(timeout=10) == 0
+    finally:
+        if app and app.poll() is None:
+            app.terminate()
+            app.wait(timeout=10)
+        mock.terminate()
+        mock.wait(timeout=10)

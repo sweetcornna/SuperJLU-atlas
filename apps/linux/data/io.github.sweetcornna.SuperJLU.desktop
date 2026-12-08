@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=SuperJLU
+Comment=View your schedule and academic information
+Comment[zh_CN]=查看课表与教务信息
+Exec=superjlu %u
+Icon=io.github.sweetcornna.SuperJLU
+Terminal=false
+Categories=Education;GTK;
+MimeType=x-scheme-handler/superjlu;
+StartupNotify=true

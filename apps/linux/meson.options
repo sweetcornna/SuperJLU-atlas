@@ -1,0 +1,2 @@
+option('debug_bridge', type: 'boolean', value: false,
+  description: 'Permit the loopback school simulator and build the host integration test page')

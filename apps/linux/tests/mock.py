@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+import http.server
+from pathlib import Path
+import signal
+import sys
+import threading
+import time
+
+from gi.repository import Gio, GLib
+
+root = Path(sys.argv[1]).resolve()
+
+class HTTP(http.server.BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+    cache_requests = 0
+
+    def send(self, status, headers, body=b''):
+        self.send_response_only(status)
+        for name, value in headers:
+            self.send_header(name, value)
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        if self.command != 'HEAD':
+            self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path == '/redirect':
+            self.send(302, [('X-Test-A', 'one'), ('Set-Cookie', 'one=1'),
+                            ('Location', '/unexpected'), ('Set-Cookie', 'two=2'), ('X-Test-B', 'two')])
+        elif self.path == '/cookie':
+            self.send(200, [], self.headers.get('Cookie', '').encode())
+        elif self.path == '/cache':
+            type(self).cache_requests += 1
+            self.send(200, [('Cache-Control', 'max-age=3600')], str(self.cache_requests).encode())
+        elif self.path == '/slow':
+            time.sleep(0.6)
+            self.send(200, [])
+        else:
+            self.send(404, [])
+
+    do_HEAD = do_GET
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers['Content-Length']))
+        if self.path == '/result':
+            (root / 'result.tmp').write_bytes(body)
+            (root / 'result.tmp').rename(root / 'result.txt')
+        self.send(200, [], body)
+
+    def log_message(self, *args):
+        pass
+
+bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+portal = '/org/freedesktop/portal/desktop'
+counts = {'OpenFile': 0, 'SaveFile': 0}
+interfaces = '''<node>
+<interface name="org.kde.StatusNotifierWatcher">
+<method name="RegisterStatusNotifierItem"><arg type="s" direction="in"/></method>
+</interface>
+<interface name="org.gtk.Notifications">
+<method name="AddNotification"><arg type="s" direction="in"/><arg type="s" direction="in"/>
+<arg type="a{sv}" direction="in"/></method>
+<method name="RemoveNotification"><arg type="s" direction="in"/><arg type="s" direction="in"/></method>
+</interface>
+<interface name="org.freedesktop.portal.Settings">
+<method name="Read"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="v" direction="out"/></method>
+<signal name="SettingChanged"><arg type="s"/><arg type="s"/><arg type="v"/></signal>
+</interface>
+<interface name="org.freedesktop.portal.OpenURI">
+<property name="version" type="u" access="read"/>
+<method name="OpenURI"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="a{sv}" direction="in"/><arg type="o" direction="out"/></method>
+</interface>
+<interface name="org.freedesktop.portal.FileChooser">
+<property name="version" type="u" access="read"/>
+<method name="OpenFile"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="a{sv}" direction="in"/><arg type="o" direction="out"/></method>
+<method name="SaveFile"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="a{sv}" direction="in"/><arg type="o" direction="out"/></method>
+</interface>
+</node>'''
+
+def invoke(connection, sender, path, interface, method, args, invocation):
+    if method == 'RegisterStatusNotifierItem':
+        (root / 'tray.txt').write_text(f'{sender} {args[0]}\n')
+        invocation.return_value(None)
+    elif method in ('AddNotification', 'RemoveNotification'):
+        with (root / 'notifications.txt').open('a') as log:
+            log.write(f'{method} {args[1]}\n')
+        invocation.return_value(None)
+    elif method == 'Read':
+        invocation.return_value(GLib.Variant('(v)', (GLib.Variant('u', 1),)))
+    elif method in counts or method == 'OpenURI':
+        if method == 'OpenURI':
+            (root / 'external.txt').write_text(args[1] + '\n')
+        else:
+            counts[method] += 1
+        options = args[2]
+        token = options['handle_token']
+        request = f'{portal}/request/{sender[1:].replace(".", "_")}/{token}'
+        invocation.return_value(GLib.Variant('(o)', (request,)))
+        cancelled = counts.get(method) == (2 if method == 'SaveFile' else 3)
+        selection = root / ('export.txt' if method == 'SaveFile' else 'pick.txt')
+        items = {} if cancelled or method == 'OpenURI' else {'uris': GLib.Variant('as', [selection.as_uri()])}
+        def respond():
+            connection.emit_signal(sender, request, 'org.freedesktop.portal.Request', 'Response',
+                                   GLib.Variant('(ua{sv})', (1 if cancelled else 0, items)))
+            return False
+        GLib.idle_add(respond)
+
+def prop(*args):
+    return GLib.Variant('u', 4)
+
+for name, path, iface in zip(
+    ['org.kde.StatusNotifierWatcher', 'org.gtk.Notifications', 'org.freedesktop.portal.Desktop', None, None],
+    ['/StatusNotifierWatcher', '/org/gtk/Notifications', portal, portal, portal],
+    Gio.DBusNodeInfo.new_for_xml(interfaces).interfaces,
+):
+    bus.register_object(path, iface, invoke, prop, None)
+    if name:
+        bus.call_sync('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus', 'RequestName',
+            GLib.Variant('(su)', (name, 0)), None, Gio.DBusCallFlags.NONE, -1, None)
+
+server = http.server.ThreadingHTTPServer(('127.0.0.1', 18123), HTTP)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+(root / 'mock-ready').touch()
+
+def change_theme():
+    bus.emit_signal(None, portal, 'org.freedesktop.portal.Settings', 'SettingChanged',
+        GLib.Variant('(ssv)', ('org.freedesktop.appearance', 'color-scheme', GLib.Variant('u', 2))))
+    return False
+
+GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, change_theme)
+GLib.MainLoop().run()

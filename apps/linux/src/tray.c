@@ -1,0 +1,183 @@
+#include "host.h"
+#include "tray.h"
+
+#define ITEM "org.kde.StatusNotifierItem"
+#define WATCHER "org.kde.StatusNotifierWatcher"
+#define MENU "com.canonical.dbusmenu"
+#define ITEM_PATH "/StatusNotifierItem"
+#define MENU_PATH "/StatusNotifierMenu"
+
+static const char interfaces[] =
+    "<node><interface name='" ITEM "'>"
+    "<property name='Category' type='s' access='read'/>"
+    "<property name='Id' type='s' access='read'/>"
+    "<property name='Title' type='s' access='read'/>"
+    "<property name='Status' type='s' access='read'/>"
+    "<property name='WindowId' type='i' access='read'/>"
+    "<property name='IconName' type='s' access='read'/>"
+    "<property name='IconPixmap' type='a(iiay)' access='read'/>"
+    "<property name='Menu' type='o' access='read'/>"
+    "<property name='ItemIsMenu' type='b' access='read'/>"
+    "<property name='ToolTip' type='(sa(iiay)ss)' access='read'/>"
+    "<method name='Activate'><arg type='i' direction='in'/><arg type='i' direction='in'/></method>"
+    "<method name='SecondaryActivate'><arg type='i' direction='in'/><arg type='i' direction='in'/></method>"
+    "<method name='ContextMenu'><arg type='i' direction='in'/><arg type='i' direction='in'/></method>"
+    "<signal name='NewToolTip'/>"
+    "</interface><interface name='" MENU "'>"
+    "<property name='Version' type='u' access='read'/>"
+    "<property name='TextDirection' type='s' access='read'/>"
+    "<property name='Status' type='s' access='read'/>"
+    "<method name='GetLayout'><arg type='i' direction='in'/><arg type='i' direction='in'/>"
+    "<arg type='as' direction='in'/><arg type='u' direction='out'/><arg type='(ia{sv}av)' direction='out'/></method>"
+    "<method name='AboutToShow'><arg type='i' direction='in'/><arg type='b' direction='out'/></method>"
+    "<method name='Event'><arg type='i' direction='in'/><arg type='s' direction='in'/>"
+    "<arg type='v' direction='in'/><arg type='u' direction='in'/></method>"
+    "</interface></node>";
+
+struct Tray {
+    GApplication *app;
+    GDBusConnection *bus;
+    guint item, menu, watch;
+    gboolean available;
+    char *title, *open, *quit, *summary;
+};
+
+static GVariant *properties(GDBusConnection *bus G_GNUC_UNUSED, const char *sender G_GNUC_UNUSED,
+    const char *path G_GNUC_UNUSED, const char *interface, const char *name,
+    GError **error G_GNUC_UNUSED, gpointer data)
+{
+    Tray *tray = data;
+    if (g_str_equal(interface, MENU)) {
+        if (g_str_equal(name, "Version")) return g_variant_new_uint32(3);
+        if (g_str_equal(name, "TextDirection")) return g_variant_new_string("ltr");
+        return g_variant_new_string("normal");
+    }
+    if (g_str_equal(name, "Category")) return g_variant_new_string("ApplicationStatus");
+    if (g_str_equal(name, "Id") || g_str_equal(name, "IconName")) return g_variant_new_string(APP_ID);
+    if (g_str_equal(name, "IconPixmap")) return g_variant_new_array(G_VARIANT_TYPE("(iiay)"), NULL, 0);
+    if (g_str_equal(name, "Title")) return g_variant_new_string(tray->title);
+    if (g_str_equal(name, "Status")) return g_variant_new_string("Active");
+    if (g_str_equal(name, "WindowId")) return g_variant_new_int32(0);
+    if (g_str_equal(name, "Menu")) return g_variant_new_object_path(MENU_PATH);
+    if (g_str_equal(name, "ToolTip"))
+        return g_variant_new("(s@a(iiay)ss)", APP_ID,
+            g_variant_new_array(G_VARIANT_TYPE("(iiay)"), NULL, 0), tray->title, tray->summary);
+    return g_variant_new_boolean(FALSE);
+}
+
+static GVariant *menu_layout(Tray *tray, int id, int depth)
+{
+    GVariantBuilder props, children;
+    g_variant_builder_init(&props, G_VARIANT_TYPE_VARDICT);
+    g_variant_builder_init(&children, G_VARIANT_TYPE("av"));
+    if (id != 0) {
+        const char *label = id == 1 ? tray->open : tray->quit;
+        g_variant_builder_add(&props, "{sv}", "label", g_variant_new_string(label));
+    } else {
+        g_variant_builder_add(&props, "{sv}", "children-display", g_variant_new_string("submenu"));
+        if (depth != 0) {
+            g_variant_builder_add(&children, "v", menu_layout(tray, 1, 0));
+            g_variant_builder_add(&children, "v", menu_layout(tray, 2, 0));
+        }
+    }
+    return g_variant_new("(ia{sv}av)", id, &props, &children);
+}
+
+static void method(GDBusConnection *bus G_GNUC_UNUSED, const char *sender G_GNUC_UNUSED,
+    const char *path G_GNUC_UNUSED, const char *interface, const char *name, GVariant *args,
+    GDBusMethodInvocation *invocation, gpointer data)
+{
+    Tray *tray = data;
+    if (g_str_equal(interface, ITEM)) {
+        if (!g_str_equal(name, "ContextMenu"))
+            g_application_activate(tray->app);
+    } else if (g_str_equal(name, "GetLayout")) {
+        gint id, depth;
+        g_variant_get_child(args, 0, "i", &id);
+        g_variant_get_child(args, 1, "i", &depth);
+        if (id < 0 || id > 2) {
+            g_dbus_method_invocation_return_error_literal(invocation, G_DBUS_ERROR,
+                G_DBUS_ERROR_INVALID_ARGS, "Unknown menu item");
+            return;
+        }
+        g_dbus_method_invocation_return_value(invocation, g_variant_new("(u@(ia{sv}av))", 1,
+            menu_layout(tray, id, depth)));
+        return;
+    } else if (g_str_equal(name, "AboutToShow")) {
+        g_dbus_method_invocation_return_value(invocation, g_variant_new("(b)", FALSE));
+        return;
+    } else if (g_str_equal(name, "Event")) {
+        gint id;
+        const char *event;
+        g_variant_get_child(args, 0, "i", &id);
+        g_variant_get_child(args, 1, "&s", &event);
+        if (g_str_equal(event, "clicked")) {
+            if (id == 1) g_application_activate(tray->app);
+            if (id == 2) g_application_quit(tray->app);
+        }
+    }
+    g_dbus_method_invocation_return_value(invocation, NULL);
+}
+
+static void appeared(GDBusConnection *bus, const char *name G_GNUC_UNUSED, const char *owner, gpointer data)
+{
+    Tray *tray = data;
+    g_autoptr(GVariant) result = g_dbus_connection_call_sync(bus, owner, "/StatusNotifierWatcher", WATCHER,
+        "RegisterStatusNotifierItem", g_variant_new("(s)", ITEM_PATH), G_VARIANT_TYPE_UNIT,
+        G_DBUS_CALL_FLAGS_NONE, 500, NULL, NULL);
+    tray->available = result != NULL;
+}
+
+static void vanished(GDBusConnection *bus G_GNUC_UNUSED, const char *name G_GNUC_UNUSED, gpointer data)
+{
+    Tray *tray = data;
+    tray->available = FALSE;
+}
+
+Tray *tray_new(GDBusConnection *bus, GApplication *app, GKeyFile *labels)
+{
+    if (!bus)
+        return NULL;
+    static const GDBusInterfaceVTable vtable = {.method_call = method, .get_property = properties};
+    g_autoptr(GDBusNodeInfo) node = g_dbus_node_info_new_for_xml(interfaces, NULL);
+    Tray *tray = g_new0(Tray, 1);
+    tray->app = app;
+    tray->bus = bus;
+    tray->title = g_key_file_get_string(labels, "Tray", "Title", NULL);
+    tray->open = g_key_file_get_string(labels, "Tray", "Open", NULL);
+    tray->quit = g_key_file_get_string(labels, "Tray", "Quit", NULL);
+    tray->summary = g_strdup("");
+    tray->item = g_dbus_connection_register_object(bus, ITEM_PATH, node->interfaces[0], &vtable, tray, NULL, NULL);
+    tray->menu = g_dbus_connection_register_object(bus, MENU_PATH, node->interfaces[1], &vtable, tray, NULL, NULL);
+    tray->watch = g_bus_watch_name_on_connection(bus, WATCHER, G_BUS_NAME_WATCHER_FLAGS_NONE,
+        appeared, vanished, tray, NULL);
+    return tray;
+}
+
+void tray_free(Tray *tray)
+{
+    if (!tray)
+        return;
+    g_bus_unwatch_name(tray->watch);
+    g_dbus_connection_unregister_object(tray->bus, tray->menu);
+    g_dbus_connection_unregister_object(tray->bus, tray->item);
+    g_free(tray->open);
+    g_free(tray->quit);
+    g_free(tray->title);
+    g_free(tray->summary);
+    g_free(tray);
+}
+
+gboolean tray_available(Tray *tray)
+{
+    return tray && tray->available;
+}
+
+void tray_publish(Tray *tray, const char *text)
+{
+    if (!tray || g_str_equal(tray->summary, text))
+        return;
+    g_free(tray->summary);
+    tray->summary = g_strdup(text);
+    g_dbus_connection_emit_signal(tray->bus, NULL, ITEM_PATH, ITEM, "NewToolTip", NULL, NULL);
+}

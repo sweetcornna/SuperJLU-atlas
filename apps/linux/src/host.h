@@ -1,0 +1,48 @@
+#pragma once
+
+#include <gio/gio.h>
+#include <json-glib/json-glib.h>
+#include <libsoup/soup.h>
+#include "config.h"
+
+#define APP_ID "io.github.sweetcornna.SuperJLU"
+#define ASSETS "/superjlu"
+#define ORIGIN "superjlu-app://ui"
+
+typedef struct Desktop Desktop;
+typedef struct {
+    Desktop *desktop;
+    SoupSession *session;
+    gboolean dark;
+    gboolean testpage;
+    gint64 started;
+} Host;
+
+typedef enum { DENIED, NOT_FOUND, TIMEOUT, NETWORK, TLS, CANCELLED, UNSUPPORTED,
+    IO, CRYPTO, INTERNAL } HostCode;
+#define HOST_ERROR (g_quark_from_static_string("superjlu-host-error"))
+
+typedef void (*HostReply)(JsonNode *result, const GError *error, gpointer data);
+void host_dispatch(Host *, const char *op, JsonArray *args, HostReply, gpointer);
+void host_envelope(Host *, const char *message, void (*send)(const char *, gpointer), gpointer);
+void host_fail(HostReply, gpointer, HostCode, const char *message);
+JsonNode *json_string(const char *);
+JsonNode *json_bytes(GBytes *);
+JsonNode *json_object_node(JsonObject *);
+JsonNode *json_array_node(JsonArray *);
+const char *node_string(JsonNode *);
+JsonObject *node_object(JsonNode *);
+JsonArray *node_array(JsonNode *);
+gint64 node_int(JsonNode *);
+gboolean node_bool(JsonNode *);
+JsonNode *member(JsonObject *, const char *);
+JsonNode *arg(JsonArray *, guint);
+void reply_string(HostReply, gpointer, const char *);
+void reply_bytes(HostReply, gpointer, GBytes *);
+void http_request(Host *, JsonObject *, HostReply, gpointer);
+gboolean http_url_allowed(const char *url, gboolean debug);
+JsonNode *storage_run(const char *, JsonArray *, GError **);
+void desktop_info(Desktop *, JsonArray *capabilities, JsonObject *info);
+void desktop_dispatch(Host *, const char *, JsonArray *, HostReply, gpointer);
+int desktop_run(Host *, int argc, char **argv);
+int headless_run(Host *, int argc, char **argv);
