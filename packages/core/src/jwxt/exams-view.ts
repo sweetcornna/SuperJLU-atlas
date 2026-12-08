@@ -19,4 +19,3 @@ export function examRows(exams: Exam[], includePast: boolean, now = Date.now()) 
       return { ...exam, status, minutesUntil, countdown };
     });
 }
-

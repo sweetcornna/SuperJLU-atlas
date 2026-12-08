@@ -53,4 +53,3 @@ export function gpa(app: SuperJLU, options: Options) {
   const terms = value(options, 'term').split(',').map(t => t.trim()).filter(Boolean);
   return app.grades.compute({ scheme: scheme.id, rule: applied, terms: terms.length ? terms : undefined });
 }
-

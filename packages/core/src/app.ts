@@ -325,6 +325,7 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
     syncDiagnosticsValue.emap = { ...batch.calls };
   }
   async function newBatch(requestedTerm?: string, readOnly = false) {
+    if (requestedTerm && !/^\d{4}-\d{4}-[123]$/.test(requestedTerm)) throw new ParseError('calendar', '学期格式应为 YYYY-YYYY-N，如 2025-2026-2。');
     const revision = epoch;
     const { createJwxtBatch } = await import('./jwxt/index.ts');
     const requireCurrent = () => {
@@ -553,7 +554,6 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
     return operation;
   }
   async function archiveTerm(term: string, requested: readonly TermModule[], batch: ReturnType<typeof createJwxtBatch>) {
-    if (!/^\d{4}-\d{4}-[123]$/.test(term)) throw new ParseError('calendar', '学期格式应为 YYYY-YYYY-N，如 2025-2026-2。');
     const generation = epoch, statuses: Partial<AppState['sync']> = {};
     const updates: ArchivedTerm = {};
     await Promise.all(requested.map(async key => {
