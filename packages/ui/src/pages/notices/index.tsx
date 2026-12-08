@@ -272,6 +272,8 @@ function DetailPage({ route }: PageProps) {
     ctx.app.notices.detail(id).then(r => { if (!dead) setD(r); }, e => { if (!dead) setErr(classify(e)); });
     return () => { dead = true; };
   }, [id, tries]);
+  // R12-UI2：正文「登录已过期」→ 重新登录成功后在本页重读原通知，横幅按这次的结果更新（同 UI10-2：先清 err，重复到达只重读一次）
+  useEffect(() => { if (err?.kind === 'session-expired') { setErr(null); setTries(t => t + 1); } }, [loginDone.value]);
   useEffect(() => { if (item && !item.read) { try { ctx.app.notices.markRead(id); } catch { /* 标记失败不影响阅读 */ } } }, [id]);
   const names = useMemo(() => new Map(channels().map(c => [c.id as string, c.name])), []);
   const n = d ?? item;

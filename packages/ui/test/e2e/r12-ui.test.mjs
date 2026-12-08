@@ -1,0 +1,101 @@
+// R12 前端审查（R12-UI2、R12-UI3）按用户操作路径的复现与回归。FakeApp + 内存宿主，不联网。
+// R12-UI1（重开 App 后「加载更多」）与 R12-UI4（只有日期的待考）要真实核心的翻页缓存 / 考试数据，见 r12-ui-real.test.mjs。
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { relative } from 'node:path';
+import { build } from 'esbuild';
+import { DIST, options } from '../../scripts/build.mjs';
+import { launch, startServer, url } from './helpers.mjs';
+
+let browser, srv;
+before(async () => { browser = await launch(); srv = await startServer(); });
+after(async () => { await browser?.close(); await srv?.close(); });
+
+/** FakeApp 的开发构建（内存产物，带 window.__sj），用来包一层核心调用、数界面实际发出的请求。 */
+let devFiles;
+async function openDev(t, opts) {
+  devFiles ??= build({ ...options({ core: 'fake', dev: true, mock: true }), write: false })
+    .then(b => new Map(b.outputFiles.map(f => ['/' + relative(DIST, f.path), f.contents])));
+  const files = await devFiles;
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  t.after(() => ctx.close());
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  await page.route('**/*', route => {
+    const request = new URL(route.request().url());
+    if (request.origin !== new URL(srv.url).origin) return route.abort();
+    const body = files.get(request.pathname);
+    return body ? route.fulfill({ body: Buffer.from(body), contentType: request.pathname.endsWith('.css') ? 'text/css' : 'text/javascript' }) : route.continue();
+  });
+  await page.goto(url(srv.url, opts));
+  await page.waitForSelector('html[data-ready]');
+  return { page, errors };
+}
+
+const faults = (page, f) => page.evaluate(v => window.__mockHost.prefs.set('fake_faults', v), f);
+async function loginSaved(page) {
+  await page.locator('form.login').waitFor();
+  await page.locator('#login-user').fill('zhangsan2124');
+  await page.locator('form.login .login-actions .btn-primary').click();
+  await page.locator('#login-code').fill('123456');
+  await page.locator('form.login .login-actions .btn-primary').click();
+  await page.locator('form.login').waitFor({ state: 'detached' });
+}
+async function toNotices(page) {
+  await page.locator('[data-tab="notices"]').first().click();
+  await page.waitForSelector('.notices .nlist');
+}
+/** 全量同步（⌘R，与菜单「同步」同一条路径），等它结束。 */
+async function syncAll(page) {
+  await page.keyboard.press('Meta+r');
+  await page.waitForFunction(() => Object.values(window.__sj.app.state.get().sync).every(s => s.status !== 'running'));
+}
+const banner = page => page.locator('.notices:not(.ndetail) .banner');
+
+// ---------------- R12-UI2 ----------------
+test('R12-UI2 通知正文「登录已过期」→ 正文页「重新登录」→ 登录成功后在本页重读原通知，横幅按这次结果更新', async t => {
+  const { page, errors } = await openDev(t, { platform: 'macos' });
+  await page.evaluate(() => {
+    const n = window.__sj.app.notices, detail = n.detail.bind(n);
+    window.__details = [];
+    window.__oaExpired = true;
+    n.detail = id => { window.__details.push(id); return window.__oaExpired ? Promise.reject(Object.assign(new Error('登录已过期'), { site: 'oa' })) : detail(id); };
+  });
+  await toNotices(page);
+  await page.locator('.notices .nrow-btn').first().click();
+  const view = page.locator('.stack-page.pushed .ndetail');
+  const expired = view.locator('.banner', { hasText: '登录已过期' });
+  await expired.waitFor();
+  const first = await page.evaluate(() => window.__details.slice());
+  assert.equal(first.length, 1);
+  await page.evaluate(() => { window.__oaExpired = false; });
+  await expired.getByRole('button', { name: '重新登录' }).click();
+  await loginSaved(page);
+  await view.locator('.ndetail-body .card-pad:not([aria-busy])').waitFor({ timeout: 3000 }); // 正文读到了
+  await page.waitForTimeout(300);
+  assert.equal(await expired.count(), 0, '不再显示登录已过期');
+  assert.equal(await view.locator('.banner').count(), 0);
+  assert.deepEqual(await page.evaluate(() => window.__details.slice(1)), first, '在本页按原通知重读一次');
+  assert.deepEqual(errors, []);
+});
+
+test('R12-UI2 重新登录后正文仍读取失败：横幅换成这次的结果（不再停在「登录已过期」）', async t => {
+  const { page, errors } = await openDev(t, { platform: 'macos' });
+  await page.evaluate(() => {
+    const n = window.__sj.app.notices;
+    window.__details = [];
+    n.detail = id => { window.__details.push(id); return Promise.reject(window.__details.length === 1 ? Object.assign(new Error('登录已过期'), { site: 'oa' }) : Object.assign(new Error('读取通知正文超时'), { kind: 'timeout' })); };
+  });
+  await toNotices(page);
+  await page.locator('.notices .nrow-btn').first().click();
+  const view = page.locator('.stack-page.pushed .ndetail');
+  await view.locator('.banner', { hasText: '登录已过期' }).waitFor();
+  await view.locator('.banner').getByRole('button', { name: '重新登录' }).click();
+  await loginSaved(page);
+  await view.locator('.banner', { hasText: '正文没有读取成功' }).waitFor({ timeout: 3000 });
+  assert.equal(await view.locator('.banner', { hasText: '登录已过期' }).count(), 0);
+  assert.equal(await page.evaluate(() => window.__details.length), 2);
+  assert.deepEqual(errors, []);
+});
