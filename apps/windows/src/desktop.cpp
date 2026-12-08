@@ -253,24 +253,29 @@ std::wstring clipboard_read(HWND owner) {
 }
 
 DWORD clipboard_write(HWND owner, std::wstring_view text, bool sensitive) {
-    Clipboard access(owner);
-    check_win(EmptyClipboard(), L"io", L"清空剪贴板失败");
-    if (sensitive) {
-        const DWORD off = 0;
-        const DWORD on = 1;
-        clipboard_data(RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing"), &on, sizeof(on));
-        clipboard_data(RegisterClipboardFormatW(L"CanIncludeInClipboardHistory"), &off, sizeof(off));
-        clipboard_data(RegisterClipboardFormatW(L"CanUploadToCloudClipboard"), &off, sizeof(off));
+    {
+        Clipboard access(owner);
+        check_win(EmptyClipboard(), L"io", L"清空剪贴板失败");
+        if (sensitive) {
+            const DWORD off = 0;
+            const DWORD on = 1;
+            clipboard_data(RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing"), &on, sizeof(on));
+            clipboard_data(RegisterClipboardFormatW(L"CanIncludeInClipboardHistory"), &off, sizeof(off));
+            clipboard_data(RegisterClipboardFormatW(L"CanUploadToCloudClipboard"), &off, sizeof(off));
+        }
+        const std::wstring value(text);
+        clipboard_data(CF_UNICODETEXT, value.c_str(), (value.size() + 1) * sizeof(wchar_t));
     }
-    const std::wstring value(text);
-    clipboard_data(CF_UNICODETEXT, value.c_str(), (value.size() + 1) * sizeof(wchar_t));
     return GetClipboardSequenceNumber();
 }
 
 void clipboard_clear(HWND owner, std::optional<DWORD> unchanged) {
-    if (unchanged && GetClipboardSequenceNumber() != *unchanged) return;
+    const auto same_write = [&] {
+        return GetClipboardOwner() == owner && GetClipboardSequenceNumber() == *unchanged;
+    };
+    if (unchanged && !same_write()) return;
     Clipboard access(owner);
-    if (!unchanged || GetClipboardSequenceNumber() == *unchanged)
+    if (!unchanged || same_write())
         check_win(EmptyClipboard(), L"io", L"清空剪贴板失败");
 }
 

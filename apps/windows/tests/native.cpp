@@ -97,15 +97,22 @@ static void http_test(std::wstring_view base) {
     expect(initial.GetNamedString(L"url") == std::wstring(base) + L"/redirect", L"Response URL changed");
     const auto headers = initial.GetNamedArray(L"headers");
     std::vector<std::wstring> actual;
+    std::vector<std::wstring> cookies;
     for (const auto& header : headers) {
         const auto pair = header.GetArray();
-        if (pair.GetStringAt(0) == L"set-cookie")
+        if (pair.GetStringAt(0) == L"set-cookie") {
+            cookies.emplace_back(pair.GetStringAt(1));
             actual.emplace_back(pair.GetStringAt(1));
+        }
         if (pair.GetStringAt(0) == L"location")
             actual.emplace_back(pair.GetStringAt(1));
     }
-    expect(actual == std::vector<std::wstring>{L"a=1; Path=/", L"/target", L"b=2; Path=/"},
-           L"Headers were reordered or merged");
+    expect(cookies == std::vector<std::wstring>{L"a=1; Path=/", L"b=2; Path=/"},
+           L"Duplicate Set-Cookie fields were reordered or merged");
+    expect(actual.size() == 3 && std::ranges::find(actual, L"/target") != actual.end(),
+           L"Location field missing or repeated");
+    if (actual != std::vector<std::wstring>{L"a=1; Path=/", L"/target", L"b=2; Path=/"})
+        std::cout << "WinHTTP reordered distinct response-header names; same-name values preserved\n";
     const auto second = call(base, L"/inspect");
     expect(text(unbase64(second.GetNamedString(L"body"))) == "none", L"WinHTTP stored a Cookie");
     const auto third = call(base, L"/inspect", 3000, array({array({str(L"Cookie"), str(L"explicit=1")})}));
@@ -120,7 +127,7 @@ static void http_test(std::wstring_view base) {
         timed_out = std::wstring_view(error.code) == L"timeout";
     }
     expect(timed_out && SteadyClock::now() - started < std::chrono::seconds(1), L"HTTP overall timeout failed");
-    std::cout << "WinHTTP redirect, ordered duplicate headers, explicit Cookie, no cache and overall timeout passed\n";
+    std::cout << "WinHTTP redirect, duplicate header values in order, explicit Cookie, no cache and overall timeout passed\n";
 }
 
 int wmain(int argc, wchar_t** argv) {

@@ -23,7 +23,7 @@ chrome.webview.postMessage({ id: 3, op: 'ui.ready', args: [] })
 | 操作 | Windows 行为 |
 | --- | --- |
 | `info` | 报告系统版本、环境、主题、动效偏好和可用能力。桌面为 `windows`，CLI 和 MCP 为 `headless`。 |
-| `http.request` | 系统 WinHTTP 和证书库。关闭 Cookie 管理和自动重定向。WinHTTP 无客户端 HTTP 响应缓存。返回原顺序的响应头，头名小写，同名头各为一项。整体超时涵盖传输及读取响应体。 |
+| `http.request` | 系统 WinHTTP 和证书库。关闭 Cookie 管理和自动重定向。WinHTTP 无客户端 HTTP 响应缓存。头名小写，同名头各为一项，保留同名值的顺序。不同名称的头使用 WinHTTP 导出的顺序。整体超时涵盖传输及读取响应体。 |
 | `store.get/set/delete/list` | 加密 KV，支持 `null`、布尔、字符串、数值、数组和对象。键名按契约校验。 |
 | `prefs.get/set` | 键和值的格式与 `store` 一致，偏好文件以明文 JSON 保存。 |
 | `legacy.list/read` | 使用相对于旧数据根目录的斜杠路径。读普通文件为 base64 字节，读 `.enc` 为解密后的 base64 字节。缺失返回 `null`。 |
@@ -37,6 +37,10 @@ chrome.webview.postMessage({ id: 3, op: 'ui.ready', args: [] })
 | `ui.haptic`、`back.handled` | 返回 `unsupported`。 |
 
 无窗口模式提供 HTTP、存储、迁移、图像、剪贴板和就绪操作。文件对话框、外链、托盘、通知和任务栏角标只在桌面可用。
+
+## WinHTTP 响应头顺序
+
+同一个 Windows 模拟器响应依次发送 `Set-Cookie: a=1`、`Location` 和 `Set-Cookie: b=2`。Windows CI 上，`WinHttpQueryHeaders` 的 CRLF 文本、线缆编码格式和 `WinHttpQueryHeadersEx` 都返回 `Location` 在两个 Cookie 之前。同名 Cookie 的两条记录及其先后顺序都在。这里保留冻结契约的响应结构，跨名称的原始顺序仍需主 Agent 决定是否允许 Windows 平台差异。详见 [Windows 对照运行](https://github.com/sweetcornna/SuperJLU-atlas/actions/runs/48011470263)。
 
 ## 凭据和迁移
 

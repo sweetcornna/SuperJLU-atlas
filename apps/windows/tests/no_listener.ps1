@@ -10,7 +10,8 @@ do {
     } | ForEach-Object ProcessId)
     $family += $children
 } while ($children.Count -gt 0)
-$listeners = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
-    Where-Object OwningProcess -in $family)
+$listeners = @(Get-NetTCPConnection -ErrorAction Stop | Where-Object {
+    $_.State -eq 'Listen' -and $_.OwningProcess -in $family
+})
 if ($listeners.Count) { throw "Windows shell opened a TCP listener: $listeners" }
 Write-Host "No app or WebView2 TCP listener"

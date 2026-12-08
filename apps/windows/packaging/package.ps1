@@ -67,7 +67,7 @@ try {
     foreach ($file in @($portable, $msix)) {
         $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant()
         $name = Split-Path $file -Leaf
-        "$hash  $name" | Set-Content -Encoding ascii "$file.sha256"
+        [IO.File]::WriteAllText("$file.sha256", "$hash  $name`n", [Text.Encoding]::ASCII)
         Write-Host "$name bytes=$((Get-Item $file).Length) sha256=$hash"
     }
 } finally {
