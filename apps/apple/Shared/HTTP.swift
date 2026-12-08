@@ -1,17 +1,11 @@
 import Foundation
+import Network
+import Security
 import zlib
 
-private final class NoRedirect: NSObject, URLSessionTaskDelegate {
-    func urlSession(_ session: URLSession, task: URLSessionTask,
-                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
-                    completionHandler: @escaping (URLRequest?) -> Void) {
-        completionHandler(nil)
-    }
-}
-
 final class HTTP {
-    private let session: URLSession
     private let loopbackPort: Int?
+    private static let queue = DispatchQueue(label: appID + ".http", attributes: .concurrent)
 
     init(loopbackPort: Int? = nil) {
         #if DEBUG
@@ -19,71 +13,114 @@ final class HTTP {
         #else
         self.loopbackPort = nil
         #endif
-        let config = URLSessionConfiguration.ephemeral
-        config.httpCookieStorage = nil
-        config.httpShouldSetCookies = false
-        config.httpCookieAcceptPolicy = .never
-        config.urlCache = nil
-        config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        config.urlCredentialStorage = nil
-        session = URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
     }
-
-    deinit { session.invalidateAndCancel() }
 
     func request(_ values: [String: Any]) async throws -> [String: Any] {
         let request = try WireRequest(values, loopbackPort: loopbackPort)
         let start = ProcessInfo.processInfo.systemUptime
-        // A data task reduces headers to a dictionary. A stream task keeps the
-        // original field sequence and leaves Cookie and redirect policy to core.
-        let stream = session.streamTask(withHostName: request.host, port: request.port)
-        defer { stream.cancel() }
-        stream.resume()
-        if request.secure { stream.startSecureConnection() }
-
-        func remaining() throws -> TimeInterval {
-            let time = request.timeout - (ProcessInfo.processInfo.systemUptime - start)
-            guard time > 0 else { throw HostFailure("timeout", "HTTP request timed out") }
-            return time
+        let parameters: NWParameters
+        if request.secure {
+            let tls = NWProtocolTLS.Options()
+            sec_protocol_options_set_min_tls_protocol_version(tls.securityProtocolOptions, .TLSv12)
+            sec_protocol_options_set_tls_server_name(tls.securityProtocolOptions, request.host)
+            parameters = NWParameters(tls: tls, tcp: NWProtocolTCP.Options())
+        } else {
+            parameters = .tcp
         }
-
+        let connection = NWConnection(host: NWEndpoint.Host(request.host), port: NWEndpoint.Port(rawValue: UInt16(request.port))!,
+                                      using: parameters)
+        defer { connection.cancel() }
         do {
-            let timeout = try remaining()
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                stream.write(request.bytes, timeout: timeout) { error in
-                    if let error { continuation.resume(throwing: error) }
-                    else { continuation.resume() }
+            let response = try await withThrowingTaskGroup(of: (WireResponse, Double?).self) { group in
+                group.addTask {
+                    try await withTaskCancellationHandler {
+                        try await Self.connect(connection)
+                        try await Self.send(request.bytes, over: connection)
+                        var response = WireResponse(head: request.head, maxBytes: request.maxBytes)
+                        var firstByte: Double?
+                        while !response.complete {
+                            let (data, eof) = try await Self.receive(connection)
+                            if !data.isEmpty && firstByte == nil {
+                                firstByte = (ProcessInfo.processInfo.systemUptime - start) * 1000
+                            }
+                            try response.feed(data, eof: eof)
+                        }
+                        return (response, firstByte)
+                    } onCancel: { connection.cancel() }
                 }
-            }
-            var response = WireResponse(head: request.head, maxBytes: request.maxBytes)
-            var firstByte: Double?
-            while !response.complete {
-                let timeout = try remaining()
-                let (data, eof) = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<(Data, Bool), Error>) in
-                    stream.readData(ofMinLength: 1, maxLength: 65_536, timeout: timeout) { data, eof, error in
-                        if let error { continuation.resume(throwing: error) }
-                        else { continuation.resume(returning: (data ?? Data(), eof)) }
-                    }
+                group.addTask {
+                    try await Task.sleep(for: .seconds(request.timeout))
+                    throw HostFailure("timeout", "HTTP request timed out")
                 }
-                if !data.isEmpty && firstByte == nil {
-                    firstByte = (ProcessInfo.processInfo.systemUptime - start) * 1000
-                }
-                try response.feed(data, eof: eof)
+                defer { group.cancelAll() }
+                return try await group.next()!
             }
             var timing = ["totalMs": (ProcessInfo.processInfo.systemUptime - start) * 1000]
-            timing["ttfbMs"] = firstByte
-            return ["status": response.status, "headers": response.headers,
-                    "body": response.body.base64EncodedString(), "url": request.url, "timing": timing]
-        } catch let error as URLError {
-            switch error.code {
-            case .timedOut: throw HostFailure("timeout", error.localizedDescription)
-            case .cancelled: throw HostFailure("cancelled", error.localizedDescription)
-            case .secureConnectionFailed, .serverCertificateHasBadDate, .serverCertificateUntrusted,
-                 .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid,
-                 .clientCertificateRejected, .clientCertificateRequired:
-                throw HostFailure("tls", error.localizedDescription)
-            default: throw HostFailure("network", error.localizedDescription)
+            timing["ttfbMs"] = response.1
+            return ["status": response.0.status, "headers": response.0.headers,
+                    "body": response.0.body.base64EncodedString(), "url": request.url, "timing": timing]
+        } catch let error as NWError {
+            throw Self.failure(error)
+        } catch is CancellationError {
+            throw HostFailure("cancelled", "HTTP request cancelled")
+        }
+    }
+
+    private static func connect(_ connection: NWConnection) async throws {
+        try await withCheckedThrowingContinuation { (reply: CheckedContinuation<Void, Error>) in
+            connection.stateUpdateHandler = { state in
+                switch state {
+                case .ready:
+                    connection.stateUpdateHandler = nil
+                    reply.resume()
+                case .waiting(let error), .failed(let error):
+                    connection.stateUpdateHandler = nil
+                    reply.resume(throwing: error)
+                case .cancelled:
+                    connection.stateUpdateHandler = nil
+                    reply.resume(throwing: CancellationError())
+                default: break
+                }
             }
+            connection.start(queue: queue)
+        }
+    }
+
+    private static func send(_ data: Data, over connection: NWConnection) async throws {
+        try await withCheckedThrowingContinuation { (reply: CheckedContinuation<Void, Error>) in
+            connection.send(content: data, completion: .contentProcessed { error in
+                if let error { reply.resume(throwing: error) }
+                else { reply.resume() }
+            })
+        }
+    }
+
+    private static func receive(_ connection: NWConnection) async throws -> (Data, Bool) {
+        try await withCheckedThrowingContinuation { reply in
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { data, _, eof, error in
+                if let error { reply.resume(throwing: error) }
+                else { reply.resume(returning: (data ?? Data(), eof)) }
+            }
+        }
+    }
+
+    static func failure(_ error: NWError) -> HostFailure {
+        switch error {
+        case .dns(let code): return HostFailure("network", "DNS resolution failed (\(code))")
+        case .posix(.ETIMEDOUT): return HostFailure("timeout", "HTTP request timed out")
+        case .posix(.ECANCELED): return HostFailure("cancelled", "HTTP request cancelled")
+        case .tls(let status):
+            let detail = SecCopyErrorMessageString(status, nil) as String? ?? String(status)
+            switch status {
+            case errSSLXCertChainInvalid, errSSLBadCert, errSSLUnknownRootCert, errSSLNoRootCert,
+                 errSSLCertExpired, errSSLCertNotYetValid, errSSLHostNameMismatch,
+                 errSSLPeerBadCert, errSSLPeerUnsupportedCert, errSSLPeerCertRevoked, errSSLPeerCertExpired,
+                 errSSLPeerCertUnknown, errSSLPeerUnknownCA, errSecNotTrusted, errSecHostNameMismatch:
+                return HostFailure("tls", "TLS certificate validation failed: \(detail)")
+            default:
+                return HostFailure("tls", "TLS handshake failed: \(detail)")
+            }
+        default: return HostFailure("network", error.localizedDescription)
         }
     }
 }
@@ -101,14 +138,15 @@ struct WireRequest {
     init(_ values: [String: Any], loopbackPort: Int? = nil) throws {
         guard let url = values["url"] as? String, let parts = URLComponents(string: url),
               let scheme = parts.scheme?.lowercased(), ["http", "https"].contains(scheme),
-              let host = parts.host?.lowercased(),
+              let host = parts.percentEncodedHost?.lowercased(), !host.isEmpty,
+              host.utf8.allSatisfy({ (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 46 }),
               parts.user == nil, parts.password == nil else {
             throw HostFailure.invalid("HTTP URL")
         }
         let port = parts.port ?? (scheme == "https" ? 443 : 80)
         guard (1...65535).contains(port) else { throw HostFailure.invalid("HTTP port") }
         #if DEBUG
-        let permitted = loopbackPort.map { host == "127.0.0.1" && scheme == "http" && $0 == port }
+        let permitted = loopbackPort.map { host == "127.0.0.1" && $0 == port }
             ?? Allowlist.contains(host)
         #else
         let permitted = Allowlist.contains(host)
@@ -184,12 +222,16 @@ struct WireResponse {
     private static let headerEnd = Data([13, 10, 13, 10])
     private static let malformed = HostFailure("network", "Malformed HTTP response")
     static let defaultMaxBytes = 24 * 1024 * 1024
+    private static let metadataLimit = 64 * 1024
+    private static let metadataTooLarge = HostFailure("network", "HTTP response metadata exceeds 64 KiB")
     private static let oversized = HostFailure("io", "Decoded HTTP response exceeds maxBytes")
     private let head: Bool
     private let maxBytes: Int
     private var decoder: HTTPInflater?
     private var state = State.headers
     private var buffer = Data()
+    private var scanOffset = 0
+    private var metadataBytes = 0
     private(set) var status = 0
     private(set) var headers: [[String]] = []
     private(set) var body = Data()
@@ -207,14 +249,19 @@ struct WireResponse {
     mutating func feed(_ data: Data, eof: Bool = false) throws {
         buffer.append(data)
         while try consume(eof: eof) {}
-        if eof && !complete { throw Self.malformed }
+        if eof && !complete {
+            if status == 0, buffer.isEmpty, metadataBytes == 0 {
+                throw HostFailure("network", "Connection closed before HTTP response")
+            }
+            throw Self.malformed
+        }
         if complete, let decoder, !decoder.finished { throw HTTPInflater.invalid }
     }
 
     private mutating func consume(eof: Bool) throws -> Bool {
         switch state {
         case .headers:
-            guard let bytes = takeLine(through: Self.headerEnd) else { return false }
+            guard let bytes = try takeLine(through: Self.headerEnd) else { return false }
             try readHeaders(bytes)
         case .fixed(let length):
             let count = min(length, buffer.count)
@@ -226,7 +273,7 @@ struct WireResponse {
             if eof { state = .done }
             return false
         case .chunkSize:
-            guard let bytes = takeLine(through: Self.lineEnd) else { return false }
+            guard let bytes = try takeLine(through: Self.lineEnd, countAsHeader: false) else { return false }
             let size = Self.latin1(bytes).prefix(while: { $0 != ";" })
             guard !size.isEmpty, size.utf8.allSatisfy({
                 (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0)
@@ -242,7 +289,7 @@ struct WireResponse {
             guard take(2) == Self.lineEnd else { throw Self.malformed }
             state = .chunkSize
         case .trailers:
-            guard let bytes = takeLine(through: Self.lineEnd) else { return false }
+            guard let bytes = try takeLine(through: Self.lineEnd) else { return false }
             if bytes.isEmpty { state = .done }
             else { headers.append(try Self.field(Self.latin1(bytes))) }
         case .done:
@@ -320,11 +367,21 @@ struct WireResponse {
         String(String.UnicodeScalarView(data.map { UnicodeScalar($0) }))
     }
 
-    private mutating func takeLine(through delimiter: Data) -> Data? {
-        guard let end = buffer.range(of: delimiter) else { return nil }
-        let line = Data(buffer[..<end.lowerBound])
-        buffer.removeFirst(end.upperBound - buffer.startIndex)
-        return line
+    private mutating func takeLine(through delimiter: Data, countAsHeader: Bool = true) throws -> Data? {
+        let limit = Self.metadataLimit - (countAsHeader ? metadataBytes : 0)
+        let start = buffer.startIndex + scanOffset
+        let stop = buffer.startIndex + min(buffer.count, limit)
+        if start <= stop, let end = buffer.range(of: delimiter, in: start..<stop) {
+            let line = Data(buffer[..<end.lowerBound])
+            let length = end.upperBound - buffer.startIndex
+            if countAsHeader { metadataBytes += length }
+            buffer.removeFirst(length)
+            scanOffset = 0
+            return line
+        }
+        guard buffer.count < limit else { throw Self.metadataTooLarge }
+        scanOffset = max(0, buffer.count - delimiter.count + 1)
+        return nil
     }
 
     private mutating func take(_ count: Int) -> Data {
