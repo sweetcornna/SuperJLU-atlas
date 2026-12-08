@@ -11,9 +11,8 @@ final class Round3Tests: XCTestCase {
                                    "generatedAt": "2027-03-01T12:00:00", "termBoundary": "2027-04-01",
                                    "sessions": [], "strings": [:], "theme": [:]]
         let legacy = try ScheduleSnapshot.decode(encodedJSON(json))
-        XCTAssertFalse(legacy.isExpired(at: day.addingTimeInterval(-1)))
         XCTAssertTrue(legacy.isExpired(at: day))
-        XCTAssertTrue(legacy.timelineDates(from: day.addingTimeInterval(-1)).contains(day))
+        XCTAssertTrue(legacy.isExpired(at: day.addingTimeInterval(-1)))
         json["coveredThrough"] = "2027-03-22"
         let covered = try ScheduleSnapshot.decode(encodedJSON(json))
         XCTAssertFalse(covered.isExpired(at: day))
@@ -25,6 +24,12 @@ final class Round3Tests: XCTestCase {
         json["termBoundary"] = NSNull()
         let unknown = try ScheduleSnapshot.decode(encodedJSON(json))
         XCTAssertNil(unknown.expiresAt)
+        XCTAssertTrue(unknown.isExpired(at: day))
+        json["sessions"] = [["start": "2027-03-15T08:00:00", "end": "2027-03-15T09:00:00",
+                             "title": "个人课程", "place": "甲楼"]]
+        let personal = try ScheduleSnapshot.decode(encodedJSON(json))
+        XCTAssertEqual(personal.currentOrNext(at: day)?.title, "个人课程")
+        XCTAssertEqual(personal.today(at: day).map(\.title), ["个人课程"])
     }
 
     #if os(iOS)
@@ -169,6 +174,65 @@ extension Round3Tests {
         await fulfillment(of: [changed], timeout: 4)
     }
 
+    @MainActor
+    func testAtomicReplacementAndDirectoryMoveWithoutDarwinNotification() async throws {
+        let file = try IsolatedStorage()
+        defer { file.remove() }
+        #if os(iOS)
+        let snapshots = SnapshotStore(service: file.keys.service)
+        #else
+        let snapshots = SnapshotStore(root: file.root)
+        #endif
+        let disk = DiskStore(root: file.root, keys: file.keys)
+        let host = AppleHost(platform: "test", store: disk, snapshots: snapshots)
+        let url = file.root.appendingPathComponent("store/core_state.enc")
+        try await disk.set("core_state", "previous", encrypted: true)
+        _ = try await host.call("store.getVersioned", ["core_state"])
+        for directoryMove in [false, true] {
+            let changed = expectation(description: directoryMove ? "Store directory moved" : "Record replaced")
+            host.event = { payload in
+                if payload["names"] as? [String] == ["core_state"] { changed.fulfill() }
+            }
+            if directoryMove {
+                try FileManager.default.moveItem(at: url.deletingLastPathComponent(),
+                                                 to: file.root.appendingPathComponent("moved"))
+            } else {
+                try Data(contentsOf: url).write(to: url, options: .atomic)
+            }
+            await fulfillment(of: [changed], timeout: 2)
+        }
+    }
+
+    @MainActor
+    func testResetFromNativeReadSurvivesReopenAndInfoBeforeCoreListener() async throws {
+        let fixture = try IsolatedStorage()
+        defer { fixture.remove() }
+        #if os(iOS)
+        let snapshots = SnapshotStore(service: fixture.keys.service)
+        defer { try? snapshots.clear() }
+        #else
+        let snapshots = SnapshotStore(root: fixture.root)
+        #endif
+        let original = DiskStore(root: fixture.root, keys: fixture.keys)
+        try await original.set("notification-plan", [], encrypted: true)
+        try Data("damaged".utf8).write(to: fixture.root.appendingPathComponent("store/notification-plan.enc"))
+        _ = try await original.get("notification-plan", encrypted: true)
+
+        let reopened = DiskStore(root: fixture.root, keys: fixture.keys)
+        let host = AppleHost(platform: "test", store: reopened, snapshots: snapshots)
+        var events: [String] = []
+        host.event = { if let reason = $0["reason"] as? String { events.append(reason) } }
+        _ = try await host.call("info", [])
+        XCTAssertTrue(events.isEmpty)
+        _ = try await host.call("store.getVersioned", ["core_state"])
+        XCTAssertEqual(events, ["corrupt"])
+        let pending = try await reopened.pendingReset()
+        XCTAssertNotNil(pending)
+        _ = try await host.call("store.set", ["core_state", ["storageReset": ["reason": "corrupt"]]])
+        let acknowledged = try await reopened.pendingReset()
+        XCTAssertNil(acknowledged)
+    }
+
     func testBundlePolicyAllowsNoticeFramesAndDisallowsBlobFrames() {
         XCTAssertTrue(BundleScheme.policy.contains("frame-src about:;"))
         XCTAssertTrue(BundleScheme.policy.contains("img-src 'self' blob: data:"))
@@ -190,6 +254,12 @@ extension Round3Tests {
                 $0["NSPrivacyAccessedAPIType"] as? String == "NSPrivacyAccessedAPICategorySystemBootTime" &&
                     $0["NSPrivacyAccessedAPITypeReasons"] as? [String] == ["35F9.1"]
             })
+            if bundle.pathExtension == "app" {
+                XCTAssertTrue(reasons.contains {
+                    $0["NSPrivacyAccessedAPIType"] as? String == "NSPrivacyAccessedAPICategoryFileTimestamp" &&
+                        $0["NSPrivacyAccessedAPITypeReasons"] as? [String] == ["C617.1"]
+                })
+            }
         }
     }
 }
@@ -211,6 +281,42 @@ extension Round3Tests {
         XCTAssertEqual(result["remaining"] as? Int, 6)
         XCTAssertEqual(result["coveredThrough"] as? String, "2027-03-02T08:00:00")
     }
+
+    @MainActor
+    func testRefillRepairsTimeAndContentOfExistingReminderIDs() throws {
+        let now = try XCTUnwrap(SchoolTime.parse("2027-03-01T00:00:00"))
+        let previous: [[String: Any]] = [
+            ["id": "time", "at": "2027-03-01T07:50:00", "title": "微积分", "body": "甲楼"],
+            ["id": "content", "at": "2027-03-01T09:55:00", "title": "实验", "body": "甲楼"],
+            ["id": "unchanged", "at": "2027-03-01T11:55:00", "title": "物理", "body": "乙楼"],
+        ]
+        var current = previous
+        current[0]["at"] = "2027-03-01T07:55:00"
+        current[1]["body"] = "丙楼"
+        let pending = try Notifications.scheduleRequests(previous, now: now)
+        let desired = try Notifications.scheduleRequests(current, now: now)
+        XCTAssertEqual(Notifications.missingRequests(desired, pending: pending).map(\.identifier),
+                       desired.prefix(2).map(\.identifier))
+    }
+
+    #if os(iOS)
+    @MainActor
+    func testBackgroundRefreshSchedulesSuccessorEvenWhenCancelled() async throws {
+        let file = try IsolatedStorage()
+        defer { file.remove() }
+        let notices = Notifications(store: DiskStore(root: file.root, keys: file.keys), test: true)
+        var scheduled = false
+        let wake = Task { @MainActor in
+            try await notices.refreshFromBackground { scheduled = true }
+        }
+        wake.cancel()
+        do {
+            try await wake.value
+            XCTFail("The cancelled wake completed")
+        } catch is CancellationError {}
+        XCTAssertTrue(scheduled)
+    }
+    #endif
 }
 
 #if os(macOS)
@@ -278,6 +384,33 @@ extension Round3Tests {
 
 #if os(macOS)
 extension Round3Tests {
+    @MainActor
+    func testRealCorePersistsResetAcrossRestartsUntilDismissed() async throws {
+        let fixture = try IsolatedStorage()
+        defer { fixture.remove() }
+        let previous = DiskStore(root: fixture.root, keys: fixture.keys)
+        try await previous.set("notification-plan", [], encrypted: true)
+        try Data("damaged".utf8).write(to: fixture.root.appendingPathComponent("store/notification-plan.enc"))
+        _ = try await previous.get("notification-plan", encrypted: true)
+
+        let script = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "core.iife", withExtension: "js"))
+        for dismiss in [false, true] {
+            let disk = DiskStore(root: fixture.root, keys: fixture.keys)
+            let host = AppleHost(platform: "headless", store: disk, snapshots: SnapshotStore(root: fixture.root),
+                                 legacyRoot: fixture.root.appendingPathComponent("legacy"), legacyKeys: fixture.keys)
+            let runtime = try CoreRuntime(script: script, host: host)
+            let reason = try await runtime.run("await core.init(); return core.state.get().storageReset?.reason;").toString()
+            XCTAssertEqual(reason, "corrupt")
+            let pending = try await disk.pendingReset()
+            XCTAssertNil(pending)
+            if dismiss {
+                _ = try await runtime.run("await core.notices.dismissStorageReset();")
+                let archive = try await disk.get("core_state", encrypted: true) as? [String: Any]
+                XCTAssertNil(archive?["storageReset"])
+            }
+        }
+    }
+
     @MainActor
     func testV1PythonKeychainMigrationThroughRealCore() async throws {
         let fixture = try IsolatedStorage()

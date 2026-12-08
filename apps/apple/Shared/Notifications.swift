@@ -85,7 +85,7 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
         let requests = try Self.scheduleRequests(list, now: .now, prefix: schedulePrefix, limit: .max)
         return try await enqueue {
             try await self.store.set("notification-plan", list, encrypted: true)
-            return try await self.apply(requests, replace: true)
+            return try await self.apply(requests)
         }
     }
 
@@ -106,7 +106,9 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
         BGTaskScheduler.shared.register(forTaskWithIdentifier: Self.refreshID, using: .main) { task in
             let operation = Task { @MainActor in
                 do {
-                    try await self.resumeSchedule()
+                    try await self.refreshFromBackground {
+                        self.arrangeRefill(true, at: .now.addingTimeInterval(15 * 60))
+                    }
                     task.setTaskCompleted(success: !Task.isCancelled)
                 } catch {
                     self.logger.error("Reminder refresh failed: \(error.localizedDescription, privacy: .public)")
@@ -115,6 +117,11 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
             }
             task.expirationHandler = { operation.cancel() }
         }
+    }
+
+    func refreshFromBackground(scheduleNext: () -> Void) async throws {
+        scheduleNext()
+        try await resumeSchedule()
     }
 
     func badge(_ count: Int) async throws {
@@ -132,11 +139,11 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
                 // The preceding host version did not persist its registered plan.
                 return Self.coverage([], total: 0)
                 #else
-                return try await self.apply([], replace: false)
+                return try await self.apply([])
                 #endif
             }
             let requests = try Self.scheduleRequests(list, now: .now, prefix: self.schedulePrefix, limit: .max)
-            return try await self.apply(requests, replace: false)
+            return try await self.apply(requests)
         }
     }
 
@@ -148,7 +155,28 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
                 "scheduled": batch.count, "remaining": total - batch.count]
     }
 
-    private func apply(_ requests: [UNNotificationRequest], replace: Bool) async throws -> [String: Any] {
+    static func missingRequests(_ batch: [UNNotificationRequest], pending: [UNNotificationRequest]) -> [UNNotificationRequest] {
+        let registered = Dictionary(uniqueKeysWithValues: pending.map { ($0.identifier, $0) })
+        return batch.filter { request in
+            guard let existing = registered[request.identifier] else { return true }
+            return !matches(request, existing)
+        }
+    }
+
+    private static func matches(_ expected: UNNotificationRequest, _ actual: UNNotificationRequest) -> Bool {
+        guard let expectedDate = expected.trigger as? UNCalendarNotificationTrigger,
+              let actualDate = actual.trigger as? UNCalendarNotificationTrigger else { return false }
+        let before = expected.content
+        let after = actual.content
+        return expectedDate.dateComponents == actualDate.dateComponents &&
+            expectedDate.repeats == actualDate.repeats &&
+            before.title == after.title && before.subtitle == after.subtitle && before.body == after.body &&
+            before.threadIdentifier == after.threadIdentifier && before.categoryIdentifier == after.categoryIdentifier &&
+            before.sound == after.sound && before.badge == after.badge &&
+            (before.userInfo as NSDictionary) == (after.userInfo as NSDictionary)
+    }
+
+    private func apply(_ requests: [UNNotificationRequest]) async throws -> [String: Any] {
         let center = UNUserNotificationCenter.current()
         let pending = await center.pendingNotificationRequests()
         let own = Set(pending.map(\.identifier).filter { $0.hasPrefix(schedulePrefix) })
@@ -157,16 +185,20 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
         let batch = granted ? Array(requests.prefix(slots)) : []
         let obsolete = own.subtracting(batch.map(\.identifier))
         center.removePendingNotificationRequests(withIdentifiers: Array(obsolete))
-        for request in batch where replace || !own.contains(request.identifier) {
+        for request in Self.missingRequests(batch, pending: pending) {
             try Task.checkCancellation()
             try await add(request)
         }
-        let result = Self.coverage(batch, total: requests.count)
+        try Task.checkCancellation()
+        let registered = await center.pendingNotificationRequests()
+        let missing = Set(Self.missingRequests(batch, pending: registered).map(\.identifier))
+        let confirmed = batch.filter { !missing.contains($0.identifier) }
+        let result = Self.coverage(confirmed, total: requests.count)
         let coverage = result["coveredThrough"] as? String ?? "none"
-        logger.notice("Reminders registered=\(batch.count, privacy: .public) coverage_end=\(coverage, privacy: .public)")
-        let next = pending.filter { !own.contains($0.identifier) } + batch
-        let nextSlot = next.compactMap { ($0.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate() }.min()
-        arrangeRefill(granted && batch.count < requests.count, at: nextSlot?.addingTimeInterval(1))
+        logger.notice("Reminders registered=\(confirmed.count, privacy: .public) coverage_end=\(coverage, privacy: .public)")
+        let nextSlot = registered.compactMap { ($0.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate() }.min()
+        try Task.checkCancellation()
+        arrangeRefill(granted && confirmed.count < requests.count, at: nextSlot?.addingTimeInterval(1))
         if !granted && !requests.isEmpty { throw HostFailure("denied", "Notification permission is required") }
         return result
     }

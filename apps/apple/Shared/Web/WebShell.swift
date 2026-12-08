@@ -55,7 +55,7 @@ final class WebShell: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWith
             guard let self else { return }
             if payload["type"] as? String == "storageReset" {
                 // A store reply can discover a reset while core.init() is still awaiting that reply.
-                _ = try? await self.web.callAsyncJavaScript(
+                _ = try await self.web.callAsyncJavaScript(
                     "window.dispatchEvent(new CustomEvent('superjlu:host-event', {detail: payload}))",
                     arguments: ["payload": payload], in: nil, contentWorld: .page)
             } else {
@@ -102,6 +102,7 @@ final class WebShell: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWith
     private func preparePage() {
         readyDeadline?.cancel()
         pageReady = false
+        bridge.pageStarting()
         failureChanged?(nil)
         setCover(true)
     }

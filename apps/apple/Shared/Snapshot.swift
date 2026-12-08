@@ -32,17 +32,14 @@ struct ScheduleSnapshot: Decodable {
             SchoolTime.parse(value.count == 10 ? value + "T00:00:00" : value)
         }
         termStart = try container.decodeIfPresent(String.self, forKey: .termStart).flatMap(timestamp)
-        termBoundary = try container.decodeIfPresent(String.self, forKey: .termBoundary).flatMap(timestamp)
+        let boundary = try container.decodeIfPresent(String.self, forKey: .termBoundary).flatMap(timestamp)
+        termBoundary = boundary
         generatedAt = try container.decodeIfPresent(Date.self, forKey: .generatedAt)
         let covered = try container.decodeIfPresent(String.self, forKey: .coveredThrough)
         let explicitEnd = covered.flatMap { value in
             timestamp(value).flatMap { value.count == 10 ? calendar.date(byAdding: .day, value: 1, to: $0) : $0 }
         }
-        let legacyEnd = generatedAt.flatMap {
-            calendar.date(byAdding: .day, value: 14, to: calendar.startOfDay(for: $0))
-        }
-        let coverageEnd = container.contains(.coveredThrough) ? explicitEnd : legacyEnd
-        expiresAt = [coverageEnd, termBoundary].compactMap { $0 }.min()
+        expiresAt = explicitEnd.map { end in boundary.map { min($0, end) } ?? end }
         sessions = try container.decode([Session].self, forKey: .sessions)
         strings = try container.decode([String: String].self, forKey: .strings)
         theme = try container.decode([String: [String: String]].self, forKey: .theme)
@@ -59,23 +56,27 @@ struct ScheduleSnapshot: Decodable {
         return try decoder.decode(Self.self, from: data)
     }
 
-    func isExpired(at date: Date) -> Bool { expiresAt.map { date >= $0 } ?? false }
+    func isExpired(at date: Date) -> Bool { expiresAt.map { date >= $0 } ?? true }
+
+    private func canShowSessions(at date: Date) -> Bool {
+        (expiresAt ?? termBoundary).map { date < $0 } ?? true
+    }
 
     func currentOrNext(at date: Date) -> Session? {
-        guard !isExpired(at: date) else { return nil }
-        return sessions.first { $0.end > date && !isExpired(at: $0.start) }
+        guard canShowSessions(at: date) else { return nil }
+        return sessions.first { $0.end > date && canShowSessions(at: $0.start) }
     }
 
     func today(at date: Date) -> [Session] {
-        guard !isExpired(at: date) else { return [] }
+        guard canShowSessions(at: date) else { return [] }
         let day = SchoolTime.calendar.startOfDay(for: date)
         let end = SchoolTime.calendar.date(byAdding: .day, value: 1, to: day)!
         return sessions.filter { $0.start < end && $0.end > day }
     }
 
     func nodes(after date: Date) -> [Date] {
-        var dates = Set(sessions.flatMap { [$0.start, $0.end] }.filter { $0 > date && !isExpired(at: $0) })
-        if let expiresAt, expiresAt > date { dates.insert(expiresAt) }
+        var dates = Set(sessions.flatMap { [$0.start, $0.end] }.filter { $0 > date && canShowSessions(at: $0) })
+        if let end = expiresAt ?? termBoundary, end > date { dates.insert(end) }
         return dates.sorted()
     }
 
@@ -90,7 +91,7 @@ struct ScheduleSnapshot: Decodable {
             boundaries.insert(midnight)
             midnight = calendar.date(byAdding: .day, value: 1, to: midnight)!
         }
-        if let termStart, termStart > date, !isExpired(at: termStart) { boundaries.insert(termStart) }
+        if let termStart, termStart > date, canShowSessions(at: termStart) { boundaries.insert(termStart) }
         return [date] + boundaries.sorted()
     }
 }

@@ -23,6 +23,45 @@ struct Keychain {
     #else
     var keychain: SecKeychain? = nil
     var trustedExecutables: [URL] = []
+
+    func scoped(to path: String) throws -> Self {
+        var opened: SecKeychain?
+        let status = SecKeychainOpen(path, &opened)
+        guard status == errSecSuccess, let opened else { throw KeychainFailure(status: status) }
+        // SecKeychainOpen can return a reference before checking the file.
+        guard FileManager.default.fileExists(atPath: path) else { throw KeychainFailure(status: errSecNoSuchKeychain) }
+        var scoped = self
+        scoped.keychain = opened
+        return scoped
+    }
+
+    func defaultScope() throws -> Self {
+        var scoped = self
+        let status = SecKeychainCopyDefault(&scoped.keychain)
+        guard status == errSecSuccess, scoped.keychain != nil else { throw KeychainFailure(status: status) }
+        return scoped
+    }
+
+    func located() throws -> Self? {
+        var attributes = query
+        attributes[kSecReturnRef as String] = true
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(attributes as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let result else { throw KeychainFailure(status: status) }
+        var scoped = self
+        let copied = SecKeychainItemCopyKeychain(result as! SecKeychainItem, &scoped.keychain)
+        guard copied == errSecSuccess else { throw KeychainFailure(status: copied) }
+        return scoped
+    }
+
+    func path() throws -> String {
+        var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
+        var length = UInt32(buffer.count)
+        let status = SecKeychainGetPath(keychain!, &length, &buffer)
+        guard status == errSecSuccess else { throw KeychainFailure(status: status) }
+        return String(cString: buffer)
+    }
     #endif
 
     private var query: [String: Any] {
@@ -45,7 +84,19 @@ struct Keychain {
         attributes[kSecMatchLimit as String] = kSecMatchLimitOne
         var value: CFTypeRef?
         let status = SecItemCopyMatching(attributes as CFDictionary, &value)
-        if status == errSecItemNotFound { return nil }
+        if status == errSecItemNotFound {
+            #if os(macOS)
+            if let keychain {
+                var state: SecKeychainStatus = 0
+                let status = SecKeychainGetStatus(keychain, &state)
+                guard status == errSecSuccess else { throw KeychainFailure(status: status) }
+                guard state & SecKeychainStatus(kSecUnlockStateStatus) != 0 else {
+                    throw KeychainFailure(status: errSecInteractionNotAllowed)
+                }
+            }
+            #endif
+            return nil
+        }
         guard status == errSecSuccess, let data = value as? Data else { throw KeychainFailure(status: status) }
         return data
     }
@@ -94,11 +145,5 @@ struct Keychain {
         Keychain(service: service, account: account, accessGroup: Self.widgetGroup)
     }
 
-    func migrateFromSharedGroup() throws {
-        let old = sharedItem
-        guard let key = try old.read() else { return }
-        _ = try add(key)
-        try old.delete()
-    }
     #endif
 }
