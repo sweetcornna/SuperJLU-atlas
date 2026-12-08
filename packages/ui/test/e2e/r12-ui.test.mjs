@@ -166,3 +166,32 @@ test('R14-UI1 「加载更多」失败后全量同步成功：收起翻页失败
   await page.getByRole('button', { name: '加载更多' }).waitFor({ timeout: 3000 });
   assert.deepEqual(errors, []);
 });
+
+// ---------------- R15-UI1 / R15-UI2 ----------------
+test('R15-UI1 翻到底后全量同步失败：页尾也恢复「加载更多」（同步可能已读到新页，是否到底由下一次翻页判断）', async t => {
+  const { page, errors } = await openDev(t, { platform: 'macos' });
+  await toNotices(page);
+  for (let i = 0; i < 12 && !(await page.locator('.notices .note', { hasText: '没有更多了' }).count()); i++) {
+    await page.getByRole('button', { name: '加载更多' }).click();
+    await page.waitForTimeout(250);
+  }
+  await page.locator('.notices .note', { hasText: '没有更多了' }).waitFor();
+  await faults(page, { sync: { notices: 'school-down' } });
+  await syncAll(page);
+  await page.getByRole('button', { name: '加载更多' }).waitFor({ timeout: 3000 });
+  assert.deepEqual(errors, []);
+});
+
+test('R15-UI2 按学院频道筛选后在「频道与订阅」退订该频道：列表回到「全部」', async t => {
+  const { page, errors } = await openDev(t, { platform: 'macos' });
+  await toNotices(page);
+  const all = await page.locator('.notices .nrow').count();
+  const chips = page.locator('.nchips .chip');
+  await chips.nth(4).click(); // 全部、未读、订阅命中、校内通知、学院频道
+  await page.waitForFunction(k => document.querySelectorAll('.notices .nrow').length < k, all);
+  await page.evaluate(() => window.__sj.app.settings.set('noticeChannels', ['oa']));
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('.nchips .chip[aria-pressed="true"]').innerText(), '全部');
+  assert.equal(await page.locator('.notices .nrow').count(), all);
+  assert.deepEqual(errors, []);
+});

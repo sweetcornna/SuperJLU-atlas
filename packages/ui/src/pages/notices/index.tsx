@@ -37,7 +37,8 @@ onScopeChange(profile => { if (profile) { dispatch({ type: 'root', tab: 'notices
 let lastNoticesStatus: string | undefined;
 effect(() => {
   const s = state.value.sync.notices.status;
-  if (lastNoticesStatus === 'running' && s === 'ok') { moreErr.value = null; exhausted.value = false; }
+  // R15-UI1：失败结束也可能已读到新的页，「没有更多了」同样作废，是否到底交给下一次翻页
+  if (lastNoticesStatus === 'running' && s !== 'running') { exhausted.value = false; if (s === 'ok') moreErr.value = null; }
   lastNoticesStatus = s;
 });
 
@@ -160,7 +161,11 @@ function OutcomeBanner() {
 // ---------- 根页 ----------
 function NoticesPage({ active }: PageProps) {
   const st = state.value;
-  const q = query.value, f = filter.value, day = today.value;
+  const q = query.value, f0 = filter.value, day = today.value;
+  // R15-UI2：按某频道筛选时退订了它（或只剩一个频道、不再显示频道筛选），回到「全部」
+  const live = st.prefs.noticeChannels;
+  const f: Filter = f0.startsWith('src:') && (live.length < 2 || !live.includes(f0.slice(4) as NoticeSource)) ? 'all' : f0;
+  useEffect(() => { if (f !== f0) filter.value = f; }, [f, f0]);
   const root = useRef<HTMLDivElement>(null);
   const names = useMemo(() => new Map(channels().map(c => [c.id as string, c.name])), []);
   const subs = useMemo(() => new Map(st.subscriptions.map(s => [s.id, s.keyword])), [st.subscriptions]);
