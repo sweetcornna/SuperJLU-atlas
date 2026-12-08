@@ -22,13 +22,12 @@ namespace atlas {
 namespace {
 using winrt::Windows::Data::Xml::Dom::XmlDocument;
 using namespace winrt::Windows::UI::Notifications;
-constexpr auto startup_key = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-constexpr auto startup_value = L"SuperJLU Atlas";
-
-bool portable_startup_enabled() {
-    DWORD size = 0;
-    return RegGetValueW(HKEY_CURRENT_USER, startup_key, startup_value, RRF_RT_REG_SZ,
-                        nullptr, nullptr, &size) == ERROR_SUCCESS;
+std::wstring portable_startup_command() {
+    std::wstring executable(32768, L'\0');
+    const auto length = GetModuleFileNameW(nullptr, executable.data(), static_cast<DWORD>(executable.size()));
+    check_win(length > 0 && length < executable.size(), L"io", L"读取程序路径失败");
+    executable.resize(length);
+    return L"\"" + executable + L"\" --tray";
 }
 
 class Clipboard {
@@ -518,21 +517,7 @@ void Tray::toggle_startup() {
         ShellExecuteW(window_, L"open", L"ms-settings:startupapps", nullptr, nullptr, SW_SHOWNORMAL);
         return;
     }
-    HKEY key{};
-    const auto status = RegOpenKeyExW(HKEY_CURRENT_USER, startup_key, 0, KEY_SET_VALUE, &key);
-    winrt::check_hresult(HRESULT_FROM_WIN32(status));
-    const std::unique_ptr<std::remove_pointer_t<HKEY>, decltype(&RegCloseKey)> close(key, RegCloseKey);
-    if (portable_startup_enabled()) {
-        winrt::check_hresult(HRESULT_FROM_WIN32(RegDeleteValueW(key, startup_value)));
-        return;
-    }
-    std::wstring executable(32768, L'\0');
-    const auto length = GetModuleFileNameW(nullptr, executable.data(), static_cast<DWORD>(executable.size()));
-    check_win(length > 0 && length < executable.size(), L"io", L"读取程序路径失败");
-    executable.resize(length);
-    const auto command = L"\"" + executable + L"\" --tray";
-    winrt::check_hresult(HRESULT_FROM_WIN32(RegSetValueExW(key, startup_value, 0, REG_SZ,
-        reinterpret_cast<const BYTE*>(command.c_str()), static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t)))));
+    toggle_portable_startup(portable_startup_command());
 }
 
 #include "../res/ui/tray_menu.inc"

@@ -39,7 +39,7 @@ UINT Tray::menu() {
     row(2, L"同步");
     row(tray_only_command, L"仅保留托盘");
     row(startup_command, packaged_ ? L"开机启动设置" : L"开机启动",
-        !packaged_ && portable_startup_enabled());
+        !packaged_ && portable_startup_enabled(portable_startup_command()));
     row(3, L"退出");
     POINT position{};
     GetCursorPos(&position);

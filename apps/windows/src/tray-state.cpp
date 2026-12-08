@@ -29,6 +29,8 @@ int digits(std::wstring_view s, size_t start, size_t count) {
 constexpr uint64_t day = 24 * 60 * minute;
 constexpr uint64_t minute_ticks = minute;
 constexpr uint64_t retry_interval = minute_ticks / 2;
+constexpr auto startup_key = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+constexpr auto startup_value = L"SuperJLU Atlas";
 }  // namespace
 
 uint64_t utc_now() {
@@ -119,6 +121,26 @@ bool tray_coverage_expired(std::wstring_view through, std::wstring_view shanghai
     return through.empty() || shanghai_now.substr(0, 10) > through;
 }
 
+bool portable_startup_enabled(std::wstring_view, HKEY root) {
+    DWORD size = 0;
+    return RegGetValueW(root, startup_key, startup_value, RRF_RT_REG_SZ,
+                        nullptr, nullptr, &size) == ERROR_SUCCESS;
+}
+
+void toggle_portable_startup(std::wstring_view command, HKEY root) {
+    HKEY key{};
+    const auto status = RegOpenKeyExW(root, startup_key, 0, KEY_SET_VALUE, &key);
+    winrt::check_hresult(HRESULT_FROM_WIN32(status));
+    const std::unique_ptr<std::remove_pointer_t<HKEY>, decltype(&RegCloseKey)> close(key, RegCloseKey);
+    if (portable_startup_enabled(command, root)) {
+        winrt::check_hresult(HRESULT_FROM_WIN32(RegDeleteValueW(key, startup_value)));
+        return;
+    }
+    const std::wstring value(command);
+    winrt::check_hresult(HRESULT_FROM_WIN32(RegSetValueExW(key, startup_value, 0, REG_SZ,
+        reinterpret_cast<const BYTE*>(value.c_str()), static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t)))));
+}
+
 bool restore_tray_record(Storage& cache, std::wstring_view name,
                          const std::function<void(const IJsonValue&)>& restore) {
     try {
@@ -198,7 +220,7 @@ IJsonValue ReminderPlan::payload(const std::vector<Entry>& pending) const {
     return value;
 }
 
-void ReminderPlan::replace(const JsonArray& values, std::optional<uint64_t> basis) {
+void ReminderPlan::replace(const JsonArray& values, std::optional<uint64_t> basis, uint64_t) {
     const auto saved = cache_.use_cache(L"reminders", generation_, [&](const auto& current, const auto& save) {
         load(current);
         auto plan = parse_plan(values, delivered_);

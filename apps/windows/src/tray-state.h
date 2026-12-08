@@ -17,13 +17,15 @@ uint64_t tray_refresh_time(const JsonObject& snapshot);
 bool tray_coverage_expired(std::wstring_view through, std::wstring_view shanghai_now);
 bool restore_tray_record(Storage& cache, std::wstring_view name,
                          const std::function<void(const IJsonValue&)>& restore);
+bool portable_startup_enabled(std::wstring_view command, HKEY root = HKEY_CURRENT_USER);
+void toggle_portable_startup(std::wstring_view command, HKEY root = HKEY_CURRENT_USER);
 
 class ReminderPlan {
 public:
     explicit ReminderPlan(Storage& cache) : cache_(cache) {}
     void restore(const IJsonValue& saved);
     void reset(uint64_t generation);
-    void replace(const JsonArray& values, std::optional<uint64_t> basis = {});
+    void replace(const JsonArray& values, std::optional<uint64_t> basis = {}, uint64_t now = utc_now());
     bool reconcile(const std::function<void()>& apply);
     void deliver(uint64_t now, const std::function<bool(const JsonObject&)>& send,
                  const std::function<void()>& rearm = {}, uint64_t lead = 0);
