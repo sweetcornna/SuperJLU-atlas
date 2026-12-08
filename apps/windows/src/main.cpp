@@ -764,6 +764,7 @@ private:
     void mark_ready() {
         if (ready_) return;
         ready_ = true;
+        startup_page_failed_ = false;
         dismiss_mask();
         const auto elapsed = (utc_now() - started_) / millis100ns;
         const auto line = first_ready_ ? "process_start_to_ui_ready_ms=" + std::to_string(elapsed) + "\n" :

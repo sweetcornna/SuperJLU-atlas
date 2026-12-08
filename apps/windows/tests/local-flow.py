@@ -281,6 +281,8 @@ def run(exe, base, backend):
     print("PASS R3W-2/4 hidden local core renewed both caches after term boundary, coverage expiry and tampering",
           flush=True)
 
+    checkpoint = root / "storage-checkpoint.json"
+    checkpoint.unlink(missing_ok=True)
     for reason in ("key-missing", "corrupt"):
         data = bytearray(archive_path.read_bytes())
         if reason == "corrupt":
@@ -290,7 +292,6 @@ def run(exe, base, backend):
         reset_app = gui("resident-reset" if reason == "key-missing" else reason)
         try:
             if reason == "key-missing":
-                checkpoint = root / "storage-checkpoint.json"
                 wait_for(reset_app, checkpoint.exists, "R5W-6: GUI did not load the old archive")
                 checkpoint.unlink()
                 backend.delete_password(root.name, "storage-key")
