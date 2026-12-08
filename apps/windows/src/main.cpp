@@ -1050,6 +1050,15 @@ private:
             return boolean(IsWindowVisible(mask_) != FALSE);
         } else if (debug_build && (options_.test_page || options_.simulator_test) && op == L"test.navigation") {
             return object({{L"info", test_info_}, {L"external", test_external_}});
+#if ATLAS_DEBUG_BRIDGE
+        } else if (options_.simulator_test && op == L"test.balloonAfterReset") {
+            const auto item = object({{L"title", str(L"离线测试")}, {L"body", str(L"测试托盘气泡")}});
+            tray_->show(item);
+            tray_->show(item);
+            storage_.clear_for_user();
+            window_message(tray_message, 0, NIN_BALLOONTIMEOUT);
+            return boolean(tray_->balloon_pending_for_test());
+#endif
         } else if (debug_build && (options_.local_test == L"storage" || options_.local_test == L"resident-reset") &&
                    op == L"test.checkpoint") {
             atomic_write(root_ / L"storage-checkpoint.json", "{}");

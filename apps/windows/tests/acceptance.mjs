@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { resolve, join, basename } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -65,6 +65,47 @@ async function checkContent(panel, id) {
 async function quit(child) {
   if (child.exitCode !== null) return;
   await exec('python', [evidence, 'quit', String(child.pid)]);
+}
+
+async function resetFromFailure(root, endpoint) {
+  const archive = join(root, 'store', 'v-core_state.enc');
+  const quarantine = join(root, 'storage-quarantine', 'fixture');
+  await mkdir(quarantine, { recursive: true });
+  await copyFile(archive, join(quarantine, 'v-core_state.enc'));
+  await writeFile(archive, 'SJW1');
+  const child = spawn(browserExecutable, ['--simulator-test', root, String(sim.httpPort)], { stdio: 'ignore' });
+  let browser;
+  try {
+    await poll(async () => (await fetch(endpoint + '/json/version').catch(() => null))?.ok,
+      'S14: WebView2 did not start with truncated ciphertext');
+    browser = await chromium.connectOverCDP(endpoint);
+    const [context] = browser.contexts();
+    const page = await poll(() => context.pages().find(item => item.url().startsWith(origin)), 'S14: no Atlas page');
+    await page.getByRole('heading', { name: 'SuperJLU 没能启动' }).waitFor();
+    await page.getByRole('button', { name: '重置本地数据…' }).click();
+    await page.getByRole('button', { name: '确认重置' }).click();
+    await page.locator('html[data-ready="1"][data-platform="windows"]').waitFor({ state: 'attached' });
+    await page.getByRole('button', { name: '登录并同步' }).waitFor();
+    await assert.rejects(stat(quarantine), { code: 'ENOENT' });
+    console.log('PASS S14: the production reset button cleared a truncated archive and reloaded the app');
+    const staleBalloon = await page.evaluate(() => new Promise((resolve, reject) => {
+      const channel = chrome.webview;
+      const id = 'r7-balloon';
+      const receive = ({ data }) => {
+        if (data.id !== id) return;
+        channel.removeEventListener('message', receive);
+        if (data.ok) resolve(data.result);
+        else reject(new Error(data.error.message));
+      };
+      channel.addEventListener('message', receive);
+      channel.postMessage({ id, op: 'test.balloonAfterReset', args: [] });
+    }));
+    assert.equal(staleBalloon, false, 'R7W-6: a timeout callback delivered a queued balloon after reset');
+    console.log('PASS R7W-6: the timeout callback dropped a queued balloon after reset');
+  } finally {
+    if (child.exitCode === null) await quit(child).catch(() => child.kill());
+    if (browser?.isConnected()) await browser.close();
+  }
 }
 
 async function trial(index) {
@@ -199,6 +240,7 @@ async function trial(index) {
     const tray = JSON.parse(await readFile(join(root, 'tray-test-complete.json'), 'utf8'));
     assert.equal(tray.ok, true, JSON.stringify(tray));
     assert(Number.isFinite(tray.elapsedMs), JSON.stringify(tray));
+    if (index === 1) await resetFromFailure(root, endpoint);
     return { ...report, trayMs: tray.elapsedMs };
   } catch (error) {
     await writeFile(join(output, `failure-${index}.json`), JSON.stringify({

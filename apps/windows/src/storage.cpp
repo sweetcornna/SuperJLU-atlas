@@ -27,7 +27,20 @@ NTSTATUS test_crypto_status{};
 unsigned test_crypto_count{};
 DWORD test_completion_error{}, test_rearm_error{};
 bool test_zero_bytes{};
+DWORD test_credential_error{};
+std::wstring_view test_interrupt;
 #endif
+
+void recovery_checkpoint(std::wstring_view step) {
+#ifdef ATLAS_STORAGE_TESTS
+    if (test_interrupt == step) {
+        test_interrupt = {};
+        fail(L"test", L"中断存档恢复");
+    }
+#else
+    (void)step;
+#endif
+}
 
 void crypto(NTSTATUS status) {
     if (status < 0) throw CryptoUnavailable{{L"crypto",
@@ -57,8 +70,14 @@ using Credential = std::unique_ptr<CREDENTIALW, decltype(&CredFree)>;
 
 Credential credential_at(const std::wstring& target) {
     PCREDENTIALW raw = nullptr;
-    if (!CredReadW(target.c_str(), CRED_TYPE_GENERIC, 0, &raw)) {
-        const auto error = GetLastError();
+#ifdef ATLAS_STORAGE_TESTS
+    if (test_credential_error) SetLastError(test_credential_error);
+    const auto read = !test_credential_error && CredReadW(target.c_str(), CRED_TYPE_GENERIC, 0, &raw);
+#else
+    const auto read = CredReadW(target.c_str(), CRED_TYPE_GENERIC, 0, &raw);
+#endif
+    if (!read) {
+        const DWORD error = GetLastError();
         if (error != ERROR_NOT_FOUND)
             throw CryptoUnavailable{{L"crypto", L"读取 Windows 凭据失败（" + std::to_wstring(error) + L"）"}};
     }
@@ -441,6 +460,9 @@ void set_storage_test_directory_status(DWORD completion, DWORD rearm, bool zero_
     test_rearm_error = rearm;
     test_zero_bytes = zero_bytes;
 }
+
+void set_storage_test_credential_error(DWORD error) { test_credential_error = error; }
+void set_storage_test_interrupt(std::wstring_view step) { test_interrupt = step; }
 #endif
 
 StoreChanges::StoreChanges(const fs::path& root)
@@ -789,6 +811,7 @@ void Storage::recover(std::wstring_view package_family) {
 void Storage::finish_recovery() {
     auto recovery = read_recovery(root_);
     if (recovery.phase == L"msix-migrate") {
+        recovery_checkpoint(L"msix-migrate");
         const auto source = msix_private_root(root_, recovery.package_family);
         const StorageLock source_lock(source, true);
         const auto move = [&](const fs::path& relative) {

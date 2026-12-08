@@ -42,6 +42,9 @@ public:
     bool try_show(const JsonObject& item);
     std::wstring balloon_event(UINT message);
     bool available() const { return added_; }
+#if ATLAS_DEBUG_BRIDGE
+    bool balloon_pending_for_test() const { return balloon_.busy(); }
+#endif
 
 private:
     void tip(std::wstring_view next) const;

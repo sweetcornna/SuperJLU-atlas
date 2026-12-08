@@ -100,5 +100,7 @@ private:
 #ifdef ATLAS_STORAGE_TESTS
 void set_storage_test_crypto_status(LONG status, unsigned count = 1);
 void set_storage_test_directory_status(DWORD completion, DWORD rearm, bool zero_bytes = false);
+void set_storage_test_credential_error(DWORD error);
+void set_storage_test_interrupt(std::wstring_view step);
 #endif
 }  // namespace atlas

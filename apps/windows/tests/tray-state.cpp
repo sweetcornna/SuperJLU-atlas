@@ -180,6 +180,73 @@ static void test_msix_upgrade(const fs::path& account, const std::wstring& servi
     std::cout << "R6W-6 verified private MSIX archive is readable from the shared portable profile\n";
 }
 
+void test_r7_storage(std::wstring_view bug, const fs::path& directory) {
+    GUID id{};
+    winrt::check_hresult(CoCreateGuid(&id));
+    wchar_t guid[40]{};
+    StringFromGUID2(id, guid, static_cast<int>(std::size(guid)));
+    const auto service = std::wstring(L"SuperJLU.Atlas.Test.") + guid;
+    const auto remove_key = [](const wchar_t* name) { CredDeleteW(name, CRED_TYPE_GENERIC, 0); };
+    const std::unique_ptr<const wchar_t, decltype(remove_key)> credential(service.c_str(), remove_key);
+    write_credential(service, Key{});
+    const auto account = directory / guid;
+    constexpr auto family = L"SuperJLU.Atlas_R7Fixture";
+    const auto shared = account / L"SuperJLU/Atlas";
+    const auto source = account / L"Packages" / family / L"LocalCache/Local/SuperJLU/Atlas";
+    Storage gui(shared, {}, service), old_msix(source, {}, service);
+    constexpr auto record = L"store/v-core_state.enc";
+    constexpr auto snapshot = L"tray/store/v-snapshot.enc";
+    constexpr auto quarantine = L"storage-quarantine/1";
+    if (bug == L"R7W-3") {
+        gui.set(L"core_state", str(L"档案"), true);
+        set_storage_test_credential_error(ERROR_NO_SUCH_LOGON_SESSION);
+        gui.clear_for_user();
+        Storage restarted(shared, {}, service);
+        restarted.recover();
+        expect(restarted.reset_state().complete && !fs::exists(shared / record),
+               L"R7W-3: clear did not finish with Credential Manager offline");
+        set_storage_test_credential_error(ERROR_SUCCESS);
+        expect(read_credential(service).has_value(), L"R7W-3: clear touched the wrapper key");
+        return;
+    }
+    old_msix.set(L"core_state", str(L"旧 MSIX 档案"), true);
+    old_msix.set_cache(L"snapshot", str(L"旧缓存"), 0);
+    fs::create_directories(source / quarantine);
+    if (bug == L"R7W-4") {
+        set_storage_test_interrupt(L"msix-migrate");
+        bool interrupted = false;
+        try {
+            gui.recover(family);
+        } catch (const HostError& error) {
+            interrupted = std::wstring_view(error.code) == L"test";
+        }
+        expect(interrupted && fs::exists(source / record), L"R7W-4: migration did not reach its intent");
+        Storage portable(shared, {}, service);
+        portable.clear_for_user();
+        expect(!fs::exists(source / record) && !fs::exists(source / snapshot) && !fs::exists(source / quarantine),
+               L"R7W-4: clear missed the private migration source");
+        return;
+    }
+    if (bug == L"R7W-1") {
+        atomic_write(shared / (std::wstring(record) + L"{915B6DA8-C575-4303-B658-B641CB1542E0}"), "partial");
+    } else {
+        auto damaged = read_file(source / snapshot).value();
+        damaged.back() ^= 1;
+        atomic_write(source / snapshot, damaged);
+    }
+    gui.recover(family);
+    Storage portable(shared, {}, service);
+    portable.recover();
+    expect(portable.get_versioned(L"core_state").value.GetString() == L"旧 MSIX 档案" &&
+           !fs::exists(source / record), L"R7W-1/R7W-5: private archive was unavailable to the portable CLI");
+    if (bug == L"R7W-5") {
+        expect(!restore_tray_record(portable, L"snapshot", [](const auto&) {}),
+               L"R7W-5: damaged cache appeared usable");
+        portable.set_cache(L"snapshot", str(L"重建缓存"), 0);
+        expect(portable.get_cache(L"snapshot").GetString() == L"重建缓存", L"R7W-5: cache did not rebuild");
+    }
+}
+
 void test_tray_state(const fs::path& dir) {
     GUID id{};
     winrt::check_hresult(CoCreateGuid(&id));
