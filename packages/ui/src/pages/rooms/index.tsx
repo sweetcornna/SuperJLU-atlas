@@ -162,7 +162,12 @@ function FavSheet({ m, campusId }: { m: RoomMeta; campusId: string }) {
         {list.map(b => (
           <div key={b.id} class="fav-row">
             <label class="t-body" for={'fav-' + b.id}>{b.name}{all && <span class="note"> · {campusName(b.campusId)}</span>}</label>
-            <Switch id={'fav-' + b.id} label={'收藏 ' + b.name} checked={favs.includes(b.id)} onChange={() => void ctx.app.settings.set('roomFavorites', toggleFav(state.value.prefs.roomFavorites, b.id)).catch(fail)} />
+            <Switch id={'fav-' + b.id} label={'收藏 ' + b.name} checked={favs.includes(b.id)} onChange={() => {
+              const current = state.value.prefs.roomFavorites;
+              const save = ctx.app.rooms.setFavorite ? ctx.app.rooms.setFavorite(b.id, !current.includes(b.id)) :
+                ctx.app.settings.set('roomFavorites', toggleFav(current, b.id));
+              void save.catch(fail);
+            }} />
           </div>
         ))}
       </div>

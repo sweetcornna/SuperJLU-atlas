@@ -14,7 +14,7 @@ import { examStatus } from './jwxt/exam-status.ts';
 import type { LegacyOaFile } from './migrate/index.ts';
 import { clearSessionSite, createNetwork } from './net/assembly.ts';
 import type { NetworkChange, NetworkCommit } from './net/assembly.ts';
-import { editCredentials, normalizeUsername } from './auth/credentials.ts';
+import { accountId, editCredentials, inferredCohort, normalizeUsername } from './auth/credentials.ts';
 import { emptySession } from './auth/sessions.ts';
 import { sessionSiteIds } from './auth/sites.ts';
 import { noticeCatalog, noticeChannels, noticeMatchesText, noticeSource } from './notices/channels.ts';
@@ -29,12 +29,12 @@ import type { createNetworkModule } from './network/index.ts';
 import type { createUpdateModule } from './update/index.ts';
 import type { createMcpHandler } from './mcp/index.ts'; // MCP/CLI 按需加载：浏览器包不含（ESM 拆块，IIFE/CJS 内联）
 import { encodeVpnUrl } from './vpn/route.ts';
-import { abort, blankSaved, createPersist, createState, createStateWriter, initialSession, moduleIds, normalizeSaved, restoreStatuses, STATE_KEY, stateWriterId, staleWrite, waitForStateWrites } from './state.ts';
+import { abort, blankSaved, createPersist, createState, createStateWriter, initialSession, moduleIds, normalizeSaved, STATE_KEY, stateWriterId, staleWrite, waitForStateWrites } from './state.ts';
 import type { ArchivedTerm, CoreState, SavedState, StateArchive, StateGuard, StateReduction, TermSyncTimes } from './state.ts';
 import { applyAdjustments, datedAdjustments, hashText, mergePeriods, sessionsForDay, sessionsForWeek, termSessions, weekOf, currentWeek } from './timetable/index.ts';
 import { attending, slotAttendance } from './timetable/attendance.ts';
 import type { TimetableSlot } from './timetable/index.ts';
-import { applyOverlay, changeOverlay, overlayEdits, readOverlay, termOverlay } from './timetable/overlay.ts';
+import { applyOverlay, overlayEdits, readOverlay, termOverlay } from './timetable/overlay.ts';
 import { localISO, mondayOf, normalizedLocal, validDay } from './timetable/time.ts';
 import type { WidgetStyle } from './widget/index.ts';
 
@@ -121,14 +121,6 @@ function errorFor(error: unknown): UserError {
   }
   return { code: 'internal', message: error instanceof Error ? error.message : '操作未成功' };
 }
-function accountId(username: string): string | undefined {
-  return /^(?:19|20)\d{6,}$/.test(username) ? username : undefined;
-}
-function inferredCohort(username: string | undefined): number | null {
-  const match = /^(19\d{2}|20\d{2})\d+$/.exec(username ?? '');
-  return match ? Number(match[1]) : null;
-}
-
 export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): CoreApp {
   return assembleApp(host, options);
 }
@@ -192,6 +184,8 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
   let auxiliary: StateArchive['auxiliary'];
   let credentialRevisions: StateArchive['credentialRevisions'];
   let sessionClearRevisions: StateArchive['sessionClearRevisions'];
+  let loginCommit: StateArchive['loginCommit'];
+  let sessionRevisions: StateArchive['sessionRevisions'];
   const sessionFence = (site?: SessionSite, snapshot = archive()) => {
     const { storageGeneration, sessionClearRevisions: cleared } = snapshot;
     const username = snapshot.active.account?.username ?? '';
@@ -203,6 +197,13 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     Object.hasOwnProperty.call(snapshot.credentialRevisions ?? {}, username) ? snapshot.credentialRevisions![username] : '';
   const loginFence = (username: string, latest: StateArchive) => sessionFence(undefined, latest) + ':' + forgetRevision(username, latest);
   const credentialRevision = (username: string) => loginFence(username, archive());
+  const replacementFence = (site?: SessionSite, latest = archive()) => {
+    const revisions = latest.sessionRevisions;
+    const route = latest.active.prefs.route;
+    const segments = site === 'vpn' || site === 'cas' ? [revisions?.[site]] :
+      [revisions?.[route], revisions?.cas, route === 'webvpn' ? revisions?.vpn : undefined];
+    return sessionFence(site, latest) + JSON.stringify(segments);
+  };
   function jwxtGuard(): StateGuard {
     const original = archive(), username = original.active.account?.username ?? '';
     const token = sessionFence('jwxt', original), forgotten = forgetRevision(username, original);
@@ -217,7 +218,8 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
   const legacyRecords = new Map<string, unknown>();
   const legacySessionKeys = new Set(['session', 'session-cas', 'session-vpn', 'session-pay', 'session-ilearn', 'session-xsxk', 'session-lib']);
   const archive = (): StateArchive => ({ version: 2, active: saved, inactive: [...profiles], migrationOwner,
-    auth: authRecords, auxiliary, storageGeneration, credentialRevisions, sessionClearRevisions, legacyMigrationBlocked, legacySessionHandled, forgotten, storageReset, storageResetAcknowledged });
+    auth: authRecords, auxiliary, storageGeneration, credentialRevisions, sessionClearRevisions, loginCommit, sessionRevisions,
+    legacyMigrationBlocked, legacySessionHandled, forgotten, storageReset, storageResetAcknowledged });
   const writer = createStateWriter(host.store, hasCas, normalizeArchive, persistence => {
     const previous = store.get().persistence;
     if (previous.state !== persistence.state || previous.message !== persistence.message) patch({ persistence: { ...previous, ...persistence, message: persistence.message } });
@@ -264,7 +266,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     },
   };
   const network = dependencies.createNetwork?.(host, networkPersist, {
-    now: clock.now, simulatorBase: options.simulatorBase, commit: commitNetwork, credentialRevision, sessionFence,
+    now: clock.now, simulatorBase: options.simulatorBase, commit: commitNetwork, credentialRevision, sessionFence: replacementFence,
     onStep(route, step) { if (!demo) patch(route === 'direct' ? { login: step } : { vpnLogin: step }); },
   });
   const client = options.client ?? network?.client ?? {
@@ -315,9 +317,14 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
 
   function normalizeArchive(head: StateArchive): StateArchive {
     const at = now();
-    return { ...head, active: canonicalSavedNotices(normalizeSaved(head.active, at)),
+    const normalize = (record: SavedState) => {
+      const next = canonicalSavedNotices(normalizeSaved(record, at));
+      if (!next.explicitCohort) next.prefs.cohort = inferredCohort(next.account?.studentId ?? next.account?.username);
+      return next;
+    };
+    return { ...head, active: normalize(head.active),
       inactive: head.inactive.filter(([username, record]) => (record.account?.username ?? null) === username)
-        .map(([username, record]) => [username, canonicalSavedNotices(normalizeSaved(record, at))]) };
+        .map(([username, record]) => [username, normalize(record)]) };
   }
 
   async function acceptExternal(next: StateArchive, external: boolean) {
@@ -339,6 +346,8 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     if (identityChanged) invalidate();
     storageGeneration = next.storageGeneration ?? 0;
     sessionClearRevisions = next.sessionClearRevisions;
+    loginCommit = next.loginCommit;
+    sessionRevisions = next.sessionRevisions;
     saved = next.active;
     profiles = new Map(next.inactive);
     authRecords = next.auth;
@@ -360,7 +369,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     if (external && !readOnly && store.get().ready) void writer.afterWrites().then(() => automaticPublish(true));
   }
 
-  function editProfile(reduce: (record: SavedState, latest: StateArchive) => SavedState, guard?: StateGuard) {
+  function editProfile(reduce: (record: SavedState, latest: StateArchive) => SavedState, guard?: StateGuard, retry: boolean | string = true) {
     const original = archive(), mode = demo;
     if (mode || readOnly) {
       const record = reduce({ ...source() }, original);
@@ -372,7 +381,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     return writer.commit(latest => {
       if (demo !== mode || !sameProfile(original, latest) || guard && !guard(latest)) return abort;
       return { ...latest, active: reduce({ ...latest.active }, latest) };
-    }, true).then(result => { if (!result) throw staleWrite; });
+    }, retry).then(result => { if (!result) throw staleWrite; });
   }
   function sameProfile(a: StateArchive, b: StateArchive) {
     return (a.storageGeneration ?? 0) === (b.storageGeneration ?? 0) &&
@@ -428,7 +437,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
         if (!record.explicitCohort) record.prefs.cohort = inferredCohort(record.account?.studentId ?? record.account?.username);
       }
       return record;
-    });
+    }, undefined, key);
     if (scheduleChanged || key === 'classReminderMinutes' || key === 'lockscreenNextClass' || key === 'theme') await publishAfter(writing);
     else await writing;
   }
@@ -526,9 +535,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
 
   function applyResult(record: SavedState, module: Exclude<JwxtModule, TermModule>, value: JwxtResult[Exclude<JwxtModule, TermModule>]) {
     switch (module) {
-      case 'grades': record.schoolGrades = value as JwxtResult['grades']; break;
       case 'periods': record.periods = value as JwxtResult['periods']; break;
-      case 'officialGpa': record.officialGpa = value as JwxtResult['officialGpa']; break;
       case 'plan': record.plan = value as JwxtResult['plan']; break;
       case 'completion': record.completion = value as JwxtResult['completion']; break;
     }
@@ -632,6 +639,8 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
       };
       if (revision !== epoch) return staleSync(requested);
       let result = staleSync(requested);
+      // 同步结果写盘失败仍在暂停时重试（R2-12），但带重试键（课表类批次共用 term，其余用模块名 / 学期号，均与设置键不重名）：
+      // 之后再次同步成功时取代旧条目，不会再用失败当时抓到的旧数据盖掉新结果（startModule、archiveTerm 同理）。
       const writing = editProfile(record => {
         if ('value' in term && record.term !== term.value &&
             (record.term !== initialTerm || selectedTerm?.term !== term.value && (selectedTerm?.order ?? 0) > order)) {
@@ -689,7 +698,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
         });
         result = record.sync;
         return record;
-      }, batch.guard);
+      }, batch.guard, 'term');
       try { await (syncing ? writing : publishAfter(writing)); }
       catch (error) { staleSyncWrite(error); return staleSync(requested); }
       if (revision === epoch) {
@@ -725,21 +734,27 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
       }
       if (revision !== epoch) return staleStatus();
       const student = batch.student();
+      const commitGrades = module === 'grades' || module === 'officialGpa' ? (await import('./jwxt/official.ts')).commitGradeSync : undefined;
+      let committedStatus = status;
       const writing = editProfile(record => {
-        if (module !== 'notices' && result !== undefined) applyResult(record, module, result);
+        committedStatus = status;
+        if (module !== 'notices' && result !== undefined) {
+          if (commitGrades) committedStatus = commitGrades(record, result as JwxtResult['grades' | 'officialGpa'], status);
+          else applyResult(record, module, result);
+        }
         const { studentId, name } = student, account = record.account;
         if (module !== 'notices' && status.status === 'ok' && account &&
             (studentId && account.studentId !== studentId || name && account.name !== name)) {
           record.account = { ...account, studentId: studentId ?? account.studentId, name: name ?? account.name };
           if (!record.explicitCohort) record.prefs = { ...record.prefs, cohort: inferredCohort(record.account.studentId ?? account.username) };
         }
-        record.sync = { ...record.sync, [module]: status };
+        record.sync = { ...record.sync, [module]: committedStatus };
         return record;
-      }, guard);
+      }, guard, module);
       try { await (!syncing && module === 'periods' ? publishAfter(writing) : writing); }
       catch (error) { staleSyncWrite(error); return staleStatus(); }
       if (failure) patch({ session: expiredSession(store.get().session, failure, status.at!) });
-      return status;
+      return committedStatus;
     })().finally(() => { if (running.get(module) === operation) running.delete(module); finish(); });
     running.set(module, operation);
     return operation;
@@ -767,7 +782,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
           record.sync = { ...record.sync, ...statuses };
         } else saveTermHistory(record, term, updates, syncedAt);
         return record;
-      }, batch.guard);
+      }, batch.guard, term);
       try { await publishAfter(writing); }
       catch (error) { staleSyncWrite(error); return staleSync(requested); }
     }
@@ -845,24 +860,6 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
       if (revision === epoch && !demo && customNotices) patch(noticeSnapshot(saved));
     }
   }
-  function selectAccount(latest: StateArchive, username: string | null, route = latest.active.prefs.route) {
-    const saved = latest.active;
-    const previous = saved.account?.username ?? null;
-    const nextProfiles = new Map(latest.inactive);
-    let record = saved;
-    if (previous !== username) {
-      const next = nextProfiles.get(username);
-      nextProfiles.delete(username);
-      nextProfiles.set(previous, saved);
-      const prefs = { ...saved.prefs, cohort: next?.prefs.cohort ?? null,
-        defaultScheme: next?.prefs.defaultScheme ?? 'comprehensive', gpaRule: next?.prefs.gpaRule ?? saved.prefs.gpaRule };
-      record = next ? { ...next, prefs } : { ...blankSaved(prefs), termSyncedAt: {} };
-    }
-    const account = username === null ? null : record.account ?? { username, studentId: accountId(username) };
-    const prefs = { ...record.prefs, route,
-      cohort: record.explicitCohort ? record.prefs.cohort : inferredCohort(account?.studentId ?? account?.username) };
-    return { record: { ...record, account, prefs, sync: restoreStatuses(record.sync, now()) }, profiles: nextProfiles };
-  }
   function networkState() {
     return { session: demo ? initialSession() : network?.session() ?? initialSession(), savedAccounts: network?.savedAccounts() ?? [] };
   }
@@ -878,16 +875,17 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     }
     const original = archive();
     if (host.legacy && change.forgotten) await host.prefs.set(legacyForgottenKey(change.forgotten), true);
-    const forgottenRevision = change.forgotten && stateWriterId();
     const clear = change.action === 'session' ? change.site : undefined;
     const clearRevision = clear || change.action === 'logout' ? stateWriterId() : undefined;
     const owner = change.session?.owner;
+    const revision = stateWriterId();
+    const credentialOwner = change.forgotten ?? change.remember?.username;
+    const { sessionParts, rollbackLogin, selectAccount } = await import('./auth/login-commit.ts');
     const result = await writer.commit((latest, context) => {
       if ((original.storageGeneration ?? 0) !== (latest.storageGeneration ?? 0) ||
           change.action !== 'forget' && !sameProfile(original, latest) ||
           change.action === 'login' && (!owner || !valid() || loginFence(owner, latest) !== change.credentialRevision) ||
-          change.fence !== undefined && change.fence !== sessionFence(change.site, latest)) return abort;
-      if (change.action === 'login') context.cancelIf(() => !valid());
+          change.fence !== undefined && change.fence !== replacementFence(change.site, latest)) return abort;
       const previous = latest.auth?.session ?? emptySession(latest.active.prefs.route);
       const credentials = change.remember || change.forgotten
         ? editCredentials(latest.auth?.credentials, change.remember, change.forgotten) : latest.auth?.credentials ?? null;
@@ -903,20 +901,27 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
         case 'login':
         case 'logout': {
           session = change.reduceSession?.(previous) ?? emptySession(active.prefs.route);
-          const selected = selectAccount(latest, session.owner, session.route);
+          const selected = selectAccount(latest, session.owner, session.route, now());
           active = selected.record;
           inactive = [...selected.profiles];
           break;
         }
       }
-      return { ...latest, active, inactive, auth: { session, credentials },
+      const parts = sessionParts.filter(part => session[part] !== previous[part]);
+      const next = { ...latest, active, inactive, auth: { session, credentials },
+        ...(parts.length && { sessionRevisions: { ...latest.sessionRevisions, ...fromEntries(parts.map(part => [part, revision])) } }),
         ...(clearRevision && { sessionClearRevisions: clear ? { ...latest.sessionClearRevisions, [clear]: clearRevision } :
           fromEntries(sessionSiteIds.map(site => [site, clearRevision])) }),
-        ...(forgottenRevision && { credentialRevisions: { ...latest.credentialRevisions, [change.forgotten!]: forgottenRevision },
-          forgotten: [...new Set([...latest.forgotten ?? [], change.forgotten!])] }),
-        ...(change.action === 'login' || change.action === 'logout' ? { legacySessionHandled: true } : {}) };
+        ...(credentialOwner && { credentialRevisions: { ...latest.credentialRevisions, [credentialOwner]: revision } }),
+        ...(change.forgotten && { forgotten: [...new Set([...latest.forgotten ?? [], change.forgotten])] }),
+        ...(change.action === 'login' || change.action === 'logout' ? {
+          legacySessionHandled: true, loginCommit: change.action === 'login' ? revision : undefined,
+        } : {}) };
+      if (change.action === 'login') context.cancelIf(() => !valid(), rollbackLogin(latest, next, change.remember));
+      return next;
     });
-    if (!result) return false;
+    if (!result || change.action === 'login' && (result.loginCommit !== revision ||
+        (change.remember ? revision : forgetRevision(owner!, original)) !== forgetRevision(owner!, result))) return false;
     activate();
     network?.installSession?.(result.auth!.session);
     network?.installCredentials?.(result.auth!.credentials);
@@ -948,9 +953,10 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     const revision = epoch;
     const step = await action();
     if (!network?.records && step.step === 'success') {
+      const { selectAccount } = await import('./auth/login-commit.ts');
       const committed = await writer.commit(latest => {
         if (epoch !== revision || !current()) return abort;
-        const selected = selectAccount(latest, step.username, route);
+        const selected = selectAccount(latest, step.username, route, now());
         return { ...latest, active: selected.record, inactive: [...selected.profiles] };
       });
       if (committed) automaticPublish();
@@ -990,6 +996,8 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     legacyMigrationBlocked = head.legacyMigrationBlocked ?? false;
     legacySessionHandled = head.legacySessionHandled ?? false;
     sessionClearRevisions = head.sessionClearRevisions;
+    loginCommit = head.loginCommit;
+    sessionRevisions = head.sessionRevisions;
     auxiliary = head.auxiliary;
     saved = normalizeSaved(head.active, now());
     profiles = new Map();
@@ -1015,7 +1023,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     if (readOnly) {
       await network?.restore(saved.prefs.route, saved.account?.username ?? (legacySessionHandled ? null : undefined));
       authRecords = network?.records?.();
-      writer.restore(loaded, archive());
+      writer.restore(loaded, normalizeArchive(archive()));
       return;
     }
     const migrationDone = host.legacy && await host.prefs.get(legacyMigrationDone) === true;
@@ -1153,7 +1161,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
       try { await restoreInitial(); }
       catch (error) { if (error !== startupReset && error !== staleWrite) throw error; }
       await customNotices?.init?.();
-      if (saved.account && !saved.explicitCohort) saved = { ...saved, prefs: { ...saved.prefs, cohort: inferredCohort(saved.account.studentId ?? saved.account.username) } };
+      saved = normalizeArchive(archive()).active;
       while (pendingReset || pendingStateChange) {
         const notice = pendingReset;
         pendingReset = undefined;
@@ -1228,22 +1236,9 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
       const term = source().term;
       const seed = JSON.stringify([draftOwner, ++draftNumber]);
       const id = Number.parseInt(hashText(seed), 36).toString(16).padStart(8, '0');
-      await publishAfter(editProfile(record => {
-        const before = record.overlay;
-        if (op.op === 'undo') {
-          if (record.overlayUndo?.term !== term) throw new Error('没有可以撤销的课表修改');
-          record.overlay = record.overlayUndo.before;
-          record.overlayUndo = undefined;
-        } else {
-          const base = slotsForTerm(record, term);
-          const current = termOverlay(before, term);
-          const list = op.op === 'reset' ? [] : changeOverlay(current, op.op === 'ack' ? base : applyOverlay(base, current).slots, op, id);
-          record.overlay = { version: 2, terms: { ...before.terms, [term]: list } };
-          record.overlayUndo = { term, before };
-        }
-        if (op.op === 'reset') record.edited = [...new Set([...record.edited ?? [], 'overlay:' + term])];
-        return record;
-      }));
+      const { editOverlay } = await import('./timetable/edit.ts');
+      // 撤销不进暂停重试队列：重放时撤掉的会是之后那次修改（撤销快照只保留最近一次）。
+      await publishAfter(editProfile(record => editOverlay(record, term, slotsForTerm(record, term), op, id), undefined, op.op !== 'undo'));
     },
     exportOverlay: () => JSON.stringify(source().overlay, null, 2),
     async importOverlay(raw) {
@@ -1264,7 +1259,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
       await init();
       if (value !== null && !validDay(value)) throw new Error('请输入有效的开学日期');
       const term = source().term, date = value === null ? null : mondayOf(value);
-      await publishAfter(editProfile(record => ({ ...record, termStarts: { ...record.termStarts, [term || record.term]: date } })));
+      await publishAfter(editProfile(record => ({ ...record, termStarts: { ...record.termStarts, [term || record.term]: date } }), undefined, 'termStart:' + term));
     },
     exportIcs(opts) {
       const active = store.get();
@@ -1284,18 +1279,6 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
   }
 
   let mcpHandler: Promise<ReturnType<typeof createMcpHandler>> | undefined;
-  async function mcpApp(view: CoreApp) {
-    const input: CsvInputs = { ...options.mcpCsv };
-    if (options.mcpFiles) {
-      const files = options.mcpFiles, { csvEnv, csvKinds } = await import('./import/csv-workflow.ts');
-      for (const kind of csvKinds) {
-        const path = files.getEnv(csvEnv[kind]);
-        if (path) input[kind] = await files.readFile(path);
-      }
-    }
-    return Object.keys(input).length ? view.data!.csvView(input) : view;
-  }
-
   function calculate(grades: AppState['grades'], opts: GradeQuery) {
     const state = store.get();
     const scheme = state.schemes.find(item => item.id === opts.scheme);
@@ -1333,8 +1316,9 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
         await init();
         await network?.auth.logout(opts);
         if (network?.records) return;
+        const { selectAccount } = await import('./auth/login-commit.ts');
         await writer.commit(latest => {
-          const selected = selectAccount(latest, null);
+          const selected = selectAccount(latest, null, latest.active.prefs.route, now());
           return { ...latest, active: selected.record, inactive: [...selected.profiles], legacySessionHandled: true };
         });
         automaticPublish();
@@ -1433,8 +1417,9 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
         const { importBase64Grades } = await import('./import/index.ts');
         if (revision !== epoch) throw new Error('账号或模式已变更，请重新导入成绩单');
         const { grades, notes } = importBase64Grades(name, base64);
+        // 与 useSource 同一重试键：之后改用教务成绩时，失败待重试的导入不再被重放。
         await editProfile(record => ({ ...record, gradeSource: 'import', imported: { name, notes, grades } }),
-          (latest = archive()) => sameProfile(original, latest));
+          (latest = archive()) => sameProfile(original, latest), 'gradeSource');
         return { count: grades.length, notes };
       },
       async useSource(gradeSource) {
@@ -1442,7 +1427,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
         await editProfile(record => {
           if (gradeSource === 'import' && !record.imported) throw new Error('请先导入成绩单');
           return { ...record, gradeSource };
-        });
+        }, undefined, 'gradeSource');
       },
     },
     rooms: {
@@ -1454,7 +1439,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
           else favorites.delete(id);
           return { ...record, prefs: { ...record.prefs, roomFavorites: [...favorites] },
             edited: [...new Set([...record.edited ?? [], 'roomFavorites'])] };
-        });
+        }, undefined, 'roomFavorite:' + id);
       },
       search: query => live(async () => {
         const { searchRooms } = await import('./rooms/search.ts');
@@ -1574,10 +1559,11 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     update: {
       async check() {
         await init();
-        const revision = epoch, updateRevision = saved.updateCheckRevision;
+        const revision = epoch, initial = archive(), updateRevision = initial.active.updateCheckRevision;
         const update = !demo && source().prefs.updateChannel !== 'off' && modules.update ? await modules.update.check() : null;
-        await writer.refresh();
-        if (revision !== epoch || updateRevision !== saved.updateCheckRevision || source().prefs.updateChannel === 'off') return null;
+        const latest = writer.archiveAt(await writer.load());
+        if (revision !== epoch || demo || !sameProfile(initial, latest) || updateRevision !== latest.active.updateCheckRevision ||
+            latest.active.prefs.updateChannel === 'off') return null;
         patch({ update });
         return update;
       },
@@ -1585,15 +1571,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     widgets: { async publish() { await init(); await publish(); } },
     mcp: {
       handle(message) {
-        mcpHandler ??= import('./mcp/index.ts').then(m => {
-          const view = assembleApp(host, options, () => demo);
-          let prepared: ReturnType<typeof mcpApp> | undefined;
-          return m.createMcpHandler(view, async () => {
-            await view.init();
-            prepared ??= mcpApp(view).catch(error => { prepared = undefined; throw error; });
-            return prepared;
-          });
-        });
+        mcpHandler ??= import('./mcp/index.ts').then(m => m.createLocalMcp(assembleApp(host, options, () => demo), options));
         return mcpHandler.then(handle => handle(message));
       },
     },

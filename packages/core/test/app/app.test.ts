@@ -687,7 +687,7 @@ test('R5-6：来回切换学期时只恢复该学期的真实同步记录', asyn
   assert.deepEqual(reopened.state.get().sync.schedule, { status: 'stale', at: null });
   assert.deepEqual(reopened.state.get().sync.exams, { status: 'stale', at: null });
   assert.deepEqual(record.widgets.at(-1)?.sessions, []);
-  assert.equal(record.widgets.at(-1)?.coveredThrough, null);
+  assert.equal(record.widgets.at(-1)?.coveredThrough, '2027-01-24', '仍在已确认的旧学期范围内');
 
   await select(first, '2026-09-07');
   await app.widgets.publish();

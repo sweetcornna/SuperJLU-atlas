@@ -54,7 +54,16 @@ export function makeCasHost() {
     if (written !== null) await put(name, value);
     return written;
   };
-  return { ...fixture, attempts };
+  const publish = host.widget.publish, schedule = host.notify.schedule;
+  const bases: { effect: 'widget' | 'notify'; basis: number | undefined; accepted: boolean }[] = [];
+  function checkBasis(effect: 'widget' | 'notify', basis: number | undefined) {
+    const accepted = basis === undefined || basis === rev('core_state');
+    bases.push({ effect, basis, accepted });
+    if (!accepted) throw { code: 'conflict', message: '快照依据的修订已失效' };
+  }
+  host.widget.publish = async (value, basis) => { checkBasis('widget', basis); return publish(value); };
+  host.notify.schedule = async (value, basis) => { checkBasis('notify', basis); return schedule(value); };
+  return { ...fixture, attempts, bases };
 }
 
 export function makeSchool() {

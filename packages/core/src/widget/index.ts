@@ -13,12 +13,12 @@ export const defaultWidgetStyle: WidgetStyle = {
   strings: { today: '今日课表', next: '下一节课', empty: '今天没有课', exams: '考试安排' },
 };
 export function widgetSnapshot(now: Date, calendar: Calendar | null, sessions: Session[], exams: Exam[],
-  confirmedWeeks?: number, style = defaultWidgetStyle): WidgetSnapshot {
+  confirmedWeeks?: number, style = defaultWidgetStyle, window?: { boundary: string | null; coveredThrough: string | null }): WidgetSnapshot {
   const start = localISO(now);
   const day = start.slice(0, 10), today = day + 'T00:00:00';
-  const termBoundary = calendar?.termStart && calendar.weeks ? addDays(calendar.termStart, calendar.weeks * 7) : null;
+  const termBoundary = window ? window.boundary : calendar?.termStart && calendar.weeks ? addDays(calendar.termStart, calendar.weeks * 7) : null;
   const end = termBoundary && termBoundary + 'T00:00:00';
-  let coveredThrough = calendar?.termStart && calendar.termStart <= day && confirmedWeeks
+  let coveredThrough = window ? window.coveredThrough : calendar?.termStart && calendar.termStart <= day && confirmedWeeks
     ? addDays(calendar.termStart, confirmedWeeks * 7 - 1) : null;
   if (coveredThrough) {
     for (const session of sessions) {
