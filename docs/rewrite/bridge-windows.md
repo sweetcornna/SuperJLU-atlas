@@ -18,13 +18,14 @@ chrome.webview.postMessage({ id: 3, op: 'ui.ready', args: [] })
 {"event":{"type":"command","name":"open-tab:schedule"}}
 ```
 
-`on(listener)` 由前端注册，同一个消息监听器分发 `data.event`。窗口发出 `resume`、`pause`、`network`、`colorScheme`、`deepLink` 和 `command`。`ui.ready` 后宿主撤去启动遮罩，并发送初始联网状态、待处理深链接和托盘命令。托盘的「打开课表」与「同步」会唤醒已有窗口或重建 WebView。MSIX 注册 `superjlu://` 协议。同时运行多个桌面启动命令会激活已有窗口。
+`on(listener)` 由前端注册，同一个消息监听器分发 `data.event`。窗口发出 `resume`、`pause`、`network`、`colorScheme`、`deepLink`、`command`、`storeChanged` 和 `storageReset`。`ui.ready` 后宿主撤去启动遮罩，并发送恢复提示及其他待处理事件。托盘的「打开课表」与「同步」会唤醒已有窗口或重建 WebView。MSIX 注册 `superjlu://` 协议。同时运行多个桌面启动命令会激活已有窗口。
 
 | 操作 | Windows 行为 |
 | --- | --- |
 | `info` | 报告系统版本、环境、主题、动效偏好和可用能力。桌面为 `windows`，CLI 和 MCP 为 `headless`。 |
 | `http.request` | 系统 WinHTTP 和证书库。关闭 Cookie 管理和自动重定向。WinHTTP 无客户端 HTTP 响应缓存。头名小写，同名头各为一项，保留同名值的顺序。不同名称的头使用 WinHTTP 导出的顺序。整体超时涵盖传输及读取响应体。WinHTTP 解压 gzip/deflate，按解压后字节数检查 `maxBytes`，缺省 24 MiB。Brotli 等未解码响应及超限响应均返回 `io`。 |
 | `store.get/set/delete/list` | 加密 KV，支持 `null`、布尔、字符串、数值、数组和对象。键名按契约校验。 |
+| `store.getVersioned/compareAndSet` | 声明 `store-cas`。每个键从修订号 0 开始，成功写入和删除各递增 1。CAS 失配返回 `null`。删除保留加密空记录和修订号。 |
 | `prefs.get/set` | 键和值的格式与 `store` 一致，偏好文件以明文 JSON 保存。 |
 | `legacy.list/read` | 使用相对于旧数据根目录的斜杠路径。读普通文件为 base64 字节，读 `.enc` 为解密后的 base64 字节。缺失返回 `null`。 |
 | `image.decodeGray` | WIC 解 JPEG 或 PNG。像素为每行连续的 8 位灰度。传入 `{mask: "rgb-lt-50"}` 时按未预乘的三个颜色通道取值，全部小于 50 输出 0，其余输出 255。 |
@@ -34,6 +35,7 @@ chrome.webview.postMessage({ id: 3, op: 'ui.ready', args: [] })
 | `notify.permission/show/schedule` | MSIX 使用 Windows Toast，便携版使用带应用图标的 Shell 通知。批量重排保存加密计划，托盘进程运行期间投递。无偏移的 ISO 时间按北京时间解释，显式偏移按传入值解释。通知点击可以发出 `deepLink`。 |
 | `widget.publish` | 托盘接收 v2、上海时区的快照，保存加密副本，显示今日课表和下一节课。`widgets` 启用共享核心的快照发布。`tray` 声明托盘入口。 |
 | `ui.setChrome/ready/setBadge` | 更新原生底色、标题栏和任务栏角标。颜色接受 `#RGB` 与 `#RRGGBB`。首次就绪记录启动毫秒数。 |
+| `ui.failed` | 撤去启动遮罩并记录阶段和错误短码。页面重新加载时恢复遮罩并重新等待启动结果。 |
 | `ui.haptic`、`back.handled` | 返回 `unsupported`。 |
 
 无窗口模式提供 HTTP、存储、迁移、图像、剪贴板和就绪操作。文件对话框、外链、托盘、通知和任务栏角标只在桌面可用。
@@ -46,7 +48,7 @@ chrome.webview.postMessage({ id: 3, op: 'ui.ready', args: [] })
 
 窗口和 WebView2 环境异步启动。应用、CLI 与 MCP 共用持久的 `webview2` 用户数据目录。任务栏最小化或关闭窗口时，WebView2 进入低内存状态并尝试挂起。托盘菜单的「仅保留托盘」彻底释放 WebView2，之后继续从原生课表快照显示课程并投递提醒。
 
-到下一个学期边界或快照生成日起第 14 天的北京时间零点，托盘临时启动隐藏核心，从本地数据重新生成快照和提醒，再关闭 WebView2。启动时独立读取两份加密缓存，损坏的文件留到下次成功发布时替换。
+快照包含 `coveredThrough` 时，托盘在覆盖结束后显示「打开 SuperJLU 更新课表」。预约刷新取覆盖末日次日与学期边界中较早的北京时间零点。旧快照从生成日算 14 天。到期后托盘启动隐藏核心，从本地数据重新生成快照和提醒，再关闭 WebView2。启动时独立读取两份加密缓存，损坏的缓存留到下次成功发布时替换。
 
 定时提醒的待投递内容和已投递 ID 一起加密保存。系统暂时无法接收时，到点后 10 分钟内可以补发。便携版逐条提交气泡，Shell 报告气泡已显示后才接受对应的点击链接。
 
@@ -60,14 +62,16 @@ chrome.webview.postMessage({ id: 3, op: 'ui.ready', args: [] })
 - 旧版目录为 `%USERPROFILE%\.config\jlu-toolkit`。`XDG_CONFIG_HOME` 有值时读取其下的 `jlu-toolkit`。迁移仅打开旧数据用于读取。
 - 已读本机 UV 缓存的 keyring 25.7.0 源码 `keyring/backends/Windows.py` 和仓库的 `jlu_toolkit/secure_store.py`。keyring 用 `CRED_TYPE_GENERIC`，主条目 `TargetName=jlu-toolkit`、`UserName=storage-key`。服务同名凭据冲突时，`_resolve_credential` 查找 `TargetName=storage-key@jlu-toolkit`。值是 32 字节密钥的 base64 文本。Windows 后端写 UTF-16 字节，旧条目读取兼容 UTF-8；写入数据长度按 UTF-16 code unit 计算。Atlas 以同种编码写入自己的服务名。
 - `JLUT1` 文件为 `"JLUT1" + nonce[12] + ciphertext + tag[16]`。AES-256-GCM 的 AAD 是 UTF-8 编码的 `jlu-toolkit:<name>`，旧文件使用不带扩展名的记录名。测试向量由 Python `cryptography` 生成，使用固定公开测试密钥。
+- Windows 主存储的版本头包含 `SJW1`、8 字节小端修订号、4 字节小端写入进程 ID 和 1 字节存在标记。头的 base64 编码加入 AES-GCM 的 AAD。已存在的 JLUT1 记录从修订号 1 开始，第一次更新时换用新格式。
+- 启动发现 Atlas 主密钥缺失或主存储密文损坏后，将旧密文移到 `storage-quarantine/<批次>/`。界面就绪后收到 `storageReset`，核心保存提示后清除宿主的待通知标记。恢复期间暂停旧版迁移。
 
 ## CLI 与 MCP
 
-`superjlu.exe mcp` 通过隐藏 WebView2 读取 UTF-8，每行一个 JSON-RPC 消息，回复各占一行，诊断走 stderr。其余参数传给 `core.cli.run(argv, io)`，支持 `out`、`err`、`prompt` 和退出码。Windows GUI 子系统允许启动时没有控制台窗口。使用 MCP 客户端或程序化调用时传入 stdio 管道。PowerShell 交互调用若要等待程序退出，可用 `Start-Process -NoNewWindow -Wait`。
+`superjlu.exe mcp` 通过隐藏 WebView2 读取 UTF-8，每行一个 JSON-RPC 消息，回复各占一行，诊断走 stderr。MCP 可读取 `JLU_SCHEDULE_CSV`、`JLU_GRADES_CSV` 和 `JLU_EXAMS_CSV` 指向的文件。CLI 支持本地 CSV 文件或标准输入，并能把 UTF-8 输出写入指定文件。Windows GUI 子系统允许启动时没有控制台窗口。程序化调用传入 stdio 管道。PowerShell 交互调用若要等待程序退出，可用 `Start-Process -NoNewWindow -Wait`。
 
 CMake 将 `packages/core/dist/core.iife.js` 编入隐藏页。页面先建立 `globalThis.host`，再调用 `globalThis.SuperJLUCore.createSuperJLU`，初始化后运行 CLI 或 MCP。Windows CI 对同一份 IIFE 发起真实 CLI 帮助以及 MCP 初始化、工具列表请求。
 
-Windows 记录核心存档读入时的文件标识和最后写入时间。CLI 和 MCP 写入后发出窗口消息，GUI 核对磁盘版本，再重建核心并读入新存档。提交时在进程间锁内比较版本，冲突以 `io` 返回，避免旧快照覆盖已提交的数据。原子替换前先刷新临时文件内容。冻结契约目前只支持整份存档写入，同时修改时需要核心提供合并与重新提交。
+各进程在同一登录会话的 `Local\\` 命名互斥体内比较修订号并提交。临时文件刷新完成后，修订号与密文一起原子替换。各进程通过 `ReadDirectoryChangesW` 监视存储目录，用记录里的进程 ID 过滤自己的提交，再把其他进程写入的键名送给核心。界面保留当前页，核心读入新存档并合并改动。GUI 的单实例激活与 CLI、MCP 的运行相互独立。
 
 ## 构建与测试
 
@@ -82,6 +86,8 @@ apps/windows/packaging/package.ps1 -Exe build/windows-release/Release/superjlu.e
 构建从 `packages/core/src/allowlist.ts` 的 `HOST_ALLOWLIST` 生成 C++ 表。使用 `ATLAS_DEBUG_BRIDGE=ON` 构建后，可显式传入 `--simulator <数据目录> <端口>`。这时所有原生 HTTP 请求只允许 `http://127.0.0.1:<端口>`，并由真实核心将学校请求映射到该端口。普通启动继续使用核心生成的白名单。发布版去掉测试页面、模拟器入口和测试脚本。
 
 Windows Actions 运行原生测试、WebView2 桥接自测、真实核心模拟器验收与内存启动对照，并上传截图和测试结果。浏览器参数对照以不同文件名启动同一 EXE，通过 runner 的机器策略给该文件配置实验参数，并从 WebView2 实际命令行记录生效项。
+
+模拟器验收通过 Playwright 控制真实 WebView2 的账号密码、微信码、主题菜单和侧栏。冷启动用新数据目录，登录计时从提交密码到成功提示，全量同步计时到完成提示及侧栏同步时间。页面切换在七页均加载后计时，从课表走到更多再返回，每页等两次渲染帧。托盘计时从启动隐藏 WebView2 前开始，到快照发布及加密写盘后结束。稳态内存取完成导航后静置 5 秒的应用及子进程工作集和私有字节总和。各项跑 5 次取中位数，截图和样本保存在 Windows CI 的 `windows-shell-evidence`。
 
 ```powershell
 python -m pip install cryptography keyring==25.7.0 psutil

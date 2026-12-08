@@ -37,6 +37,20 @@ void test_tray_state(const fs::path& dir) {
     const auto tombstone = Storage(dir / L"shared-revisions", {}, service).get_versioned(L"core_state");
     expect(tombstone.revision == 3 && !tombstone.present && tombstone.value.ValueType() == JsonValueType::Null,
            L"deletion revision was lost across reopen");
+    const auto encoded = read_file(old_path).value();
+    for (size_t offset = 0; offset < 17; ++offset) {
+        auto changed = encoded;
+        changed[offset] ^= 1;
+        atomic_write(old_path, changed);
+        bool rejected = false;
+        try {
+            cli.get_versioned(L"core_state");
+        } catch (const HostError& error) {
+            rejected = std::wstring_view(error.code) == L"crypto";
+        }
+        expect(rejected, L"modified version header accepted");
+    }
+    atomic_write(old_path, encoded);
     std::cout << "store-cas legacy JLUT1 and persistent tombstone revisions passed\n";
 
     auto snapshot = object({{L"v", num(2)}, {L"timezone", str(L"Asia/Shanghai")},

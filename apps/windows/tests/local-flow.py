@@ -168,14 +168,24 @@ def run(exe, base, backend):
         text=True, encoding="utf-8", capture_output=True, timeout=30,
     )
     assert fixture.returncode == 0 and "SUMMARY:迁移教务课程" in ics.read_text(encoding="utf-8"), fixture
-    rows = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params":
-            {"name": "courses_in_week", "arguments": {"week": 1}}}
-    csv.write_text(csv.read_text(encoding="utf-8-sig").replace("迁移教务课程", "MCP 私有 CSV"), encoding="utf-8-sig")
+    stdin = subprocess.run(
+        [exe, "--local-cli", root, "ics", "-", "--first-monday", "2026-12-07"],
+        input=csv.read_text(encoding="utf-8-sig"), text=True, encoding="utf-8",
+        capture_output=True, timeout=30,
+    )
+    assert stdin.returncode == 0 and "SUMMARY:迁移教务课程" in stdin.stdout, stdin
+    rows = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+        "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                  "io.modelcontextprotocol/clientCapabilities": {}},
+        "name": "courses_in_week", "arguments": {"week": 1},
+    }}
+    mcp_csv = base / "MCP 私有课表.csv"
+    mcp_csv.write_text(csv.read_text(encoding="utf-8-sig").replace("迁移教务课程", "MCP 私有 CSV"),
+                       encoding="utf-8-sig")
     mcp = subprocess.run([exe, "--local-cli", root, "mcp"], input=json.dumps(rows) + "\n",
                          text=True, encoding="utf-8", capture_output=True, timeout=30,
-                         env=dict(os.environ, JLU_SCHEDULE_CSV=str(csv)))
+                         env=dict(os.environ, JLU_SCHEDULE_CSV=str(mcp_csv)))
     assert mcp.returncode == 0 and "MCP 私有 CSV" in mcp.stdout, mcp
-    csv.write_text(csv.read_text(encoding="utf-8-sig").replace("MCP 私有 CSV", "迁移教务课程"), encoding="utf-8-sig")
     print("PASS R3-21 CLI CSV/ICS and MCP CSV environment path", flush=True)
 
     snapshots = root / "tray/store/v-snapshot.enc"
