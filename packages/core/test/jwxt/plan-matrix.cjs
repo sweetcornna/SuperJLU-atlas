@@ -9,7 +9,7 @@ const groupRows = [
 const matrix = [];
 for (const [label, grades, match, substituteMatch] of [
   ['同课程号', [grade('ENG201')], true, true],
-  ['不同号且同名唯一', [grade('ENG101')], false, true],
+  ['不同号且同名唯一', [grade('ENG101')], true, true],
   ['同名多条不同号', [grade('ENG301', 80), grade('ENG101')], false, true],
   ['成绩无课程号', [grade('')], true, true],
 ]) {

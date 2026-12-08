@@ -41,7 +41,8 @@ export function resolvePlanCourses(courses: PlanCourse[], grades: PlanGrade[], s
   const selected = new Set(slots.map(slot => slot.name));
   return courses.map((course, index) => {
     const sameName = course.name && !repeated.has(course.name) ? byName.get(course.name) : undefined;
-    const grade = matches[index] ?? (sameName && (!course.code || !sameName.code) ? take(sameName) : undefined);
+    // 课名在方案与成绩两侧都唯一时才按课名补齐（课程号随培养方案修订变化时与 v1 一致）；同名多门不借用。
+    const grade = matches[index] ?? (sameName ? take(sameName) : undefined);
     const score = course.score || grade?.scoreText || '';
     return { course, score, term: course.term || grade?.term || '', status: courseStatus(course, score, selected) };
   });
