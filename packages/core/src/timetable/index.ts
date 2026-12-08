@@ -111,22 +111,12 @@ export function carryOccurrences(original: TimetableSlot, weeks: number[]): Reco
 
 export const schoolSlotBaseId = (id: string): string => id.replace(/:weeks:[\d,]+$/, '');
 
-function splitSchoolSlots(slots: TimetableSlot[]): TimetableSlot[] {
-  const seen = new Set<string>();
-  const shared = new Set<string>();
-  for (const { id } of slots) {
-    if (seen.has(id)) shared.add(id);
-    seen.add(id);
-  }
-  if (!shared.size) return slots;
-  const segments = new Set<string>();
-  return flatMap(slots, slot => {
-    if (!shared.has(slot.id)) return [slot];
-    const id = `${slot.id}:weeks:${slot.weeks.join(',')}`;
-    if (segments.has(id)) return [];
-    segments.add(id);
-    return [{ ...slot, id }];
-  });
+export function splitSchoolSlots(slots: TimetableSlot[]): TimetableSlot[] {
+  const counts = new Map<string, number>();
+  for (const { id } of slots) counts.set(id, (counts.get(id) ?? 0) + 1);
+  if (counts.size === slots.length) return slots;
+  const segments = slots.map(slot => counts.get(slot.id) === 1 ? slot : { ...slot, id: `${slot.id}:weeks:${slot.weeks}` });
+  return [...new Map(segments.map(slot => [slot.id, slot])).values()];
 }
 
 export function applyAdjustments(slots: TimetableSlot[], adjustments: TimetableAdjustment[]) {

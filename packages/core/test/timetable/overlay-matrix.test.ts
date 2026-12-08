@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createSuperJLU } from '../../src/index.ts';
+import type { StateArchive } from '../../src/state.ts';
 import { makeHost, makeSchool } from '../app/fake.ts';
 
 const term = '2026-2027-1';
@@ -63,7 +64,7 @@ const matrix: { shape: string; sibling?: typeof first; rows: readonly [Row, Row,
 ];
 
 function fixture(sibling?: typeof first, migrated?: string) {
-  const { host, record } = makeHost();
+  const { host, record, values } = makeHost();
   const school = makeSchool();
   const siblings = sibling ? [sibling] : [];
   school.responses.cxxszhxqkb = [first, ...siblings];
@@ -72,7 +73,7 @@ function fixture(sibling?: typeof first, migrated?: string) {
     read: async () => Buffer.from(migrated).toString('base64'),
   };
   const open = () => createSuperJLU(host, { client: school.client, now: at });
-  return { school, siblings, record, open, app: open() };
+  return { school, siblings, record, values, open, app: open() };
 }
 
 type App = ReturnType<typeof createSuperJLU>;
@@ -207,10 +208,12 @@ for (const segment of [later, sameRoom]) test(`C8-5 / R12-1：${segment.JASMC}�
 });
 
 test('R12-1：详情及所有周修改针对第 3 周选中的同教室分段', async () => {
-  const { app, school, open } = fixture(sameRoom);
+  const { app, school, open, values } = fixture(sameRoom);
   await app.sync.all();
   const visibleIds = () => [1, 3].map(week => app.schedule.week(week)[0]!.slotId);
   const ids = visibleIds();
+  assert.equal(new Set(ids).size, 2);
+  assert.deepEqual((values.get('core_state') as StateArchive).active.schoolSlots.map(slot => slot.id), ids);
   const clicked = app.state.get().slots.find(slot => slot.id === ids[1]);
   assert.deepEqual(clicked?.weeks, [3, 4]);
   school.responses.cxxszhxqkb = [sameRoom, first];
@@ -234,6 +237,7 @@ test('R12-1：升级前的共享 ID 按保存周次归属，另一段沿用旧 I
   const saved = app.schedule.exportOverlay();
   school.responses.cxxszhxqkb = [sameRoom];
   await app.sync.module('schedule');
+  assert.equal(app.state.get().slots.length, 1);
   const reopened = open();
   await reopened.init();
   assert.deepEqual(snapshot(reopened), expected('改34*'));

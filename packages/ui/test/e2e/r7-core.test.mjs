@@ -47,7 +47,7 @@ async function open(t, earlierWeeks = []) {
 test('R12-1 同教室分段课点开第 8 周，所有周修改只作用于第 8–9 周', async t => {
   const page = await open(t, [7]);
   await page.locator('.course', { hasText: '原课名' }).click();
-  assert.equal(await page.locator('.course-detail').getByText('第8-9周', { exact: true }).count(), 1);
+  await page.locator('.course-detail').getByText('第8-9周', { exact: true }).waitFor();
   await page.getByRole('button', { name: '修改', exact: true }).click();
   await page.getByLabel('课程名').fill('后半段课程');
   await page.getByRole('button', { name: '保存', exact: true }).click();
