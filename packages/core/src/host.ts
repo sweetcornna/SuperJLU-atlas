@@ -47,7 +47,7 @@ export interface WidgetSnapshot {
   timezone: 'Asia/Shanghai';
   termStart: string | null;          // 第 1 周周一 YYYY-MM-DD
   termBoundary?: string | null;      // v1.2：本学期结束后的第一天 YYYY-MM-DD，供宿主预约跨学期刷新
-  coveredThrough?: string | null;    // v1.3：sessions 实际覆盖到的最后一天 YYYY-MM-DD（上海时间，含当天）；晚于它宿主应提示"打开 SuperJLU 更新课表"，不能显示"今天没有课"
+  coveredThrough?: string | null;    // v1.3：sessions 实际覆盖到的最后一天 YYYY-MM-DD（上海时间，含当天）；晚于它宿主应提示"打开 SuperJLU 更新课表"，不能显示"今天没有课"。null 或缺省 = 从今天起没有已确认的覆盖（同样提示更新，绝不能当作"无限期"）
   // 剩余学期（至 termBoundary）的课程实例（已合并调课与个人修改），按开始时间排序；原生只做筛选与排版，不做业务计算
   sessions: { start: string; end: string; title: string; place: string; teacher?: string; periods: [number, number]; color: string; week: number }[];
   exams: { start: string; end: string; title: string; place: string }[];
