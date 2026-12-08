@@ -9,8 +9,10 @@ export function classNotifications(sessions: Session[], minutes: number | null, 
   return flatMap(sessions, session => {
     if (!session.start || session.adjusted?.kind === 'cancelled') return [];
     const at = new Date(Date.parse(session.start + '+08:00') - minutes * 60_000);
+    const end = session.end ? Date.parse(session.end + '+08:00') : NaN;
     return at > now ? [{
       id: 'class-' + hashText(JSON.stringify([session.slotId, session.start])), at: localISO(at),
+      ...(Number.isFinite(end) ? { expiresAt: localISO(new Date(end)) } : {}),
       title: session.name, body: [session.start.slice(11, 16), session.place].filter(Boolean).join(' · '),
       threadId: 'class-reminders', deepLink: 'superjlu://tab/schedule',
     }] : [];

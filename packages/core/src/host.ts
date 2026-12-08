@@ -40,7 +40,12 @@ export type Capability = 'widgets' | 'tray' | 'notifications' | 'schedule-notifi
   | 'share' | 'haptics' | 'background-sync' | 'legacy-import' | 'menu-bar' | 'browser-picker' | 'biometric'
   | 'store-cas';                       // v1.3：实现了 store.getVersioned / compareAndSet（多进程一致性）
 
-export interface NotificationSpec { id: string; at: string /* ISO 本地时间 */; title: string; body: string; threadId?: string; deepLink?: string; }
+export interface NotificationSpec {
+  id: string; at: string /* ISO 本地时间 */; title: string; body: string; threadId?: string; deepLink?: string;
+  // v1.4：过了这个时间（ISO 本地时间）就不再投递。上课提醒 = 下课时间——电脑休眠唤醒、系统推迟闹钟后不补发已经上完的课；
+  // 在 at 与 expiresAt 之间迟到的投递照常发出（正文本身写的是开课时刻与地点）。能设过期时间的系统接口（Windows ScheduledToast.ExpirationTime 等）照此设置。缺省 = 不过期。
+  expiresAt?: string;
+}
 
 export interface WidgetSnapshot {
   v: 2;                              // 版本；原生侧必须校验
