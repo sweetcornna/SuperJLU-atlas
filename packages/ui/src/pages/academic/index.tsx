@@ -155,7 +155,7 @@ function Loading() {
   );
 }
 
-export default function AcademicPage(_: PageProps) {
+function Body() {
   const st = state.value, c = st.completion, og = st.officialGpa;
   const [filter, setFilter] = useState<CourseFilter>('all');
   const [open, setOpen] = useState<Set<string>>(() => new Set());
@@ -245,4 +245,9 @@ export default function AcademicPage(_: PageProps) {
       )}
     </div>
   );
+}
+
+/** Shell 每次切 tab 都会重渲染所有已访问的页面；固定返回同一个 vnode 让 Preact 跳过，Body 只随自己读的 signal 更新。 */
+export default function AcademicPage(_: PageProps) {
+  return useMemo(() => <Body />, []);
 }

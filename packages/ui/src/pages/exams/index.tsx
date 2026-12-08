@@ -48,7 +48,7 @@ function ListSkeleton() {
   );
 }
 
-export default function ExamsPage(_: PageProps) {
+function Body() {
   const st = state.value, now = clock.value, app = ctx.app;
   const views = useMemo(() => sortExams(st.exams.map(e => examView(e, now))), [st.exams, now]);
   const sync = st.sync.exams;
@@ -101,4 +101,9 @@ export default function ExamsPage(_: PageProps) {
       )}
     </div>
   );
+}
+
+/** Shell 每次切 tab 都会重渲染所有已访问的页面；固定返回同一个 vnode 让 Preact 跳过，Body 只随自己读的 signal（state、clock）更新。 */
+export default function ExamsPage(_: PageProps) {
+  return useMemo(() => <Body />, []);
 }

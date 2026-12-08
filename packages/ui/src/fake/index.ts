@@ -109,7 +109,7 @@ export function createSuperJLU(host: HostBridge, opts: FakeOptions = {}): SuperJ
   const syncedAt = '2026-10-27T07:42:00';
   const initial: AppState = {
     ready: false, demo: seed === 'demo',
-    account: seed === 'empty' ? null : { username: 'zhangsan2124', studentId: '21240101', name: '张三' },
+    account: seed === 'empty' ? null : { username: 'zhangsan2124', studentId: '2024010101', name: '张三' },
     savedAccounts: seed === 'empty' ? [] : ['zhangsan2124'],
     session: { jwxt: seed === 'empty' ? 'none' : seed === 'error' ? 'expired' : 'ok', vpn: 'none', checkedAt: seed === 'empty' ? null : syncedAt },
     login: { step: 'idle' }, vpnLogin: { step: 'idle' },
@@ -289,7 +289,7 @@ export function createSuperJLU(host: HostBridge, opts: FakeOptions = {}): SuperJ
         step({ step: 'verifying' });
         await wait();
         if (!/^\d{6}$/.test(code) || code === '000000') return step({ step: 'code-sent', error: '验证码不正确，请到「智慧吉大」查看最新的统一身份认证消息' });
-        if (key === 'login') set({ account: { username: user, studentId: '21240101', name: '张三' }, savedAccounts: [...new Set([...state.get().savedAccounts, user])], session: { ...state.get().session, jwxt: 'ok', checkedAt: nowIso() } });
+        if (key === 'login') set({ account: { username: user, studentId: '2024010101', name: '张三' }, savedAccounts: [...new Set([...state.get().savedAccounts, user])], session: { ...state.get().session, jwxt: 'ok', checkedAt: nowIso() } });
         else set({ session: { ...state.get().session, vpn: 'ok' } });
         const r = step({ step: 'success', username: user });
         if (key === 'login') void app.sync.all();
@@ -470,6 +470,9 @@ export function createSuperJLU(host: HostBridge, opts: FakeOptions = {}): SuperJ
     },
     settings: {
       async set(k, v) {
+        // 与核心 setSetting 一致：入学年级校验；设为 null 表示"按学号推断"
+        if (k === 'cohort' && v !== null && (!Number.isInteger(v) || Number(v) < 1900 || Number(v) > 2099)) throw new Error('请填写四位入学年份');
+        if (k === 'cohort' && v === null) { const a = state.get().account, m = /^(19\d{2}|20\d{2})\d+$/.exec(a?.studentId ?? a?.username ?? ''); v = (m ? Number(m[1]) : null) as typeof v; }
         set({ prefs: { ...state.get().prefs, [k]: v } });
         if (k === 'theme') await host.prefs.set('theme', v).catch(() => {});
       },
