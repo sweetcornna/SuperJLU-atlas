@@ -16,7 +16,7 @@ if (!ok) throw Object.assign(new Error(error.message), { code: error.code })
 
 请求 ID 使用数字或字符串。操作名采用 `host.ts` 的点分名称。参数按声明位置放在数组中，方法没有参数时传 `[]`。二进制统一用标准 base64。成功返回 `{id, ok: true, result}`。没有返回值时 `result` 是 `null`。失败返回 `{id, ok: false, error: {code, message}}`。
 
-`on(listener)` 在前端通过 `window.addEventListener('superjlu:host-event', callback)` 实现，`event.detail` 是 `HostEvent`。Apple 原生发送 `resume`、`pause`、`network`、`colorScheme`、`deepLink`、`command`、`storeChanged` 和 `storageReset`。在初始化时发现档案重置，宿主先派发 `storageReset`，再回复触发检测的存储请求。其他暂存事件在 `ui.ready` 后派发。WebContent 终止时，宿主重新载入包内首页。
+`on(listener)` 在前端通过 `window.addEventListener('superjlu:host-event', callback)` 实现，`event.detail` 是 `HostEvent`。Apple 原生发送 `resume`、`pause`、`network`、`colorScheme`、`deepLink`、`command`、`storeChanged` 和 `storageReset`。初始化时，宿主在核心开始读取 `core_state` 后派发待处理的 `storageReset`，再回复存储请求。核心持久化重置提示后，宿主清除待处理标记。其他暂存事件在 `ui.ready` 后派发。WebContent 终止时，宿主重新载入包内首页。
 
 前端画好启动失败页后发送 `ui.failed(code, reason?)`。宿主撤下遮罩，在日志记录阶段和可选的错误短码，保留 WebView 内的重启和诊断按钮。页面执行 `location.reload()` 时重新显示遮罩，等待下一次 `ui.ready` 或 `ui.failed`。主页面载入后 8 秒仍未就绪时也撤下遮罩，有页面内容则直接显示，无内容则显示本机启动错误。
 
@@ -51,19 +51,31 @@ macOS 导航栏快捷键 ⌘1 至 ⌘7 分别发出 `open-tab:schedule`、`open-
 
 `JLUT1` 文件依次为 5 字节标识、12 字节 nonce、密文、16 字节认证标签。AES-256-GCM 的 AAD 是 UTF-8 `jlu-toolkit:<name>`。Atlas 使用服务 `io.github.sweetcornna.superjlu` 和账户 `storage-key`。macOS 旧版从 `jlu-toolkit/storage-key` 读取 Python keyring 保存的 base64 主密钥，`.enc` 的 AAD 名称取文件名去掉扩展名。旧版钥匙串可能弹出 macOS 授权。应用的 v2 登录钥匙串访问控制信任 App 主程序和其内置 CLI。
 
-iOS 使用 `AfterFirstUnlockThisDeviceOnly`。App 使用私有访问组保存 `storage-key`，首次加载时把旧版本的主密钥从共享组迁入私有组。Widget 只有共享访问组的权限，用于读取 `widget-snapshot`。档案目录排除出备份。 [Apple 钥匙串共享说明](https://developer.apple.com/documentation/security/sharing-access-to-keychain-items-among-a-collection-of-apps)
+iOS 使用 `AfterFirstUnlockThisDeviceOnly`。从共享组迁移时，宿主在写锁内核对活动档案能被哪把密钥解密。读回私有组密钥并验证原密文后才清除旧条目。两把密钥分别用于不同活动记录时保留两把密钥并报告错误。Widget 通过共享组读取 `widget-snapshot`。档案目录排除出备份。macOS 把实际密钥所在的钥匙串路径记到档案目录，以后始终查询该钥匙串。旧档案会在用原密钥成功解密后建立绑定。旧档案还未绑定且找不到原密钥时，返回 `crypto` 并保留档案。 [Apple 钥匙串说明](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains)
 
-两端都声明 `store-cas`。读写在档案的 `store.lock` 上短暂获取 `flock`，CAS 在同一次持锁期间比较并提交。每条 `SJRV1` 记录同时写入修订号和 AES-GCM 密文，修订号参与认证。旧 `JLUT1` 记录从修订号 0 读起，下次写入自动使用新格式。删除写入带修订号的空记录，`store.list()` 跳过这些记录。一个实例写入后发出档案对应的 Darwin 通知，其他实例比较文件标记并上报改变的名称。
+两端都声明 `store-cas`。修改档案的操作在 `store.lock` 上获取 `flock`。正常读取使用原子写入的记录，档案代次发生变化时重读。每条 `SJRV1` 记录把修订号和密文一起提交，修订号也参与 AES-GCM 认证。代次和序号分别占 21 位和 32 位，可用 JavaScript 安全整数传输。旧 `JLUT1` 记录从修订号 0 读起。删除写入带修订号的空记录，`store.list()` 跳过空记录。
 
-主密钥缺失或密文认证失败时，将整个 `store` 目录原子移至 `quarantine-<reason>-<UUID>` 并清除旧小组件快照。空档案会保留可读取的隔离记录修订号，旧的 CAS 读数随隔离而失效。宿主发送 `storageReset`，理由为 `key-missing` 或 `corrupt`。重新登录的提示由前端统一呈现。
+宿主先原子更新 `store-state.json`，记下新代次、待送达原因和隔离目标，再把 `store` 移入隔离目录。进程中途退出时，下次取得写锁后完成移动。隔离后，各记录从新代次开始，损坏的头部和过期归档都不影响 CAS。宿主清理旧快照并向已注册的核心交付提示。核心把提示持久化到 `core_state` 后接手，用户确认再清除。到期隔离档案在应用就绪时清理。核心提交忘记账号操作或删除 `core_state` 时清理隔离档案。
 
-快照必须是 v2 和上海时区。iOS 对大于 32 KiB 的 JSON 使用 LZFSE。没有时区后缀的时间按上海解析。快照会在上海午夜、课程起止和有效期截止时切换显示。旧快照省略 `coveredThrough` 时默认覆盖生成日起 14 天。新快照按 `coveredThrough` 覆盖到该上海日期结束，显式 `null` 表示没有覆盖截止日期。如果另有 `termBoundary`，按已知截止时间中较早者过期。过期后小组件和菜单栏提示“打开 SuperJLU 更新课表”，空间受限的圆形锁屏组件显示“待更新”，Dock 角标清空。WidgetKit 在钥匙串首次解锁前暂不可读时请求 15 分钟后刷新，新快照发布也会触发刷新。
+应用同时监听 Darwin 通知、`store` 和档案父目录。记录原子替换、目录创建和隔离都会触发文件标记比较。报告变化的记录名，目录换代后重新安装监听。
 
-两端将完整提醒计划保存在加密 KV，并登记最早的 64 条可用名额。iOS 进入前台及 BGAppRefresh 唤醒时续排，macOS 定时续排并在唤醒或时钟变动时重算。`notify.schedule` 返回 `{coveredThrough, scheduled, remaining}`，覆盖时间为最后一条已登记提醒的上海本地时间。 [Apple 后台任务文档](https://developer.apple.com/documentation/uikit/using-background-tasks-to-update-your-app)
+快照使用 v2 和上海时区。iOS 对大于 32 KiB 的 JSON 使用 LZFSE。没有时区后缀的时间按上海解析。已确认覆盖持续到 `coveredThrough` 当天结束，同时受 `termBoundary` 限制。覆盖缺省、为 `null` 或已过期时，空状态提示“打开 SuperJLU 更新课表”。未知覆盖时已知课程照常显示，课程起止与跨日仍可刷新视图。圆形锁屏组件用“待更新”作为短文案。WidgetKit 在钥匙串首次解锁前暂不可读时请求 15 分钟后刷新，新快照发布也会触发刷新。
+
+两端将完整提醒计划保存在加密 KV，并按可用名额登记最早的提醒，最多 64 条。续排比较系统已有请求的时间和内容，对变化的同 ID 请求也做替换。返回的 `{coveredThrough, scheduled, remaining}` 来自系统确认后的请求，覆盖时间使用上海本地时间。iOS 进入前台及 BGAppRefresh 唤醒时续排。收到后台唤醒就先申请下一次，在续排成功后调整或取消。macOS 定时续排，在唤醒或时钟变动时重算。 [Apple 后台任务文档](https://developer.apple.com/documentation/uikit/using-background-tasks-to-update-your-app)
 
 macOS 旧版导入优先读取当前进程的 `$XDG_CONFIG_HOME/jlu-toolkit`，Finder 启动时探测 `~/.config/jlu-toolkit` 和 `~/Library/Application Support/jlu-toolkit`。Finder 启动的进程通常没有终端 shell 的变量。自定义目录可在 `~/.config/jlu-toolkit` 使用指向实际目录的符号链接，宿主只解析目录根的链接。目录探测、文件读取和钥匙串授权在后台串行执行，同一进程只读取一次旧密钥。
 
-iOS App、Widget 和 macOS App 各自打包隐私清单。三者用系统单调时间测量本机操作耗时，声明 `35F9.1`。文件访问仅检查类型、路径和备份属性，源码没有读取文件时间戳、可用磁盘空间或直接调用 UserDefaults。清单声明无追踪及开发者数据收集。凭据只在本机持久化，登录请求直接发给学校认证系统。 [Apple Required Reason API 说明](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitype)
+iOS App、Widget 和 macOS App 各自打包隐私清单。三者用系统单调时间测量本机操作耗时，声明 `35F9.1`。iOS App 读取容器内档案的文件元数据，声明 `C617.1`。导出核验读取 IPA 的 Mach-O 导入符号和 Objective-C 选择器，并逐个检查 App、Widget 及随包库使用的必填用途 API。清单声明无追踪及开发者数据收集。凭据只在本机持久化，登录请求直接发给学校认证系统。 [Apple Required Reason API 说明](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitype)
+
+## 各端共用的存储和小组件约定
+
+- S1 仅在档案绑定的钥匙串、Keystore 或凭据库经有限退避重试确认缺少密钥，或者密文认证失败时隔离，并发出 `storageReset`。服务暂不可用、搜索列表变动、设备锁定或 IPC 失败等暂时问题经有限退避仍失败时，保留数据并返回 `crypto`。
+- S2 保留包装密钥。迁移数据密钥时先从目标位置读回密钥并解密现有密文，验证成功后清理旧条目。
+- S3 在记录头以外持久化档案代次。修订号由代次和记录序号组成，重置使之前读取的修订号全部失效。
+- S4 隔离时持久化待送达提示。等核心确认已经收到提示或用户确认后清除。进程中途退出时，下次启动继续送达。
+- S5 隔离档案保留 30 天。“忘记账号”和用户主动重置同时清理隔离档案。
+- S6 `WidgetSnapshot.coveredThrough` 为 `null` 或缺省表示从今天起没有已确认覆盖。继续显示已知的个人课程，空状态使用“打开 SuperJLU 更新课表”。
+- S7 接收进程同时监听文件和父目录变化，可发现原子替换及目录隔离，写方的主动通知作为补充。
 
 ## CLI 与 MCP
 
@@ -79,7 +91,7 @@ macOS App、CLI 和长驻 MCP 可同时读取同一档案。App 和普通 CLI �
 
 CLI 接受显式文件路径与标准输入 `-`，原样读取 CSV 字节，输出用 UTF-8 原子写入普通文件。路径以启动 CLI 的工作目录解析，支持 `~`。禁止向 Atlas 档案、旧版档案、`~/.ssh` 和用户钥匙串目录写入，检查以解析符号链接后的路径为准。MCP 通过 `JLU_SCHEDULE_CSV`、`JLU_GRADES_CSV`、`JLU_EXAMS_CSV` 读取启动者指定的普通文件。
 
-以 `argv: ["mcp"]` 启动命令时，外壳构造核心后将每行 UTF-8 JSON-RPC 消息交给 `core.mcp.handle`。每条响应各占 stdout 一行，诊断走 stderr，通知可无响应。空档案首次读取仍会由原生存储创建 `store.lock`。普通 CLI 的无窗口宿主支持 HTTP、加密和偏好、旧版导入、灰度以及快照写入。界面、通知、剪贴板、文件选择等窗口相关操作返回 `unsupported`。单建 `superjlu` target 用于开发，运行时使用 App 包内的副本以找到核心。
+以 `argv: ["mcp"]` 启动命令时，外壳构造核心后将每行 UTF-8 JSON-RPC 消息交给 `core.mcp.handle`。每条响应各占 stdout 一行，诊断走 stderr，通知可无响应。MCP 只读路径不创建锁文件，也不迁移、隔离或重写档案。普通 CLI 的无窗口宿主支持 HTTP、加密和偏好、旧版导入、灰度以及快照写入。界面、通知、剪贴板、文件选择等窗口相关操作返回 `unsupported`。单建 `superjlu` target 用于开发，运行时使用 App 包内的副本以找到核心。
 
 ## 构建与验证
 
