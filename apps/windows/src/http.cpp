@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <memory>
 
 namespace atlas {
@@ -62,11 +63,12 @@ public:
         return count_;
     }
 
-    void read(Bytes& body) {
+    void read(Bytes& body, uint64_t max_bytes) {
         for (;;) {
             const DWORD count = wait(WinHttpReadData(handle(), chunk_.data(),
                                                    static_cast<DWORD>(chunk_.size()), nullptr));
             if (!count) break;
+            require(count <= max_bytes - body.size(), L"io", L"解压后 HTTP 响应超出字节上限");
             body.insert(body.end(), chunk_.begin(), chunk_.begin() + count);
         }
     }
@@ -130,13 +132,16 @@ JsonArray response_headers(HINTERNET request) {
     return headers;
 }
 
-HINTERNET session() {
+HINTERNET session(bool simulator) {
     // The session owns the process-wide connection pool. Windows releases it at process exit,
     // after stopping workers that may still have requests in flight.
     static const auto handle = WinHttpOpen(nullptr, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
         WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, WINHTTP_FLAG_ASYNC);
-    check_http(handle != nullptr, L"初始化 WinHTTP 失败");
-    return handle;
+    static const auto loopback = WinHttpOpen(nullptr, WINHTTP_ACCESS_TYPE_NO_PROXY,
+        WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, WINHTTP_FLAG_ASYNC);
+    const auto selected = simulator ? loopback : handle;
+    check_http(selected != nullptr, L"初始化 WinHTTP 失败");
+    return selected;
 }
 
 bool header_name(std::wstring_view name) {
@@ -146,16 +151,16 @@ bool header_name(std::wstring_view name) {
 }
 }  // namespace
 
-bool allowed_host(std::wstring_view host, bool debug) {
+bool allowed_host(std::wstring_view host) {
     const auto name = lowercase(host);
-    if (debug && name == L"127.0.0.1") return true;
     return std::any_of(atlas_hosts.begin(), atlas_hosts.end(), [&](auto rule) {
         return rule.starts_with(L"*.") ? (name.size() > rule.size() - 1 && name.ends_with(rule.substr(1)))
                                         : name == rule;
     });
 }
 
-JsonObject http_request(const JsonObject& input, bool debug, SteadyClock::time_point started) {
+JsonObject http_request(const JsonObject& input, std::optional<uint16_t> simulator_port,
+                        SteadyClock::time_point started) {
     const auto url = input.GetNamedString(L"url");
     require(std::wstring_view(url).find(L'\0') == std::wstring_view::npos, L"denied", L"无效的 URL");
     const auto method = input.GetNamedString(L"method");
@@ -168,9 +173,12 @@ JsonObject http_request(const JsonObject& input, bool debug, SteadyClock::time_p
     require(WinHttpCrackUrl(url.c_str(), url.size(), 0, &parts) &&
             (parts.nScheme == INTERNET_SCHEME_HTTP || parts.nScheme == INTERNET_SCHEME_HTTPS) &&
             parts.dwUserNameLength == 0 && parts.dwPasswordLength == 0 &&
-            parts.lpszHostName && allowed_host({parts.lpszHostName, parts.dwHostNameLength}, debug),
+            parts.lpszHostName,
             L"denied", L"HTTP 目标不在允许名单中");
     const std::wstring host(parts.lpszHostName, parts.dwHostNameLength);
+    require(simulator_port ? (host == L"127.0.0.1" && parts.nPort == *simulator_port &&
+                              parts.nScheme == INTERNET_SCHEME_HTTP) : allowed_host(host),
+            L"denied", L"HTTP 目标不在允许名单中");
     std::wstring path = parts.dwUrlPathLength
         ? std::wstring(parts.lpszUrlPath, parts.dwUrlPathLength) : L"/";
     if (parts.dwExtraInfoLength) {
@@ -183,7 +191,10 @@ JsonObject http_request(const JsonObject& input, bool debug, SteadyClock::time_p
     require(timeout > 0 && timeout <= INT_MAX, L"denied", L"无效的 HTTP 超时时间");
     const auto deadline = started + std::chrono::milliseconds(static_cast<int>(timeout));
     if (deadline <= SteadyClock::now()) http_error(ERROR_WINHTTP_TIMEOUT, L"HTTP 整体超时");
-    Internet connection(WinHttpConnect(session(), host.c_str(), parts.nPort, 0), WinHttpCloseHandle);
+    const auto max_bytes = input.GetNamedNumber(L"maxBytes", 24 * 1024 * 1024);
+    require(max_bytes >= 0 && max_bytes <= 9007199254740991.0 && std::trunc(max_bytes) == max_bytes,
+            L"denied", L"无效的 HTTP 响应字节上限");
+    Internet connection(WinHttpConnect(session(simulator_port.has_value()), host.c_str(), parts.nPort, 0), WinHttpCloseHandle);
     check_http(static_cast<bool>(connection), L"创建 HTTP 连接失败");
     const DWORD flags = parts.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0;
     Internet request(WinHttpOpenRequest(connection.get(), method.c_str(), path.c_str(), nullptr,
@@ -192,6 +203,9 @@ JsonObject http_request(const JsonObject& input, bool debug, SteadyClock::time_p
     DWORD disabled = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES;
     check_http(WinHttpSetOption(request.get(), WINHTTP_OPTION_DISABLE_FEATURE, &disabled, sizeof(disabled)),
                L"禁用 HTTP Cookie 和重定向失败");
+    DWORD decompression = WINHTTP_DECOMPRESSION_FLAG_ALL;
+    check_http(WinHttpSetOption(request.get(), WINHTTP_OPTION_DECOMPRESSION, &decompression, sizeof(decompression)),
+               L"启用 HTTP 响应解压失败");
     DWORD auto_logon = WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH;
     check_http(WinHttpSetOption(request.get(), WINHTTP_OPTION_AUTOLOGON_POLICY, &auto_logon, sizeof(auto_logon)),
                L"禁用自动发送 Windows 凭据失败");
@@ -222,7 +236,7 @@ JsonObject http_request(const JsonObject& input, bool debug, SteadyClock::time_p
         WINHTTP_HEADER_NAME_BY_INDEX, &status, &status_size, WINHTTP_NO_HEADER_INDEX), L"查询 HTTP 状态失败");
     const auto received = response_headers(operation.handle());
     Bytes response;
-    if (method != L"HEAD") operation.read(response);
+    if (method != L"HEAD") operation.read(response, static_cast<uint64_t>(max_bytes));
     using Milliseconds = std::chrono::duration<double, std::milli>;
     return object({
         {L"status", num(status)}, {L"url", str(url)}, {L"headers", received}, {L"body", str(base64(response))},

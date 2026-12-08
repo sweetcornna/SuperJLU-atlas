@@ -63,7 +63,7 @@ async function run() {
     check(info.platform === 'windows' && info.debug, '宿主标识错误');
     check(['tray', 'notifications', 'schedule-notifications', 'file-save', 'file-pick', 'legacy-import']
       .every(item => info.capabilities.includes(item)), '能力声明不完整');
-    check(!info.capabilities.includes('widgets'), '台历使用 Windows 托盘');
+    check(info.capabilities.includes('widgets'), '托盘需要启用课表快照发布');
   });
   await test('ui.setChrome', () => call('ui.setChrome', {
     colorScheme: info?.colorScheme ?? 'light', background: info?.colorScheme === 'dark' ? '#262624' : '#faf9f5'
@@ -100,6 +100,9 @@ async function run() {
   await test('HTTP 白名单、网页 CSP', async () => {
     await errorCode('denied', 'http.request', {
       method: 'GET', url: 'http://example.invalid/', headers: [], timeoutMs: 1000
+    });
+    await errorCode('denied', 'http.request', {
+      method: 'GET', url: 'http://127.0.0.1:1/', headers: [], timeoutMs: 1000
     });
     let blocked = false;
     try { await fetch(local + '/page-must-not-fetch'); } catch { blocked = true; }

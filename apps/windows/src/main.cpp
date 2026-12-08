@@ -8,7 +8,10 @@
 
 #include <shlwapi.h>
 #include <shellapi.h>
+#include <sj_theme.h>
 #include <winrt/Windows.Networking.Connectivity.h>
+#include <winrt/Windows.ApplicationModel.h>
+#include <winrt/Windows.ApplicationModel.Activation.h>
 #include <wrl.h>
 
 #include <algorithm>
@@ -32,9 +35,10 @@ constexpr UINT wake_worker = WM_APP + 3;
 constexpr UINT activate_window = WM_APP + 4;
 constexpr UINT network_changed = WM_APP + 5;
 constexpr UINT fatal_window = WM_APP + 6;
+constexpr UINT open_external = WM_APP + 7;
 constexpr ULONG_PTR app_link = 0x534a4c55;
-constexpr COLORREF light_background = RGB(250, 249, 245);
-constexpr COLORREF dark_background = RGB(38, 38, 36);
+constexpr COLORREF light_background = SJ_COLORREF(SJ_LIGHT_BG);
+constexpr COLORREF dark_background = SJ_COLORREF(SJ_DARK_BG);
 constexpr auto millis100ns = 10'000ULL;
 constexpr bool debug_build = ATLAS_DEBUG_BRIDGE != 0;
 
@@ -181,7 +185,9 @@ struct Work {
 struct Options {
     bool headless = false;
     fs::path test_dir;
-    std::wstring test_port;
+    std::optional<uint16_t> simulator_port;
+    bool test_page = false;
+    bool start_in_tray = false;
     JsonArray argv;
     std::wstring link;
 };
@@ -219,6 +225,8 @@ public:
           storage_(root_, options_.test_dir.empty() ? legacy_root() : root_ / L"legacy",
               options_.test_dir.empty() ? std::wstring(app_service) : root_.filename().wstring(),
               options_.test_dir.empty() ? std::wstring(legacy_service) : root_.filename().wstring() + L".Legacy"),
+          tray_storage_(root_ / L"tray", {}, options_.test_dir.empty() ? std::wstring(app_service) :
+              root_.filename().wstring()),
           system_dark_(system_dark()), background_(system_dark_ ? dark_background : light_background),
           link_(options_.link), worker_replies_(std::make_shared<WorkerReplies>()) {
         FILETIME start{}, exit{}, kernel{}, user{};
@@ -230,7 +238,7 @@ public:
 
     ~App() {
         if (network_token_.value) NetworkInformation::NetworkStatusChanged(network_token_);
-        if (controller_) controller_->Close();
+        close_webview();
         std::scoped_lock guard(worker_replies_->lock);
         worker_replies_->window = nullptr;
     }
@@ -242,7 +250,7 @@ public:
         wc.lpfnWndProc = window_proc;
         wc.hInstance = instance;
         wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-        wc.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+        wc.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(1));
         wc.lpszClassName = name;
         check_win(RegisterClassExW(&wc) != 0, L"io", L"注册应用窗口失败");
         HWND parent = options_.headless ? HWND_MESSAGE : nullptr;
@@ -250,22 +258,35 @@ public:
         const auto dpi = GetDpiForSystem();
         RECT bounds{0, 0, MulDiv(1000, dpi, 96), MulDiv(700, dpi, 96)};
         AdjustWindowRectExForDpi(&bounds, style, FALSE, 0, dpi);
+        if (!options_.start_in_tray) start_webview();
         const auto created = CreateWindowExW(0, name, L"SuperJLU Atlas", style, CW_USEDEFAULT, CW_USEDEFAULT,
             bounds.right - bounds.left, bounds.bottom - bounds.top, parent, nullptr, instance, this);
         check_win(created != nullptr, L"io", L"创建应用窗口失败");
         worker_replies_->window = window_;
+        if (startup_failed_) PostMessageW(window_, fatal_window, 0, 0);
 
         if (!options_.headless) {
             taskbar_created_ = RegisterWindowMessageW(L"TaskbarCreated");
             taskbar_button_created_ = RegisterWindowMessageW(L"TaskbarButtonCreated");
+            WNDCLASSW mask_class{};
+            mask_class.lpfnWndProc = mask_proc;
+            mask_class.hInstance = instance;
+            mask_class.lpszClassName = L"SuperJLU.Atlas.StartupMask";
+            check_win(RegisterClassW(&mask_class), L"io", L"注册启动遮罩失败");
+            mask_ = CreateWindowExW(0, mask_class.lpszClassName, nullptr, WS_CHILD, 0, 0, 0, 0,
+                                    window_, nullptr, instance, this);
+            check_win(mask_ != nullptr, L"io", L"创建启动遮罩失败");
             SetEvent(window_created_.get());
             apply_color(system_dark_, background_);
-            ShowWindow(window_, SW_SHOWNORMAL);
+            if (!options_.start_in_tray) ShowWindow(window_, SW_SHOWNORMAL);
         }
-        start_webview();
         if (!options_.headless) {
-            tray_ = std::make_unique<Tray>(window_);
+            tray_ = std::make_unique<Tray>(window_, packaged_app());
             tray_->add();
+            if (const auto saved = tray_storage_.get(L"snapshot", true); saved.ValueType() == JsonValueType::Object)
+                tray_->publish(saved.GetObject());
+            if (const auto saved = tray_storage_.get(L"reminders", true); saved.ValueType() == JsonValueType::Array)
+                replace_notifications(saved.GetArray(), false);
             SetTimer(window_, tray_timer, 15000, nullptr);
             network_token_ = NetworkInformation::NetworkStatusChanged(
                 NetworkStatusChangedEventHandler([target = window_](const auto&) {
@@ -296,6 +317,7 @@ private:
             return true;
         }
         check_win(result == WAIT_OBJECT_0 + 1, L"io", L"等待应用实例失败");
+        if (options_.start_in_tray) return false;
         const auto other = FindWindowW(name.c_str(), nullptr);
         if (other) {
             DWORD pid = 0;
@@ -312,6 +334,8 @@ private:
     }
 
     void start_webview() {
+        webview_starting_ = true;
+        webview_started_ = utc_now();
         const auto profile = root_ / L"webview2";
         const auto callback = Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
             [this](HRESULT status, ICoreWebView2Environment* environment) {
@@ -320,6 +344,7 @@ private:
                     return S_OK;
                 }
                 environment_.copy_from(environment);
+                environment_ready_ = utc_now();
                 const auto callback = Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
                     [this](HRESULT result, ICoreWebView2Controller* controller) {
                         if (FAILED(result) || !controller) {
@@ -327,6 +352,7 @@ private:
                             return S_OK;
                         }
                         try {
+                            webview_starting_ = false;
                             install(controller);
                         } catch (const winrt::hresult_error& error) {
                             startup_error(error.code());
@@ -341,14 +367,14 @@ private:
                 return S_OK;
             });
         const auto options = Microsoft::WRL::Make<CoreWebView2EnvironmentOptions>();
-        // App traffic is exclusively through the WinHTTP bridge.
-        options->put_AdditionalBrowserArguments(L"--disable-background-networking");
+        options->put_AreBrowserExtensionsEnabled(FALSE);
         const auto status = CreateCoreWebView2EnvironmentWithOptions(nullptr, profile.c_str(), options.Get(), callback.Get());
         if (FAILED(status)) startup_error(status);
     }
 
     void install(ICoreWebView2Controller* controller) {
         controller_.copy_from(controller);
+        controller_ready_ = utc_now();
         winrt::check_hresult(controller->get_CoreWebView2(web_.put()));
         controller2_ = controller_.as<ICoreWebView2Controller2>();
         winrt::check_hresult(controller->put_IsVisible(FALSE));
@@ -363,6 +389,11 @@ private:
         winrt::check_hresult(settings->put_IsStatusBarEnabled(FALSE));
         auto settings3 = settings.as<ICoreWebView2Settings3>();
         winrt::check_hresult(settings3->put_AreBrowserAcceleratorKeysEnabled(FALSE));
+        const auto settings4 = settings.as<ICoreWebView2Settings4>();
+        winrt::check_hresult(settings4->put_IsPasswordAutosaveEnabled(FALSE));
+        winrt::check_hresult(settings4->put_IsGeneralAutofillEnabled(FALSE));
+        // Only embedded resources load in WebView2. External URLs open in the system browser.
+        winrt::check_hresult(settings.as<ICoreWebView2Settings8>()->put_IsReputationCheckingRequired(FALSE));
 
         winrt::check_hresult(web_.as<ICoreWebView2_22>()->AddWebResourceRequestedFilterWithRequestSourceKinds(
             L"*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL));
@@ -381,15 +412,16 @@ private:
                     }
                 }).Get(), &token));
 
-        const auto navigation = [](bool frame) {
+        const auto navigation = [this](bool frame) {
             return Callback<ICoreWebView2NavigationStartingEventHandler>(
-                [frame](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* args) {
+                [this, frame](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* args) {
                     LPWSTR acquired = nullptr;
                     const auto result = args->get_Uri(&acquired);
                     if (FAILED(result)) return result;
                     const std::wstring_view url(acquired);
                     const bool allowed = url.starts_with(origin) ||
                         (frame && (url == L"about:blank" || url == L"about:srcdoc"));
+                    if (!allowed) external_navigation(url);
                     CoTaskMemFree(acquired);
                     return args->put_Cancel(!allowed);
                 });
@@ -397,7 +429,12 @@ private:
         winrt::check_hresult(web_->add_NavigationStarting(navigation(false).Get(), &token));
         winrt::check_hresult(web_->add_FrameNavigationStarting(navigation(true).Get(), &token));
         winrt::check_hresult(web_->add_NewWindowRequested(Callback<ICoreWebView2NewWindowRequestedEventHandler>(
-            [](ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs* args) {
+            [this](ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs* args) {
+                LPWSTR url = nullptr;
+                const auto hr = args->get_Uri(&url);
+                if (FAILED(hr)) return hr;
+                if (!std::wstring_view(url).starts_with(origin)) external_navigation(url);
+                CoTaskMemFree(url);
                 return args->put_Handled(TRUE);
             }).Get(), &token));
         winrt::check_hresult(web_->add_PermissionRequested(Callback<ICoreWebView2PermissionRequestedEventHandler>(
@@ -431,13 +468,17 @@ private:
             }).Get(), &token));
         auto url = std::wstring(origin);
         if (options_.headless) url += L"__atlas/headless/index.html";
-        else if (!options_.test_dir.empty()) url += L"__atlas/test/index.html?port=" + options_.test_port;
+        else if constexpr (debug_build) {
+            if (options_.test_page) url += L"__atlas/test/index.html?port=" + std::to_wstring(*options_.simulator_port);
+            else if (options_.simulator_port) url += L"?atlas-simulator=" + std::to_wstring(*options_.simulator_port);
+        }
         winrt::check_hresult(web_->Navigate(url.c_str()));
     }
 
     void startup_error(HRESULT status) {
-        error_code_ = status;
-        PostMessageW(window_, fatal_window, 0, 0);
+        error_code_ = FAILED(status) ? status : E_FAIL;
+        startup_failed_ = true;
+        if (window_) PostMessageW(window_, fatal_window, 0, 0);
     }
 
     void launch_error() {
@@ -469,7 +510,16 @@ private:
     }
 
     void command(std::wstring_view name) {
-        event(object({{L"type", str(L"command")}, {L"name", str(name)}}));
+        auto payload = object({{L"type", str(L"command")}, {L"name", str(name)}});
+        if (ready_) event(payload);
+        else pending_commands_.push_back(payload);
+    }
+
+    void external_navigation(std::wstring_view url) {
+        if (!options_.headless && (url.starts_with(L"https://") || url.starts_with(L"http://"))) {
+            external_urls_.emplace_back(url);
+            PostMessageW(window_, open_external, 0, 0);
+        }
     }
 
     void emit_link() {
@@ -497,6 +547,7 @@ private:
             constexpr DWORD dark_title_bar = 20;
             DwmSetWindowAttribute(window_, dark_title_bar, &enabled, sizeof(enabled));
             InvalidateRect(window_, nullptr, TRUE);
+            InvalidateRect(mask_, nullptr, TRUE);
         }
         if (controller2_) winrt::check_hresult(controller2_->put_DefaultBackgroundColor(browser_color(background)));
         if (web_) {
@@ -513,32 +564,83 @@ private:
         if (!options_.headless) GetClientRect(window_, &bounds);
         winrt::check_hresult(controller_->put_Bounds(bounds));
         sync_visibility();
+        if (mask_ && !ready_) {
+            SetWindowPos(mask_, HWND_TOP, 0, 0, bounds.right, bounds.bottom, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        }
     }
 
     void sync_visibility() {
-        if (controller_ && !options_.headless)
-            winrt::check_hresult(controller_->put_IsVisible(ready_ && IsWindowVisible(window_) && !IsIconic(window_)));
+        if (!controller_ || options_.headless) return;
+        const bool visible = IsWindowVisible(window_) && !IsIconic(window_);
+        winrt::check_hresult(controller_->put_IsVisible(visible));
+        if (visible == webview_visible_) return;
+        webview_visible_ = visible;
+        const auto web = web_.as<ICoreWebView2_19>();
+        winrt::check_hresult(web->put_MemoryUsageTargetLevel(visible ?
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL : COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW));
+        if (visible) winrt::check_hresult(web->Resume());
+        else if (!pending_workers_ && requests_.empty()) suspend_webview();
+    }
+
+    void suspend_webview() {
+        if (!web_ || !ready_ || webview_visible_) return;
+        winrt::check_hresult(web_.as<ICoreWebView2_3>()->TrySuspend(
+            Callback<ICoreWebView2TrySuspendCompletedHandler>([](HRESULT, BOOL) { return S_OK; }).Get()));
+    }
+
+    void close_webview() {
+        if (controller_) controller_->Close();
+        web_ = nullptr;
+        controller2_ = nullptr;
+        controller_ = nullptr;
+        environment_ = nullptr;
+        ready_ = false;
+        webview_visible_ = false;
+        online_.reset();
+    }
+
+    void release_to_tray() {
+        if (webview_starting_ || dispatching_ || pending_workers_ || !requests_.empty()) {
+            release_requested_ = true;
+            return;
+        }
+        release_requested_ = false;
+        close_webview();
+        ShowWindow(window_, SW_HIDE);
     }
 
     void activate() {
+        release_requested_ = false;
         ShowWindow(window_, IsIconic(window_) ? SW_RESTORE : SW_SHOW);
         SetForegroundWindow(window_);
+        if (!controller_ && !webview_starting_) start_webview();
         sync_visibility();
     }
 
     void mark_ready() {
         if (ready_) return;
         ready_ = true;
+        if (mask_) ShowWindow(mask_, SW_HIDE);
         const auto elapsed = (utc_now() - started_) / millis100ns;
-        const auto line = "process_start_to_ui_ready_ms=" + std::to_string(elapsed) + "\n";
+        const auto line = first_ready_ ? "process_start_to_ui_ready_ms=" + std::to_string(elapsed) + "\n" :
+            "webview_reopen_to_ui_ready_ms=" + std::to_string((utc_now() - webview_started_) / millis100ns) + "\n";
+        first_ready_ = false;
         atomic_write(root_ / (options_.headless ? L"startup-headless.log" : L"startup.log"), line);
         OutputDebugStringA(line.c_str());
+        if (!options_.headless) {
+            atomic_write(root_ / L"webview-startup.log",
+                "environment_ms=" + std::to_string((environment_ready_ - webview_started_) / millis100ns) +
+                "\ncontroller_ms=" + std::to_string((controller_ready_ - environment_ready_) / millis100ns) +
+                "\npage_ms=" + std::to_string((utc_now() - controller_ready_) / millis100ns) + "\n");
+        }
         sync_visibility();
         if (!options_.headless) {
             if (GetActiveWindow() == window_) event(object({{L"type", str(L"resume")}}));
             update_badge();
             emit_network();
             emit_link();
+            for (const auto& payload : pending_commands_) event(payload);
+            pending_commands_.clear();
         }
     }
 
@@ -546,16 +648,19 @@ private:
         if (taskbar_ready_ && badge_) set_badge(window_, *badge_);
     }
 
-    void replace_notifications(const JsonArray& values) {
+    void replace_notifications(const JsonArray& values, bool persist = true) {
         std::vector<std::pair<uint64_t, JsonObject>> next;
+        const auto now = utc_now();
         for (const auto& value : values) {
             const auto item = value.GetObject();
             item.GetNamedString(L"id");
             item.GetNamedString(L"title");
             item.GetNamedString(L"body");
-            next.emplace_back(notification_time(item.GetNamedString(L"at")), item);
+            const auto due = notification_time(item.GetNamedString(L"at"));
+            if (due > now) next.emplace_back(due, item);
         }
         std::stable_sort(next.begin(), next.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        if (persist) tray_storage_.set(L"reminders", values, true);
         notifications_ = std::move(next);
         arm_notification();
     }
@@ -580,6 +685,8 @@ private:
                 if (tray_->available()) tray_->show(it->second);
             } catch (const HostError& error) {
                 OutputDebugStringW(windows_error(error).c_str());
+            } catch (const winrt::hresult_error& error) {
+                OutputDebugStringW(error.message().c_str());
             }
         }
         notifications_.erase(notifications_.begin(), end);
@@ -610,7 +717,11 @@ private:
         else if (op == L"store.list") return storage_.list();
         else if (op == L"legacy.list") return storage_.list_legacy();
         else if (op == L"legacy.read") return storage_.read_legacy(args.GetStringAt(0));
-        else if (op == L"image.decodeGray") return decode_gray(args.GetStringAt(0));
+        else if (op == L"image.decodeGray") {
+            const auto opts = arg(args, 1);
+            return decode_gray(args.GetStringAt(0), opts.ValueType() == JsonValueType::Object &&
+                opts.GetObject().GetNamedString(L"mask", L"") == L"rgb-lt-50");
+        }
         else if (op == L"ui.ready") mark_ready();
         else if (op == L"ui.setChrome") {
             const auto chrome = args.GetObjectAt(0);
@@ -647,8 +758,12 @@ private:
         } else if (options_.headless) return headless_call(op, args);
         else if (op == L"file.save") return save_file(window_, args.GetObjectAt(0));
         else if (op == L"file.pick") return pick_file(window_, args.GetObjectAt(0));
-        else if (op == L"widget.publish") tray_->publish(args.GetObjectAt(0));
-        else if (op == L"notify.permission") return str(tray_->available() ? L"granted" : L"denied");
+        else if (op == L"widget.publish") {
+            const auto snapshot = args.GetObjectAt(0);
+            tray_->publish(snapshot);
+            tray_storage_.set(L"snapshot", snapshot, true);
+        }
+        else if (op == L"notify.permission") return str(tray_->notification_allowed() ? L"granted" : L"denied");
         else if (op == L"notify.show") tray_->show(args.GetObjectAt(0));
         else if (op == L"notify.schedule") replace_notifications(args.GetArrayAt(0));
         else if (op == L"ui.setBadge") {
@@ -682,6 +797,7 @@ private:
             SetLastError(error);
             check_win(false, L"io", L"提交后台任务失败");
         }
+        ++pending_workers_;
     }
 
     void drain_requests() {
@@ -701,7 +817,8 @@ private:
                 if (op == L"http.request") {
                     const auto start = SteadyClock::now();
                     const auto request = std::wstring(args.GetObjectAt(0).Stringify());
-                    submit(id, [request, start] { return http_request(JsonObject::Parse(request), debug_build, start); });
+                    const auto port = debug_build ? options_.simulator_port : std::nullopt;
+                    submit(id, [request, start, port] { return http_request(JsonObject::Parse(request), port, start); });
                     asynchronous = true;
                     return nil();
                 }
@@ -718,14 +835,23 @@ private:
             if (!asynchronous) post(response.Stringify());
         }
         dispatching_ = false;
+        finish_hidden_work();
     }
 
     void drain_worker() {
         for (const auto& item : worker_replies_->take()) {
             if (stdin_reading_ && JsonObject::Parse(item).GetNamedValue(L"id").Stringify() == *stdin_reading_)
                 stdin_reading_.reset();
+            --pending_workers_;
             post(item);
         }
+        finish_hidden_work();
+    }
+
+    void finish_hidden_work() {
+        if (dispatching_ || pending_workers_ || !requests_.empty()) return;
+        if (release_requested_) release_to_tray();
+        else if (!options_.headless && !options_.test_page && !IsWindowVisible(window_)) suspend_webview();
     }
 
     void complete_test(const JsonObject& result) {
@@ -773,6 +899,13 @@ private:
             return 0;
         }
         case WM_ERASEBKGND: return 1;
+        case WM_GETMINMAXINFO: {
+            auto* sizing = reinterpret_cast<MINMAXINFO*>(lparam);
+            const auto dpi = GetDpiForWindow(window_);
+            sizing->ptMinTrackSize = {MulDiv(SJ_LAYOUT_WINDOW_MIN_WIDTH, dpi, 96),
+                                      MulDiv(SJ_LAYOUT_WINDOW_MIN_HEIGHT, dpi, 96)};
+            return 0;
+        }
         case WM_SIZE:
             resize();
             return 0;
@@ -829,12 +962,20 @@ private:
             if (tray_) tray_->refresh();
             arm_notification();
             return 0;
+        case WM_MEASUREITEM:
+            if (tray_ && tray_->measure(*reinterpret_cast<MEASUREITEMSTRUCT*>(lparam))) return TRUE;
+            break;
+        case WM_DRAWITEM:
+            if (tray_ && tray_->draw(*reinterpret_cast<const DRAWITEMSTRUCT*>(lparam))) return TRUE;
+            break;
         case tray_message:
             if (LOWORD(lparam) == WM_CONTEXTMENU) {
                 switch (tray_->menu()) {
                 case 1: activate(); command(L"open-tab:schedule"); break;
-                case 2: command(L"sync"); break;
+                case 2: activate(); command(L"sync"); break;
                 case 3: quit(0); break;
+                case tray_only_command: release_to_tray(); break;
+                case startup_command: tray_->toggle_startup(); break;
                 }
             }
             if (LOWORD(lparam) == NIN_SELECT || LOWORD(lparam) == NIN_KEYSELECT) activate();
@@ -849,8 +990,28 @@ private:
         case activate_window: activate(); return 0;
         case network_changed: emit_network(); return 0;
         case fatal_window: launch_error(); return 0;
+        case open_external: {
+            if (external_urls_.empty()) return 0;
+            auto url = std::move(external_urls_.front());
+            external_urls_.pop_front();
+            open_url(url);
+            return 0;
+        }
+        case WM_COMMAND:
+            if (LOWORD(wparam) == tray_only_command) {
+                release_to_tray();
+                return 0;
+            }
+            if (LOWORD(wparam) == startup_command && tray_) {
+                tray_->toggle_startup();
+                return 0;
+            }
+            break;
         case WM_CLOSE:
-            if (!options_.headless && !lparam && tray_ && tray_->available()) ShowWindow(window_, SW_HIDE);
+            if (!options_.headless && !lparam && tray_ && tray_->available()) {
+                ShowWindow(window_, SW_HIDE);
+                sync_visibility();
+            }
             else quit(static_cast<int>(wparam));
             return 0;
         default:
@@ -862,6 +1023,23 @@ private:
             break;
         }
         return DefWindowProcW(window_, message, wparam, lparam);
+    }
+
+    static LRESULT CALLBACK mask_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
+        if (message == WM_NCCREATE) {
+            const auto self = reinterpret_cast<const CREATESTRUCTW*>(lparam)->lpCreateParams;
+            SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+        }
+        if (message == WM_PAINT) {
+            const auto* self = reinterpret_cast<App*>(GetWindowLongPtrW(window, GWLP_USERDATA));
+            PAINTSTRUCT paint{};
+            BeginPaint(window, &paint);
+            SetDCBrushColor(paint.hdc, self->background_);
+            FillRect(paint.hdc, &paint.rcPaint, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+            EndPaint(window, &paint);
+            return 0;
+        }
+        return DefWindowProcW(window, message, wparam, lparam);
     }
 
     static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
@@ -887,16 +1065,27 @@ private:
     Options options_;
     fs::path root_;
     Storage storage_;
+    Storage tray_storage_;
     HWND window_ = nullptr;
+    HWND mask_ = nullptr;
     bool system_dark_;
     COLORREF background_;
     bool ready_ = false;
+    bool first_ready_ = true;
+    bool startup_failed_ = false;
+    bool webview_starting_ = false;
+    bool webview_visible_ = false;
+    bool release_requested_ = false;
     bool dispatching_ = false;
     bool taskbar_ready_ = false;
     UINT taskbar_created_ = 0;
     UINT taskbar_button_created_ = 0;
     HRESULT error_code_ = E_FAIL;
     uint64_t started_ = 0;
+    uint64_t webview_started_ = 0;
+    uint64_t environment_ready_ = 0;
+    uint64_t controller_ready_ = 0;
+    size_t pending_workers_ = 0;
     std::wstring link_;
     std::optional<bool> online_;
     std::optional<int> badge_;
@@ -910,6 +1099,8 @@ private:
     std::shared_ptr<Console> console_;
     std::shared_ptr<WorkerReplies> worker_replies_;
     std::deque<std::wstring> requests_;
+    std::deque<std::wstring> external_urls_;
+    std::vector<JsonObject> pending_commands_;
     JsonObject test_result_{nullptr};
     winrt::com_ptr<ICoreWebView2Environment> environment_;
     winrt::com_ptr<ICoreWebView2Controller> controller_;
@@ -924,14 +1115,38 @@ Options options() {
     check_win(static_cast<bool>(argv), L"io", L"读取命令行参数失败");
     const auto values = argv.get();
     Options result;
+    if (packaged_app()) {
+        using namespace winrt::Windows::ApplicationModel;
+        using namespace winrt::Windows::ApplicationModel::Activation;
+        if (const auto activated = AppInstance::GetActivatedEventArgs()) {
+            if (activated.Kind() == ActivationKind::StartupTask) {
+                result.start_in_tray = true;
+                return result;
+            }
+            if (activated.Kind() == ActivationKind::Protocol) {
+                result.link = activated.as<ProtocolActivatedEventArgs>().Uri().AbsoluteUri();
+                return result;
+            }
+        }
+    }
     if (count == 1) return result;
     const std::wstring_view first(values[1]);
-    if (debug_build && first == L"--self-test") {
-        require(count == 4, L"denied", L"--self-test 需要输出目录和模拟器端口");
-        result.test_dir = fs::absolute(values[2]);
-        result.test_port = values[3];
-        require(!result.test_port.empty() && result.test_port.find_first_not_of(L"0123456789") == std::wstring::npos,
-                L"denied", L"无效的模拟器端口");
+    if constexpr (debug_build) {
+        if (first == L"--self-test" || first == L"--simulator") {
+            require(count == 4, L"denied", L"测试模式需要输出目录和模拟器端口");
+            result.test_dir = fs::absolute(values[2]);
+            const auto port = std::wstring_view(values[3]);
+            require(!port.empty() && port.size() <= 5 && port.find_first_not_of(L"0123456789") == port.npos,
+                    L"denied", L"无效的模拟器端口");
+            const auto value = std::stoul(std::wstring(port));
+            require(value > 0 && value <= 65535, L"denied", L"无效的模拟器端口");
+            result.simulator_port = static_cast<uint16_t>(value);
+            result.test_page = first == L"--self-test";
+            return result;
+        }
+    }
+    if (count == 2 && first == L"--tray") {
+        result.start_in_tray = true;
         return result;
     }
     if (count == 2 && first.starts_with(L"superjlu://")) {
