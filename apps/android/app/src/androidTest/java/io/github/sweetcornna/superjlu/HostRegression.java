@@ -825,6 +825,7 @@ public final class HostRegression extends Instrumentation {
         var store = new HostStore(fixture);
         store.set("sample", "old", null);
         var archive = archiveFixture(fixture, "blocked-r7", 31);
+        archiveFixture(fixture, "working-r7", 30);
         android.system.Os.chmod(archive.getPath(), 0500);
         try {
             store.set("core_state", WireJson.object("credentialRevisions", WireJson.object("account", "r1")), null);
@@ -832,8 +833,14 @@ public final class HostRegression extends Instrumentation {
             check(store.list().length() == 2, "blocked cleanup prevented listing");
             store.set("core_state", "new record after forget", null);
             long stale = store.getVersioned("sample").rev();
+            var moved = new java.util.concurrent.atomic.AtomicBoolean();
+            store.resetCheckpoint = step -> {
+                if (step.equals("moving")) moved.set(true);
+                if (step.equals("archive-entry")) check(moved.get(), "old archive deletion ran before the active reset");
+            };
             try { store.clearAll(); }
             catch (java.io.IOException expected) { check(archive.exists(), "unexpected reset failure"); }
+            store.resetCheckpoint = null;
             check(!new File(fixture.getNoBackupFilesDir(), "storage-reset.moving").exists(), "active reset still moving");
             var reopened = new HostStore(fixture);
             check(reopened.list().length() == 0 && reopened.getVersioned("sample").rev() > stale, "reset did not commit");

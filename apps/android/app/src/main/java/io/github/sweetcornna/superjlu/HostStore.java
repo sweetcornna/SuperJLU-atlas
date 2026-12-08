@@ -165,7 +165,10 @@ final class HostStore {
             long inode = write(file(publicDir, name), blob, source != null);
             if (source == null) localWrites.remove(name);
             else localWrites.put(name, new LocalWrite(prefix, inode, source));
-            if (forget) maintainForgottenAccount();
+            if (forget) {
+                maintainForgottenAccount();
+                maintainArchives();
+            }
             if (name.equals(CORE_STATE) && value instanceof JSONObject archive && archive.has(RESET_RECEIPT)) {
                 try {
                     acknowledgeReset(readReset(), archive);
@@ -417,13 +420,20 @@ final class HostStore {
     }
 
     <T> T withLock(Work<T> operation) throws Exception {
+        return withFileLock(() -> {
+            finishQuarantine();
+            maintainForgottenAccount();
+            maintainArchives();
+            return operation.run();
+        });
+    }
+
+    private <T> T withFileLock(Work<T> operation) throws Exception {
         synchronized (PROCESS_LOCK) {
             mkdir(controlDir);
             // Every process locks the same stable inode, including while the archive is moved.
             try (var stream = new FileOutputStream(new File(controlDir, "storage.lock"), true);
                  var lock = stream.getChannel().lock()) {
-                finishQuarantine();
-                maintainForgottenAccount();
                 return operation.run();
             }
         }
@@ -663,7 +673,6 @@ final class HostStore {
         } catch (Exception error) {
             Log.w("SuperJLUStore", "Could not finish forgotten account cleanup; will retry", error);
         }
-        maintainArchives();
     }
 
     void pruneQuarantines() throws Exception {
@@ -731,7 +740,9 @@ final class HostStore {
     }
 
     void clearAll() throws Exception {
-        withLock(() -> {
+        withFileLock(() -> {
+            finishQuarantine();
+            maintainForgottenAccount();
             beginReset(null);
             finishArchiveCleanup();
             return null;
