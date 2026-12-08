@@ -529,6 +529,30 @@ void test_tray_state(const fs::path& dir) {
     expect(delivered == 1, L"S8: replaced reminders were delivered from stale memory");
     std::cout << "R3W-5 unavailable delivery, restart, and clock rollback\n";
 
+    const auto wake_plan = array({
+        object({{L"id", str(L"still-in-class")}, {L"title", str(L"仍在上课")},
+            {L"body", str(L"教室")}, {L"at", str(L"2026-01-05T12:00")},
+            {L"expiresAt", str(L"2026-01-05T13:45")}}),
+        object({{L"id", str(L"class-ended")}, {L"title", str(L"已下课")},
+            {L"body", str(L"教室")}, {L"at", str(L"2026-01-05T12:59")},
+            {L"expiresAt", str(L"2026-01-05T04:59:59Z")}}),
+        object({{L"id", str(L"at-end")}, {L"title", str(L"正好下课")},
+            {L"body", str(L"教室")}, {L"at", str(L"2026-01-05T12:59")},
+            {L"expiresAt", str(L"2026-01-05T13:00")}}),
+        object({{L"id", str(L"no-expiry")}, {L"title", str(L"无截止时间")},
+            {L"body", str(L"教室")}, {L"at", str(L"2026-01-05T12:50")}}),
+    });
+    reminders.replace(wake_plan);
+    ReminderPlan resumed(cache);
+    std::vector<std::wstring> shown;
+    resumed.deliver(due, [&](const auto& item) {
+        shown.emplace_back(item.GetNamedString(L"id"));
+        return true;
+    });
+    expect(shown == std::vector<std::wstring>{L"still-in-class", L"no-expiry"} && resumed.next(due) == 0,
+           L"S15: wake showed an ended class or missed a still-valid reminder");
+    std::cout << "S15 wake delivered only still-valid reminders\n";
+
     BalloonSlot balloon;
     balloon.submitted(L"superjlu://tab/schedule");
     expect(balloon.busy() && balloon.clicked().empty(), L"R3W-7: a queued balloon was treated as visible");
