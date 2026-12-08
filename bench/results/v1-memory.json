@@ -1,0 +1,84 @@
+{
+ "target": "v1-python",
+ "suite": "memory",
+ "env": {
+  "date": "2026-12-08T08:08:18.526Z",
+  "git": "ba9a566",
+  "node": "v26.3.0",
+  "python": "3.13.12 OpenSSL 3.5.5 27 Jan 2026",
+  "os": "Darwin 27.0.0 arm64",
+  "cpu": "Apple M5 Pro",
+  "cpus": 15,
+  "memGB": 24,
+  "loadavg": [
+   6.28,
+   11.49,
+   13.86
+  ]
+ },
+ "note": "v1 本地 UI 服务进程（python -m 等价：driver.py ui，即桌面版内核）的 RSS（ps -o rss，KiB）；afterSync = 经 UI 进程内 POST /api/refresh 全量同步后",
+ "idleKB": {
+  "n": 3,
+  "median": 34992,
+  "min": 34944,
+  "max": 34992,
+  "mean": 34976,
+  "p90": 34992
+ },
+ "afterPageKB": {
+  "n": 3,
+  "median": 36608,
+  "min": 36576,
+  "max": 36688,
+  "mean": 36624,
+  "p90": 36688
+ },
+ "afterSyncKB": {
+  "n": 3,
+  "median": 42496,
+  "min": 42208,
+  "max": 42592,
+  "mean": 42432,
+  "p90": 42592
+ },
+ "afterDataKB": {
+  "n": 3,
+  "median": 42496,
+  "min": 42208,
+  "max": 42592,
+  "mean": 42432,
+  "p90": 42592
+ },
+ "samples": [
+  {
+   "pid": 51427,
+   "idleKB": 34992,
+   "afterPageKB": 36688,
+   "afterSyncKB": 42592,
+   "afterDataKB": 42592,
+   "refreshStatus": 200,
+   "refreshOk": true,
+   "refreshMs": 92.8585000000021
+  },
+  {
+   "pid": 51511,
+   "idleKB": 34944,
+   "afterPageKB": 36576,
+   "afterSyncKB": 42208,
+   "afterDataKB": 42208,
+   "refreshStatus": 200,
+   "refreshOk": true,
+   "refreshMs": 75.74974999998813
+  },
+  {
+   "pid": 51587,
+   "idleKB": 34992,
+   "afterPageKB": 36608,
+   "afterSyncKB": 42496,
+   "afterDataKB": 42496,
+   "refreshStatus": 200,
+   "refreshOk": true,
+   "refreshMs": 76.60783399999491
+  }
+ ]
+}

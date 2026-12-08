@@ -1,0 +1,435 @@
+{
+ "target": "v1-python",
+ "suite": "query",
+ "env": {
+  "date": "2026-12-08T08:08:16.048Z",
+  "git": "ba9a566",
+  "node": "v26.3.0",
+  "python": "3.13.12 OpenSSL 3.5.5 27 Jan 2026",
+  "os": "Darwin 27.0.0 arm64",
+  "cpu": "Apple M5 Pro",
+  "cpus": 15,
+  "memGB": 24,
+  "loadavg": [
+   6.48,
+   11.62,
+   13.92
+  ]
+ },
+ "iterations": 5,
+ "note": "本地计算在 Python 进程内循环取均值；空教室经 v1 rooms_api（含网络，RTT 30 ms）：cold = 无 rooms_profile/rooms_meta 缓存，warm = profile 已缓存",
+ "gpaCoreMs": {
+  "n": 5,
+  "median": 0.02,
+  "min": 0.01,
+  "max": 0.02,
+  "mean": 0.02,
+  "p90": 0.02
+ },
+ "grades": 79,
+ "apiDataMs": {
+  "n": 5,
+  "median": 1.8,
+  "min": 1.78,
+  "max": 1.87,
+  "mean": 1.82,
+  "p90": 1.87
+ },
+ "apiDataBytes": 114137,
+ "rooms": {
+  "cold": {
+   "ms": {
+    "n": 5,
+    "median": 1133.7,
+    "min": 1120.6,
+    "max": 1146.7,
+    "mean": 1133.86,
+    "p90": 1146.7
+   },
+   "requests": {
+    "n": 5,
+    "median": 34,
+    "min": 34,
+    "max": 34,
+    "mean": 34,
+    "p90": 34
+   },
+   "rooms": 70
+  },
+  "warm": {
+   "ms": {
+    "n": 5,
+    "median": 102.6,
+    "min": 95.8,
+    "max": 116,
+    "mean": 103.76,
+    "p90": 116
+   },
+   "requests": {
+    "n": 5,
+    "median": 3,
+    "min": 3,
+    "max": 3,
+    "mean": 3,
+    "p90": 3
+   },
+   "rooms": 70
+  },
+  "warm2": {
+   "ms": {
+    "n": 5,
+    "median": 106.2,
+    "min": 97.1,
+    "max": 122,
+    "mean": 107.52,
+    "p90": 122
+   },
+   "requests": {
+    "n": 5,
+    "median": 3,
+    "min": 3,
+    "max": 3,
+    "mean": 3,
+    "p90": 3
+   },
+   "rooms": 70
+  }
+ },
+ "roomsUnroutedProbes": [
+  "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/public/js/main.js",
+  "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjscx/kxjscx.js",
+  "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjscx.js",
+  "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/kxjscx/kxjscx.js",
+  "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/pages/kxjscx/kxjscx.js",
+  "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/kxjscx.js",
+  "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/index.js",
+  "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/config.js",
+  "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/router.js",
+  "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/public/js/index.js",
+  "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/public/js/config.js",
+  "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjscx/kxjscx.html",
+  "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/kxjscx/kxjscx.html",
+  "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/*default/config.json",
+  "POST https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjas.do",
+  "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjas.do?*json=1",
+  "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjas.do",
+  "POST https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjs.do",
+  "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjs.do?*json=1",
+  "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjs.do",
+  "POST https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/jscx.do",
+  "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/jscx.do?*json=1",
+  "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/jscx.do"
+ ],
+ "noticeSearchMs": {
+  "n": 5,
+  "median": 1,
+  "min": 0.79,
+  "max": 1.09,
+  "mean": 0.96,
+  "p90": 1.09
+ },
+ "noticeSearchHits": 71,
+ "noticeCount": 75,
+ "raw": [
+  {
+   "gpa_core_ms": 0.0153,
+   "grades": 79,
+   "api_data_ms": 1.777,
+   "api_data_bytes": 114137,
+   "rooms": {
+    "cold": {
+     "ms": 1123.6,
+     "requests": 34,
+     "connections": 34,
+     "sim_requests": 34,
+     "rooms": 70
+    },
+    "warm": {
+     "ms": 101.3,
+     "requests": 3,
+     "connections": 3,
+     "sim_requests": 3,
+     "rooms": 70
+    },
+    "warm2": {
+     "ms": 106.2,
+     "requests": 3,
+     "connections": 3,
+     "sim_requests": 3,
+     "rooms": 70
+    }
+   },
+   "notice_search_ms": 0.7915,
+   "notice_search_hits": 71,
+   "notice_list_count": 75,
+   "unrouted": [
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/public/js/main.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjscx/kxjscx.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjscx.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/kxjscx/kxjscx.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/pages/kxjscx/kxjscx.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/kxjscx.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/index.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/config.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/router.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/public/js/index.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/public/js/config.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjscx/kxjscx.html",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/kxjscx/kxjscx.html",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/*default/config.json",
+    "POST https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjas.do",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjas.do?*json=1",
+    "POST https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjas.do",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjas.do",
+    "POST https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjs.do",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjs.do?*json=1",
+    "POST https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjs.do",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjs.do",
+    "POST https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/jscx.do",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/jscx.do?*json=1",
+    "POST https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/jscx.do",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/jscx.do"
+   ]
+  },
+  {
+   "gpa_core_ms": 0.0149,
+   "grades": 79,
+   "api_data_ms": 1.7752,
+   "api_data_bytes": 114137,
+   "rooms": {
+    "cold": {
+     "ms": 1144.7,
+     "requests": 34,
+     "connections": 34,
+     "sim_requests": 34,
+     "rooms": 70
+    },
+    "warm": {
+     "ms": 103.1,
+     "requests": 3,
+     "connections": 3,
+     "sim_requests": 3,
+     "rooms": 70
+    },
+    "warm2": {
+     "ms": 105.3,
+     "requests": 3,
+     "connections": 3,
+     "sim_requests": 3,
+     "rooms": 70
+    }
+   },
+   "notice_search_ms": 1.0931,
+   "notice_search_hits": 71,
+   "notice_list_count": 75,
+   "unrouted": [
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/public/js/main.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjscx/kxjscx.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjscx.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/kxjscx/kxjscx.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/pages/kxjscx/kxjscx.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/kxjscx.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/index.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/config.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/router.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/public/js/index.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/public/js/config.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjscx/kxjscx.html",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/kxjscx/kxjscx.html",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/*default/config.json",
+    "POST https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjas.do",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjas.do?*json=1",
+    "POST https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjas.do",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjas.do",
+    "POST https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjs.do",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjs.do?*json=1",
+    "POST https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjs.do",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjs.do",
+    "POST https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/jscx.do",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/jscx.do?*json=1",
+    "POST https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/jscx.do",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/jscx.do"
+   ]
+  },
+  {
+   "gpa_core_ms": 0.0159,
+   "grades": 79,
+   "api_data_ms": 1.8582,
+   "api_data_bytes": 114137,
+   "rooms": {
+    "cold": {
+     "ms": 1146.7,
+     "requests": 34,
+     "connections": 34,
+     "sim_requests": 34,
+     "rooms": 70
+    },
+    "warm": {
+     "ms": 116,
+     "requests": 3,
+     "connections": 3,
+     "sim_requests": 3,
+     "rooms": 70
+    },
+    "warm2": {
+     "ms": 122,
+     "requests": 3,
+     "connections": 3,
+     "sim_requests": 3,
+     "rooms": 70
+    }
+   },
+   "notice_search_ms": 1.0826,
+   "notice_search_hits": 71,
+   "notice_list_count": 75,
+   "unrouted": [
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/public/js/main.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjscx/kxjscx.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjscx.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/kxjscx/kxjscx.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/pages/kxjscx/kxjscx.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/kxjscx.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/index.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/config.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/router.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/public/js/index.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/public/js/config.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjscx/kxjscx.html",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/kxjscx/kxjscx.html",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/*default/config.json",
+    "POST https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjas.do",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjas.do?*json=1",
+    "POST https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjas.do",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjas.do",
+    "POST https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjs.do",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjs.do?*json=1",
+    "POST https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjs.do",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjs.do",
+    "POST https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/jscx.do",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/jscx.do?*json=1",
+    "POST https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/jscx.do",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/jscx.do"
+   ]
+  },
+  {
+   "gpa_core_ms": 0.015,
+   "grades": 79,
+   "api_data_ms": 1.8006,
+   "api_data_bytes": 114137,
+   "rooms": {
+    "cold": {
+     "ms": 1133.7,
+     "requests": 34,
+     "connections": 34,
+     "sim_requests": 34,
+     "rooms": 70
+    },
+    "warm": {
+     "ms": 102.6,
+     "requests": 3,
+     "connections": 3,
+     "sim_requests": 3,
+     "rooms": 70
+    },
+    "warm2": {
+     "ms": 107,
+     "requests": 3,
+     "connections": 3,
+     "sim_requests": 3,
+     "rooms": 70
+    }
+   },
+   "notice_search_ms": 0.8074,
+   "notice_search_hits": 71,
+   "notice_list_count": 75,
+   "unrouted": [
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/public/js/main.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjscx/kxjscx.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjscx.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/kxjscx/kxjscx.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/pages/kxjscx/kxjscx.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/kxjscx.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/index.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/config.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/router.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/public/js/index.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/public/js/config.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjscx/kxjscx.html",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/kxjscx/kxjscx.html",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/*default/config.json",
+    "POST https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjas.do",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjas.do?*json=1",
+    "POST https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjas.do",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjas.do",
+    "POST https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjs.do",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjs.do?*json=1",
+    "POST https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjs.do",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjs.do",
+    "POST https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/jscx.do",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/jscx.do?*json=1",
+    "POST https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/jscx.do",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/jscx.do"
+   ]
+  },
+  {
+   "gpa_core_ms": 0.0154,
+   "grades": 79,
+   "api_data_ms": 1.8673,
+   "api_data_bytes": 114137,
+   "rooms": {
+    "cold": {
+     "ms": 1120.6,
+     "requests": 34,
+     "connections": 34,
+     "sim_requests": 34,
+     "rooms": 70
+    },
+    "warm": {
+     "ms": 95.8,
+     "requests": 3,
+     "connections": 3,
+     "sim_requests": 3,
+     "rooms": 70
+    },
+    "warm2": {
+     "ms": 97.1,
+     "requests": 3,
+     "connections": 3,
+     "sim_requests": 3,
+     "rooms": 70
+    }
+   },
+   "notice_search_ms": 1.0025,
+   "notice_search_hits": 71,
+   "notice_list_count": 75,
+   "unrouted": [
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/public/js/main.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjscx/kxjscx.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjscx.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/kxjscx/kxjscx.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/pages/kxjscx/kxjscx.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/kxjscx.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/index.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/config.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/router.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/public/js/index.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/public/js/config.js",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjscx/kxjscx.html",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/kxjscx/kxjscx.html",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/*default/config.json",
+    "POST https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjas.do",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjas.do?*json=1",
+    "POST https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjas.do",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjas.do",
+    "POST https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjs.do",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjs.do?*json=1",
+    "POST https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjs.do",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjs.do",
+    "POST https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/jscx.do",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/jscx.do?*json=1",
+    "POST https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/jscx.do",
+    "GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/jscx.do"
+   ]
+  }
+ ]
+}

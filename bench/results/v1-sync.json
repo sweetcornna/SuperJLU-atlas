@@ -1,0 +1,2475 @@
+{
+ "target": "v1-python",
+ "suite": "sync",
+ "env": {
+  "date": "2026-12-08T08:06:17.243Z",
+  "git": "ba9a566",
+  "node": "v26.3.0",
+  "python": "3.13.12 OpenSSL 3.5.5 27 Jan 2026",
+  "os": "Darwin 27.0.0 arm64",
+  "cpu": "Apple M5 Pro",
+  "cpus": 15,
+  "memGB": 24,
+  "loadavg": [
+   9.79,
+   14.58,
+   15.19
+  ]
+ },
+ "iterations": 5,
+ "note": "cold = 登录后首次 sync（学业/培养方案无缓存）；warm = 紧接着第二次 sync（学业缓存命中）。每次 sync 为独立进程（模拟 UI 刷新），进程启动与 import 不计入。",
+ "scenarios": {
+  "local-0": {
+   "id": "local-0",
+   "route": "direct",
+   "rttMs": 0,
+   "vpnRttMs": 0,
+   "unrouted": 0,
+   "cold": {
+    "totalMs": {
+     "n": 5,
+     "median": 77.1,
+     "min": 73.6,
+     "max": 82.7,
+     "mean": 78.18,
+     "p90": 82.7
+    },
+    "requests": {
+     "n": 5,
+     "median": 64,
+     "min": 64,
+     "max": 64,
+     "mean": 64,
+     "p90": 64
+    },
+    "connections": {
+     "n": 5,
+     "median": 64,
+     "min": 64,
+     "max": 64,
+     "mean": 64,
+     "p90": 64
+    },
+    "modules": {
+     "term": {
+      "ms": {
+       "n": 5,
+       "median": 6,
+       "min": 5.8,
+       "max": 6.1,
+       "mean": 5.96,
+       "p90": 6.1
+      },
+      "requests": {
+       "n": 5,
+       "median": 6,
+       "min": 6,
+       "max": 6,
+       "mean": 6,
+       "p90": 6
+      }
+     },
+     "schedule": {
+      "ms": {
+       "n": 5,
+       "median": 3,
+       "min": 2.7,
+       "max": 3.2,
+       "mean": 2.96,
+       "p90": 3.2
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "grades": {
+      "ms": {
+       "n": 5,
+       "median": 3.1,
+       "min": 3,
+       "max": 3.3,
+       "mean": 3.12,
+       "p90": 3.3
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "exams": {
+      "ms": {
+       "n": 5,
+       "median": 2.8,
+       "min": 2.7,
+       "max": 2.9,
+       "mean": 2.82,
+       "p90": 2.9
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "calendar": {
+      "ms": {
+       "n": 5,
+       "median": 2.7,
+       "min": 2.6,
+       "max": 2.9,
+       "mean": 2.72,
+       "p90": 2.9
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "periods": {
+      "ms": {
+       "n": 5,
+       "median": 3,
+       "min": 2.8,
+       "max": 3.4,
+       "mean": 3.04,
+       "p90": 3.4
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "official_gpa": {
+      "ms": {
+       "n": 5,
+       "median": 8.6,
+       "min": 8.3,
+       "max": 9,
+       "mean": 8.62,
+       "p90": 9
+      },
+      "requests": {
+       "n": 5,
+       "median": 10,
+       "min": 10,
+       "max": 10,
+       "mean": 10,
+       "p90": 10
+      }
+     },
+     "completion": {
+      "ms": {
+       "n": 5,
+       "median": 8.8,
+       "min": 8.5,
+       "max": 15.4,
+       "mean": 10.14,
+       "p90": 15.4
+      },
+      "requests": {
+       "n": 5,
+       "median": 10,
+       "min": 10,
+       "max": 10,
+       "mean": 10,
+       "p90": 10
+      }
+     },
+     "plan_courses": {
+      "ms": {
+       "n": 5,
+       "median": 16.5,
+       "min": 16.1,
+       "max": 18.5,
+       "mean": 16.74,
+       "p90": 18.5
+      },
+      "requests": {
+       "n": 5,
+       "median": 18,
+       "min": 18,
+       "max": 18,
+       "mean": 18,
+       "p90": 18
+      }
+     },
+     "schedule_adjustments": {
+      "ms": {
+       "n": 5,
+       "median": 4.1,
+       "min": 3.8,
+       "max": 4.8,
+       "mean": 4.14,
+       "p90": 4.8
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "oa_notices": {
+      "ms": {
+       "n": 5,
+       "median": 9.1,
+       "min": 9,
+       "max": 10.2,
+       "mean": 9.42,
+       "p90": 10.2
+      },
+      "requests": {
+       "n": 5,
+       "median": 5,
+       "min": 5,
+       "max": 5,
+       "mean": 5,
+       "p90": 5
+      }
+     }
+    },
+    "viaVpn": {
+     "n": 5,
+     "median": 0,
+     "min": 0,
+     "max": 0,
+     "mean": 0,
+     "p90": 0
+    },
+    "result": {
+     "term": "2026-2027-1",
+     "schedule": {
+      "ok": true,
+      "count": 35
+     },
+     "grades": {
+      "ok": true,
+      "count": 79,
+      "with_jw_point": 75
+     },
+     "exams": {
+      "ok": true,
+      "count": 12
+     },
+     "calendar": {
+      "ok": true,
+      "term": "2026-2027-1",
+      "start_date": "2026-09-07",
+      "first_monday": "2026-09-07",
+      "total_weeks": 20,
+      "teaching_weeks": 18
+     },
+     "periods": {
+      "ok": true,
+      "count": 11,
+      "first": [
+       "08:00",
+       "08:45"
+      ],
+      "last_section": 11
+     },
+     "official_gpa": {
+      "ok": true,
+      "source": "official",
+      "fields": [
+       "ZGCJGPA",
+       "CJDPM",
+       "XZNJ",
+       "YXDM",
+       "ZYDM",
+       "BJDM"
+      ]
+     },
+     "completion": {
+      "ok": true,
+      "cached": false,
+      "groups": 10
+     },
+     "plan_courses": {
+      "ok": true,
+      "cached": false,
+      "count": 60
+     },
+     "schedule_adjustments": {
+      "ok": true,
+      "rows": 3,
+      "applied": 3
+     },
+     "oa_notices": {
+      "ok": true,
+      "count": 75,
+      "pages_scanned": 5,
+      "channel": "179577"
+     }
+    },
+    "counts": {
+     "courses": 25,
+     "grades": 79
+    }
+   },
+   "warm": {
+    "totalMs": {
+     "n": 5,
+     "median": 54.9,
+     "min": 53,
+     "max": 58.3,
+     "mean": 55.26,
+     "p90": 58.3
+    },
+    "requests": {
+     "n": 5,
+     "median": 39,
+     "min": 39,
+     "max": 39,
+     "mean": 39,
+     "p90": 39
+    },
+    "connections": {
+     "n": 5,
+     "median": 39,
+     "min": 39,
+     "max": 39,
+     "mean": 39,
+     "p90": 39
+    },
+    "modules": {
+     "term": {
+      "ms": {
+       "n": 5,
+       "median": 6.1,
+       "min": 5.8,
+       "max": 6.3,
+       "mean": 6.08,
+       "p90": 6.3
+      },
+      "requests": {
+       "n": 5,
+       "median": 6,
+       "min": 6,
+       "max": 6,
+       "mean": 6,
+       "p90": 6
+      }
+     },
+     "schedule": {
+      "ms": {
+       "n": 5,
+       "median": 2.9,
+       "min": 2.8,
+       "max": 2.9,
+       "mean": 2.86,
+       "p90": 2.9
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "grades": {
+      "ms": {
+       "n": 5,
+       "median": 3.1,
+       "min": 3.1,
+       "max": 3.2,
+       "mean": 3.12,
+       "p90": 3.2
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "exams": {
+      "ms": {
+       "n": 5,
+       "median": 2.7,
+       "min": 2.7,
+       "max": 2.9,
+       "mean": 2.78,
+       "p90": 2.9
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "calendar": {
+      "ms": {
+       "n": 5,
+       "median": 2.7,
+       "min": 2.5,
+       "max": 3.1,
+       "mean": 2.74,
+       "p90": 3.1
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "periods": {
+      "ms": {
+       "n": 5,
+       "median": 2.8,
+       "min": 2.7,
+       "max": 3.5,
+       "mean": 2.92,
+       "p90": 3.5
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "official_gpa": {
+      "ms": {
+       "n": 5,
+       "median": 8.8,
+       "min": 8.2,
+       "max": 9.4,
+       "mean": 8.8,
+       "p90": 9.4
+      },
+      "requests": {
+       "n": 5,
+       "median": 10,
+       "min": 10,
+       "max": 10,
+       "mean": 10,
+       "p90": 10
+      }
+     },
+     "completion": {
+      "ms": {
+       "n": 5,
+       "median": 3.6,
+       "min": 3.5,
+       "max": 5.2,
+       "mean": 3.94,
+       "p90": 5.2
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "plan_courses": {
+      "ms": {
+       "n": 5,
+       "median": 0.4,
+       "min": 0.4,
+       "max": 0.5,
+       "mean": 0.44,
+       "p90": 0.5
+      },
+      "requests": {
+       "n": 5,
+       "median": 0,
+       "min": 0,
+       "max": 0,
+       "mean": 0,
+       "p90": 0
+      }
+     },
+     "schedule_adjustments": {
+      "ms": {
+       "n": 5,
+       "median": 3.8,
+       "min": 3.7,
+       "max": 4.2,
+       "mean": 3.84,
+       "p90": 4.2
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "oa_notices": {
+      "ms": {
+       "n": 5,
+       "median": 9.2,
+       "min": 8.9,
+       "max": 10.4,
+       "mean": 9.38,
+       "p90": 10.4
+      },
+      "requests": {
+       "n": 5,
+       "median": 5,
+       "min": 5,
+       "max": 5,
+       "mean": 5,
+       "p90": 5
+      }
+     }
+    },
+    "viaVpn": {
+     "n": 5,
+     "median": 0,
+     "min": 0,
+     "max": 0,
+     "mean": 0,
+     "p90": 0
+    },
+    "result": {
+     "term": "2026-2027-1",
+     "schedule": {
+      "ok": true,
+      "count": 35
+     },
+     "grades": {
+      "ok": true,
+      "count": 79,
+      "with_jw_point": 75
+     },
+     "exams": {
+      "ok": true,
+      "count": 12
+     },
+     "calendar": {
+      "ok": true,
+      "term": "2026-2027-1",
+      "start_date": "2026-09-07",
+      "first_monday": "2026-09-07",
+      "total_weeks": 20,
+      "teaching_weeks": 18
+     },
+     "periods": {
+      "ok": true,
+      "count": 11,
+      "first": [
+       "08:00",
+       "08:45"
+      ],
+      "last_section": 11
+     },
+     "official_gpa": {
+      "ok": true,
+      "source": "official",
+      "fields": [
+       "ZGCJGPA",
+       "CJDPM",
+       "XZNJ",
+       "YXDM",
+       "ZYDM",
+       "BJDM"
+      ]
+     },
+     "completion": {
+      "ok": true,
+      "cached": true
+     },
+     "plan_courses": {
+      "ok": true,
+      "cached": true
+     },
+     "schedule_adjustments": {
+      "ok": true,
+      "rows": 3,
+      "applied": 3
+     },
+     "oa_notices": {
+      "ok": true,
+      "count": 75,
+      "pages_scanned": 5,
+      "channel": "179577"
+     }
+    },
+    "counts": {
+     "courses": 25,
+     "grades": 79
+    }
+   }
+  },
+  "campus-30": {
+   "id": "campus-30",
+   "route": "direct",
+   "rttMs": 30,
+   "vpnRttMs": 30,
+   "unrouted": 0,
+   "cold": {
+    "totalMs": {
+     "n": 5,
+     "median": 2136.3,
+     "min": 2120.7,
+     "max": 2179.9,
+     "mean": 2147.08,
+     "p90": 2179.9
+    },
+    "requests": {
+     "n": 5,
+     "median": 64,
+     "min": 64,
+     "max": 64,
+     "mean": 64,
+     "p90": 64
+    },
+    "connections": {
+     "n": 5,
+     "median": 64,
+     "min": 64,
+     "max": 64,
+     "mean": 64,
+     "p90": 64
+    },
+    "modules": {
+     "term": {
+      "ms": {
+       "n": 5,
+       "median": 194.3,
+       "min": 188.4,
+       "max": 195.1,
+       "mean": 193.06,
+       "p90": 195.1
+      },
+      "requests": {
+       "n": 5,
+       "median": 6,
+       "min": 6,
+       "max": 6,
+       "mean": 6,
+       "p90": 6
+      }
+     },
+     "schedule": {
+      "ms": {
+       "n": 5,
+       "median": 95.7,
+       "min": 95,
+       "max": 96.8,
+       "mean": 95.74,
+       "p90": 96.8
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "grades": {
+      "ms": {
+       "n": 5,
+       "median": 96.8,
+       "min": 94.4,
+       "max": 98.3,
+       "mean": 96.78,
+       "p90": 98.3
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "exams": {
+      "ms": {
+       "n": 5,
+       "median": 98.5,
+       "min": 95.7,
+       "max": 101.4,
+       "mean": 98.8,
+       "p90": 101.4
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "calendar": {
+      "ms": {
+       "n": 5,
+       "median": 97.8,
+       "min": 95.2,
+       "max": 102.6,
+       "mean": 98.52,
+       "p90": 102.6
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "periods": {
+      "ms": {
+       "n": 5,
+       "median": 99.8,
+       "min": 96.9,
+       "max": 100.5,
+       "mean": 98.92,
+       "p90": 100.5
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "official_gpa": {
+      "ms": {
+       "n": 5,
+       "median": 333.7,
+       "min": 319.5,
+       "max": 339.3,
+       "mean": 332.48,
+       "p90": 339.3
+      },
+      "requests": {
+       "n": 5,
+       "median": 10,
+       "min": 10,
+       "max": 10,
+       "mean": 10,
+       "p90": 10
+      }
+     },
+     "completion": {
+      "ms": {
+       "n": 5,
+       "median": 331.6,
+       "min": 325.2,
+       "max": 342,
+       "mean": 332.5,
+       "p90": 342
+      },
+      "requests": {
+       "n": 5,
+       "median": 10,
+       "min": 10,
+       "max": 10,
+       "mean": 10,
+       "p90": 10
+      }
+     },
+     "plan_courses": {
+      "ms": {
+       "n": 5,
+       "median": 596.5,
+       "min": 580.1,
+       "max": 621.8,
+       "mean": 596.52,
+       "p90": 621.8
+      },
+      "requests": {
+       "n": 5,
+       "median": 18,
+       "min": 18,
+       "max": 18,
+       "mean": 18,
+       "p90": 18
+      }
+     },
+     "schedule_adjustments": {
+      "ms": {
+       "n": 5,
+       "median": 104.3,
+       "min": 102,
+       "max": 104.9,
+       "mean": 103.94,
+       "p90": 104.9
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "oa_notices": {
+      "ms": {
+       "n": 5,
+       "median": 173,
+       "min": 169,
+       "max": 178.2,
+       "mean": 173.2,
+       "p90": 178.2
+      },
+      "requests": {
+       "n": 5,
+       "median": 5,
+       "min": 5,
+       "max": 5,
+       "mean": 5,
+       "p90": 5
+      }
+     }
+    },
+    "viaVpn": {
+     "n": 5,
+     "median": 0,
+     "min": 0,
+     "max": 0,
+     "mean": 0,
+     "p90": 0
+    },
+    "result": {
+     "term": "2026-2027-1",
+     "schedule": {
+      "ok": true,
+      "count": 35
+     },
+     "grades": {
+      "ok": true,
+      "count": 79,
+      "with_jw_point": 75
+     },
+     "exams": {
+      "ok": true,
+      "count": 12
+     },
+     "calendar": {
+      "ok": true,
+      "term": "2026-2027-1",
+      "start_date": "2026-09-07",
+      "first_monday": "2026-09-07",
+      "total_weeks": 20,
+      "teaching_weeks": 18
+     },
+     "periods": {
+      "ok": true,
+      "count": 11,
+      "first": [
+       "08:00",
+       "08:45"
+      ],
+      "last_section": 11
+     },
+     "official_gpa": {
+      "ok": true,
+      "source": "official",
+      "fields": [
+       "ZGCJGPA",
+       "CJDPM",
+       "XZNJ",
+       "YXDM",
+       "ZYDM",
+       "BJDM"
+      ]
+     },
+     "completion": {
+      "ok": true,
+      "cached": false,
+      "groups": 10
+     },
+     "plan_courses": {
+      "ok": true,
+      "cached": false,
+      "count": 60
+     },
+     "schedule_adjustments": {
+      "ok": true,
+      "rows": 3,
+      "applied": 3
+     },
+     "oa_notices": {
+      "ok": true,
+      "count": 75,
+      "pages_scanned": 5,
+      "channel": "179577"
+     }
+    },
+    "counts": {
+     "courses": 25,
+     "grades": 79
+    }
+   },
+   "warm": {
+    "totalMs": {
+     "n": 5,
+     "median": 1272,
+     "min": 1246.2,
+     "max": 1338.8,
+     "mean": 1289.16,
+     "p90": 1338.8
+    },
+    "requests": {
+     "n": 5,
+     "median": 39,
+     "min": 39,
+     "max": 39,
+     "mean": 39,
+     "p90": 39
+    },
+    "connections": {
+     "n": 5,
+     "median": 39,
+     "min": 39,
+     "max": 39,
+     "mean": 39,
+     "p90": 39
+    },
+    "modules": {
+     "term": {
+      "ms": {
+       "n": 5,
+       "median": 190.5,
+       "min": 187.1,
+       "max": 195.1,
+       "mean": 191.24,
+       "p90": 195.1
+      },
+      "requests": {
+       "n": 5,
+       "median": 6,
+       "min": 6,
+       "max": 6,
+       "mean": 6,
+       "p90": 6
+      }
+     },
+     "schedule": {
+      "ms": {
+       "n": 5,
+       "median": 96.8,
+       "min": 94.2,
+       "max": 98.2,
+       "mean": 96.22,
+       "p90": 98.2
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "grades": {
+      "ms": {
+       "n": 5,
+       "median": 98.3,
+       "min": 93.6,
+       "max": 99.7,
+       "mean": 97.14,
+       "p90": 99.7
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "exams": {
+      "ms": {
+       "n": 5,
+       "median": 95.6,
+       "min": 95.1,
+       "max": 103.6,
+       "mean": 97.1,
+       "p90": 103.6
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "calendar": {
+      "ms": {
+       "n": 5,
+       "median": 94.8,
+       "min": 93.7,
+       "max": 101.3,
+       "mean": 95.98,
+       "p90": 101.3
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "periods": {
+      "ms": {
+       "n": 5,
+       "median": 94.8,
+       "min": 93.3,
+       "max": 101.3,
+       "mean": 96.64,
+       "p90": 101.3
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "official_gpa": {
+      "ms": {
+       "n": 5,
+       "median": 320.5,
+       "min": 313.1,
+       "max": 335.4,
+       "mean": 323.34,
+       "p90": 335.4
+      },
+      "requests": {
+       "n": 5,
+       "median": 10,
+       "min": 10,
+       "max": 10,
+       "mean": 10,
+       "p90": 10
+      }
+     },
+     "completion": {
+      "ms": {
+       "n": 5,
+       "median": 99.3,
+       "min": 95.1,
+       "max": 101,
+       "mean": 98.44,
+       "p90": 101
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "plan_courses": {
+      "ms": {
+       "n": 5,
+       "median": 1,
+       "min": 0.5,
+       "max": 1.4,
+       "mean": 0.92,
+       "p90": 1.4
+      },
+      "requests": {
+       "n": 5,
+       "median": 0,
+       "min": 0,
+       "max": 0,
+       "mean": 0,
+       "p90": 0
+      }
+     },
+     "schedule_adjustments": {
+      "ms": {
+       "n": 5,
+       "median": 102,
+       "min": 96.4,
+       "max": 105.4,
+       "mean": 100.68,
+       "p90": 105.4
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "oa_notices": {
+      "ms": {
+       "n": 5,
+       "median": 166.2,
+       "min": 161.7,
+       "max": 177.1,
+       "mean": 168.98,
+       "p90": 177.1
+      },
+      "requests": {
+       "n": 5,
+       "median": 5,
+       "min": 5,
+       "max": 5,
+       "mean": 5,
+       "p90": 5
+      }
+     }
+    },
+    "viaVpn": {
+     "n": 5,
+     "median": 0,
+     "min": 0,
+     "max": 0,
+     "mean": 0,
+     "p90": 0
+    },
+    "result": {
+     "term": "2026-2027-1",
+     "schedule": {
+      "ok": true,
+      "count": 35
+     },
+     "grades": {
+      "ok": true,
+      "count": 79,
+      "with_jw_point": 75
+     },
+     "exams": {
+      "ok": true,
+      "count": 12
+     },
+     "calendar": {
+      "ok": true,
+      "term": "2026-2027-1",
+      "start_date": "2026-09-07",
+      "first_monday": "2026-09-07",
+      "total_weeks": 20,
+      "teaching_weeks": 18
+     },
+     "periods": {
+      "ok": true,
+      "count": 11,
+      "first": [
+       "08:00",
+       "08:45"
+      ],
+      "last_section": 11
+     },
+     "official_gpa": {
+      "ok": true,
+      "source": "official",
+      "fields": [
+       "ZGCJGPA",
+       "CJDPM",
+       "XZNJ",
+       "YXDM",
+       "ZYDM",
+       "BJDM"
+      ]
+     },
+     "completion": {
+      "ok": true,
+      "cached": true
+     },
+     "plan_courses": {
+      "ok": true,
+      "cached": true
+     },
+     "schedule_adjustments": {
+      "ok": true,
+      "rows": 3,
+      "applied": 3
+     },
+     "oa_notices": {
+      "ok": true,
+      "count": 75,
+      "pages_scanned": 5,
+      "channel": "179577"
+     }
+    },
+    "counts": {
+     "courses": 25,
+     "grades": 79
+    }
+   }
+  },
+  "campus-80": {
+   "id": "campus-80",
+   "route": "direct",
+   "rttMs": 80,
+   "vpnRttMs": 80,
+   "unrouted": 0,
+   "cold": {
+    "totalMs": {
+     "n": 5,
+     "median": 5347.2,
+     "min": 5293.7,
+     "max": 5410.2,
+     "mean": 5351.12,
+     "p90": 5410.2
+    },
+    "requests": {
+     "n": 5,
+     "median": 64,
+     "min": 64,
+     "max": 64,
+     "mean": 64,
+     "p90": 64
+    },
+    "connections": {
+     "n": 5,
+     "median": 64,
+     "min": 64,
+     "max": 64,
+     "mean": 64,
+     "p90": 64
+    },
+    "modules": {
+     "term": {
+      "ms": {
+       "n": 5,
+       "median": 496.3,
+       "min": 490.2,
+       "max": 499.5,
+       "mean": 494.82,
+       "p90": 499.5
+      },
+      "requests": {
+       "n": 5,
+       "median": 6,
+       "min": 6,
+       "max": 6,
+       "mean": 6,
+       "p90": 6
+      }
+     },
+     "schedule": {
+      "ms": {
+       "n": 5,
+       "median": 245.5,
+       "min": 244.3,
+       "max": 252.1,
+       "mean": 247.18,
+       "p90": 252.1
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "grades": {
+      "ms": {
+       "n": 5,
+       "median": 251.1,
+       "min": 244.7,
+       "max": 256.3,
+       "mean": 251.2,
+       "p90": 256.3
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "exams": {
+      "ms": {
+       "n": 5,
+       "median": 251.6,
+       "min": 244.2,
+       "max": 254.1,
+       "mean": 250.68,
+       "p90": 254.1
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "calendar": {
+      "ms": {
+       "n": 5,
+       "median": 248.2,
+       "min": 243.3,
+       "max": 252.8,
+       "mean": 248.26,
+       "p90": 252.8
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "periods": {
+      "ms": {
+       "n": 5,
+       "median": 246.1,
+       "min": 244.1,
+       "max": 252,
+       "mean": 247.58,
+       "p90": 252
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "official_gpa": {
+      "ms": {
+       "n": 5,
+       "median": 829.5,
+       "min": 818,
+       "max": 841.6,
+       "mean": 829.5,
+       "p90": 841.6
+      },
+      "requests": {
+       "n": 5,
+       "median": 10,
+       "min": 10,
+       "max": 10,
+       "mean": 10,
+       "p90": 10
+      }
+     },
+     "completion": {
+      "ms": {
+       "n": 5,
+       "median": 829.6,
+       "min": 820.5,
+       "max": 840.4,
+       "mean": 830.74,
+       "p90": 840.4
+      },
+      "requests": {
+       "n": 5,
+       "median": 10,
+       "min": 10,
+       "max": 10,
+       "mean": 10,
+       "p90": 10
+      }
+     },
+     "plan_courses": {
+      "ms": {
+       "n": 5,
+       "median": 1491.1,
+       "min": 1485,
+       "max": 1525.4,
+       "mean": 1497.98,
+       "p90": 1525.4
+      },
+      "requests": {
+       "n": 5,
+       "median": 18,
+       "min": 18,
+       "max": 18,
+       "mean": 18,
+       "p90": 18
+      }
+     },
+     "schedule_adjustments": {
+      "ms": {
+       "n": 5,
+       "median": 252.8,
+       "min": 249.4,
+       "max": 260,
+       "mean": 253.66,
+       "p90": 260
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "oa_notices": {
+      "ms": {
+       "n": 5,
+       "median": 419.1,
+       "min": 416.6,
+       "max": 435.6,
+       "mean": 424.58,
+       "p90": 435.6
+      },
+      "requests": {
+       "n": 5,
+       "median": 5,
+       "min": 5,
+       "max": 5,
+       "mean": 5,
+       "p90": 5
+      }
+     }
+    },
+    "viaVpn": {
+     "n": 5,
+     "median": 0,
+     "min": 0,
+     "max": 0,
+     "mean": 0,
+     "p90": 0
+    },
+    "result": {
+     "term": "2026-2027-1",
+     "schedule": {
+      "ok": true,
+      "count": 35
+     },
+     "grades": {
+      "ok": true,
+      "count": 79,
+      "with_jw_point": 75
+     },
+     "exams": {
+      "ok": true,
+      "count": 12
+     },
+     "calendar": {
+      "ok": true,
+      "term": "2026-2027-1",
+      "start_date": "2026-09-07",
+      "first_monday": "2026-09-07",
+      "total_weeks": 20,
+      "teaching_weeks": 18
+     },
+     "periods": {
+      "ok": true,
+      "count": 11,
+      "first": [
+       "08:00",
+       "08:45"
+      ],
+      "last_section": 11
+     },
+     "official_gpa": {
+      "ok": true,
+      "source": "official",
+      "fields": [
+       "ZGCJGPA",
+       "CJDPM",
+       "XZNJ",
+       "YXDM",
+       "ZYDM",
+       "BJDM"
+      ]
+     },
+     "completion": {
+      "ok": true,
+      "cached": false,
+      "groups": 10
+     },
+     "plan_courses": {
+      "ok": true,
+      "cached": false,
+      "count": 60
+     },
+     "schedule_adjustments": {
+      "ok": true,
+      "rows": 3,
+      "applied": 3
+     },
+     "oa_notices": {
+      "ok": true,
+      "count": 75,
+      "pages_scanned": 5,
+      "channel": "179577"
+     }
+    },
+    "counts": {
+     "courses": 25,
+     "grades": 79
+    }
+   },
+   "warm": {
+    "totalMs": {
+     "n": 5,
+     "median": 3295.8,
+     "min": 3288.3,
+     "max": 3312.7,
+     "mean": 3298.54,
+     "p90": 3312.7
+    },
+    "requests": {
+     "n": 5,
+     "median": 39,
+     "min": 39,
+     "max": 39,
+     "mean": 39,
+     "p90": 39
+    },
+    "connections": {
+     "n": 5,
+     "median": 39,
+     "min": 39,
+     "max": 39,
+     "mean": 39,
+     "p90": 39
+    },
+    "modules": {
+     "term": {
+      "ms": {
+       "n": 5,
+       "median": 494.9,
+       "min": 492.5,
+       "max": 498.5,
+       "mean": 495.28,
+       "p90": 498.5
+      },
+      "requests": {
+       "n": 5,
+       "median": 6,
+       "min": 6,
+       "max": 6,
+       "mean": 6,
+       "p90": 6
+      }
+     },
+     "schedule": {
+      "ms": {
+       "n": 5,
+       "median": 247.3,
+       "min": 246.4,
+       "max": 255.2,
+       "mean": 248.74,
+       "p90": 255.2
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "grades": {
+      "ms": {
+       "n": 5,
+       "median": 248.4,
+       "min": 246.5,
+       "max": 258.2,
+       "mean": 250.22,
+       "p90": 258.2
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "exams": {
+      "ms": {
+       "n": 5,
+       "median": 249.8,
+       "min": 243.4,
+       "max": 258.5,
+       "mean": 250.74,
+       "p90": 258.5
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "calendar": {
+      "ms": {
+       "n": 5,
+       "median": 247.7,
+       "min": 245.6,
+       "max": 254.2,
+       "mean": 248.7,
+       "p90": 254.2
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "periods": {
+      "ms": {
+       "n": 5,
+       "median": 249.2,
+       "min": 245.4,
+       "max": 253,
+       "mean": 249.04,
+       "p90": 253
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "official_gpa": {
+      "ms": {
+       "n": 5,
+       "median": 833.4,
+       "min": 829.2,
+       "max": 838.6,
+       "mean": 834.3,
+       "p90": 838.6
+      },
+      "requests": {
+       "n": 5,
+       "median": 10,
+       "min": 10,
+       "max": 10,
+       "mean": 10,
+       "p90": 10
+      }
+     },
+     "completion": {
+      "ms": {
+       "n": 5,
+       "median": 257.3,
+       "min": 250.6,
+       "max": 258,
+       "mean": 255.5,
+       "p90": 258
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "plan_courses": {
+      "ms": {
+       "n": 5,
+       "median": 1.1,
+       "min": 0.7,
+       "max": 2.3,
+       "mean": 1.38,
+       "p90": 2.3
+      },
+      "requests": {
+       "n": 5,
+       "median": 0,
+       "min": 0,
+       "max": 0,
+       "mean": 0,
+       "p90": 0
+      }
+     },
+     "schedule_adjustments": {
+      "ms": {
+       "n": 5,
+       "median": 255.5,
+       "min": 252.5,
+       "max": 259.5,
+       "mean": 255.6,
+       "p90": 259.5
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "oa_notices": {
+      "ms": {
+       "n": 5,
+       "median": 431.9,
+       "min": 420.3,
+       "max": 438.4,
+       "mean": 431.04,
+       "p90": 438.4
+      },
+      "requests": {
+       "n": 5,
+       "median": 5,
+       "min": 5,
+       "max": 5,
+       "mean": 5,
+       "p90": 5
+      }
+     }
+    },
+    "viaVpn": {
+     "n": 5,
+     "median": 0,
+     "min": 0,
+     "max": 0,
+     "mean": 0,
+     "p90": 0
+    },
+    "result": {
+     "term": "2026-2027-1",
+     "schedule": {
+      "ok": true,
+      "count": 35
+     },
+     "grades": {
+      "ok": true,
+      "count": 79,
+      "with_jw_point": 75
+     },
+     "exams": {
+      "ok": true,
+      "count": 12
+     },
+     "calendar": {
+      "ok": true,
+      "term": "2026-2027-1",
+      "start_date": "2026-09-07",
+      "first_monday": "2026-09-07",
+      "total_weeks": 20,
+      "teaching_weeks": 18
+     },
+     "periods": {
+      "ok": true,
+      "count": 11,
+      "first": [
+       "08:00",
+       "08:45"
+      ],
+      "last_section": 11
+     },
+     "official_gpa": {
+      "ok": true,
+      "source": "official",
+      "fields": [
+       "ZGCJGPA",
+       "CJDPM",
+       "XZNJ",
+       "YXDM",
+       "ZYDM",
+       "BJDM"
+      ]
+     },
+     "completion": {
+      "ok": true,
+      "cached": true
+     },
+     "plan_courses": {
+      "ok": true,
+      "cached": true
+     },
+     "schedule_adjustments": {
+      "ok": true,
+      "rows": 3,
+      "applied": 3
+     },
+     "oa_notices": {
+      "ok": true,
+      "count": 75,
+      "pages_scanned": 5,
+      "channel": "179577"
+     }
+    },
+    "counts": {
+     "courses": 25,
+     "grades": 79
+    }
+   }
+  },
+  "webvpn-80": {
+   "id": "webvpn-80",
+   "route": "webvpn",
+   "rttMs": 80,
+   "vpnRttMs": 80,
+   "unrouted": 0,
+   "cold": {
+    "totalMs": {
+     "n": 5,
+     "median": 5368.6,
+     "min": 5296.2,
+     "max": 5378.2,
+     "mean": 5344.12,
+     "p90": 5378.2
+    },
+    "requests": {
+     "n": 5,
+     "median": 64,
+     "min": 64,
+     "max": 64,
+     "mean": 64,
+     "p90": 64
+    },
+    "connections": {
+     "n": 5,
+     "median": 64,
+     "min": 64,
+     "max": 64,
+     "mean": 64,
+     "p90": 64
+    },
+    "modules": {
+     "term": {
+      "ms": {
+       "n": 5,
+       "median": 500.7,
+       "min": 499.1,
+       "max": 504.7,
+       "mean": 501.06,
+       "p90": 504.7
+      },
+      "requests": {
+       "n": 5,
+       "median": 6,
+       "min": 6,
+       "max": 6,
+       "mean": 6,
+       "p90": 6
+      }
+     },
+     "schedule": {
+      "ms": {
+       "n": 5,
+       "median": 248.8,
+       "min": 244.8,
+       "max": 254,
+       "mean": 248.92,
+       "p90": 254
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "grades": {
+      "ms": {
+       "n": 5,
+       "median": 250.2,
+       "min": 244.2,
+       "max": 255,
+       "mean": 248.82,
+       "p90": 255
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "exams": {
+      "ms": {
+       "n": 5,
+       "median": 249.2,
+       "min": 244.7,
+       "max": 256.1,
+       "mean": 249.46,
+       "p90": 256.1
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "calendar": {
+      "ms": {
+       "n": 5,
+       "median": 247.4,
+       "min": 245.2,
+       "max": 252.7,
+       "mean": 248.32,
+       "p90": 252.7
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "periods": {
+      "ms": {
+       "n": 5,
+       "median": 249.7,
+       "min": 245.6,
+       "max": 250.7,
+       "mean": 248.9,
+       "p90": 250.7
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "official_gpa": {
+      "ms": {
+       "n": 5,
+       "median": 835.3,
+       "min": 815.3,
+       "max": 837.1,
+       "mean": 830.12,
+       "p90": 837.1
+      },
+      "requests": {
+       "n": 5,
+       "median": 10,
+       "min": 10,
+       "max": 10,
+       "mean": 10,
+       "p90": 10
+      }
+     },
+     "completion": {
+      "ms": {
+       "n": 5,
+       "median": 827.1,
+       "min": 817.7,
+       "max": 830.3,
+       "mean": 824.38,
+       "p90": 830.3
+      },
+      "requests": {
+       "n": 5,
+       "median": 10,
+       "min": 10,
+       "max": 10,
+       "mean": 10,
+       "p90": 10
+      }
+     },
+     "plan_courses": {
+      "ms": {
+       "n": 5,
+       "median": 1493.4,
+       "min": 1482.6,
+       "max": 1508.9,
+       "mean": 1494.26,
+       "p90": 1508.9
+      },
+      "requests": {
+       "n": 5,
+       "median": 18,
+       "min": 18,
+       "max": 18,
+       "mean": 18,
+       "p90": 18
+      }
+     },
+     "schedule_adjustments": {
+      "ms": {
+       "n": 5,
+       "median": 252.3,
+       "min": 247.9,
+       "max": 259.3,
+       "mean": 253.1,
+       "p90": 259.3
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "oa_notices": {
+      "ms": {
+       "n": 5,
+       "median": 424.5,
+       "min": 423.5,
+       "max": 430.9,
+       "mean": 426.44,
+       "p90": 430.9
+      },
+      "requests": {
+       "n": 5,
+       "median": 5,
+       "min": 5,
+       "max": 5,
+       "mean": 5,
+       "p90": 5
+      }
+     }
+    },
+    "viaVpn": {
+     "n": 5,
+     "median": 64,
+     "min": 64,
+     "max": 64,
+     "mean": 64,
+     "p90": 64
+    },
+    "result": {
+     "term": "2026-2027-1",
+     "schedule": {
+      "ok": true,
+      "count": 35
+     },
+     "grades": {
+      "ok": true,
+      "count": 79,
+      "with_jw_point": 75
+     },
+     "exams": {
+      "ok": true,
+      "count": 12
+     },
+     "calendar": {
+      "ok": true,
+      "term": "2026-2027-1",
+      "start_date": "2026-09-07",
+      "first_monday": "2026-09-07",
+      "total_weeks": 20,
+      "teaching_weeks": 18
+     },
+     "periods": {
+      "ok": true,
+      "count": 11,
+      "first": [
+       "08:00",
+       "08:45"
+      ],
+      "last_section": 11
+     },
+     "official_gpa": {
+      "ok": true,
+      "source": "official",
+      "fields": [
+       "ZGCJGPA",
+       "CJDPM",
+       "XZNJ",
+       "YXDM",
+       "ZYDM",
+       "BJDM"
+      ]
+     },
+     "completion": {
+      "ok": true,
+      "cached": false,
+      "groups": 10
+     },
+     "plan_courses": {
+      "ok": true,
+      "cached": false,
+      "count": 60
+     },
+     "schedule_adjustments": {
+      "ok": true,
+      "rows": 3,
+      "applied": 3
+     },
+     "oa_notices": {
+      "ok": true,
+      "count": 75,
+      "pages_scanned": 5,
+      "channel": "179577"
+     }
+    },
+    "counts": {
+     "courses": 25,
+     "grades": 79
+    }
+   },
+   "warm": {
+    "totalMs": {
+     "n": 5,
+     "median": 3257.5,
+     "min": 3225.9,
+     "max": 3299.8,
+     "mean": 3263.68,
+     "p90": 3299.8
+    },
+    "requests": {
+     "n": 5,
+     "median": 39,
+     "min": 39,
+     "max": 39,
+     "mean": 39,
+     "p90": 39
+    },
+    "connections": {
+     "n": 5,
+     "median": 39,
+     "min": 39,
+     "max": 39,
+     "mean": 39,
+     "p90": 39
+    },
+    "modules": {
+     "term": {
+      "ms": {
+       "n": 5,
+       "median": 498.8,
+       "min": 497,
+       "max": 503.4,
+       "mean": 499.54,
+       "p90": 503.4
+      },
+      "requests": {
+       "n": 5,
+       "median": 6,
+       "min": 6,
+       "max": 6,
+       "mean": 6,
+       "p90": 6
+      }
+     },
+     "schedule": {
+      "ms": {
+       "n": 5,
+       "median": 248.5,
+       "min": 245.3,
+       "max": 250.6,
+       "mean": 248.18,
+       "p90": 250.6
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "grades": {
+      "ms": {
+       "n": 5,
+       "median": 249.9,
+       "min": 244.6,
+       "max": 254.6,
+       "mean": 249.46,
+       "p90": 254.6
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "exams": {
+      "ms": {
+       "n": 5,
+       "median": 249.8,
+       "min": 244.8,
+       "max": 255,
+       "mean": 249.82,
+       "p90": 255
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "calendar": {
+      "ms": {
+       "n": 5,
+       "median": 248.3,
+       "min": 243.4,
+       "max": 250.8,
+       "mean": 247.9,
+       "p90": 250.8
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "periods": {
+      "ms": {
+       "n": 5,
+       "median": 247.2,
+       "min": 246.1,
+       "max": 255.1,
+       "mean": 249.7,
+       "p90": 255.1
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "official_gpa": {
+      "ms": {
+       "n": 5,
+       "median": 827.4,
+       "min": 818,
+       "max": 843,
+       "mean": 827.82,
+       "p90": 843
+      },
+      "requests": {
+       "n": 5,
+       "median": 10,
+       "min": 10,
+       "max": 10,
+       "mean": 10,
+       "p90": 10
+      }
+     },
+     "completion": {
+      "ms": {
+       "n": 5,
+       "median": 246.6,
+       "min": 246.1,
+       "max": 254.9,
+       "mean": 248.14,
+       "p90": 254.9
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "plan_courses": {
+      "ms": {
+       "n": 5,
+       "median": 0.5,
+       "min": 0.5,
+       "max": 1.1,
+       "mean": 0.64,
+       "p90": 1.1
+      },
+      "requests": {
+       "n": 5,
+       "median": 0,
+       "min": 0,
+       "max": 0,
+       "mean": 0,
+       "p90": 0
+      }
+     },
+     "schedule_adjustments": {
+      "ms": {
+       "n": 5,
+       "median": 247.6,
+       "min": 245.8,
+       "max": 255.3,
+       "mean": 249.94,
+       "p90": 255.3
+      },
+      "requests": {
+       "n": 5,
+       "median": 3,
+       "min": 3,
+       "max": 3,
+       "mean": 3,
+       "p90": 3
+      }
+     },
+     "oa_notices": {
+      "ms": {
+       "n": 5,
+       "median": 418.4,
+       "min": 413.2,
+       "max": 439.4,
+       "mean": 423.56,
+       "p90": 439.4
+      },
+      "requests": {
+       "n": 5,
+       "median": 5,
+       "min": 5,
+       "max": 5,
+       "mean": 5,
+       "p90": 5
+      }
+     }
+    },
+    "viaVpn": {
+     "n": 5,
+     "median": 39,
+     "min": 39,
+     "max": 39,
+     "mean": 39,
+     "p90": 39
+    },
+    "result": {
+     "term": "2026-2027-1",
+     "schedule": {
+      "ok": true,
+      "count": 35
+     },
+     "grades": {
+      "ok": true,
+      "count": 79,
+      "with_jw_point": 75
+     },
+     "exams": {
+      "ok": true,
+      "count": 12
+     },
+     "calendar": {
+      "ok": true,
+      "term": "2026-2027-1",
+      "start_date": "2026-09-07",
+      "first_monday": "2026-09-07",
+      "total_weeks": 20,
+      "teaching_weeks": 18
+     },
+     "periods": {
+      "ok": true,
+      "count": 11,
+      "first": [
+       "08:00",
+       "08:45"
+      ],
+      "last_section": 11
+     },
+     "official_gpa": {
+      "ok": true,
+      "source": "official",
+      "fields": [
+       "ZGCJGPA",
+       "CJDPM",
+       "XZNJ",
+       "YXDM",
+       "ZYDM",
+       "BJDM"
+      ]
+     },
+     "completion": {
+      "ok": true,
+      "cached": true
+     },
+     "plan_courses": {
+      "ok": true,
+      "cached": true
+     },
+     "schedule_adjustments": {
+      "ok": true,
+      "rows": 3,
+      "applied": 3
+     },
+     "oa_notices": {
+      "ok": true,
+      "count": 75,
+      "pages_scanned": 5,
+      "channel": "179577"
+     }
+    },
+    "counts": {
+     "courses": 25,
+     "grades": 79
+    }
+   }
+  }
+ }
+}
