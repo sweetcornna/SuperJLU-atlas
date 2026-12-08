@@ -78,6 +78,9 @@ export interface HostBridge {
     getVersioned?(name: string): Promise<{ value: unknown | null; rev: number }>;
     // 在跨进程互斥内（文件锁 / NSFileCoordinator / 命名互斥体）比较当前修订号：相等才写入并返回新修订号；不等返回 null 且不写。
     compareAndSet?(name: string, expectedRev: number, value: unknown): Promise<number | null>;
+    // v1.3 可选：整档清理（用户在启动失败页/设置里"确认重置"）。在跨进程互斥内：递增档案代次、清空全部活动记录、删除隔离归档与原生快照/提醒缓存、清除待送重置标记；
+    // 不删除包装密钥别名（S2）。活动档案为空时也必须执行。成功后其他实例收到 storeChanged。未实现时前端退回逐键 delete。
+    clearAll?(): Promise<void>;
   };
   prefs: {                                     // 非敏感、同步读取需求低的偏好（明文），如主题；name 同上
     get(name: string): Promise<unknown | null>;
