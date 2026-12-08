@@ -1,3 +1,4 @@
+import { fromEntries } from '../compat.ts';
 export type Fields = Record<string, unknown>;
 type Property = { schema: Fields; accept(value: unknown): boolean; required?: boolean };
 type Properties = Record<string, Property>;
@@ -59,7 +60,7 @@ export interface Tool {
 }
 
 export function describeTool({ name, description, properties, outputSchema, openWorld }: Tool) {
-  const inputSchema = shape(Object.fromEntries(Object.entries(properties).map(([key, item]) => [key, item.schema])),
+  const inputSchema = shape(fromEntries(Object.entries(properties).map(([key, item]) => [key, item.schema])),
     Object.keys(properties).filter(key => !properties[key]?.required));
   return { name, description, inputSchema, outputSchema, annotations: { readOnlyHint: true, openWorldHint: openWorld } };
 }

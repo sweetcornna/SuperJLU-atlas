@@ -1,3 +1,4 @@
+import { matchAll } from '../compat.ts';
 // All three bundles use these local bindings when the host lacks browser globals.
 import { base64Bytes, decodeUtf8, utf16 } from '../import/bytes.ts';
 
@@ -63,7 +64,7 @@ const encodeForm = (value: string) => encodeURIComponent(scalar(value))
 function decodeForm(value: string): string {
   const bytes = [];
   const encoder = new PortableEncoder();
-  for (const match of value.matchAll(/%([a-f\d]{2})|(.)/gisu)) {
+  for (const match of matchAll(value, /%([a-f\d]{2})|([\s\S])/giu)) {
     if (match[1]) bytes.push(Number.parseInt(match[1], 16));
     else bytes.push(...encoder.encode(match[2] === '+' ? ' ' : match[2]));
   }

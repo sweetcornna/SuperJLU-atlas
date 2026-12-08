@@ -1,3 +1,4 @@
+import { matchAll } from '../compat.ts';
 import { badFile, xmlText } from './bytes.ts';
 import { openZip } from './zip.ts';
 
@@ -13,7 +14,7 @@ function unescapeXml(value: string): string {
 }
 function attr(source: string, name: string): string {
   const attributes = /(?:^|\s)([\w.:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
-  for (const match of source.matchAll(attributes)) {
+  for (const match of matchAll(source, attributes)) {
     if (name === 'sheetId' ? /^[\w.-]+:id$/.test(match[1]!) : match[1] === name) return unescapeXml(match[2] ?? match[3]!);
   }
   return '';

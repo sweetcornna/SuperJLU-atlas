@@ -1,3 +1,4 @@
+import { fromEntries, settleAll } from './compat.ts';
 import type { AppState, Calendar, CsvInputs, LoginStep, ModuleId, ModuleStatus, Prefs, Session, Store, SuperJLU, UserError } from './api.ts';
 import type { HostBridge } from './host.ts';
 import type { Clock, Persist, Route, SchoolClient } from './internal.ts';
@@ -7,7 +8,7 @@ import { builtinSchemes, computeGrades, createGradeRules, fillGradeNatures, save
 import type { NewGpaRule } from './grades/index.ts';
 import { exportIcs } from './ics/index.ts';
 import type { createJwxtBatch } from './jwxt/index.ts';
-import type { JwxtModule, JwxtResult } from './jwxt/index.ts';
+import type { JwxtModule, JwxtResult, TermSelection } from './jwxt/index.ts';
 import { renderCompletion, selectPlanCourses } from './jwxt/plan.ts';
 import { examStatus } from './jwxt/rows.ts';
 import type { LegacyOaFile } from './migrate/index.ts';
@@ -19,7 +20,7 @@ import { noticeMatchesText, noticeSource } from './notices/channels.ts';
 import { createNoticesModule } from './notices/index.ts';
 import { searchRooms } from './rooms/search.ts';
 import { createRoomsModule } from './rooms/index.ts';
-import { createAcademicModule } from './academic/index.ts';
+import type { createAcademicModule } from './academic/index.ts';
 import type { AcademicSession } from './academic/index.ts';
 import { createCampusModule } from './campus/index.ts';
 import { campusReachable, createNetworkModule } from './network/index.ts';
@@ -27,14 +28,14 @@ import { createUpdateModule } from './update/index.ts';
 import type { createMcpHandler } from './mcp/index.ts'; // MCP/CLI 按需加载：浏览器包不含（ESM 拆块，IIFE/CJS 内联）
 import { encodeVpnUrl } from './vpn/route.ts';
 import { classNotifications } from './notify/index.ts';
-import { blankSaved, createPersist, createState, createStateWriter, initialSession, moduleIds, normalizeSaved, restoreStatuses, STATE_KEY, waitForStateWrites } from './state.ts';
+import { blankSaved, createPersist, createState, createStateWriter, initialSession, moduleIds, normalizeSaved, replayCredentials, restoreStatuses, STATE_KEY, stateWriterId, waitForStateWrites } from './state.ts';
 import type { ArchivedTerm, CoreState, SavedState, StateArchive } from './state.ts';
 import { applyAdjustments, datedAdjustments, hashText, mergePeriods, sessionsForDay, sessionsForWeek, termSessions, weekOf, currentWeek } from './timetable/index.ts';
 import { attending, slotAttendance } from './timetable/attendance.ts';
 import type { TimetableSlot } from './timetable/index.ts';
 import { applyOverlay, changeOverlay, overlayEdits, readOverlay, termOverlay } from './timetable/overlay.ts';
-import { addDays, localISO, mondayOf, normalizedLocal, validDay } from './timetable/time.ts';
-import { widgetSnapshot } from './widget/index.ts';
+import { localISO, mondayOf, normalizedLocal, validDay } from './timetable/time.ts';
+import { widgetBudget, widgetSnapshot } from './widget/index.ts';
 import type { WidgetStyle } from './widget/index.ts';
 
 export interface NetworkAssembly extends Pick<SuperJLU, 'auth' | 'vpn' | 'sessions'> {
@@ -42,6 +43,7 @@ export interface NetworkAssembly extends Pick<SuperJLU, 'auth' | 'vpn' | 'sessio
   restore(route?: Route, owner?: string | null): Promise<void>;
   records?(): NonNullable<StateArchive['auth']>;
   fence?(): void;
+  installCredentials?(credentials: NonNullable<StateArchive['auth']>['credentials']): void;
   session(): AppState['session'];
   username(): string | undefined;
   savedAccounts(): string[];
@@ -127,7 +129,12 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
   const persist = createPersist(host);
   const { store, patch } = createState();
   const dependencies: CoreDependencies = {
-    createNetwork, createRoomsModule, createAcademicModule, createCampusModule, createNetworkModule, createUpdateModule,
+    createNetwork, createRoomsModule, createCampusModule, createNetworkModule, createUpdateModule,
+    createAcademicModule(context) {
+      let module: Promise<ReturnType<typeof createAcademicModule>> | undefined;
+      const load = () => module ??= import('./academic/index.ts').then(m => m.createAcademicModule(context));
+      return { recalculate: async confirm => (await load()).recalculate(confirm), job: async id => (await load()).job(id) };
+    },
     ...options.dependencies,
   };
   const rules = createGradeRules(options.newGpaRule);
@@ -135,6 +142,7 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
   let epoch = 0;
   let initial: Promise<void> | undefined;
   let draftNumber = 0;
+  const draftOwner = stateWriterId();
   const loginGeneration = { direct: 0, webvpn: 0 };
   const loginTarget: Partial<Record<Route, string>> = {};
   let checking: { generation: number; result: Promise<AppState['session']['jwxt']> } | undefined;
@@ -152,7 +160,7 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
   const writer = createStateWriter(host.store, archive, persistence => {
     const previous = store.get().persistence;
     if (previous.state !== persistence.state || previous.message !== persistence.message) patch({ persistence });
-  });
+  }, acceptExternal);
   const networkPersist: Persist = {
     ...persist,
     async get<T>(name: string): Promise<T | null> {
@@ -213,6 +221,25 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
       legacyLoginNeedsConfirmation: !record.account && record.migration?.requiresLogin || undefined, ...changes });
   }
 
+  async function acceptExternal(next: StateArchive) {
+    const identityChanged = next.active.account?.username !== saved.account?.username ||
+      next.active.prefs.route !== saved.prefs.route;
+    const sessionChanged = JSON.stringify(next.auth?.session) !== JSON.stringify(authRecords?.session);
+    const credentialsChanged = JSON.stringify(next.auth?.credentials) !== JSON.stringify(authRecords?.credentials);
+    if (identityChanged || sessionChanged) invalidate();
+    saved = next.active;
+    profiles = new Map(next.inactive);
+    authRecords = next.auth;
+    migrationOwner = next.migrationOwner;
+    legacySessionHandled = next.legacySessionHandled ?? false;
+    forgotten = next.forgotten ?? [];
+    noticeScope = undefined;
+    if (identityChanged || sessionChanged || credentialsChanged) {
+      await network?.restore(saved.prefs.route, saved.account?.username ?? null);
+    }
+    if (!demo) restoreView(networkState());
+  }
+
   function commit(record: SavedState, changed: Partial<AppState>, deferWrite = false): Promise<void> {
     if (demo) demo.state = record;
     else saved = record;
@@ -228,35 +255,55 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
   let hostInfo: ReturnType<HostBridge['info']> | undefined;
   const info = () => hostInfo ??= host.info();
   let effects: Promise<void> = Promise.resolve();
-  function publish(refreshRealReminders = false) {
+  let lastWidget: string | undefined;
+  let lastReminders: { key: string; coveredThrough?: string | null; remaining?: number } | undefined;
+  function publish(refreshRealReminders = false, resumed = false) {
     const task = effects.catch(() => {}).then(async () => {
       const capabilities = (await info()).capabilities;
       const current = store.get(), instant = clock.now(), revision = epoch;
+      if (!capabilities.includes('widgets')) lastWidget = undefined;
+      if (!capabilities.includes('schedule-notifications')) lastReminders = undefined;
       if (!capabilities.includes('widgets') && !capabilities.includes('schedule-notifications')) return;
-      const date = localISO(instant).slice(0, 10);
-      const from = date + 'T00:00:00', to = addDays(date, 14) + 'T00:00:00';
-      const sessions = allSessions().filter(item => item.start && item.start < to && item.end > from);
-      const published = await Promise.allSettled([
-        capabilities.includes('widgets') ? host.widget.publish(widgetSnapshot(instant, current.calendar, sessions,
-          current.exams, options.widgetStyle)) : undefined,
-        capabilities.includes('schedule-notifications') && (!current.demo || refreshRealReminders) ? host.notify.schedule(classNotifications(
-          current.demo ? realSessions(from, to) : sessions, (current.demo ? saved.prefs : current.prefs).classReminderMinutes, instant)) : undefined,
+      const sessions = allSessions();
+      const published = await settleAll([
+        capabilities.includes('widgets') && (async () => {
+          const snapshot = widgetSnapshot(instant, current.calendar, sessions, current.exams, options.widgetStyle);
+          const { generatedAt, ...content } = snapshot;
+          const key = JSON.stringify([generatedAt.slice(0, 10), content]);
+          if (key === lastWidget) return;
+          const bytes = () => new TextEncoder().encode(JSON.stringify(snapshot)).length;
+          if (bytes() > widgetBudget) {
+            for (const session of snapshot.sessions) delete session.teacher;
+            if (bytes() > widgetBudget) throw new Error('本学期课表超出小组件存储大小');
+          }
+          await host.widget.publish(snapshot);
+          lastWidget = key;
+        })(),
+        capabilities.includes('schedule-notifications') && (!current.demo || refreshRealReminders) && (async () => {
+          const list = classNotifications(current.demo ? realSessions() : sessions,
+            (current.demo ? saved.prefs : current.prefs).classReminderMinutes, instant);
+          const key = JSON.stringify(list);
+          if (key !== lastReminders?.key || resumed && lastReminders.remaining) {
+            const coverage = await host.notify.schedule(list);
+            lastReminders = { key, coveredThrough: coverage ? coverage.coveredThrough?.slice(0, 10) ?? null : undefined,
+              remaining: coverage?.remaining };
+          }
+          if (!current.demo && revision === epoch && store.get().classReminderCoveredThrough !== lastReminders.coveredThrough) {
+            patch({ classReminderCoveredThrough: lastReminders.coveredThrough });
+          }
+        })(),
       ]);
-      const reminders = published[1];
-      if (revision === epoch && reminders?.status === 'fulfilled' && reminders.value) {
-        patch({ classReminderCoveredThrough: reminders.value.coveredThrough?.slice(0, 10) ?? null });
-      }
       const failed = published.find(result => result.status === 'rejected');
       if (failed) throw failed.reason;
     });
     effects = task;
     return task;
   }
-  function realSessions(from: string, to: string) {
+  function realSessions() {
     const items = saved.adjustments.term === saved.term && saved.prefs.applyAdjustments ? saved.adjustments.items : [];
     const { slots } = applyAdjustments(saved.schoolSlots, items);
     const merged = applyOverlay(slots, termOverlay(saved.overlay, saved.term)).slots;
-    return termSessions(merged, calendar(saved), mergePeriods(saved.periods, merged)).filter(item => item.start && item.start < to && item.end > from);
+    return termSessions(merged, calendar(saved), mergePeriods(saved.periods, merged));
   }
   const automaticPublish = (refreshRealReminders = false) => { void publish(refreshRealReminders).catch(() => {}); };
 
@@ -379,7 +426,7 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
     const assertCurrent = () => {
       if (generation !== epoch) throw new SessionExpiredError('oa', '账号或模式已切换，通知结果已过期');
     };
-    const module = createNoticesModule({ ...ctx, requireCurrent: assertCurrent,
+    const module = createNoticesModule({ ...ctx, requireCurrent: assertCurrent, subscriptionId: stateWriterId,
       async readCache() {
         assertCurrent();
         return { details: {}, pins_verified: {}, oaChannelById: {}, nextSubscription: 1, ...saved.noticeMeta,
@@ -411,11 +458,11 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
   type TermResult<K extends TermModule> = { value: JwxtResult[K] } | { error: unknown };
   const termRequests = new Map<string, Promise<TermResult<TermModule>>>();
   let termSequence = 0;
-  let lookingUpTerm: Promise<string> | undefined;
+  let lookingUpTerm: Promise<TermSelection> | undefined;
   let selectedTerm: { term: string; order: number } | undefined;
   const staleStatus = (): ModuleStatus => ({ status: 'stale', at: now() });
   const staleSync = (requested: readonly ModuleId[]) => ({
-    ...saved.sync, ...Object.fromEntries(requested.map(key => [key, staleStatus()])),
+    ...saved.sync, ...fromEntries(requested.map(key => [key, staleStatus()])),
   }) as AppState['sync'];
 
   function startTermModules(requested: readonly TermModule[], batch: ReturnType<typeof createJwxtBatch>) {
@@ -424,7 +471,7 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
     for (const key of requested) sync[key] = { status: 'running', at: sync[key].at };
     saved = { ...saved, sync };
     const result = Promise.resolve().then(async () => {
-      const term = await batch.term(requested[0]!).then(value => ({ value }), (error: unknown) => ({ error }));
+      const term = await batch.term(requested[0]!).then(value => value, (error: unknown) => ({ error }));
       if (revision !== epoch) return staleSync(requested);
       if ('value' in term && (!selectedTerm || selectedTerm.order < order)) selectedTerm = { term: term.value, order };
       function load<K extends TermModule>(key: K): Promise<TermResult<K> | undefined> {
@@ -482,7 +529,9 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
         } else {
           const actual = 'termId' in response.value ? response.value.termId
             : 'term' in response.value ? response.value.term : 'value' in term ? term.value : '';
-          record.sync[key] = { status: actual === currentTerm ? 'ok' : 'stale', at };
+          const unconfirmed = 'unconfirmed' in term && term.unconfirmed;
+          record.sync[key] = { status: actual === currentTerm && !unconfirmed ? 'ok' : 'stale', at,
+            ...(unconfirmed && { error: { code: 'school-down', message: '当前学期未确认，已按上次学期刷新' } }) };
         }
       }
       if (slots && 'value' in slots) {
@@ -491,7 +540,7 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
       }
       if (dates && 'value' in dates && dates.value.termId === currentTerm) record.schoolCalendar = dates.value;
       if (adjustments && 'value' in adjustments && adjustments.value.term === currentTerm) record.adjustments = adjustments.value;
-      if (exams && 'value' in exams && record.sync.exams.status === 'ok') record.exams = exams.value;
+      if (exams && 'value' in exams && receivedTerm === currentTerm) record.exams = exams.value;
       const changes = { ...scheduleState(record), sync: record.sync, session, exams: refreshedExams(record),
         completion: renderCompletion(record.completion, record.plan, record.schoolGrades, record.schoolSlots) };
       const writing = commit(record, changes, !!syncing);
@@ -583,7 +632,7 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
           archiveTerm(opts.term, termModules, batch),
           Promise.all(moduleIds.filter(key => !isTermModule(key)).map(async key => [key, await startModule(key, batch)] as const)),
         ]);
-        return { ...archived, ...Object.fromEntries(shared) };
+        return { ...archived, ...fromEntries(shared) };
       }
       if (syncing) return syncing;
       const before = client.stats(), created = newBatch();
@@ -664,9 +713,11 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
 
   function commitNetwork(change: NetworkChange, valid: () => boolean, activate: () => void): Promise<boolean> {
     const generation = epoch;
+    const priorCredentials = authRecords?.credentials;
     const records = () => ({
       session: change.session ?? authRecords?.session ?? emptySession(saved.prefs.route),
-      credentials: change.credentials === undefined ? authRecords?.credentials ?? null : change.credentials,
+      credentials: change.credentials === undefined ? authRecords?.credentials ?? null :
+        replayCredentials(priorCredentials, change.credentials, authRecords?.credentials),
     });
     const next = () => {
       const selected = change.action === 'login' || change.action === 'logout'
@@ -677,12 +728,13 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
         legacySessionHandled: legacySessionHandled || change.action === 'logout' || change.action === 'login',
         forgotten: change.forgotten ? [...new Set([...forgotten, change.forgotten])] : forgotten };
     };
-    return writer.transaction(next, () => valid() && (change.action !== 'refresh' || generation === epoch), () => {
-      const result = next();
+    return writer.transaction(next, () => valid() &&
+      (change.action === 'login' || change.action === 'logout' || change.action === 'forget' || generation === epoch), result => {
       activate();
       authRecords = result.auth;
-      legacySessionHandled = result.legacySessionHandled;
-      forgotten = result.forgotten;
+      if (authRecords) network?.installCredentials?.(authRecords.credentials);
+      legacySessionHandled = result.legacySessionHandled ?? false;
+      forgotten = result.forgotten ?? [];
       if (change.action === 'login' || change.action === 'logout' || change.action === 'route' || change.action === 'session') {
         invalidate();
         saved = result.active;
@@ -715,12 +767,13 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
     const revision = epoch;
     const step = await action();
     if (!network?.records && step.step === 'success') {
-      const selected = selectAccount(step.username, route);
-      const committed = await writer.transaction(() => ({ ...archive(), active: selected.record, inactive: [...selected.profiles] }),
-        () => epoch === revision && current(), () => {
+      const committed = await writer.transaction(() => {
+        const selected = selectAccount(step.username, route);
+        return { ...archive(), active: selected.record, inactive: [...selected.profiles] };
+      }, () => epoch === revision && current(), result => {
           invalidate();
-          saved = selected.record;
-          profiles = selected.profiles;
+          saved = result.active;
+          profiles = new Map(result.inactive);
           restoreView(networkState());
           automaticPublish();
         });
@@ -749,10 +802,10 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
   };
 
   function init(): Promise<void> {
+    if (store.get().ready) return writer.refresh().then(() => {});
     return initial ??= (async () => {
-      await waitForStateWrites(host.store);
+      await waitForStateWrites();
       const prior = await persist.get<SavedState | StateArchive>(STATE_KEY);
-      writer.restore(prior);
       if (prior) {
         saved = normalizeSaved(prior.version === 2 ? prior.active : prior, now());
         if (prior.version === 2) {
@@ -765,6 +818,7 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
           forgotten = prior.forgotten ?? [];
         }
       }
+      writer.restore(prior, archive());
       const unverifiedLegacySession = !legacySessionHandled && authRecords?.session.owner &&
         saved.migration?.imported.some(path => /^session\.(?:enc|json)$/.test(path));
       if (unverifiedLegacySession && authRecords && saved.migration) {
@@ -822,6 +876,7 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
       authRecords = network?.records?.();
       const upgrading = authRecords && !(prior?.version === 2 && prior.auth) && (prior || authRecords.session.owner || authRecords.credentials);
       if (migrated || upgrading || unverifiedLegacySession) await writer.transaction(archive, () => true, () => {});
+      else writer.restore(prior, archive());
       if (upgrading) {
         const old = (await host.store.list()).filter(name => name === 'credentials' || legacySessionKeys.has(name));
         await Promise.all(old.map(name => persist.delete(name)));
@@ -834,16 +889,23 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
       host.on(event => {
         if (event.type === 'network') patch({ network: { ...store.get().network, online: event.online } });
         if (event.type === 'resume') {
-          patch({ exams: refreshedExams(source()) });
-          automaticPublish();
+          void resume().catch(() => {});
         }
         if (event.type === 'pause') {
           void writer.flush().catch(() => {});
           void customNotices?.flush?.().catch(() => {});
         }
       });
+      if (typeof window !== 'undefined') window.addEventListener('focus', () => { void resume().catch(() => {}); });
       automaticPublish();
     })();
+  }
+
+  async function resume() {
+    hostInfo = undefined;
+    await writer.refresh();
+    patch({ exams: refreshedExams(source()) });
+    await publish(false, true);
   }
 
   const schedule: SuperJLU['schedule'] = {
@@ -876,7 +938,7 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
         record.overlayUndo = undefined;
       } else {
         const current = termOverlay(before, term);
-        const seed = JSON.stringify([clock.now().getTime(), ++draftNumber, current.map(item => item.id)]);
+        const seed = JSON.stringify([draftOwner, ++draftNumber]);
         const id = Number.parseInt(hashText(seed), 36).toString(16).padStart(8, '0');
         const list = op.op === 'reset' ? [] : changeOverlay(current, op.op === 'ack' ? baseSlots : store.get().slots, op, id);
         record.overlay = { version: 2, terms: { ...before.terms, [term]: list } };
@@ -972,12 +1034,13 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
         await init();
         await network?.auth.logout(opts);
         if (network?.records) return;
-        const selected = selectAccount(null);
-        await writer.transaction(() => ({ ...archive(), active: selected.record, inactive: [...selected.profiles], legacySessionHandled: true }),
-          () => true, () => {
+        await writer.transaction(() => {
+          const selected = selectAccount(null);
+          return { ...archive(), active: selected.record, inactive: [...selected.profiles], legacySessionHandled: true };
+        }, () => true, result => {
             invalidate();
-            saved = selected.record;
-            profiles = selected.profiles;
+            saved = result.active;
+            profiles = new Map(result.inactive);
             legacySessionHandled = true;
             restoreView({ ...networkState(), login: idleStep, vpnLogin: idleStep });
             automaticPublish();
@@ -1196,14 +1259,17 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
         return update;
       },
     },
-    widgets: { publish: () => publish() },
+    widgets: { async publish() { if (store.get().ready) await writer.refresh(); await publish(); } },
     mcp: {
       handle(message) {
         mcpHandler ??= import('./mcp/index.ts').then(async m => m.createMcpHandler(await mcpApp()));
         return mcpHandler.then(handle => handle(message));
       },
     },
-    cli: { run: (argv, io) => import('./cli/index.ts').then(m => m.runCli(app, argv, io)) },
+    cli: { async run(argv, io) {
+      if (store.get().ready) await writer.refresh();
+      return (await import('./cli/index.ts')).runCli(app, argv, io);
+    } },
     syncDiagnostics: () => ({ http: { ...syncDiagnosticsValue.http }, emap: { ...syncDiagnosticsValue.emap } }),
   };
   return app;

@@ -1,3 +1,4 @@
+import { flatMap, matchAll } from '../compat.ts';
 import type { Grade } from '../api.ts';
 import { ParseError } from '../internal.ts';
 import { finite, makeGrades, parseScore } from '../grades/index.ts';
@@ -30,7 +31,7 @@ function normalized(value: string): string {
   const openings = /[([]/g;
   const parts: string[] = [];
   let at = 0;
-  for (const match of label.matchAll(openings)) {
+  for (const match of matchAll(label, openings)) {
     const i = match.index;
     const paren = match[0] === '(';
     if (i < at || i >= (paren ? lastParen : lastBracket)) continue;
@@ -47,7 +48,7 @@ function columns(headers: string[]) {
   const labels = headers.map(normalized);
   for (const [field, words] of Object.entries(aliases) as [keyof typeof aliases, string][]) {
     for (const word of words.split(' ')) {
-      const hits = labels.flatMap((label, i) => label === word && !used.has(i) ? [i] : []);
+      const hits = flatMap(labels, (label, i) => label === word && !used.has(i) ? [i] : []);
       if (hits.length > 1) throw badFile(`存在多个同名的${names[field]}列，请区分列名后重新导入`);
       if (hits.length === 1) {
         const index = hits[0]!;
@@ -62,7 +63,7 @@ function columns(headers: string[]) {
 
 function scoreColumn(labels: string[], used: Set<number>): number | undefined {
   for (const names of scoreLabels) {
-    const hits = labels.flatMap((label, i) => !used.has(i) && names.has(label) ? [i] : []);
+    const hits = flatMap(labels, (label, i) => !used.has(i) && names.has(label) ? [i] : []);
     if (hits.length > 1) throw badFile('存在多个同级的总成绩列，请区分列名后重新导入');
     if (hits.length === 1) return hits[0];
   }
@@ -120,7 +121,7 @@ export function importRows(rows: SheetRows): ImportResult {
       notes.push(`根据数据特征将“${headers[score]!}”识别为成绩列，请核对导入后的成绩。`);
     }
     positions.set('score', score);
-    const mapped = must.flatMap(field => {
+    const mapped = flatMap(must, field => {
       const heading = headers[positions.get(field)!]!;
       return heading !== names[field] ? [`${heading}→${names[field]}`] : [];
     });

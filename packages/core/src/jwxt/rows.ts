@@ -1,3 +1,4 @@
+import { flatMap } from '../compat.ts';
 import type { Calendar, Exam, Grade, Period } from '../api.ts';
 import { finite, makeGrades } from '../grades/index.ts';
 import { hashText, bitmapWeeks, parseWeeks, slotFrom } from '../timetable/index.ts';
@@ -12,7 +13,7 @@ export const s = (value: unknown): string => {
   return typeof value === 'string' ? value.trim().replace(/^(-?\d+)\.0$/, '$1') : '';
 };
 export const first = (row: Row, ...keys: string[]) => keys.map(key => s(row[key])).find(Boolean) ?? '';
-export const fields = (row: Row, ...keys: string[]) => first(row, ...keys.flatMap(key => [key + '_DISPLAY', key]));
+export const fields = (row: Row, ...keys: string[]) => first(row, ...flatMap(keys, key => [key + '_DISPLAY', key]));
 export const teachers = (raw: string) => raw.split(',').map(part => part.split('/')[0]!.trim()).filter(Boolean).join(',');
 
 export function normDate(raw: unknown): string {
@@ -41,7 +42,7 @@ export function parseCourse(row: Row): TimetableSlot | null {
 }
 
 export function parseGrades(rows: Row[]): Grade[] {
-  return makeGrades(rows.flatMap(row => {
+  return makeGrades(flatMap(rows, row => {
     const name = s(row.KCM), credit = finite(s(row.XF)), scoreText = first(row, 'ZCJ', 'XSZCJMC', 'DJCJMC');
     const reportedPoint = ['XFJD', 'JD', 'CJJD', 'KCJD'].map(key => finite(s(row[key]))).find(value => value !== null && value >= 0) ?? null;
     if (!name || (!scoreText && reportedPoint === null) || credit === null || credit <= 0) return [];
@@ -126,4 +127,19 @@ export function parseAdjustment(row: Row): TimetableAdjustment | null {
     JSON.stringify(old) === JSON.stringify(replacement) ? teacher && !place ? '换教师' : '换教室' : '调课');
   const id = first(row, 'WID', 'TKID') || hashText(JSON.stringify([course, classId, appliedAt, old, replacement, place, teacher]));
   return { id, course, classId, old, replacement, place, teacher, appliedAt, label };
+}
+
+/** The v1 probe recorded the endpoint and an empty result. Recognize only complete patterns using established school fields. */
+export function parseCampusAdjustment(row: Row): TimetableAdjustment | null {
+  if (s(row.KCM)) {
+    const course = parseAdjustment(row);
+    return course?.old && course.replacement ? course : null;
+  }
+  const pattern = (prefix: '' | 'X') => adjustmentPattern({
+    ...row, [prefix + 'KSJC']: 1, [prefix + 'JSJC']: 20,
+  }, prefix);
+  const old = pattern(''), replacement = pattern('X');
+  if (!old || !replacement || old.weeks.length !== replacement.weeks.length) return null;
+  return { id: 'campus:' + hashText(JSON.stringify([old, replacement])), course: '全校课程',
+    campus: true, old, replacement, label: '整体调课', appliedAt: s(row.SQSJ) };
 }

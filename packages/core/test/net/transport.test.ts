@@ -194,3 +194,27 @@ test('REV1-13 every allowed host rejects cookie domains above its registrable bo
     }
   }
 });
+
+test('R3W-8：每一跳都把 maxBytes 交给宿主，并继续检查宿主返回的正文', async () => {
+  const { calls, transport, jar } = stub(req => req.url.endsWith('/start')
+    ? { status: 302, headers: [['location', '/end']] } : { status: 200, body: '123' });
+  await transport.request(jar, 'direct', 'GET', iedu + '/start', { maxBytes: 3 });
+  assert.deepEqual(calls.map(call => call.maxBytes), [3, 3]);
+  await assert.rejects(transport.request(jar, 'direct', 'GET', iedu + '/end', { maxBytes: 2 }), NetworkError);
+});
+
+test('core-B21：退避期间独立任务先运行，随后才发出下一次 HTTP 请求', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const order: string[] = [];
+  const { transport, jar } = stub(() => {
+    order.push('HTTP');
+    if (order.length === 1) throw { code: 'network' };
+    return { status: 200 };
+  });
+  const response = transport.request(jar, 'direct', 'GET', iedu + '/');
+  await new Promise<void>(resolve => setImmediate(() => { order.push('独立任务'); resolve(); }));
+  assert.deepEqual(order, ['HTTP', '独立任务']);
+  t.mock.timers.tick(150);
+  assert.equal((await response).status, 200);
+  assert.deepEqual(order, ['HTTP', '独立任务', 'HTTP']);
+});

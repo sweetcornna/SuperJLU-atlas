@@ -1,3 +1,4 @@
+import { matchAll } from '../compat.ts';
 import { elements, hasClass, parseHtml, textContent } from '../html/index.ts';
 import { upgradeSchoolUrl } from '../allowlist.ts';
 import type { Element } from '../html/index.ts';
@@ -30,7 +31,7 @@ const hospitalItem = (el: Element) => el.tag === 'div' && hasClass(el, 'li');
 
 function eyouId(href: string): string | undefined {
   let view = false;
-  for (const param of href.matchAll(/[?&]c=View(?=&)|&aid=(\d+)/gi)) {
+  for (const param of matchAll(href, /[?&]c=View(?=&)|&aid=(\d+)/gi)) {
     if (param[1] === undefined) view = true;
     else if (view) return param[1];
   }

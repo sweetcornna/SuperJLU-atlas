@@ -1,3 +1,4 @@
+import { flatMap } from '../compat.ts';
 import { decodeEntities, elements, hasClass, parseHtml, MAX_DEPTH, textContent, tokenize, voidTags } from '../html/index.ts';
 import { upgradeSchoolUrl } from '../allowlist.ts';
 import type { Document, Element, HtmlToken } from '../html/index.ts';
@@ -32,8 +33,8 @@ function mediaUrl(raw: string | undefined, base: string): string {
   return u && (schoolHost(u.hostname) || u.hostname === new URL(base).hostname) ? upgradeSchoolUrl(u).href : '';
 }
 
-const escapeText = (s: string) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-const escapeAttr = (s: string) => escapeText(s).replaceAll('"', '&quot;').replaceAll("'", '&#x27;');
+const escapeText = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const escapeAttr = (s: string) => escapeText(s).replace(/"/g, '&quot;').replace(/'/g, '&#x27;');
 
 function safeStart(tag: string, attrs: Record<string, string>, base: string): string {
   if (tag === 'a') {
@@ -45,7 +46,7 @@ function safeStart(tag: string, attrs: Record<string, string>, base: string): st
     return src ? `<img src="${escapeAttr(src)}" alt="${escapeAttr(attrs.alt ?? '')}" loading="lazy">` : '';
   }
   if (tag === 'td' || tag === 'th') {
-    const spans = ['colspan', 'rowspan'].flatMap(k => {
+    const spans = flatMap(['colspan', 'rowspan'], k => {
       const value = attrs[k] ?? '';
       const n = Number(value);
       return /^\d+$/.test(value) && n > 1 && n <= 50 ? [` ${k}="${n}"`] : [];
@@ -58,8 +59,8 @@ function safeStart(tag: string, attrs: Record<string, string>, base: string): st
 function compact(s: string): string {
   const lines = s.replace(/[\u00a0\u3000]/g, ' ').replace(/[ \t]+/g, ' ').split('\n');
   s = lines.map((line, i) => {
-    const start = i ? line.trimStart() : line;
-    return i < lines.length - 1 ? start.trimEnd() : start;
+    const start = i ? line.replace(/^\s+/, '') : line;
+    return i < lines.length - 1 ? start.replace(/\s+$/, '') : start;
   }).join('\n').replace(/\n+/g, '\n');
   const empty = /<(p|strong|em|u|li|h3|h4|blockquote|sub|sup|a)>(?:\s|&nbsp;|<br>)*<\/\1>/g;
   for (let i = 0; i < 3; i++) s = s.replace(empty, '');
@@ -82,7 +83,7 @@ export function cleanHtml(fragment: string, base: string): string {
   const openCounts = new Map<string, number>();
   let dropping = 0, overflow = 0;
   // Keep the remapped heading/formatting closing behavior from v1.
-  for (const token of tokenize(fragment.replaceAll('\r', ''))) {
+  for (const token of tokenize(fragment.replace(/\r/g, ''))) {
     if (token.type === 'skip') continue;
     if (token.type === 'text') {
       if (!dropping) out.push(escapeText(token.value));
