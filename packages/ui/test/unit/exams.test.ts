@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { examTimes, examView, sortExams } from '../../src/pages/exams/logic.ts';
 import { examsIcs, escapeText, fold, trigger, utf8Base64 } from '../../src/pages/exams/ics.ts';
+import { safeFileName } from '../../src/app/files.ts';
 import type { Exam } from '../../src/types.ts';
 import { rng } from './prng.ts';
 
@@ -117,4 +118,45 @@ test('fold / escapeText / utf8Base64 边界', () => {
   assert.equal(fold('中'.repeat(26)), '中'.repeat(25) + '\r\n 中', '25×3=75 字节');
   assert.equal(escapeText('a,b;c\\d\ne'), 'a\\,b\\;c\\\\d\\ne');
   assert.equal(Buffer.from(utf8Base64('考试 ✓ 🎓'), 'base64').toString('utf8'), '考试 ✓ 🎓');
+});
+
+
+// ---------- UI4-P2-1：导出文件名里不能带路径分隔符等非法字符 ----------
+const BAD = /[\/\\:*?"<>|\u0000-\u001f\u007f]/;
+test('UI4-P2-1 课程名带 / 时，考试日历的文件名不含路径分隔符（Apple/Linux/Android 宿主会拒绝，Windows 会截断）', () => {
+  const n = safeFileName('SuperJLU-考试-C/C++程序设计', 'ics');
+  assert.doesNotMatch(n, BAD);
+  assert.match(n, /^SuperJLU-考试-C-C\+\+程序设计\.ics$/);
+  assert.equal(safeFileName('a\\b:c*d?e"f<g>h|i', 'ics'), 'a-b-c-d-e-f-g-h-i.ics');
+  assert.equal(safeFileName('  ..', 'ics'), 'SuperJLU.ics', '只剩点和空格时回落到默认名');
+  assert.equal(safeFileName('CON', 'ics'), 'CON-.ics', 'Windows 保留设备名');
+  assert.equal(safeFileName('x'.repeat(300), 'ics').length, 80 + 4, '主名最多 80 个字符');
+});
+
+test('UI4-P2-1 文件名性质测试：任意名字（含控制字符、代理项、emoji）都变成合法且非空的文件名', () => {
+  const r = rng(7);
+  const alphabet = ['/', '\\', ':', '*', '?', '"', '<', '>', '|', '\u0000', '\u001f', '\u007f', '.', ' ', 'a', '数', '\uD83D\uDE00', '\uD800', 'C', '+', '-', '（', '）'];
+  for (let i = 0; i < 5000; i++) {
+    let s = '';
+    const n = Math.floor(r() * 30);
+    for (let k = 0; k < n; k++) s += alphabet[Math.floor(r() * alphabet.length)];
+    const f = safeFileName(s, 'ics');
+    assert.doesNotMatch(f, BAD, JSON.stringify(s));
+    assert.ok(f.endsWith('.ics') && f.length > 4);
+    assert.ok(!/^[. ]/.test(f) && !/[. ]\.ics$/.test(f), JSON.stringify(f));
+    assert.ok([...f].length <= 84);
+    assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(f), '不留孤立代理项');
+  }
+});
+
+// ---------- UI4-P3-8：改期后再次导入不应在日历里多出一条 ----------
+test('UI4-P3-8 考试改期：UID 只由考试 id 决定（同一场考试改时间后 UID 不变），SEQUENCE 随导出时间递增', () => {
+  const now1 = at('2026-10-27T10:00:00'), now2 = at('2026-10-30T10:00:00');
+  const a = examsIcs([X({ id: 'KSRW-1' })], now1).ics;
+  const b = examsIcs([X({ id: 'KSRW-1', date: '2026-11-05', start: '2026-11-05T14:00', end: '2026-11-05T16:00' })], now2).ics;
+  const uid = (s: string) => /UID:(.+)/.exec(s)![1];
+  const seq = (s: string) => +/SEQUENCE:(\d+)/.exec(s)![1]!;
+  assert.equal(uid(a), uid(b));
+  assert.ok(seq(b) > seq(a));
+  assert.notEqual(uid(examsIcs([X({ id: 'KSRW-2' })], now1).ics), uid(a), '不同考试 UID 不同');
 });
