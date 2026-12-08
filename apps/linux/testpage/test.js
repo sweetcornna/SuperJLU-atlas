@@ -148,6 +148,22 @@ if (portalCase === 'clear') {
   });
 } else if (portalCase === 'r9-reopen') {
   await test('S16 · reopen the app with a persisted plan', () => host.ui.ready());
+} else if (portalCase === 'permission-restored') {
+  await test('L11-2 · re-enable course reminders after restoring portal permission', async () => {
+    const schedule = id => host.notify.schedule([{
+      id, at: new Date(Date.now() + 400).toISOString(), title: '测试上课提醒',
+    }]);
+    equal(await host.notify.permission(true), 'default');
+    await schedule('portal-before-restore');
+    for (let i = 0; i < 60 && await host.notify.permission(false) !== 'denied'; i++) await pause(50);
+    equal(await host.notify.permission(false), 'denied');
+    await host.notify.schedule([]);
+    equal((await request('/portal-allow', { method: 'POST', body: btoa('yes') })).status, 200);
+    equal(await host.notify.permission(false), 'denied');
+    equal(await host.notify.permission(true), 'default');
+    equal(await host.notify.permission(false), 'default');
+    await schedule('portal-after-restore');
+  });
 } else if (portalCase) {
   await test('R6L-4 · portal delivery with unknown permission', async () => {
     equal(await host.notify.permission(true), 'default');

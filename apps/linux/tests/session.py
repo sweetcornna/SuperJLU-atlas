@@ -226,7 +226,7 @@ with (output / 'app.log').open('w') as log, (output / 'mock.log').open('w') as f
         with dbus_init() as secret_bus:
             assert any(item.item_path == key_path for item in get_default_collection(secret_bus).get_all_items())
         print('R6L-5 · clear unreadable archive, invalidate CAS and drop pending reminders')
-        for permission in ('yes', 'rejected'):
+        for permission, prefix in (('yes', 'R6L-4 '), ('rejected', 'R6L-4 '), ('permission-restored', 'L11-2 ')):
             (output / 'portal-case').write_text(permission)
             portal_log = output / f'portal-{permission}.log'
             with portal_log.open('w') as stream:
@@ -235,8 +235,13 @@ with (output / 'app.log').open('w') as log, (output / 'mock.log').open('w') as f
                     'FLATPAK_ID': 'io.github.sweetcornna.SuperJLU'}, stdout=stream, stderr=stream)
                 try:
                     line = until(lambda: next((line for line in portal_log.read_text().splitlines()
-                        if line.startswith('R6L-4 ')), None), f'portal {permission}')
+                        if line.startswith(prefix)), None), f'portal {permission}')
                     assert line.endswith('✓'), line
+                    if permission == 'permission-restored':
+                        until(lambda: 'AddNotification portal-after-restore' in notices_path.read_text(),
+                              'course reminder after restoring portal permission')
+                        assert 'AddNotification portal-before-restore' not in notices_path.read_text()
+                        print(line, flush=True)
                 finally:
                     app.terminate()
                     app.wait(timeout=10)
