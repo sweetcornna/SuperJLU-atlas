@@ -133,6 +133,44 @@ static void test_recovery(const fs::path& root, const std::wstring& service) {
     std::cout << "R5W-1/2/3/4/5/6 stale CAS, storage lock, crypto retry, interrupted isolation and directory rescan passed\n";
 }
 
+static void test_msix_upgrade(const fs::path& account, const std::wstring& service) {
+    constexpr auto family = L"SuperJLU.Atlas_fixture";
+    const auto shared = account / L"SuperJLU/Atlas";
+    const auto private_root = account / L"Packages" / family / L"LocalCache/Local/SuperJLU/Atlas";
+    const auto record = fs::path(L"store/v-core_state.enc");
+    Storage old_app(private_root, {}, service), new_app(shared, {}, service);
+    old_app.clear_for_user();
+    old_app.set(L"core_state", str(L"旧 MSIX 离线订阅"), true);
+    old_app.set(L"theme", str(L"dark"), false);
+    old_app.set_cache(L"snapshot", str(L"预发布缓存"), old_app.reset_state().generation);
+    const auto previous = old_app.get_versioned(L"core_state");
+    const auto original = read_file(private_root / record).value();
+    auto corrupted = original;
+    corrupted.back() ^= 1;
+    atomic_write(private_root / record, corrupted);
+    bool refused = false;
+    try {
+        new_app.recover(family);
+    } catch (const HostError& error) {
+        refused = std::wstring_view(error.code) == L"crypto";
+    }
+    expect(refused && read_file(private_root / record) == corrupted && !fs::exists(shared / record),
+           L"R6W-6: failed authentication published or changed the private archive");
+    atomic_write(private_root / record, original);
+    new_app.recover(family);
+    Storage portable(shared, {}, service);
+    const auto imported = portable.get_versioned(L"core_state");
+    expect(imported.revision == previous.revision && imported.value.GetString() == previous.value.GetString() &&
+           portable.get(L"theme", false).GetString() == L"dark" &&
+           portable.get_cache(L"snapshot").GetString() == L"预发布缓存" && !fs::exists(private_root / record),
+           L"R6W-6: portable archive did not inherit the verified private data");
+    old_app.set(L"core_state", str(L"旧位置的迟到写入"), true);
+    new_app.recover(family);
+    expect(portable.get_versioned(L"core_state").value.GetString() == previous.value.GetString(),
+           L"R6W-6: private data replaced the shared archive");
+    std::cout << "R6W-6 verified private MSIX archive is readable from the shared portable profile\n";
+}
+
 void test_tray_state(const fs::path& dir) {
     GUID id{};
     winrt::check_hresult(CoCreateGuid(&id));
@@ -148,6 +186,7 @@ void test_tray_state(const fs::path& dir) {
     const auto old = utf8(str(L"旧版存档"));
     Key key{};
     write_credential(service, key);
+    test_msix_upgrade(dir / L"msix-upgrade", service);
     atomic_write(old_path, encrypt(key, random_nonce(), "core_state",
         {reinterpret_cast<const BYTE*>(old.data()), old.size()}));
     const auto old_record = gui.get_versioned(L"core_state");
