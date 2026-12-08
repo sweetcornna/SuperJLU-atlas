@@ -12,6 +12,33 @@ const workspace = new URL('../../', import.meta.url);
 const file = (path: string) => readFileSync(new URL(path, workspace), 'utf8');
 before(() => execFileSync(process.execPath, ['scripts/build.mjs'], { cwd: workspace }));
 
+test('R5L-10：发布构建在空 VM 中向 CLI 和 MCP 注入同一个版本', async () => {
+  const release = '2.17.3';
+  const build = (version: string) => execFileSync(process.execPath, ['scripts/build.mjs'], {
+    cwd: workspace, env: { ...process.env, RELEASE_VERSION: version },
+  });
+  const defaultVersion = JSON.parse(file('package.json')).version;
+  const configuredVersion = process.env.RELEASE_VERSION ?? '';
+  if (configuredVersion) build('');
+  const defaultBundle = file('dist/core.iife.js');
+  build(release);
+  const versionedBundle = file('dist/core.iife.js');
+  build(configuredVersion);
+  for (const [bundle, version] of [[defaultBundle, defaultVersion], [versionedBundle, release]]) {
+    const context = createContext({ host: makeHost().host });
+    runInContext(bundle, context);
+    const result = await runInContext(`(async () => {
+      const app = SuperJLUCore.createSuperJLU(host);
+      let output;
+      const code = await app.cli.run(['--version', '--json'], { out: text => { output = text; }, err() {} });
+      const reply = await app.mcp.handle({ jsonrpc: '2.0', id: 1, method: 'initialize',
+        params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'vm', version: '1' } } });
+      return JSON.stringify([code, JSON.parse(output).version, reply.result.serverInfo.version]);
+    })()`, context);
+    assert.deepEqual(JSON.parse(result), [0, version, version]);
+  }
+});
+
 test('REV3-6：正式 IIFE 在只提供 HostBridge 的 VM 初始化、迁移并导入', async () => {
   const { host, record } = makeHost();
   host.legacy = {

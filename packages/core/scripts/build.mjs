@@ -1,11 +1,13 @@
 import { build } from 'esbuild';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { checkWechat } from './check-wechat.mjs';
 import { brotliCompressSync, constants, gzipSync } from 'node:zlib';
 import { packStartup } from './pack-startup.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
+const { version } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+const releaseVersion = JSON.stringify(process.env.RELEASE_VERSION || version);
 await mkdir(new URL('../dist/', import.meta.url), { recursive: true });
 const cjs = {
   // The mini program can use offline features before it installs browser globals for the network assembly.
@@ -32,8 +34,8 @@ for (const [format, target] of [['esm', 'es2020'], ['iife', 'es2020'], ['cjs', '
     absWorkingDir: root,
     ...(format === 'cjs' ? { stdin: cjs } : format === 'iife' ? { stdin: iife } :
       { entryPoints: { 'core.esm': 'src/index.ts' }, splitting: true, chunkNames: 'chunks/[name]-[hash]', outdir: 'dist' }),
+    define: { __SUPERJLU_RELEASE_VERSION__: releaseVersion, ...(format === 'cjs' ? { globalThis: '__superjluGlobal' } : {}) },
     ...(format === 'cjs' ? {
-      define: { globalThis: '__superjluGlobal' },
       banner: { js: 'var __superjluGlobal = typeof self === "object" ? self : typeof global === "object" ? global : {};' },
     } : {}),
     ...(format === 'esm' ? {} : { outfile: `dist/${name}` }), bundle: true, inject: ['./src/net/globals.ts'], format, target, platform: 'neutral', minify: true, legalComments: 'inline',
