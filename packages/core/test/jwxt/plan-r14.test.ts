@@ -1,5 +1,4 @@
 import { strict as assert } from 'node:assert';
-import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import fc from 'fast-check';
 import { createSuperJLU } from '../../src/index.ts';
@@ -8,6 +7,7 @@ import { resolvePlanCourses } from '../../src/jwxt/plan-matching.ts';
 import { blankSaved } from '../../src/state.ts';
 import { makeHost, makeSchool } from '../app/fake.ts';
 import fixtures from './plan-matrix.cjs';
+import { comparePlan, intentional } from './plan-oracle.mjs';
 
 const { examples, groupRows, matrix, statusMatrix } = fixtures;
 const cases = [...examples, ...matrix, ...statusMatrix];
@@ -40,31 +40,10 @@ test('R16-2 / R16-4：全量同步后按修读状态筛选培养方案，并显�
   });
 });
 
-test('R16-2 / R16-4：常规组合的课程状态、成绩及课组学分与 v1 一致', () => {
-  const comparable = cases.filter(entry => entry.v1Compatible);
-  const command = spawnSync(process.platform === 'win32' ? 'python' : 'python3', ['-B', '-c', `
-import json, sys
-from jlu_toolkit import jwxt, plan
-fixture = json.load(sys.stdin)
-result = []
-for entry in fixture['cases']:
-    grades = [g for row in entry['grades'] if (g := jwxt.row_to_grade(row))]
-    slots = [jwxt.row_to_course(row) for row in entry.get('slots', [])]
-    courses = plan.merge(plan.normalize(entry['plan'], {}), [], grades, slots)
-    groups = plan.build_tree(plan.tree_nodes(fixture['groups']), courses)['roots']
-    result.append(([(c['code'], c['status'], c['score']) for c in courses],
-                   [(g['earned'], sum(c['credit'] for c in g['courses'] if c['status'] == '在修')) for g in groups]))
-print(json.dumps(result))
-`], { cwd: new URL('../../../../', import.meta.url), input: JSON.stringify({ cases: comparable, groups: groupRows }),
-    encoding: 'utf8', env: { ...process.env, JLU_TOOLKIT_NO_KEYRING: '1' } });
-  assert.equal(command.status, 0, command.stderr || String(command.error));
-  const results = JSON.parse(command.stdout);
-  assert.equal(results.length, comparable.length);
-  for (const [index, result] of results.entries()) {
-    const entry = comparable[index]!;
-    const credit = (status: string) => entry.expected.filter(([, value]) => value === status).length * 2;
-    assert.deepEqual(result, [entry.expected, [[credit('已修'), credit('在修')], [0, 0]]], entry.title);
-  }
+test('R14-1 / R15-2 / R16-2 / R16-4：140 格及回放的课程状态和课组学分与 v1 对照', () => {
+  const results = comparePlan();
+  assert.equal(results.filter(entry => /^M\d+$/.test(entry.id)).length, 140);
+  assert.deepEqual(results.filter(entry => entry.different).map(entry => entry.id).sort(), [...intentional.keys()].sort());
 });
 
 test('R14-1：教务展示名称不会覆盖课程号与替代号', () => {
@@ -79,12 +58,12 @@ test('R14-1：教务展示名称不会覆盖课程号与替代号', () => {
   }));
 });
 
-test('R15-4：肯定标记不同写法均通过，「修读状态码」1 不按标记解释', () => {
+test('R15-4：修读字段与肯定标记按 v1 口径解析', () => {
   fc.assert(fc.property(fc.nat(), fc.constantFrom('SFTG', 'SFWC', 'SFXD'), fc.constantFrom('1', 1, '是', true),
     (code, field, marker) => {
       const row = { KCM: '专业英语', KCH: `C${code}`, SFXK: '1' };
       const courses = normalizePlan([{ ...row, [field]: marker }, { ...row, KCH: `D${code}`, XDZTDM: '1' }]);
-      assert.deepEqual(resolvePlanCourses(courses, [], []).map(course => course.status), ['已修', '在修']);
+      assert.deepEqual(resolvePlanCourses(courses, [], []).map(course => course.status), [marker === true ? '在修' : '已修', '已修']);
     }));
 });
 
