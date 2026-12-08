@@ -22,7 +22,7 @@ GitHub 首次手动触发要先登记工作流。新入口合入默认分支后�
 | --- | --- | --- |
 | Apple 通用 | `APPLE_TEAM_ID`、`ASC_KEY_ID`、`ASC_ISSUER_ID`、`ASC_KEY_P8_BASE64` | 团队 ID 用于 iOS 自动签名。ASC 团队 API Key 用于 iOS 签名、上传和 TestFlight API，以及 macOS 公证。 |
 | macOS | `MACOS_DEVELOPER_ID_P12_BASE64`、`MACOS_DEVELOPER_ID_P12_PASSWORD` | Developer ID Application 证书及其私钥，用于签应用、内置 CLI 和 DMG。公证另外需要 ASC API Key。 |
-| iOS | `IOS_APPLE_DEVELOPMENT_P12_BASE64`、`IOS_APPLE_DEVELOPMENT_P12_PASSWORD` | Apple Development 证书及私钥，用于在临时钥匙串签名归档。导出使用团队的 Xcode 自动签名及云端分发证书。 |
+| iOS（可选分发证书） | `IOS_APPLE_DISTRIBUTION_P12_BASE64`、`IOS_APPLE_DISTRIBUTION_P12_PASSWORD` | Apple Distribution 证书及私钥。Xcode 用团队 API Key 自动管理签名，导出时可使用本地分发证书，也可使用团队云端分发证书。 |
 | Android | `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD` | APK 签名。证书 SHA-256 固定为 `40:3C:18:DD:36:10:C7:07:1F:28:B4:A7:69:CE:59:DC:19:67:4E:5B:C8:18:B6:6E:22:F5:3B:9D:30:DB:A4:D9`。 |
 | Windows（可选） | `WINDOWS_SIGN_PFX_BASE64`、`WINDOWS_SIGN_PFX_PASSWORD`、`WINDOWS_SIGN_PUBLISHER` | 当前使用 SignTool 签 exe 和 MSIX。Publisher 必须与证书 Subject 一致。可在 Windows 任务切换至 SignPath Action，届时使用 `WINDOWS_SIGNPATH_*` 保存凭据。 |
 
@@ -47,8 +47,8 @@ file_secret ASC_ISSUER_ID "$keys/asc-issuer-id"
 binary_secret ASC_KEY_P8_BASE64 "$keys/AuthKey.p8"
 binary_secret MACOS_DEVELOPER_ID_P12_BASE64 "$keys/DeveloperID.p12"
 file_secret MACOS_DEVELOPER_ID_P12_PASSWORD "$keys/macos-p12-password"
-binary_secret IOS_APPLE_DEVELOPMENT_P12_BASE64 "$keys/AppleDevelopment.p12"
-file_secret IOS_APPLE_DEVELOPMENT_P12_PASSWORD "$keys/ios-p12-password"
+binary_secret IOS_APPLE_DISTRIBUTION_P12_BASE64 "$keys/AppleDistribution.p12"
+file_secret IOS_APPLE_DISTRIBUTION_P12_PASSWORD "$keys/ios-p12-password"
 binary_secret ANDROID_KEYSTORE_BASE64 "$keys/android.keystore"
 file_secret ANDROID_KEYSTORE_PASSWORD "$keys/android-keystore-password"
 file_secret ANDROID_KEY_ALIAS "$keys/android-key-alias"
@@ -58,7 +58,7 @@ file_secret WINDOWS_SIGN_PFX_PASSWORD "$keys/windows-pfx-password"
 file_secret WINDOWS_SIGN_PUBLISHER "$keys/windows-publisher"
 ```
 
-Apple 团队需在 App Store Connect 建好 `io.github.sweetcornna.superjlu` 应用，注册 iOS App 与 `io.github.sweetcornna.superjlu.widget` 的标识，配置 App Group `group.io.github.sweetcornna.superjlu`。团队 API Key 须能管理签名配置、上传和 TestFlight。Apple Development 证书需有私钥。开启分发证书的相应权限。 [Apple 云端签名证书](https://developer.apple.com/help/account/certificates/cloud-managed-certificates)
+Apple 团队需在 App Store Connect 建好 `io.github.sweetcornna.superjlu` 应用，注册 iOS App 与 `io.github.sweetcornna.superjlu.widget` 的标识，按发版提交中的 App 与 Widget 权限文件启用所需能力。团队 API Key 须能管理签名配置、上传和 TestFlight。使用云端签名时为团队开启云端分发证书权限。 [Apple 云端签名证书](https://developer.apple.com/help/account/certificates/cloud-managed-certificates)
 
 ## TestFlight 和人工审核
 

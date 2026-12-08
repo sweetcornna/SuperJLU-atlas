@@ -10,9 +10,12 @@ status='未签名，本次不上传 TestFlight'
 signing=(CODE_SIGNING_ALLOWED=NO)
 
 if [[ -n "${APPLE_TEAM_ID:-}" && -n "${ASC_KEY_ID:-}" && -n "${ASC_ISSUER_ID:-}" &&
-      -n "${ASC_KEY_P8_BASE64:-}" && -n "${IOS_APPLE_DEVELOPMENT_P12_BASE64:-}" &&
-      -n "${IOS_APPLE_DEVELOPMENT_P12_PASSWORD:-}" ]]; then
-  import_apple_identity "$IOS_APPLE_DEVELOPMENT_P12_BASE64" "$IOS_APPLE_DEVELOPMENT_P12_PASSWORD"
+      -n "${ASC_KEY_P8_BASE64:-}" ]]; then
+  create_apple_keychain
+  security default-keychain -d user -s "$keychain"
+  if [[ -n "${IOS_APPLE_DISTRIBUTION_P12_BASE64:-}" && -n "${IOS_APPLE_DISTRIBUTION_P12_PASSWORD:-}" ]]; then
+    import_apple_identity "$IOS_APPLE_DISTRIBUTION_P12_BASE64" "$IOS_APPLE_DISTRIBUTION_P12_PASSWORD"
+  fi
   path="$work/AuthKey_$ASC_KEY_ID.p8"
   printf '%s' "$ASC_KEY_P8_BASE64" | base64 -D > "$path"
   signing=(-allowProvisioningUpdates -authenticationKeyPath "$path" -authenticationKeyID "$ASC_KEY_ID"

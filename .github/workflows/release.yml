@@ -115,8 +115,8 @@ jobs:
           ASC_KEY_ID: ${{ !inputs.dry_run && secrets.ASC_KEY_ID || '' }}
           ASC_ISSUER_ID: ${{ !inputs.dry_run && secrets.ASC_ISSUER_ID || '' }}
           ASC_KEY_P8_BASE64: ${{ !inputs.dry_run && secrets.ASC_KEY_P8_BASE64 || '' }}
-          IOS_APPLE_DEVELOPMENT_P12_BASE64: ${{ !inputs.dry_run && secrets.IOS_APPLE_DEVELOPMENT_P12_BASE64 || '' }}
-          IOS_APPLE_DEVELOPMENT_P12_PASSWORD: ${{ !inputs.dry_run && secrets.IOS_APPLE_DEVELOPMENT_P12_PASSWORD || '' }}
+          IOS_APPLE_DISTRIBUTION_P12_BASE64: ${{ !inputs.dry_run && secrets.IOS_APPLE_DISTRIBUTION_P12_BASE64 || '' }}
+          IOS_APPLE_DISTRIBUTION_P12_PASSWORD: ${{ !inputs.dry_run && secrets.IOS_APPLE_DISTRIBUTION_P12_PASSWORD || '' }}
         run: bash scripts/release/build-ios.sh
       - uses: actions/upload-artifact@v6
         if: ${{ !inputs.dry_run && steps.archive.outputs.upload == 'true' }}
@@ -273,11 +273,12 @@ jobs:
       - name: Upload to TestFlight and configure Public Beta
         env:
           APPLE_VERSION: ${{ needs.web.outputs.apple_version }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
-          IOS_APPLE_DEVELOPMENT_P12_BASE64: ${{ secrets.IOS_APPLE_DEVELOPMENT_P12_BASE64 }}
-          IOS_APPLE_DEVELOPMENT_P12_PASSWORD: ${{ secrets.IOS_APPLE_DEVELOPMENT_P12_PASSWORD }}
+          IOS_APPLE_DISTRIBUTION_P12_BASE64: ${{ secrets.IOS_APPLE_DISTRIBUTION_P12_BASE64 }}
+          IOS_APPLE_DISTRIBUTION_P12_PASSWORD: ${{ secrets.IOS_APPLE_DISTRIBUTION_P12_PASSWORD }}
           ASC_USES_NON_EXEMPT_ENCRYPTION: ${{ vars.ASC_USES_NON_EXEMPT_ENCRYPTION }}
           ASC_ENCRYPTION_DECLARATION_ID: ${{ vars.ASC_ENCRYPTION_DECLARATION_ID }}
         run: bash scripts/release/upload-ios.sh

@@ -17,6 +17,7 @@ ditto "$work/derived/Build/Products/Release/SuperJLU.app" "$app"
 status='未签名，请核对 sha256'
 
 if [[ -n "${MACOS_DEVELOPER_ID_P12_BASE64:-}" && -n "${MACOS_DEVELOPER_ID_P12_PASSWORD:-}" ]]; then
+  create_apple_keychain
   import_apple_identity "$MACOS_DEVELOPER_ID_P12_BASE64" "$MACOS_DEVELOPER_ID_P12_PASSWORD"
   identity=$(security find-identity -p codesigning -v "$keychain" | awk '/Developer ID Application:/{print $2; exit}')
   entitlements=apps/apple/Config/DeveloperID.entitlements
