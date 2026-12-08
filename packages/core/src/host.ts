@@ -108,6 +108,7 @@ export interface HostBridge {
     haptic?(kind: 'light' | 'medium' | 'success' | 'warning' | 'error' | 'selection'): Promise<void>;
     setBadge?(n: number): Promise<void>;
     ready(): Promise<void>;                    // 首屏内容可见时调用：原生据此撤掉启动遮罩并打启动耗时点
+    failed?(code: string, reason?: string): Promise<void>; // v1.3：启动失败页已绘制（核心 init 拒绝等）；原生撤遮罩并记录，不要再等 ready
   };
   on(listener: (e: HostEvent) => void): () => void;
   back?: { handled(v: boolean): void };
