@@ -1,6 +1,7 @@
 // R12（真实核心 + 内存宿主）：FakeApp 复现不了、要真实核心才有的用户路径。
 //   R12-UI1 重开 App 后通知「加载更多」：核心的翻页位置以前只在内存里，重开后从第 1 页重读、界面按"条数没增加"显示「没有更多了」。
 //           这里用宿主 http.request 模拟 OA（200 条、每页 15 条、共 14 页），先加载到 150 条，再在新页面里用存下的状态重开。
+//   R12-UI3 通知横幅按手动刷新与通知同步里最近完成的一次显示（真实核心的同步状态经 trackSync/visibleSync 发布，FakeApp 是自己置 running）。
 //   R12-UI4 只公布了日期、没公布时段的未来考试要计入待考（考试页页头、手机「更多」的考试角标），仍标「时间待定」、不给导出日历。
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -42,10 +43,12 @@ async function open(t, active, view = VIEW.desktop) {
   await page.evaluate(async ({ active, session, TOTAL, SIZE, PAGES }) => {
     const { host, app } = window.__sj;
     window.__pages = [];
+    window.__oaDown = false; // 置 true 时 OA 返回 503（学校系统暂时故障）
     const b64 = s => { const u = new TextEncoder().encode(s); let x = ''; for (const c of u) x += String.fromCharCode(c); return btoa(x); };
     host.http.request = async req => {
       const u = new URL(req.url);
       if (!u.pathname.endsWith('PortalInformation!jldxList.action')) throw Object.assign(new Error('测试只模拟 OA 列表'), { code: 'denied' });
+      if (window.__oaDown) return { status: 503, headers: [], url: req.url, body: '' };
       const n = Number(u.searchParams.get('startPage')) || 1;
       window.__pages.push(n);
       let rows = '';
@@ -111,6 +114,34 @@ test('R12-UI1（真实核心）旧版缓存没有翻页位置：这次没取到�
   for (let k = 0; k < 4 && (await listCount(page)) < TOTAL; k++) await loadMore(page);
   assert.equal(await listCount(page), TOTAL);
   await page.locator('.nmore', { hasText: '没有更多了' }).waitFor({ timeout: 3000 });
+  assert.deepEqual(errors, []);
+});
+
+test('R12-UI3（真实核心）手动刷新失败 → 通知同步成功收起旧失败；通知同步失败 → 横幅「重试」手动刷新成功收起「通知同步失败」', async t => {
+  const { page, errors } = await open(t, base());
+  await toNotices(page);
+  const banner = page.locator('.notices .banner');
+  const syncNotices = () => page.evaluate(async () => { await window.__sj.app.sync.module('notices'); return window.__sj.app.state.get().sync.notices.status; });
+  // ① 手动刷新失败 → 通知同步成功
+  await page.evaluate(() => { window.__oaDown = true; });
+  await page.getByRole('button', { name: '刷新通知' }).click();
+  await banner.first().waitFor();
+  assert.doesNotMatch(await banner.innerText(), /通知同步失败/, '前提：这是手动刷新的失败横幅');
+  await page.evaluate(() => { window.__oaDown = false; });
+  assert.equal(await syncNotices(), 'ok');
+  await page.waitForTimeout(200);
+  assert.equal(await banner.count(), 0, '通知同步后完成且成功：不再显示手动刷新的旧失败');
+  // ② 通知同步失败 → 横幅「重试」（手动刷新）成功
+  await page.evaluate(() => { window.__oaDown = true; });
+  assert.equal(await syncNotices(), 'error');
+  const failed = banner.filter({ hasText: '通知同步失败' });
+  await failed.waitFor();
+  await page.evaluate(() => { window.__oaDown = false; });
+  await failed.getByRole('button', { name: '重试' }).click();
+  await page.waitForFunction(() => /共 75 条/.test(document.querySelector('.notices .nlist[role="list"]')?.getAttribute('aria-label') ?? ''));
+  await page.waitForTimeout(200);
+  assert.equal(await page.evaluate(() => window.__sj.app.state.get().sync.notices.status), 'error', '前提：同步记录仍是失败');
+  assert.equal(await banner.count(), 0, '手动刷新后完成且成功：不再显示「通知同步失败」');
   assert.deepEqual(errors, []);
 });
 

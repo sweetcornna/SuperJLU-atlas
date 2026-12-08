@@ -109,6 +109,11 @@ test('R12-UI3 登录后的通知同步失败 → 横幅「重试」手动刷新�
   const failed = banner(page).filter({ hasText: '通知同步失败' });
   await failed.waitFor();
   await faults(page, {});
+  // 「加载更多」成功只取了后面的页、没刷新列表顶部：同步失败的横幅保留
+  const n = await page.locator('.notices .nrow').count();
+  await page.getByRole('button', { name: '加载更多' }).click();
+  await page.waitForFunction(k => document.querySelectorAll('.notices .nrow').length > k, n);
+  assert.equal(await failed.count(), 1, '加载更多成功不盖住同步失败');
   await failed.getByRole('button', { name: '重试' }).click();
   await page.waitForFunction(() => !document.querySelector('.notices .page-head .spin'));
   await page.waitForTimeout(300);

@@ -49,7 +49,9 @@ export async function refreshNotices(more = false) {
   busy.value = more ? 'more' : 'refresh';
   try {
     const r = await ctx.app.notices.refresh(more ? { more: true } : undefined);
-    outcome.value = { f: null, partial: false, more };
+    // 加载更多只取后面的页、没刷新列表顶部：只收起「加载更多」自己的失败，不盖住刷新 / 同步的失败
+    if (!more) outcome.value = { f: null, partial: false, more };
+    else if (outcome.peek()?.more) outcome.value = null;
     // R12-UI1：按核心给的「来源还有下一页」决定，不按条数有没有增加猜（重开 App 后可能先翻到已缓存的页）
     exhausted.value = more && !r.hasMore;
   } catch (e) {
