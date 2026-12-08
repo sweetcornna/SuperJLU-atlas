@@ -33,6 +33,13 @@ effect(() => { if (loginDone.value && moreErr.peek()?.f.kind === 'session-expire
 const exhausted = signal(false);
 // R13-UI1：换档案（退出登录、换账号、进出演示）→ 关掉原档案的正文页（组件卸载，仍在等待的读取结果随之丢弃），翻页状态归零
 onScopeChange(profile => { if (profile) { dispatch({ type: 'root', tab: 'notices' }); moreErr.value = null; exhausted.value = false; } });
+// R14-UI1：一次刷新（全量同步或手动刷新）成功结束 → 列表和核心的翻页位置都换了，上次翻页留下的失败与「没有更多了」作废
+let lastNoticesStatus: string | undefined;
+effect(() => {
+  const s = state.value.sync.notices.status;
+  if (lastNoticesStatus === 'running' && s === 'ok') { moreErr.value = null; exhausted.value = false; }
+  lastNoticesStatus = s;
+});
 
 const fail = (e: unknown) => { toast(classify(e).text, { kind: 'error' }); };
 const openUrl = (u: string) => ctx.host.open.url(u).catch(fail);

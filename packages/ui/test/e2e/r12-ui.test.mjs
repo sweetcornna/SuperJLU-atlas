@@ -144,3 +144,25 @@ test('R12-UI3 手动刷新失败 → 之后全量同步（⌘R）成功 → 不�
   await stale.waitFor({ timeout: 3000 });
   assert.deepEqual(errors, []);
 });
+
+// ---------------- R14-UI1 ----------------
+test('R14-UI1 「加载更多」失败后全量同步成功：收起翻页失败横幅；翻到底后全量同步：恢复「加载更多」', async t => {
+  const { page, errors } = await openDev(t, { platform: 'macos' });
+  await toNotices(page);
+  await faults(page, { noticesRefresh: 'fail' });
+  await page.getByRole('button', { name: '加载更多' }).click();
+  await banner(page).first().waitFor();
+  await faults(page, {});
+  await syncAll(page);
+  await page.waitForTimeout(200);
+  assert.equal(await banner(page).count(), 0, '全量同步成功后不再显示上次翻页的失败');
+  for (let i = 0; i < 12 && !(await page.locator('.notices .note', { hasText: '没有更多了' }).count()); i++) {
+    await page.getByRole('button', { name: '加载更多' }).click();
+    await page.waitForFunction(() => !document.querySelector('.notices .btn[aria-busy="true"], .notices .btn.loading'));
+    await page.waitForTimeout(150);
+  }
+  await page.locator('.notices .note', { hasText: '没有更多了' }).waitFor();
+  await syncAll(page);
+  await page.getByRole('button', { name: '加载更多' }).waitFor({ timeout: 3000 });
+  assert.deepEqual(errors, []);
+});
