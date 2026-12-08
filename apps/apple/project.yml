@@ -63,6 +63,8 @@ targets:
       path: Config/Generated/iOS-Info.plist
       properties:
         CFBundleDisplayName: SuperJLU
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleURLTypes:
           - CFBundleURLSchemes: [superjlu]
         LSRequiresIPhoneOS: true
@@ -89,6 +91,8 @@ targets:
       path: Config/Generated/Widget-Info.plist
       properties:
         CFBundleDisplayName: SuperJLU
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
@@ -110,6 +114,8 @@ targets:
       path: Config/Generated/macOS-Info.plist
       properties:
         CFBundleDisplayName: SuperJLU
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleURLTypes:
           - CFBundleURLSchemes: [superjlu]
         NSHumanReadableCopyright: SuperJLU contributors
