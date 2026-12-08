@@ -1,5 +1,6 @@
 #include "host.h"
 #include "tray.h"
+#include <gdk-pixbuf/gdk-pixbuf.h>
 
 #define ITEM "org.kde.StatusNotifierItem"
 #define WATCHER "org.kde.StatusNotifierWatcher"
@@ -40,8 +41,38 @@ struct Tray {
     guint item, menu, watch;
     gboolean available;
     GCancellable *registration;
+    GVariant *pixmap;
     char *title, *open, *quit, *summary;
 };
+
+static GVariant *icon_pixmap(Tray *tray)
+{
+    if (!tray->pixmap) {
+        g_autoptr(GdkPixbuf) icon = gdk_pixbuf_new_from_resource_at_scale(ASSETS "/desktop/" APP_ID ".svg", 24, 24, TRUE, NULL);
+        GVariantBuilder array;
+        g_variant_builder_init(&array, G_VARIANT_TYPE("a(iiay)"));
+        if (icon) {
+            int width = gdk_pixbuf_get_width(icon), height = gdk_pixbuf_get_height(icon);
+            int stride = gdk_pixbuf_get_rowstride(icon), channels = gdk_pixbuf_get_n_channels(icon);
+            const guint8 *pixels = gdk_pixbuf_read_pixels(icon);
+            g_autofree guint8 *argb = g_malloc((gsize)width * height * 4);
+            for (int y = 0; y < height; y++) {
+                const guint8 *pixel = pixels + y * stride;
+                for (int x = 0; x < width; x++, pixel += channels) {
+                    guint8 *out = argb + (y * width + x) * 4;
+                    out[0] = channels == 4 ? pixel[3] : 255;
+                    out[1] = pixel[0];
+                    out[2] = pixel[1];
+                    out[3] = pixel[2];
+                }
+            }
+            GVariant *bytes = g_variant_new_fixed_array(G_VARIANT_TYPE_BYTE, argb, (gsize)width * height * 4, 1);
+            g_variant_builder_add(&array, "(ii@ay)", width, height, bytes);
+        }
+        tray->pixmap = g_variant_ref_sink(g_variant_builder_end(&array));
+    }
+    return g_variant_ref(tray->pixmap);
+}
 
 static GVariant *properties(GDBusConnection *bus G_GNUC_UNUSED, const char *sender G_GNUC_UNUSED,
     const char *path G_GNUC_UNUSED, const char *interface, const char *name,
@@ -55,14 +86,13 @@ static GVariant *properties(GDBusConnection *bus G_GNUC_UNUSED, const char *send
     }
     if (g_str_equal(name, "Category")) return g_variant_new_string("ApplicationStatus");
     if (g_str_equal(name, "Id") || g_str_equal(name, "IconName")) return g_variant_new_string(APP_ID);
-    if (g_str_equal(name, "IconPixmap")) return g_variant_new_array(G_VARIANT_TYPE("(iiay)"), NULL, 0);
+    if (g_str_equal(name, "IconPixmap")) return icon_pixmap(tray);
     if (g_str_equal(name, "Title")) return g_variant_new_string(tray->title);
     if (g_str_equal(name, "Status")) return g_variant_new_string("Active");
     if (g_str_equal(name, "WindowId")) return g_variant_new_int32(0);
     if (g_str_equal(name, "Menu")) return g_variant_new_object_path(MENU_PATH);
     if (g_str_equal(name, "ToolTip"))
-        return g_variant_new("(s@a(iiay)ss)", APP_ID,
-            g_variant_new_array(G_VARIANT_TYPE("(iiay)"), NULL, 0), tray->title, tray->summary);
+        return g_variant_new("(s@a(iiay)ss)", APP_ID, icon_pixmap(tray), tray->title, tray->summary);
     return g_variant_new_boolean(FALSE);
 }
 
@@ -188,6 +218,7 @@ void tray_free(Tray *tray)
     g_free(tray->quit);
     g_free(tray->title);
     g_free(tray->summary);
+    g_clear_pointer(&tray->pixmap, g_variant_unref);
     g_free(tray);
 }
 

@@ -1,8 +1,8 @@
 const events = [];
 const host = __superjluCreateHost(request => webkit.messageHandlers.superjlu.postMessage(request), listener => {
   const handler = event => listener(event.detail);
-  addEventListener('superjlu-host-event', handler);
-  return () => removeEventListener('superjlu-host-event', handler);
+  addEventListener('superjlu:host-event', handler);
+  return () => removeEventListener('superjlu:host-event', handler);
 });
 const off = host.on(event => events.push(event));
 const results = document.getElementById('results');
@@ -49,8 +49,8 @@ const request = (path, extra = {}) => host.http.request({
 });
 const capabilities = config.capabilities;
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNg+M/wHwAEAQH/cetH5QAAAABJRU5ErkJggg==';
-const snapshot = { v: 2, generatedAt: '2026-08-15T10:00:00', timezone: 'Asia/Shanghai', termStart: null,
-  sessions: [{ start: '2026-08-15T11:00:00', end: '2026-08-15T12:00:00', title: '示例课表', place: '教室',
+const snapshot = { v: 2, generatedAt: new Date().toISOString(), timezone: 'Asia/Shanghai', termStart: null,
+  sessions: [{ start: new Date(Date.now() + 60_000).toISOString(), end: new Date(Date.now() + 120_000).toISOString(), title: '示例课表', place: '教室',
     periods: [1, 2], color: '#ab5e46', week: 1 }], exams: [], theme: { light: {}, dark: {} }, strings: {} };
 
 await test('info', async () => {
@@ -79,6 +79,7 @@ await test('http.request · raw redirect and cookies', async () => {
   equal((await request('/cache')).body, btoa('2'));
   await rejects(request('/slow', { timeoutMs: 45 }), 'timeout');
   await rejects(request('/', { url: 'https://jlu.edu.cn.invalid/' }), 'denied');
+  await rejects(request('/', { url: 'http://127.0.0.1:18124/' }), 'denied');
 });
 await test('REV2-9 · decompressed maxBytes', async () => {
   equal(atob((await request('/gzip/64', { maxBytes: 64 })).body), 'x'.repeat(64));
@@ -136,7 +137,7 @@ await test('external main-frame, popup and iframe navigation', async () => {
   open(document, 'popup', '_blank');
   open(frame.contentDocument, 'iframe', '_self');
   await pause(100);
-  equal(location.origin, 'superjlu-app://ui');
+  equal(location.href, 'superjlu-app://ui/index.html');
   equal(frame.contentWindow.location.href, 'about:srcdoc');
   frame.remove();
 });
@@ -177,7 +178,7 @@ await test('HostEvent.deepLink', async () => {
   equal(events.find(event => event.type === 'deepLink')?.url, 'superjlu://tab/schedule');
 });
 await test('HostEvent.colorScheme', async () => {
-  equal(events.find(event => event.type === 'colorScheme')?.value, 'light');
+  equal(events.findLast(event => event.type === 'colorScheme')?.value, 'light');
 });
 off();
 status.textContent = failures ? `${failures} 项失败` : `${results.children.length} 项全部通过`;

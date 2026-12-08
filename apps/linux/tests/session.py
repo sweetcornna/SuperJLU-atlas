@@ -89,7 +89,7 @@ with (output / 'app.log').open('w') as log, (output / 'mock.log').open('w') as f
         owner, item = (output / 'tray.txt').read_text().split()
         tooltip = call('gdbus', 'call', '--session', '--dest', owner, '--object-path', item,
                        '--method', 'org.freedesktop.DBus.Properties.Get', 'org.kde.StatusNotifierItem', 'ToolTip')
-        assert '示例课表 · 教室' in tooltip
+        assert '(24, 24,' in tooltip and '下一节 · 示例课表 · 教室' in tooltip
         menu = call('gdbus', 'call', '--session', '--dest', owner, '--object-path', '/StatusNotifierMenu',
                     '--method', 'com.canonical.dbusmenu.GetLayout', '0', '1', '[]')
         assert '打开 SuperJLU' in menu and '退出' in menu

@@ -10,9 +10,57 @@ typedef struct {
     GMainLoop *loop;
     JSCContext *context;
     GDataInputStream *input;
+    GHashTable *timers;
     int exit_code;
     gboolean finished;
 } Runner;
+
+typedef struct { Runner *runner; JSCValue *callback; guint id; gboolean repeat; } Timer;
+
+static void timer_free(gpointer data)
+{
+    Timer *timer = data;
+    g_object_unref(timer->callback);
+    g_free(timer);
+}
+
+static void timer_source_free(gpointer data)
+{
+    GSource *source = data;
+    g_source_destroy(source);
+    g_source_unref(source);
+}
+
+static gboolean run_timer(gpointer data)
+{
+    Timer *timer = data;
+    g_autoptr(JSCValue) ignored = jsc_value_function_callv(timer->callback, 0, NULL);
+    if (timer->repeat)
+        return G_SOURCE_CONTINUE;
+    g_hash_table_remove(timer->runner->timers, GUINT_TO_POINTER(timer->id));
+    return G_SOURCE_REMOVE;
+}
+
+static guint add_timer(JSCValue *callback, guint delay, gboolean repeat, Runner *runner)
+{
+    Timer *timer = g_new(Timer, 1);
+    GSource *source = g_timeout_source_new(delay);
+    *timer = (Timer){.runner = runner, .callback = g_object_ref(callback), .repeat = repeat};
+    g_source_set_callback(source, run_timer, timer, timer_free);
+    timer->id = g_source_attach(source, NULL);
+    g_hash_table_insert(runner->timers, GUINT_TO_POINTER(timer->id), source);
+    return timer->id;
+}
+
+static void clear_timer(guint id, Runner *runner)
+{
+    g_hash_table_remove(runner->timers, GUINT_TO_POINTER(id));
+}
+
+static double monotonic_now(Runner *runner)
+{
+    return (g_get_monotonic_time() - runner->host->started) / 1000.0;
+}
 
 static void send_to_js(const char *json, gpointer data)
 {
@@ -42,7 +90,7 @@ static void finish(int status, Runner *runner)
     g_main_loop_quit(runner->loop);
 }
 
-static char *prompt(const char *question, gboolean secret, gpointer data G_GNUC_UNUSED)
+static JSCValue *prompt(const char *question, gboolean secret, Runner *runner)
 {
     fputs(question, stderr);
     fflush(stderr);
@@ -53,19 +101,18 @@ static char *prompt(const char *question, gboolean secret, gpointer data G_GNUC_
         muted.c_lflag &= ~ECHO;
         hidden = tcsetattr(STDIN_FILENO, TCSANOW, &muted) == 0;
     }
-    char *line = NULL;
+    g_autofree char *line = NULL;
     size_t capacity = 0;
     ssize_t size = getline(&line, &capacity, stdin);
     if (hidden) {
         tcsetattr(STDIN_FILENO, TCSANOW, &original);
         fputc('\n', stderr);
     }
-    if (size < 0) {
-        g_free(line);
-        return g_strdup("");
-    }
-    return g_strchomp(line);
+    return size < 0 ? jsc_value_new_null(runner->context)
+                    : jsc_value_new_string(runner->context, g_strchomp(line));
 }
+
+static void next_line(Runner *runner);
 
 static void received_line(GObject *source, GAsyncResult *result, gpointer data)
 {
@@ -76,9 +123,12 @@ static void received_line(GObject *source, GAsyncResult *result, gpointer data)
     if (!line) {
         if (error)
             write_line(error->message, TRUE, NULL);
-        finish(error ? 1 : 0, runner);
+        g_autoptr(JSCValue) callback = jsc_context_get_value(runner->context, "__inputEnded");
+        g_autoptr(JSCValue) status = jsc_value_new_number(runner->context, error ? 1 : 0);
+        g_autoptr(JSCValue) ignored = jsc_value_function_callv(callback, 1, &status);
         return;
     }
+    next_line(runner);
     g_autoptr(JSCValue) callback = jsc_context_get_value(runner->context, "__message");
     g_autoptr(JSCValue) argument = jsc_value_new_string(runner->context, line);
     g_autoptr(JSCValue) ignored = jsc_value_function_callv(callback, 1, &argument);
@@ -118,15 +168,26 @@ int headless_run(Host *host, int argc, char **argv)
     gboolean mcp = g_str_equal(argv[0], "mcp");
     g_autoptr(GInputStream) stream = mcp ? g_unix_input_stream_new(STDIN_FILENO, FALSE) : NULL;
     g_autoptr(GDataInputStream) input = stream ? g_data_input_stream_new(stream) : NULL;
-    Runner runner = {.host = host, .loop = loop, .context = context, .input = input};
+    g_autoptr(GHashTable) timers = g_hash_table_new_full(g_direct_hash, g_direct_equal, NULL, timer_source_free);
+    Runner runner = {.host = host, .loop = loop, .context = context, .input = input, .timers = timers};
     add_function(&runner, "__nativeRequest", G_CALLBACK(native_request), G_TYPE_NONE, 2,
         (GType[]){G_TYPE_STRING, JSC_TYPE_VALUE});
     add_function(&runner, "__write", G_CALLBACK(write_line), G_TYPE_NONE, 2,
         (GType[]){G_TYPE_STRING, G_TYPE_BOOLEAN});
-    add_function(&runner, "__prompt", G_CALLBACK(prompt), G_TYPE_STRING, 2,
+    add_function(&runner, "__prompt", G_CALLBACK(prompt), JSC_TYPE_VALUE, 2,
         (GType[]){G_TYPE_STRING, G_TYPE_BOOLEAN});
     add_function(&runner, "__finish", G_CALLBACK(finish), G_TYPE_NONE, 1, (GType[]){G_TYPE_INT});
     add_function(&runner, "__readyForInput", G_CALLBACK(next_line), G_TYPE_NONE, 0, NULL);
+    add_function(&runner, "__addTimer", G_CALLBACK(add_timer), G_TYPE_UINT, 3,
+        (GType[]){JSC_TYPE_VALUE, G_TYPE_UINT, G_TYPE_BOOLEAN});
+    add_function(&runner, "__clearTimer", G_CALLBACK(clear_timer), G_TYPE_NONE, 1, (GType[]){G_TYPE_UINT});
+    add_function(&runner, "__monotonicNow", G_CALLBACK(monotonic_now), G_TYPE_DOUBLE, 0, NULL);
+#if APP_DEBUG
+    if (host->simulator_base) {
+        g_autoptr(JSCValue) base = jsc_value_new_string(context, host->simulator_base);
+        jsc_context_set_value(context, "__sjSimulatorBase", base);
+    }
+#endif
     JsonArray *arguments = json_array_new();
     for (int i = 0; i < argc; i++)
         json_array_add_string_element(arguments, argv[i]);

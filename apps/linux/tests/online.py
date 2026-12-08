@@ -106,13 +106,15 @@ def desktop(exe, env, output):
                 return next((line.split('SUPERJLU_ONLINE ', 1)[1] for line in logs.splitlines()
                              if 'SUPERJLU_ONLINE ' in line), None)
 
-            result = json.loads(until(report, 'WebKit login and course render'))
+            try:
+                result = json.loads(until(report, 'WebKit login and course render'))
+            finally:
+                subprocess.run(['import', '-window', 'root', str(output / 'online.png')], check=True)
             assert result['next'] and result['slots'] > 0 and result['grades'] > 0 and result['reminders'] > 0, result
             owner, item = (output / 'tray.txt').read_text().split()
             tooltip = subprocess.check_output(['gdbus', 'call', '--session', '--dest', owner, '--object-path', item,
                 '--method', 'org.freedesktop.DBus.Properties.Get', 'org.kde.StatusNotifierItem', 'ToolTip'], text=True)
             assert result['next'] in tooltip, (result, tooltip[-300:])
-            subprocess.run(['import', '-window', 'root', str(output / 'online.png')], check=True)
             print('WebKit ' + json.dumps(result, ensure_ascii=False), flush=True)
 
 
@@ -128,6 +130,6 @@ with (output / 'sim.log').open('w') as sim_log, running('node', sim_src, '--no-h
     control(base, 'reset?state=1', b'')
     desktop(exe, env, output)
     stats = control(base, 'stats')
-    assert set(stats['byHost']) == {'cas.jlu.edu.cn', 'iedu.jlu.edu.cn'}, stats['byHost']
+    assert set(stats['byHost']) == {'cas.jlu.edu.cn', 'iedu.jlu.edu.cn', 'oa.jlu.edu.cn'}, stats['byHost']
     (output / 'sim-stats.json').write_text(json.dumps(stats, ensure_ascii=False, indent=2))
     print(f'Simulator only: desktop_requests={stats["requests"]}', flush=True)

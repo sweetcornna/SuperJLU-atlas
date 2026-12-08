@@ -1,3 +1,4 @@
+const report = value => window.webkit.messageHandlers.superjlu.postMessage({ id: 0, op: 'test.report', args: [value] });
 (async () => {
   const { app, host } = globalThis.__sj;
   const assert = (ok, message) => { if (!ok) throw new Error(message); };
@@ -35,7 +36,7 @@
     '模拟器课程没有出现在课表');
   assert(scheduled?.length && scheduled.every(notice => notice.id.startsWith('class-') &&
     notice.deepLink === 'superjlu://tab/schedule'), '没有登记课程提醒');
-  console.log('SUPERJLU_ONLINE ' + JSON.stringify({ loginMs, syncMs, courses: courses.length,
+  await report('SUPERJLU_ONLINE ' + JSON.stringify({ loginMs, syncMs, courses: courses.length,
     slots: state.slots.length, grades: state.grades.length, exams: state.exams.length,
     reminders: scheduled.length, next: app.schedule.next()?.name }));
-})().catch(error => console.error('SUPERJLU_ONLINE_FAILED ' + error));
+})().catch(error => report('SUPERJLU_ONLINE_FAILED ' + error));
