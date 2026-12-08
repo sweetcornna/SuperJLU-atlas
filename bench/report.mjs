@@ -42,11 +42,11 @@ if (login) {
     '| 场景 | 总耗时 ms（进程内首次） | 总耗时 ms（热态） | 往返数 | 图形码尝试 | 密码步 ms | 发码步 ms | 验证步 ms |', '|---|---|---|---|---|---|---|---|');
   for (const [id, s] of Object.entries(login.scenarios))
     p(`| ${id} | ${rng(s.cold.totalMs)} | ${rng(s.warm.totalMs)} | ${med(s.cold.requests)}（密码 ${med(s.cold.phases.password.requests)} / 发码 ${med(s.cold.phases.send_code.requests)} / 验证 ${med(s.cold.phases.verify.requests)}） | ${med(s.cold.captchaAttempts)} | ${med(s.cold.phases.password.ms)} | ${med(s.cold.phases.send_code.ms)} | ${med(s.cold.phases.verify.ms)} |`);
-  p('', '"进程内首次"包含 Pillow 与验证码模板的惰性导入（桌面版每次启动后的第一次登录都要付），"热态"为同一进程第二次登录。', '');
+  p('', '"热态"为同一进程第二次登录（流程相同：同样 12/13 个往返、同样走二次认证）。两者之差推测主要来自 Pillow 与验证码模板的惰性导入（未单独测量），桌面版每次启动后的第一次登录都要付。', '');
 }
 
 if (sync) {
-  p('## 3. 同步（v1 `sync_all` 全部模块）', '',
+  p('## 3. 同步（v1 `ui.refresh_from_jwxt`，即界面"刷新"的全量同步）', '',
     '| 场景 | 首次同步 ms | 往返数 | 经 WebVPN | 再次同步 ms（学业缓存命中） | 往返数 |', '|---|---|---|---|---|---|');
   for (const [id, s] of Object.entries(sync.scenarios)) p(`| ${id} | ${rng(s.cold.totalMs)} | ${med(s.cold.requests)} | ${s.cold.viaVpn ? med(s.cold.viaVpn) : '—'} | ${rng(s.warm.totalMs)} | ${med(s.warm.requests)} |`);
   const c = sync.scenarios['campus-30']?.cold, v = sync.scenarios['webvpn-80']?.cold, z = sync.scenarios['local-0']?.cold;

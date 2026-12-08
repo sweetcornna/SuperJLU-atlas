@@ -1,6 +1,8 @@
 // 假宿主自检：按 host.ts 约定，不跟随重定向、不存 Cookie、保留重复 Set-Cookie 与顺序、base64 往返、白名单外拒绝。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { createSim } from '../../packages/sim/src/server.ts';
 import { createFakeHost } from '../lib/fake-host.mjs';
 
@@ -33,4 +35,17 @@ test('fake host：raw HTTP 语义与 HostBridge 形状', async () => {
     await host.store.set('session', { a: 1 }); assert.deepEqual(await host.store.get('session'), { a: 1 });
     await assert.rejects(host.store.set('Bad Name', 1));
   } finally { await sim.close(); }
+});
+
+test('fake host：decodeGray 用 Pillow 预解码的 fixture 灰度表（无 uv 时跳过）', { skip: spawnSync('uv', ['--version']).status === 0 ? false : '未安装 uv' }, async () => {
+  const root = new URL('../../', import.meta.url).pathname;
+  const out = spawnSync('uv', ['run', '--frozen', '--extra', 'captcha', '--project', root, 'python', root + 'bench/v1/gray.py', root], { cwd: root, maxBuffer: 1 << 26 });
+  assert.equal(out.status, 0, String(out.stderr));
+  const gray = JSON.parse(String(out.stdout));
+  const host = createFakeHost({ simBase: 'http://127.0.0.1:9', gray });
+  const jpg = readFileSync(root + 'tests/fixtures/sample_captcha.jpg');
+  const g = await host.image.decodeGray(jpg.toString('base64'));
+  assert.equal(Buffer.from(g.pixels, 'base64').length, g.width * g.height);
+  assert.ok(g.width > 0 && g.height > 0);
+  await assert.rejects(host.image.decodeGray(Buffer.from('nope').toString('base64')), e => e.code === 'unsupported');
 });

@@ -2,7 +2,7 @@
 
 ```sh
 cd bench && npm install && npx playwright install chromium webkit   # 仅 UI 套件需要；playwright 是 devDependency，不进任何产物
-node bench/run.mjs v1-python                       # 全部套件：login,sync,query,memory,ui（5 次迭代，约 6–8 分钟）
+node bench/run.mjs v1-python                       # 全部套件：login,sync,query,memory,ui（5 次迭代，本机实测约 3 分钟）
 node bench/run.mjs v1-python --suites login --quick  # 冒烟（2 次迭代）
 node bench/run.mjs atlas-core                      # 新核心（packages/core/src/app.ts 存在时），否则写 status: unavailable
 node bench/run.mjs atlas-ui [--tabs a,b,…]         # 新前端（packages/ui/dist 存在时）
