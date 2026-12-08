@@ -109,15 +109,17 @@ def atlas_run(exe, profile, flags="", stages=False):
                     command = item.cmdline()
                 except psutil.NoSuchProcess:
                     continue
-                if not any(argument.startswith("--type=") for argument in command):
-                    arguments.update((key, value) for key, _, value in map(
-                        lambda argument: argument.partition("="), command
-                    ) if key.startswith("--"))
-            result["observed_flags"] = [
-                flag for flag in flags.split()
-                for key, _, value in [flag.partition("=")]
-                if key in arguments and value in arguments[key].split(",")
-            ]
+                if any(argument.startswith("--type=") for argument in command):
+                    continue
+                for argument in command:
+                    key, _, value = argument.partition("=")
+                    arguments[key] = value
+            observed = []
+            for flag in flags.split():
+                key, _, value = flag.partition("=")
+                if key in arguments and value in arguments[key].split(","):
+                    observed.append(flag)
+            result["observed_flags"] = observed
         if stages:
             result["startup_stages_ms"] = {
                 name.removesuffix("_ms"): int(value) for name, value in
@@ -229,9 +231,9 @@ def main(v1, old, atlas, output):
         scratch = Path(scratch_name)
         trial = scratch / (scratch.name + ".exe")
         shutil.copy2(programs["atlas"], trial)
-        # A distinct executable name lets the documented WebView2 policy target only this trial.
+        # The elevated CI runner honors machine policy. The unique executable name scopes the value.
         policy_path = r"Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments"
-        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, policy_path) as policy:
+        with winreg.CreateKey(winreg.HKEY_LOCAL_MACHINE, policy_path) as policy:
             winreg.SetValueEx(policy, trial.name, 0, winreg.REG_SZ, trial_flags)
             try:
                 for index in range(5):
