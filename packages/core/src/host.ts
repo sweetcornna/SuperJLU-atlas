@@ -1,5 +1,5 @@
 // HostBridge —— 核心与各端原生外壳之间唯一的接口（v1，冻结；改动须主 Agent 批准并同步五端）。
-// 版本：v1.1 maxBytes/decodeGray 掩码；v1.2 notify.schedule 覆盖回报、termBoundary；v1.3 store-cas、storeChanged、storageReset、WidgetSnapshot.coveredThrough（均为可选增量）。
+// 版本：v1.1 maxBytes/decodeGray 掩码；v1.2 notify.schedule 覆盖回报、termBoundary；v1.3 store-cas、storeChanged、storageReset、WidgetSnapshot.coveredThrough、store.clearAll；v1.4 HostError 'conflict'、AppInfo.textScale、widget.publish / notify.schedule 的来源修订 basis（均为可选增量）。
 // 传输：WebView 内为异步消息 {id, op, args} -> {id, ok, result | error}；无界面宿主（JavaScriptCore / 隐藏 WebView2）
 // 直接注入同名全局。二进制一律 base64。所有方法可能抛 HostError。
 // 安全约束（原生侧强制，不信任 JS）：
@@ -9,7 +9,7 @@
 
 export type Platform = 'ios' | 'android' | 'macos' | 'windows' | 'linux' | 'wechat' | 'web-dev' | 'headless';
 
-export interface HostError { code: 'denied' | 'not_found' | 'timeout' | 'network' | 'tls' | 'cancelled' | 'unsupported' | 'io' | 'crypto' | 'internal'; message: string; }
+export interface HostError { code: 'denied' | 'not_found' | 'timeout' | 'network' | 'tls' | 'cancelled' | 'unsupported' | 'io' | 'crypto' | 'internal' | 'conflict' /* v1.4：basis 过期 */; message: string; }
 
 export interface HttpRequest {
   method: 'GET' | 'POST' | 'HEAD';
@@ -34,6 +34,7 @@ export interface AppInfo {
   safeArea: { top: number; right: number; bottom: number; left: number };
   capabilities: Capability[];        // 该宿主实际支持的能力，UI 据此显隐功能
   debug: boolean;
+  textScale?: number;                // v1.4：系统字号倍率（1 = 默认；iOS UIFontMetrics、Android fontScale 且 WebView textZoom 固定 100、Windows TextScaleFactor、GTK text-scaling-factor）；UI 夹到 [0.8, 3]，缺省按 1，回到前台时重读 info()
 }
 export type Capability = 'widgets' | 'tray' | 'notifications' | 'schedule-notifications' | 'file-save' | 'file-pick'
   | 'share' | 'haptics' | 'background-sync' | 'legacy-import' | 'menu-bar' | 'browser-picker' | 'biometric'
@@ -102,10 +103,19 @@ export interface HostBridge {
     permission(request?: boolean): Promise<'granted' | 'denied' | 'default'>;
     // 整体替换语义：取消旧的、登记新的（iOS 上限 64 条，原生保存完整计划并在前台/后台刷新时续排）
     // v1.2：可返回实际登记覆盖情况（coveredThrough 为已登记的最晚提醒时间，ISO 本地时间）；旧宿主返回 void
-    schedule(list: NotificationSpec[]): Promise<void | { coveredThrough: string | null; scheduled: number; remaining: number }>;
+    schedule(list: NotificationSpec[], basis?: number): Promise<void | { coveredThrough: string | null; scheduled: number; remaining: number }>;
     show(n: Omit<NotificationSpec, 'at'>): Promise<void>;
   };
-  widget: { publish(s: WidgetSnapshot): Promise<void> };  // 也供托盘/菜单栏/锁屏常驻通知使用
+  widget: { publish(s: WidgetSnapshot, basis?: number): Promise<void> };  // 也供托盘/菜单栏/锁屏常驻通知使用
+  // v1.4 来源修订 basis（S8）：宿主声明 'store-cas' 时核心总会传。basis 是宿主自己的修订号——即 store.getVersioned('core_state') 返回的 rev
+  //  （不是档案 JSON 内部的 rev 字段），表示这份快照 / 提醒计划由该修订的档案算出。
+  //  - 宿主在与 store 写入同一把跨进程锁内核对：core_state 当前修订号 ≠ basis → 不落盘、不登记，回 {code:'conflict'}；
+  //    相等 → 在锁内持久化快照 / 提醒计划（连同 basis）。store.clearAll、隔离、忘记账号都会改变修订号，因此重置后才到达的旧发布一律被拒。
+  //  - 已持久化的快照 / 计划在之后的无关写入下继续有效，直到被更新的发布替换；宿主不得仅因"持久化的 basis ≠ 当前修订号"就在启动或 storeChanged 时清空
+  //    （那会让小组件变空白）。只有档案代次变化（clearAll / 隔离 / 忘记账号）才清除。
+  //  - 系统层登记（UNUserNotificationCenter / AlarmManager / 计划 toast / 门户通知）由已持久化的计划驱动：登记完成后在锁内复核持久计划仍是本次 basis，
+  //    否则撤销本次登记、按当前持久计划重放；进程启动与收到 storeChanged 时也按持久计划对账（进程中途退出也不会留下已清除的课程）。
+  //  - 核心把 'conflict' 当作"重读档案、重算、重发"，从不作为发布失败显示给用户。basis 缺省（旧核心、无 store-cas 的宿主）按 v1.3 行为处理。
   ui: {
     setChrome(c: { colorScheme: 'light' | 'dark'; background: string; statusBar?: 'light' | 'dark' }): Promise<void>;
     haptic?(kind: 'light' | 'medium' | 'success' | 'warning' | 'error' | 'selection'): Promise<void>;
