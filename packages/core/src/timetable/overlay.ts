@@ -203,11 +203,11 @@ export function applyOverlay(base: TimetableSlot[], ops: LegacyOp[]) {
       }
       if (operation.op !== 'edit' && operation.op !== 'hide') throw new Error();
       const subset = operation.weeks?.length ? uniqueWeeks(operation.weeks.map(Number)) : null;
+      const target = findTarget(slots, operation);
       let hits = 0;
       let changed = false;
       const next = flatMap(slots, slot => {
-        const identity = matchesTarget(slot, operation);
-        const selected = identity ? slot.weeks.filter(week => !subset || subset.includes(week)) : [];
+        const selected = slot === target ? slot.weeks.filter(week => !subset || subset.includes(week)) : [];
         if (!selected.length) return [slot];
         hits++;
         const saved = operation.base;
@@ -278,19 +278,26 @@ export function changeOverlay(ops: LegacyOp[], slots: TimetableSlot[], action: O
   return [...ops, decodeOp({ ...target, op: 'edit', set })];
 }
 
-function matchesTarget(slot: TimetableSlot, item: Target) {
-  if (item.slotId === slot.id) return true;
-  if (slot.source !== 'school') return false;
-  if (!item.jxbid || !slot.classId) return !item.slotId && keyFor(slot) === item.target;
-  const match = targetPattern.exec(item.target);
-  return item.jxbid === slot.classId && !!match && Number(match[1]) === slot.weekday &&
-    Number(match[2]) === slot.periods[0] && Number(match[3]) === slot.periods[1];
+function findTarget(slots: TimetableSlot[], item: Target) {
+  const exact = item.slotId && slots.find(slot => slot.id === item.slotId);
+  if (exact) return exact;
+  const matches = slots.filter(slot => {
+    if (slot.source !== 'school') return false;
+    if (!item.jxbid || !slot.classId) return !item.slotId && keyFor(slot) === item.target;
+    if (item.jxbid !== slot.classId) return false;
+    if (item.base) return datesEqual(item.base.weeks, slot.weeks);
+    // Older backups may have only the class and timetable position.
+    const match = targetPattern.exec(item.target);
+    return !item.slotId && !!match && Number(match[1]) === slot.weekday &&
+      Number(match[2]) === slot.periods[0] && Number(match[3]) === slot.periods[1];
+  });
+  return matches.length === 1 ? matches[0] : undefined;
 }
 
 function resolveEdit(item: LegacyOp, action: 'ack' | 'detach', slots: TimetableSlot[]): LegacyOp | null {
   if (item.op === 'add') throw new Error('此操作适用于教务课表修改');
   if (action === 'ack') {
-    const current = slots.find(slot => matchesTarget(slot, item));
+    const current = findTarget(slots, item);
     return current ? { ...item, quiet: undefined, base: { weeks: current.weeks, location: current.place, teacher: current.teacher } }
       : { ...item, quiet: true };
   }

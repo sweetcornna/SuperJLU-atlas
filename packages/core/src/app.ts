@@ -303,15 +303,28 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
       gradeSource: record.gradeSource, importedFile: record.imported?.name, schemes: [...builtinSchemes, ...record.schemes],
     };
   }
-  const refreshedExams = (record: SavedState, term = record.examTerm ?? record.term) => {
-    const at = now();
+  const refreshedExams = (record: SavedState, term: string, at = now()) => {
     const exams = term === record.term ? record.exams : record.history?.[term]?.exams ?? [];
     return exams.map(exam => ({ ...exam, status: examStatus(exam, at) }));
   };
+  function visibleExams(record: SavedState) {
+    const term = record.examTerm ?? record.term, at = now(), day = at.slice(0, 10);
+    const exams = refreshedExams(record, term, at);
+    const ids = new Set(exams.map(exam => exam.id));
+    for (const other of new Set([record.term, ...Object.keys(record.history ?? {})])) {
+      if (other === term) continue;
+      for (const exam of refreshedExams(record, other, at)) {
+        if (ids.has(exam.id) || exam.status === 'finished' || exam.status === 'unscheduled' && (!exam.date || exam.date < day)) continue;
+        exams.push(exam);
+        ids.add(exam.id);
+      }
+    }
+    return exams;
+  }
   function restoreView(changes: Partial<AppState> = {}) {
     const record = source();
     patch({ ...scheduleState(record), ...gradesState(record), demo: !!demo, account: record.account, prefs: record.prefs,
-      exams: refreshedExams(record), officialGpa: record.officialGpa, completion: renderCompletion(record.completion, record.plan, record.schoolGrades, record.schoolSlots),
+      exams: visibleExams(record), officialGpa: record.officialGpa, completion: renderCompletion(record.completion, record.plan, record.schoolGrades, record.schoolSlots),
       notices: record.notices, subscriptions: record.subscriptions, sync: demo ? record.sync : visibleSync(record),
       legacyLoginNeedsConfirmation: !demo && (record.account ? hasLegacySchedule(profiles.get(null)) : record.migration?.requiresLogin) || undefined,
       storageReset, ...changes });
@@ -1125,7 +1138,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
   async function resume() {
     hostInfo = undefined;
     await writer.refresh();
-    patch({ exams: refreshedExams(source()) });
+    patch({ exams: visibleExams(source()) });
     await publish(false, true);
   }
 
@@ -1170,16 +1183,18 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     async importOverlay(raw) {
       await init();
       const term = source().term, imported = readOverlay(raw, term);
+      const written = Object.entries(imported.terms).map(([term, ops]) => ({ term, count: ops.length }));
+      if (!written.length) return { applied: 0, issues: [], written };
       let result!: ReturnType<typeof applyOverlay>;
       await publishAfter(editProfile(record => {
         const before = record.overlay;
         record.overlay = { version: 2, terms: { ...before.terms, ...imported.terms } };
         record.overlayUndo = { term, before };
-        record.edited = [...new Set([...record.edited ?? [], ...Object.keys(imported.terms).map(key => 'overlay:' + key)])];
+        record.edited = [...new Set([...record.edited ?? [], ...written.map(item => 'overlay:' + item.term)])];
         result = applyOverlay(slotsForTerm(record, term), termOverlay(imported, term));
         return record;
       }));
-      return { applied: result.applied, issues: result.issues };
+      return { applied: result.applied, issues: result.issues, written };
     },
     async setTermStart(value) {
       await init();

@@ -203,35 +203,165 @@ test('C8-1：已迁入的历史档案补认领时保留原账号已有的修改'
   assert.deepEqual(reopened.state.get().slots.map(slot => slot.name), ['数学', '旧版自习', '新版已有课']);
 });
 
-test('C8-2：新学期单刷考试保留正在上课的课表，并按学期保存考试', async () => {
+test('C8-2 / C9-2：新学期单刷考试保留旧学期待考、课表和按学期导出', async () => {
   const { host, record } = makeHost();
   const school = makeSchool();
   school.responses.cxxszhxqkb![0]!.SKZC = '0'.repeat(20) + '1';
-  school.responses.cxxsksap = [{ KCM: '旧学期考试' }];
+  school.responses.cxxsksap = [{ KCM: '旧学期仍待考', KSSJMS: '2027-01-26 08:00-10:00' },
+    { KCM: '旧学期已结束', KSSJMS: '2027-01-24 08:00-10:00' }];
   const open = () => createSuperJLU(host, { client: school.client, now: () => new Date('2027-01-25T00:00:00Z') });
   const app = open();
   await app.sync.all();
   assert.deepEqual(app.schedule.day('2027-01-25').map(slot => slot.name), ['数学']);
   school.responses.dqxnxq = [{ DM: '2026-2027-2' }];
   school.responses.cxxljc = [{ XQKSRQ: '2027-03-01', ZZC: 20 }];
-  school.responses.cxxsksap = [{ KCM: '新学期考试' }];
+  school.responses.cxxsksap = [];
   assert.equal((await app.sync.module('exams')).status, 'ok');
   assert.deepEqual(app.schedule.day('2027-01-25').map(slot => slot.name), ['数学']);
   await app.widgets.publish();
   assert.equal(record.widgets.at(-1)?.coveredThrough, '2027-01-31');
-  assert.deepEqual(app.state.get().exams.map(exam => exam.name), ['新学期考试']);
-  assert.match(await app.data!.exportCsv('exams', '2026-2027-1'), /旧学期考试/);
-  assert.match(await app.data!.exportCsv('exams'), /新学期考试/);
+  assert.deepEqual(app.state.get().exams.map(exam => exam.name), ['旧学期仍待考']);
+  assert.match(await app.data!.exportCsv('exams', '2026-2027-1'), /旧学期已结束/);
+  assert.doesNotMatch(await app.data!.exportCsv('exams'), /旧学期/);
   const reopened = open();
   await reopened.init();
   assert.equal(reopened.state.get().calendar?.termId, '2026-2027-1');
-  assert.deepEqual(reopened.state.get().exams.map(exam => exam.name), ['新学期考试']);
+  assert.deepEqual(reopened.state.get().exams.map(exam => exam.name), ['旧学期仍待考']);
   await reopened.sync.module('calendar');
   assert.equal(reopened.state.get().calendar?.termId, '2026-2027-1');
   assert.equal((await reopened.sync.module('schedule')).status, 'ok');
   assert.equal(reopened.state.get().calendar?.termId, '2026-2027-2');
   assert.equal(reopened.schedule.week(21)[0]?.date, '2027-07-19');
-  assert.deepEqual(reopened.state.get().exams.map(exam => exam.name), ['新学期考试']);
+  school.responses.cxxsksap = [{ KCM: '新学期考试', KSSJMS: '2027-03-08 08:00-10:00' },
+    { KCM: '新学期历史考试', KSSJMS: '2027-01-24 08:00-10:00' }];
+  await reopened.sync.module('exams');
+  assert.deepEqual(reopened.state.get().exams.map(exam => [exam.name, exam.status]), [
+    ['新学期考试', 'upcoming'], ['新学期历史考试', 'finished'], ['旧学期仍待考', 'upcoming'],
+  ]);
+});
+
+test('C9-3：修改同教学班同一时段的第 1–2 周，教务换教室后仍只匹配原周次', async () => {
+  const { host, record } = makeHost();
+  const school = makeSchool();
+  const first = { ...school.responses.cxxszhxqkb![0], SKZC: '1100' };
+  const second = { ...first, SKZC: '0011', JASMC: '二教' };
+  school.responses.cxxszhxqkb = [second, first];
+  const app = createSuperJLU(host, { client: school.client, now: () => new Date('2026-09-06T23:30:00Z') });
+  await app.sync.all();
+  await app.settings.set('classReminderMinutes', 15);
+  const slot = app.state.get().slots.find(slot => slot.weeks.includes(1))!;
+  await app.schedule.overlay({ op: 'edit', id: slot.id, patch: { place: '三教' } });
+  await app.widgets.publish();
+  const places = () => [1, 2, 3, 4].map(week => app.schedule.week(week).map(course => course.place));
+  assert.deepEqual(places(), [['三教'], ['三教'], ['二教'], ['二教']]);
+  assert.deepEqual(record.notifications.at(-1)?.map(item => item.body), ['08:00 · 三教', '08:00 · 三教', '08:00 · 二教', '08:00 · 二教']);
+
+  school.responses.cxxszhxqkb = [second, { ...first, JASMC: '教务新教室' }];
+  await app.sync.module('schedule');
+  assert.deepEqual(places(), [['三教'], ['三教'], ['二教'], ['二教']]);
+  assert.match(app.schedule.overlayEdits()[0]!.issues[0]!, /教务更新/);
+  await app.schedule.overlay({ op: 'ack', id: app.schedule.overlayEdits()[0]!.id });
+  assert.deepEqual(app.schedule.overlayEdits()[0]?.issues, []);
+
+  school.responses.cxxszhxqkb = [second, { ...first, JASMC: '四教' }, { ...first, JASMC: '五教' }];
+  await app.sync.module('schedule');
+  assert.deepEqual(app.schedule.week(1).map(course => course.place).sort(), ['五教', '四教']);
+  assert.match(app.schedule.overlayEdits()[0]!.issues[0]!, /暂未生效/);
+});
+
+test('importOverlay v1.4：只导入上学期返回 written，撤销还原整份多学期备份', async () => {
+  const school = makeSchool();
+  const app = createSuperJLU(makeHost().host, { client: school.client, now: () => new Date('2026-09-06T23:30:00Z') });
+  await app.sync.module('schedule');
+  const current = '2026-2027-1', previous = '2025-2026-2';
+  const add = (name: string) => ({ id: name, op: 'add', course: { name, weekday: 1, start: 1, end: 2, weeks: [1] } });
+  const importTerms = (terms: Record<string, ReturnType<typeof add>[]>) => app.schedule.importOverlay(JSON.stringify({ version: 2, terms }));
+  const before = app.schedule.exportOverlay();
+  assert.deepEqual(await importTerms({ [previous]: [add('上学期旧修改')] }), {
+    applied: 0, issues: [], written: [{ term: previous, count: 1 }],
+  });
+  await app.schedule.overlay({ op: 'undo' });
+  assert.equal(app.schedule.exportOverlay(), before);
+
+  await importTerms({ [previous]: [add('上学期旧修改')], [current]: [add('本学期旧修改')] });
+  const saved = app.schedule.exportOverlay();
+  assert.deepEqual(await importTerms({ [previous]: [add('上学期新修改')], [current]: [add('本学期新修改'), add('本学期另一个修改')] }), {
+    applied: 2, issues: [], written: [{ term: previous, count: 1 }, { term: current, count: 2 }],
+  });
+  assert.match(app.schedule.exportOverlay(), /上学期新修改/);
+  assert.match(app.schedule.exportOverlay(), /本学期另一个修改/);
+  assert.deepEqual(await importTerms({}), { applied: 0, issues: [], written: [] });
+  await app.schedule.overlay({ op: 'undo' });
+  assert.equal(app.schedule.exportOverlay(), saved);
+});
+
+test('S16：唤醒、离线冷启动和改课时保留未到期的提醒，删课和关提醒后取消', { timeout: 5000 }, async () => {
+  const { host, record, emit } = makeHost();
+  const school = makeSchool();
+  school.responses.cxxszhxqkb![0]!.SKZC = '1';
+  let clock = new Date('2026-09-06T23:30:00Z');
+  const open = () => createSuperJLU(host, { client: school.client, now: () => clock });
+  const app = open();
+  await app.sync.all();
+  const add = (name: string, weekday: 1 | 2, periods: [number, number]) => ({
+    name, teacher: '', place: '一教', weekday, periods, weeks: [1],
+  });
+  await app.schedule.overlay({ op: 'add', slot: add('已先下课', 1, [1, 1]) });
+  await app.settings.set('classReminderMinutes', 15);
+  await app.widgets.publish();
+  const original = record.notifications.at(-1)!.find(item => item.title === '数学')!;
+  assert.equal(record.notifications.at(-1)!.length, 2);
+
+  clock = new Date('2026-09-07T01:00:00Z');
+  const schedule = host.notify.schedule;
+  const resumed = new Promise<void>(resolve => {
+    host.notify.schedule = async (list, basis) => { await schedule(list, basis); resolve(); };
+  });
+  emit({ type: 'resume' });
+  await resumed;
+  assert.deepEqual(record.notifications.at(-1), [original]);
+
+  const requests = school.calls.length;
+  const reopened = open();
+  await reopened.init();
+  await reopened.widgets.publish();
+  assert.equal(school.calls.length, requests);
+  assert.deepEqual(record.notifications.at(-1), [original]);
+
+  await reopened.schedule.overlay({ op: 'add', slot: add('明天的课', 2, [1, 2]) });
+  await reopened.widgets.publish();
+  assert.deepEqual(record.notifications.at(-1)?.map(item => item.title), ['数学', '明天的课']);
+  assert.deepEqual(record.notifications.at(-1)?.[0], original);
+  await reopened.schedule.overlay({ op: 'hide', id: reopened.state.get().slots.find(slot => slot.name === '数学')!.id });
+  await reopened.widgets.publish();
+  assert.deepEqual(record.notifications.at(-1)?.map(item => item.title), ['明天的课']);
+  await reopened.settings.set('classReminderMinutes', null);
+  await reopened.widgets.publish();
+  assert.deepEqual(record.notifications.at(-1), []);
+});
+
+test('S16：学期在午夜切换后，旧学期的跨午夜课程下课前仍保留提醒', async () => {
+  const { host, record } = makeHost();
+  const school = makeSchool();
+  school.responses.cxxszhxqkb = [{ ...school.responses.cxxszhxqkb![0], SKXQ: 7, SKZC: '1', KSJC: 1, JSJC: 1 }];
+  school.responses.cxxljc![0]!.ZZC = 1;
+  school.responses.jc = [{ DM: 1, KSSJ: '23:50', JSSJ: '00:40' }];
+  let clock = new Date('2026-09-13T15:30:00Z');
+  const app = createSuperJLU(host, { client: school.client, now: () => clock });
+  await app.sync.all();
+  await app.settings.set('classReminderMinutes', 15);
+  await app.widgets.publish();
+  const [original] = record.notifications.at(-1)!;
+  assert.equal(original?.expiresAt, '2026-09-14T00:40:00');
+
+  clock = new Date('2026-09-13T16:10:00Z');
+  school.responses.dqxnxq = [{ DM: '2026-2027-2' }];
+  school.responses.cxxljc = [{ XQKSRQ: '2026-09-14', ZZC: 20 }];
+  school.responses.cxxszhxqkb = [];
+  await app.sync.all();
+  await app.widgets.publish();
+  assert.equal(app.state.get().calendar?.termId, '2026-2027-2');
+  assert.deepEqual(record.notifications.at(-1), [original]);
 });
 
 test('C8-3：隐藏教务课后，同名同时段的个人课、Widget 和提醒都保留', async () => {

@@ -122,9 +122,9 @@ export function createPublisher(host: HostBridge, context: {
       if (!archived.syncedAt?.schedule) continue;
       const cal = calendar(old);
       const weeks = cal?.weeks;
-      const occurrences = effectSessions(old, cal).filter(session => session.date >= day);
-      if (!cal?.termStart || addDays(cal.termStart, cal.weeks * 7) <= day) continue;
+      const occurrences = effectSessions(old, cal).filter(session => session.date >= day || session.end > day);
       sessions.push(...occurrences);
+      if (!cal?.termStart || addDays(cal.termStart, cal.weeks * 7) <= day) continue;
       addRange(cal, weeks);
     }
     let nextDay = day;

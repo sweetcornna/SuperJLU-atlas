@@ -1221,6 +1221,9 @@ function conflict(counts: Coverage, operation: string, competed = false) {
 }
 const sampleSlot = { name: '个人课程', teacher: '', place: '', weeks: [1], weekday: 1, periods: [1, 2] } as const;
 const overlay: OverlayOp = { op: 'add', slot: { ...sampleSlot, weeks: [1], periods: [1, 2] } };
+const overlayBackup = JSON.stringify({ version: 2, terms: {
+  '2025-2026-2': [{ id: 'model-backup', op: 'add', course: { name: '备份课程', weekday: 1, start: 1, end: 2, weeks: [1] } }],
+} });
 type Intent = { side: 0 | 1; key: string; value: unknown; read(archive: StateArchive | undefined): unknown };
 function intentOf(action: Action): Intent | undefined {
   const prefs = (archive: StateArchive | undefined) => archive?.active.prefs;
@@ -1594,7 +1597,7 @@ async function model(atomic: boolean, commands: Action[], counts: Coverage, stra
           case 'favorite': await run(() => app.rooms.setFavorite!(String(arg >> 1), Boolean(arg % 2))); break;
           case 'term-start': await run(() => app.schedule.setTermStart(arg % 2 ? '2026-09-14' : '2026-09-07')); break;
           case 'overlay': await run(() => app.schedule.overlay(overlay)); break;
-          case 'overlay-import': await run(() => app.schedule.importOverlay('{"version":2,"terms":{}}')); break;
+          case 'overlay-import': await run(() => app.schedule.importOverlay(overlayBackup)); break;
           case 'grades-import': await run(() => app.grades.importFile('model-' + arg + '.csv', csv(90 + arg))); break;
           case 'grades-source': await run(() => app.grades.useSource('school')); break;
           case 'scheme-save': await run(() => app.grades.saveScheme({ name: '模型', base: null, selected: [] })); break;
