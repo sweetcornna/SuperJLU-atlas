@@ -165,7 +165,10 @@ export function createRoomsModule(ctx: Context) {
         const r = await client.request('POST', origin + path, { site: 'jwxt', form: form ?? {}, idempotent: true,
           headers: { Referer: origin + root + '*default/index.do', Origin: origin, 'X-Requested-With': 'XMLHttpRequest' } });
         if (r.status !== 200) throw new NetworkError('http', '教室字典请求失败', r.status);
-        data = r.json();
+        try { data = r.json(); } catch (error) {
+          if (!(error instanceof SyntaxError)) throw error;
+          throw new ParseError('rooms', '教室字典返回的内容不是 JSON，请稍后再试。');
+        }
       } else {
         data = await client.emap(APP, path, form);
       }

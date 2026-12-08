@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createRoomsModule, ROOM_PERIODS, ROOM_META_TTL_MS } from '../../src/rooms/index.ts';
-import { NetworkError } from '../../src/internal.ts';
+import { NetworkError, ParseError } from '../../src/internal.ts';
 import { fakeClient, memory, now, response } from '../network/fake.ts';
 
 const fixture = (name: string) => JSON.parse(readFileSync(new URL('../../../../tests/fixtures/replay/' + name, import.meta.url), 'utf8'));
@@ -93,6 +93,16 @@ test('教室全局字典沿用 kxjas 会话，走 /jwapp/code 而非应用模块
     return response('[{"id":"B1","name":"某楼","XXXQDM":"01"}]', url);
   };
   assert.deepEqual((await createRoomsModule(ctx).meta()).buildings, [{ id: 'B1', name: '某楼', campusId: '01' }]);
+});
+
+test('F-7：全局教室字典 200 HTML 映射为中文解析错误', async () => {
+  const client = fakeClient({
+    async emap<T>() { return { dicts: { XXXQDM: '/jwapp/code/campus.do' } } as T; },
+    async request(_method, url) { return response('<html>maintenance</html>', url); },
+  });
+  const rooms = createRoomsModule({ client, persist: memory(), clock: { now } });
+  await assert.rejects(rooms.meta(), error =>
+    error instanceof ParseError && error.where === 'rooms' && /教室字典.*不是 JSON/.test(error.message));
 });
 
 test('REV2-1 malformed rows abort a day instead of marking a room occupied', async () => {

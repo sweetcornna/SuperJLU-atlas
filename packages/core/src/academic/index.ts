@@ -43,7 +43,10 @@ export function createAcademicModule({ client, clock, onCalculated, sessionEpoch
       }, form, idempotent: false, ...(write ? { followRedirects: false } : {}), timeoutMs: timeout,
     });
     if (r.status !== 200) throw new NetworkError('http', '教务学业重算请求失败', r.status);
-    return r.json();
+    try { return r.json(); } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      throw new ParseError('academic-response', '教务学业重算返回的内容不是 JSON。');
+    }
   }
 
   async function run(id: string) {
@@ -107,9 +110,11 @@ export function createAcademicModule({ client, clock, onCalculated, sessionEpoch
         finish(id, { state: 'done', progress: 100, message: '教务已重新计算。' });
         return;
       }
-    } catch {
+    } catch (error) {
       if (active === id) finish(id, {
-        ...jobs.get(id), state: 'error', message: submitted ? unconfirmed : '暂时无法请求计算，请检查登录与网络。',
+        ...jobs.get(id), state: 'error', message: submitted
+          ? (error instanceof ParseError && error.where === 'academic-response' ? error.message + unconfirmed : unconfirmed)
+          : '暂时无法请求计算，请检查登录与网络。',
       });
     } finally {
       clearTimeout(deadlineTimer);

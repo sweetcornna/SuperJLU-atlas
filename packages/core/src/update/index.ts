@@ -62,7 +62,12 @@ export function createUpdateModule(ctx: { host: HostBridge; channel?: () => 'sta
       ], 6000);
       if (r.status === 404) return null;
       if (r.status !== 200) throw new NetworkError('http', '暂时无法检查新版本', r.status);
-      const release = JSON.parse(new TextDecoder().decode(decodeBase64(r.body)));
+      const text = new TextDecoder().decode(decodeBase64(r.body));
+      let release: { tag_name?: unknown } | null;
+      try { release = JSON.parse(text); } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+        throw new ParseError('update', '更新服务返回的内容不是 JSON，请稍后再试。');
+      }
       if (!release || typeof release.tag_name !== 'string' || !parse(release.tag_name)) {
         throw new ParseError('update', '无法识别发布版本');
       }

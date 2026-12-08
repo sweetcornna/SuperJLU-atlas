@@ -5,6 +5,19 @@ import { createSuperJLU } from '../../src/app.ts';
 import { makeHost } from '../app/fake.ts';
 import { fakeClient, response } from '../network/fake.ts';
 
+test('F-7：学业重算 200 HTML 提示中文解析错误并保留提交未确认状态', async () => {
+  const client = fakeClient({
+    async emap<T>() { return { datas: { cxxsscfa: [{ XH: 'test', PYFADM: 'plan' }] } } as T; },
+    async request(_method, url) { return response('<html>maintenance</html>', url); },
+  });
+  const academic = createAcademicModule({ client, clock: { now: () => new Date() } });
+  const { jobId } = await academic.recalculate(true);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  const job = await academic.job(jobId);
+  assert.equal(job.state, 'error');
+  assert.match(job.message ?? '', /学业重算.*不是 JSON.*尚未确认教务计算完成/);
+});
+
 test('ui-B17：只提交一次，返回进度，旧 100% 不提前完成', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   let completed = '';
