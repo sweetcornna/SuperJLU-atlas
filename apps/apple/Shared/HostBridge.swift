@@ -18,17 +18,17 @@ final class AppleHost {
     let http = HTTP()
     weak var ui: (any HostUI)?
     private let bundle: Bundle
-    private let snapshotURL: () -> URL?
+    private let snapshots: SnapshotStore
     #if os(macOS)
     private let legacy: LegacyStore
     #endif
 
     init(platform: String, store: DiskStore, bundle: Bundle = .main,
-         snapshotURL: @escaping () -> URL? = ScheduleSnapshot.location, legacyRoot: URL? = nil) {
+         snapshots: SnapshotStore, legacyRoot: URL? = nil) {
         self.platform = platform
         self.store = store
         self.bundle = bundle
-        self.snapshotURL = snapshotURL
+        self.snapshots = snapshots
         #if os(macOS)
         legacy = legacyRoot.map { LegacyStore(root: $0) } ?? LegacyStore.userStore()
         #endif
@@ -38,16 +38,16 @@ final class AppleHost {
         let service = test ? appID + ".bridge-test" : appID
         let root = appDataDirectory(test: test)
         #if os(iOS)
-        let keys = Keychain(service: service, accessGroup: appGroup)
-        let snapshot = ScheduleSnapshot.location
+        let keys = Keychain(service: service)
+        let snapshots = SnapshotStore(service: service)
         #else
         let executables = bundle.executableURL.map {
             [$0, bundle.bundleURL.appendingPathComponent("Contents/Helpers/superjlu")]
         } ?? []
         let keys = Keychain(service: service, trustedExecutables: executables)
-        let snapshot: () -> URL? = { root.appendingPathComponent("widget-snapshot.json") }
+        let snapshots = SnapshotStore(root: root)
         #endif
-        return AppleHost(platform: platform, store: DiskStore(root: root, keys: keys), bundle: bundle, snapshotURL: snapshot)
+        return AppleHost(platform: platform, store: DiskStore(root: root, keys: keys), bundle: bundle, snapshots: snapshots)
     }
 
     func reply(_ message: Any) async -> [String: Any] {
@@ -95,11 +95,9 @@ final class AppleHost {
             return try GrayImage.decode(args.require(0))
         case "widget.publish":
             let snapshot = try encodedJSON(args.require(0, [String: Any].self))
-            guard let url = snapshotURL() else { throw HostFailure.unsupported(op) }
             do { _ = try ScheduleSnapshot.decode(snapshot) }
             catch { throw HostFailure.invalid("WidgetSnapshot v2") }
-            try privateDirectory(url.deletingLastPathComponent())
-            try snapshot.write(to: url, options: .atomic)
+            try snapshots.write(snapshot)
             #if os(macOS)
             DistributedNotificationCenter.default().postNotificationName(snapshotChangedNotification, object: nil,
                                                                           userInfo: nil, deliverImmediately: true)
@@ -121,7 +119,7 @@ final class AppleHost {
         #if os(macOS)
         capabilities.append("legacy-import")
         #else
-        if snapshotURL() != nil { capabilities.append("widgets") }
+        capabilities.append("widgets")
         #endif
         #if DEBUG
         let debug = true

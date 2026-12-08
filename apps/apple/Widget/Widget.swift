@@ -10,23 +10,21 @@ struct ScheduleEntry: TimelineEntry {
 }
 
 struct ScheduleProvider: TimelineProvider {
+    private let snapshots = SnapshotStore()
+
     func placeholder(in context: Context) -> ScheduleEntry {
         ScheduleEntry(date: .now, snapshot: nil)
     }
 
     func getSnapshot(in context: Context, completion: @escaping (ScheduleEntry) -> Void) {
-        completion(ScheduleEntry(date: .now, snapshot: read()))
+        completion(ScheduleEntry(date: .now, snapshot: snapshots.read()))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<ScheduleEntry>) -> Void) {
         let now = Date()
-        let snapshot = read()
+        let snapshot = snapshots.read()
         let entries = (snapshot?.timelineDates(from: now) ?? [now]).map { ScheduleEntry(date: $0, snapshot: snapshot) }
         completion(Timeline(entries: entries, policy: .never))
-    }
-
-    private func read() -> ScheduleSnapshot? {
-        ScheduleSnapshot.location().flatMap { ScheduleSnapshot.read(at: $0) }
     }
 }
 

@@ -1,7 +1,6 @@
 import Foundation
 
 let appID = "io.github.sweetcornna.superjlu"
-let appGroup = "group." + appID
 
 struct HostFailure: Error {
     let code: String
