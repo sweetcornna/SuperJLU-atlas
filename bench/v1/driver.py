@@ -18,6 +18,8 @@ p.add_argument("--route", default="direct", choices=["direct", "webvpn"])
 p.add_argument("--user", default="simstu")
 p.add_argument("--password", default="Sim-Passw0rd!")
 p.add_argument("--port", type=int, default=0)
+p.add_argument("--repeat", type=int, default=1)
+p.add_argument("--demo", action="store_true")
 args = p.parse_args()
 
 from jlu_toolkit import jwxt, webvpn  # noqa: E402
@@ -167,7 +169,8 @@ def do_query() -> dict:
 
 
 if args.cmd == "login":
-    H.emit(do_login(args.route))
+    # 第 1 次含本进程内的惰性导入（Pillow、验证码模板等），之后为热态
+    H.emit({"iterations": [do_login(args.route) for _ in range(max(1, args.repeat))]})
 elif args.cmd == "sync":
     H.emit(do_sync())
 elif args.cmd == "query":
@@ -182,6 +185,8 @@ elif args.cmd == "probe":
 elif args.cmd == "ui":
     from jlu_toolkit import ui
     store = ui.Store(ui.data_dir())
+    if args.demo:
+        ui.seed_demo(store.root)
     handler = ui.make_handler(store)
     httpd = ui.ThreadingHTTPServer(("127.0.0.1", args.port), handler)
     url = ui.launch_url(f"http://127.0.0.1:{httpd.server_address[1]}/", handler.auth_token)

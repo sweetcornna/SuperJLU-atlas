@@ -1,0 +1,14 @@
+{
+  "name": "@superjlu/bench",
+  "private": true,
+  "type": "module",
+  "description": "SuperJLU 性能/体积基准：v1-python、atlas-core、atlas-ui（全部打学校模拟器）",
+  "scripts": {
+    "bench": "node run.mjs",
+    "install-browsers": "playwright install chromium webkit",
+    "test": "node --test \"test/*.test.mjs\""
+  },
+  "devDependencies": {
+    "playwright": "1.59.1"
+  }
+}
