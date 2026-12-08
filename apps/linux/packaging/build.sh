@@ -20,7 +20,7 @@ Version: $version
 Architecture: $arch
 Maintainer: SuperJLU contributors
 Installed-Size: $size
-Depends: libc6 (>= 2.38), libglib2.0-0t64 (>= 2.80), libgtk-4-1 (>= 4.12), libwebkitgtk-6.0-4 (>= 2.42), libjavascriptcoregtk-6.0-1 (>= 2.42), libsoup-3.0-0, libsecret-1-0, libjson-glib-1.0-0, libgnutls30t64, libgdk-pixbuf-2.0-0, glib-networking
+Depends: libc6 (>= 2.38), libglib2.0-0t64 (>= 2.80), libgtk-4-1 (>= 4.12), libwebkitgtk-6.0-4 (>= 2.42), libjavascriptcoregtk-6.0-1 (>= 2.42), libsoup-3.0-0, libsecret-1-0, libjson-glib-1.0-0, libgnutls30t64, libgdk-pixbuf-2.0-0, librsvg2-common, glib-networking, tzdata
 Recommends: gnome-keyring | kwalletmanager
 Section: education
 Priority: optional

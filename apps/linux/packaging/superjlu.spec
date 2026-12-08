@@ -8,6 +8,9 @@ Requires:       gtk4 >= 4.12
 Requires:       webkitgtk6.0 >= 2.42
 Requires:       libsecret
 Requires:       glib-networking
+Requires:       librsvg2
+Requires:       tzdata
+Recommends:     gnome-keyring
 %global debug_package %{nil}
 
 %description
