@@ -7,7 +7,7 @@ import type { LoginStep } from '../../types.ts';
 import { ctx, state, loginDone } from '../../app/context.ts';
 import { goTab, push } from '../../app/nav.ts';
 import { toast } from '../../app/toast.ts';
-import { SYNC_TOAST, syncToast } from '../../app/syncResult.ts';
+import { SYNC_TOAST, syncAll } from '../../app/syncResult.ts';
 import { Banner, Button, IconButton, Icon, Progress, Segmented, Switch, TextField, openSheet, confirmDialog } from '../../components/index.ts';
 import { adoptCss } from './css.ts';
 import { classify, TITLES } from './errors.ts';
@@ -97,7 +97,7 @@ function LoginForm({ opts, close, onRoute }: { opts: LoginOptions; close(v?: 'su
     close('success');
     loginDone.value++;
     toast(route === 'webvpn' ? '已通过 WebVPN 登录，正在同步…' : '登录成功，正在同步…', { kind: 'ok', key: SYNC_TOAST });
-    ctx.app.sync.all().then(r => syncToast(r, true), e => toast('登录成功，但同步未完成：' + classify(e).text, { kind: 'error', key: SYNC_TOAST }));
+    void syncAll(e => '登录成功，但同步未完成：' + classify(e).text, true, step.step === 'success' ? step.username : undefined);
   }
 
   function start(r: LoginRoute = route) {

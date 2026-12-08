@@ -1,5 +1,5 @@
 // 全局运行时上下文：宿主、核心实例、状态信号、平台形态、时钟。页面只从这里取依赖。
-import { computed, signal } from '@preact/signals';
+import { computed, effect, signal } from '@preact/signals';
 import type { AppInfo, AppState, HostBridge, Platform, SuperJLU } from '../types.ts';
 import { shDate } from './time.ts';
 import { layout } from '../tokens.ts';
@@ -17,6 +17,22 @@ export function bindApp(host: HostBridge, app: SuperJLU) {
   app.state.subscribe(v => { state.value = v; });
 }
 export const sel = <T,>(f: (s: AppState) => T) => computed(() => f(state.value));
+
+/** 档案：演示 / 账号 / 未登录。退出登录、换账号、进出演示都会换档案（核心的撤销记录、同步任务都属于档案）。 */
+export const profileOf = (s: AppState) => (s.demo ? 'demo' : s.account?.username ?? '');
+/** 档案 + 学期：课表修改与它的撤销记录按学期记。 */
+export const scopeOf = (s: AppState) => profileOf(s) + '|' + (s.calendar?.termId ?? '');
+/** 档案或学期变了就回调一次（profile：档案变了）；UI9-1 / UI9-3 用来收起属于旧档案、旧学期的提示。返回取消函数。 */
+export function onScopeChange(fn: (profile: boolean) => void) {
+  let scope = scopeOf(state.peek()), owner = profileOf(state.peek());
+  return effect(() => {
+    const s = state.value, next = scopeOf(s), o = profileOf(s);
+    if (next === scope) return;
+    const profile = o !== owner;
+    scope = next; owner = o;
+    fn(profile);
+  });
+}
 
 export const platform = computed<Platform>(() => info.value.platform);
 export const isMobile = computed(() => platform.value === 'ios' || platform.value === 'android' || platform.value === 'wechat');

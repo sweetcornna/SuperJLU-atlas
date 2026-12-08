@@ -133,6 +133,22 @@ export function previewBackup(text: string, currentDoc: string, currentTerm: str
   return p;
 }
 
+/**
+ * importOverlay 的结果 → 提示文案（UI9-2）。契约 v1.4 的 written 是本次实际写入的各学期条数（含其他学期、含暂未生效的）：
+ * 总数 > 0 就算写入成功（可撤销）；旧核心没有 written 时退回 applied（只算当前学期）。title 是有问题或没写入时表单里的标题。
+ */
+export function importSummary(r: { applied: number; issues: string[]; written?: { term: string; count: number }[] }, currentTerm: string | null) {
+  const w = r.written;
+  const total = w ? w.reduce((n, x) => n + x.count, 0) : r.applied;
+  const other = w ? w.filter(x => x.term !== (currentTerm ?? '')).reduce((n, x) => n + x.count, 0) : 0;
+  const head = `已导入 ${total} 项` + (other ? `（其中 ${other} 项属于其他学期）` : '');
+  return {
+    total, other,
+    text: other ? head : `已导入 ${total} 项课表修改`,
+    title: !total ? '没有导入任何修改' : r.issues.length ? `${head}，${r.issues.length} 项${w ? '暂未生效' : '没有导入'}` : head,
+  };
+}
+
 /** 本机已有的课表修改条数（导出前判断是否为空）。 */
 export function overlayCount(doc: string): number {
   const c = countOps(doc, false);

@@ -106,7 +106,8 @@ export function createSuperJLU(host: HostBridge, opts: FakeOptions = {}): SuperJ
   let overlayLog: OverlayOp[] = [];
   let history: CourseSlot[][] = [];
   let hidden = new Map<string, Set<number> | 'all'>();
-  let importUndo: { log: OverlayOp[]; slots: CourseSlot[]; hidden: typeof hidden } | null = null; // 与核心 overlayUndo 一致：导入后可整体撤销一次
+  let otherTerms: Record<string, unknown[]> = {}; // 非当前学期的课表修改（导入备份写入，原样导出；FakeApp 不展示其他学期的课表）
+  let importUndo: { log: OverlayOp[]; slots: CourseSlot[]; hidden: typeof hidden; otherTerms: typeof otherTerms } | null = null; // 与核心 overlayUndo 一致：导入后可整体撤销一次（含其他学期）
   let importing = false;
   const readIds = new Set<string>();
 
@@ -212,7 +213,7 @@ export function createSuperJLU(host: HostBridge, opts: FakeOptions = {}): SuperJ
     const slots = state.get().slots;
     if (op.op !== 'undo' && !importing) importUndo = null;
     if (op.op === 'undo' && importUndo) {
-      overlayLog = importUndo.log; hidden = importUndo.hidden;
+      overlayLog = importUndo.log; hidden = importUndo.hidden; otherTerms = importUndo.otherTerms;
       set({ slots: importUndo.slots });
       importUndo = null;
     } else if (op.op === 'undo') {
@@ -294,9 +295,12 @@ export function createSuperJLU(host: HostBridge, opts: FakeOptions = {}): SuperJ
   const login = B.loginFlow('login'), vpn = B.loginFlow('vpnLogin');
 
   // ---------- 同步 ----------
+  const ownerNow = () => (state.get().demo ? 'demo' : state.get().account?.username ?? '');
   async function syncModule(m: ModuleId): Promise<ModuleStatus> {
+    const owner = ownerNow();
     set({ sync: { ...state.get().sync, [m]: { status: 'running', at: state.get().sync[m].at } } });
     await wait(latency * (1 + MODULES.indexOf(m) * 0.15));
+    if (ownerNow() !== owner) return { status: 'stale', at: nowIso() }; // 与核心一致：同步途中换了档案（退出登录、换账号），旧任务作废、不写状态
     if (!state.get().account) {
       const st: ModuleStatus = { status: 'error', at: null, error: err('session-expired', '请先登录') };
       set({ sync: { ...state.get().sync, [m]: st } });
@@ -360,7 +364,11 @@ export function createSuperJLU(host: HostBridge, opts: FakeOptions = {}): SuperJ
     },
     auth: {
       start: login.start, captcha: login.captcha, sendCode: login.sendCode, verify: login.verify, cancel: login.cancel,
-      async logout(o) { const u = state.get().account?.username; set({ account: null, login: { step: 'idle' }, vpnLogin: { step: 'idle' }, session: { jwxt: 'none', vpn: 'none', checkedAt: null }, ...(o?.forgetPassword && u ? { savedAccounts: state.get().savedAccounts.filter(x => x !== u) } : {}) }); },
+      async logout(o) {
+        const u = state.get().account?.username;
+        const sync = Object.fromEntries(Object.entries(state.get().sync).map(([m, s]) => [m, s.status === 'running' ? { status: 'stale', at: nowIso() } : s])) as AppState['sync']; // 与核心 restoreStatuses 一致
+        set({ account: null, login: { step: 'idle' }, vpnLogin: { step: 'idle' }, session: { jwxt: 'none', vpn: 'none', checkedAt: null }, sync, ...(o?.forgetPassword && u ? { savedAccounts: state.get().savedAccounts.filter(x => x !== u) } : {}) });
+      },
       async forgetAccount(u) { set({ savedAccounts: state.get().savedAccounts.filter(x => x !== u) }); },
       async check() { await wait(); const s = state.get().account ? 'ok' : 'none'; set({ session: { ...state.get().session, jwxt: s, checkedAt: nowIso() } }); return s; },
     },
@@ -374,7 +382,7 @@ export function createSuperJLU(host: HostBridge, opts: FakeOptions = {}): SuperJ
       day(date) { return week(weekOf(date)).filter(s => s.date === date); },
       overlay,
       // 格式与核心一致：{version: 2, terms: {学期: ops}}（FakeApp 的 ops 用 API 形状；导入另外接受 v1 的 {op, course/target} 形状）
-      exportOverlay() { const t = state.get().calendar?.termId ?? D.TERM.termId; return JSON.stringify({ version: 2, terms: overlayLog.length ? { [t]: overlayLog } : {} }, null, 2); },
+      exportOverlay() { const t = state.get().calendar?.termId ?? D.TERM.termId; return JSON.stringify({ version: 2, terms: { ...otherTerms, ...(overlayLog.length ? { [t]: overlayLog } : {}) } }, null, 2); },
       async importOverlay(json) {
         let j: Record<string, unknown>;
         try { j = JSON.parse(json); } catch { throw err('parse', '课表修改备份文件不是有效的 JSON'); }
@@ -383,11 +391,19 @@ export function createSuperJLU(host: HostBridge, opts: FakeOptions = {}): SuperJ
         const term = state.get().calendar?.termId ?? D.TERM.termId;
         const terms = j.terms && typeof j.terms === 'object' ? j.terms as Record<string, unknown> : Array.isArray(j.ops) ? { [term]: j.ops } : null;
         if (!terms) throw bad();
-        const raw = terms[term] ?? terms[''];
-        const ops = (Array.isArray(raw) ? raw : (raw as { ops?: unknown[] } | undefined)?.ops ?? []) as Record<string, any>[];
-        // 按学期整体替换：先回到教务原始课表，再逐条应用
-        const snap = { log: overlayLog, slots: state.get().slots, hidden };
-        overlayLog = []; hidden = new Map(); set({ slots: [...schoolSlots] });
+        // 与核心 importOverlay 一致（契约 v1.4）：'' 键归当前学期；空学期跳过；备份里有的学期整体替换（其他学期不动），
+        // written 按学期记写入的全部条数（含暂未生效、列在 issues 里的）；applied / issues 只算当前学期
+        const byTerm = new Map<string, Record<string, any>[]>();
+        for (const [k, raw] of Object.entries(terms)) {
+          const list = (Array.isArray(raw) ? raw : (raw as { ops?: unknown[] } | undefined)?.ops ?? []) as Record<string, any>[];
+          if (list.length) byTerm.set(k || term, [...(byTerm.get(k || term) ?? []), ...list]);
+        }
+        const written = [...byTerm].map(([t, list]) => ({ term: t, count: list.length }));
+        const snap = { log: overlayLog, slots: state.get().slots, hidden, otherTerms };
+        otherTerms = { ...otherTerms, ...Object.fromEntries([...byTerm].filter(([t]) => t !== term)) };
+        const ops = byTerm.get(term) ?? [];
+        // 当前学期在备份里：先回到教务原始课表，再逐条应用
+        if (byTerm.has(term)) { overlayLog = []; hidden = new Map(); set({ slots: [...schoolSlots] }); }
         let applied = 0; const issues: string[] = [];
         importing = true;
         try {
@@ -405,7 +421,7 @@ export function createSuperJLU(host: HostBridge, opts: FakeOptions = {}): SuperJ
           }
         } finally { importing = false; }
         importUndo = snap;
-        return { applied, issues };
+        return { applied, issues, written };
       },
       async setTermStart(date) {
         const c = state.get().calendar ?? { ...D.TERM, termStart: null };
