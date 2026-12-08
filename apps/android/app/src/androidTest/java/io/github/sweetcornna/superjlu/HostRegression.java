@@ -216,7 +216,7 @@ public final class HostRegression extends Instrumentation {
         check(app().store.internal("v13-private") == JSONObject.NULL, "old widget/host state is still live");
         check("0".equals(webValue("fixtureEvents.length")), "reset dispatched before ready");
         webValue("fixtureCall('ui.ready'); true");
-        waitFor(() -> "1".equals(webValue("fixtureEvents.filter(e => e.type === 'storageReset' && e.reason === 'key-missing').length")));
+        waitFor(() -> "1".equals(webValue("fixtureEvents.filter(e => e.type === 'storageReset' && e.reason === 'corrupt').length")));
         check(bridge(protocol, "store.set", key, "new").getBoolean("ok"), "failed to recreate archive");
         check("new".equals(bridge(protocol, "store.get", key).getString("result")), "new archive not readable");
         check(Arrays.stream(fixture.getNoBackupFilesDir().listFiles()).anyMatch(dir ->

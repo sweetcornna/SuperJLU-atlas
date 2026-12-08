@@ -2,9 +2,9 @@ package io.github.sweetcornna.superjlu;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.SystemClock;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
-import android.security.keystore.KeyPermanentlyInvalidatedException;
 import android.system.ErrnoException;
 import android.system.Os;
 import android.system.OsConstants;
@@ -22,12 +22,13 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
+import java.security.ProviderException;
 import java.security.SecureRandom;
-import java.security.UnrecoverableKeyException;
 import java.util.Arrays;
 import java.util.TreeSet;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import javax.crypto.AEADBadTagException;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
@@ -35,6 +36,7 @@ import javax.crypto.spec.SecretKeySpec;
 
 final class HostStore {
     private static final String ALIAS = "jlu-toolkit-storage";
+    private static final int KEY_READ_ATTEMPTS = 4;
     private static final Pattern NAME = Pattern.compile("[a-z0-9_-]{1,64}");
     private static final Pattern RECORD_FILE = Pattern.compile("([a-z0-9_-]{1,64})\\.enc(?:\\.bak)?");
     private static final Object PROCESS_LOCK = new Object();
@@ -54,11 +56,11 @@ final class HostStore {
 
     HostStore(Context context) {
         this(context, new WrappingKeys() {
-            @Override public SecretKey get() throws Exception {
+            @Override public SecretKey get() throws GeneralSecurityException, IOException {
                 return (SecretKey) androidKeys().getKey(ALIAS, null);
             }
 
-            @Override public boolean contains() throws Exception {
+            @Override public boolean contains() throws GeneralSecurityException, IOException {
                 return androidKeys().containsAlias(ALIAS);
             }
         });
@@ -219,23 +221,37 @@ final class HostStore {
             return;
         }
 
-        var keys = androidKeys();
         try {
-            var wrapping = wrappingKeys.get();
-            if (wrapping != null) {
-                setKey(wrappingKeys.unwrap(wrapping, bytes), bytes);
-                return;
-            }
-        } catch (GeneralSecurityException unreadable) {
-            // JLUK1 cannot be read with the device key (including a valid key from a different device).
+            byte[] raw = readWrappingKey(wrapping -> wrappingKeys.unwrap(wrapping, bytes));
+            if (raw == null) quarantine("key-missing");
+            else setKey(raw, bytes);
+        } catch (AEADBadTagException corrupt) {
+            quarantine("corrupt");
         }
-        quarantine("key-missing");
+    }
+
+    private <T> T readWrappingKey(KeyRead<T> operation) throws HostFailure, AEADBadTagException {
+        boolean consistentlyMissing = true;
+        for (int attempt = 0; attempt < KEY_READ_ATTEMPTS; attempt++) {
+            if (attempt > 0) SystemClock.sleep(20L << (attempt - 1));
+            try {
+                SecretKey key = wrappingKeys.get();
+                if (key != null) return operation.read(key);
+                // On API 24–30 both calls can report absence during a binder failure.
+                if (wrappingKeys.contains()) consistentlyMissing = false;
+            } catch (AEADBadTagException corrupt) {
+                throw corrupt;
+            } catch (GeneralSecurityException | IOException | ProviderException | IllegalStateException | SecurityException unavailable) {
+                consistentlyMissing = false;
+            }
+        }
+        if (consistentlyMissing) return null;
+        throw new HostFailure("crypto", "暂时无法读取设备加密密钥，请重新启动");
     }
 
     private SecretKey key() throws Exception {
         if (master != null) return master;
-        var keys = androidKeys();
-        var wrapping = wrappingKeys.get();
+        var wrapping = readWrappingKey(key -> key);
         if (wrapping == null) {
             var generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
             generator.init(new KeyGenParameterSpec.Builder(ALIAS,
@@ -265,7 +281,7 @@ final class HostStore {
         loadedWrap = blob;
     }
 
-    private static KeyStore androidKeys() throws Exception {
+    private static KeyStore androidKeys() throws GeneralSecurityException, IOException {
         KeyStore keys = KeyStore.getInstance("AndroidKeyStore");
         keys.load(null);
         return keys;
@@ -287,16 +303,6 @@ final class HostStore {
         mkdir(archive);
         if (publicDir.exists()) rename(publicDir, new File(archive, "store"));
         if (privateDir.exists()) rename(privateDir, new File(archive, "host"));
-        // A permanently invalidated alias must be replaced. Other app keys are independent.
-        if (notice.getString("reason").equals("key-missing")) {
-            var keys = androidKeys();
-            try {
-                var wrapping = (SecretKey) keys.getKey(ALIAS, null);
-                if (wrapping != null) StoreCodec.cipher().init(Cipher.ENCRYPT_MODE, wrapping);
-            } catch (KeyPermanentlyInvalidatedException | UnrecoverableKeyException invalidated) {
-                keys.deleteEntry(ALIAS);
-            }
-        }
         rename(moving, pending);
         StoreEvents.send(context, null, null);
     }
@@ -381,12 +387,13 @@ final class HostStore {
     }
 
     interface WrappingKeys {
-        SecretKey get() throws Exception;
-        boolean contains() throws Exception;
+        SecretKey get() throws GeneralSecurityException, IOException;
+        boolean contains() throws GeneralSecurityException, IOException;
         default byte[] unwrap(SecretKey key, byte[] bytes) throws GeneralSecurityException {
             return StoreCodec.unwrap(key, bytes);
         }
     }
 
+    private interface KeyRead<T> { T read(SecretKey key) throws GeneralSecurityException; }
     private interface Work<T> { T run() throws Exception; }
 }
