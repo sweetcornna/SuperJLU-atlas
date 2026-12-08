@@ -76,6 +76,8 @@ function Layer({ o, top }: { o: OverlayItem; top: boolean }) {
     const el = panel.current;
     if (!el) return;
     if (o.kind === 'menu' && o.anchor) placeMenu(el, o.anchor);
+    // useEffect 在绘制之后才运行：焦点若已在浮层里（用户/测试已点进某个输入框），不要再抢回到第一个输入框
+    if (el.contains(document.activeElement)) return;
     const first = el.querySelector<HTMLElement>('[autofocus],' + (o.kind === 'menu' ? '[role^=menuitem]' : 'input,textarea,select') ) ?? el;
     first.focus({ preventScroll: true });
   }, []);
