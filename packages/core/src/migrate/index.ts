@@ -3,7 +3,7 @@ import type { HostBridge } from '../host.ts';
 import type { Persist } from '../internal.ts';
 import { finite, makeGrades, restoreSchemes } from '../grades/index.ts';
 import { base64Bytes, utf8 } from '../import/bytes.ts';
-import { parseCsv } from '../import/csv.ts';
+import { parseCsv } from '../import/csv-rows.ts';
 import { GPA_ENDPOINT, gpaPaths } from '../jwxt/official.ts';
 import { isRow, normTime, s } from '../jwxt/rows.ts';
 import type { Row } from '../jwxt/rows.ts';

@@ -19,17 +19,27 @@ const cjs = {
   resolveDir: root,
   sourcefile: 'wechat-entry.js',
 };
+const iife = {
+  contents: `export * from './src/index.ts'; export { importGrades } from './src/import/index.ts';`,
+  resolveDir: root,
+  sourcefile: 'headless-entry.js',
+};
 for (const [format, target] of [['esm', 'es2020'], ['iife', 'es2020'], ['cjs', 'es2017']]) {
   const name = `core.${format}.js`;
   const result = await build({
-    absWorkingDir: root, ...(format === 'cjs' ? { stdin: cjs } : { entryPoints: ['src/index.ts'] }),
-    outfile: `dist/${name}`, bundle: true, format, target, platform: 'neutral', minify: true, legalComments: 'inline',
+    absWorkingDir: root,
+    ...(format === 'cjs' ? { stdin: cjs } : format === 'iife' ? { stdin: iife, inject: ['./src/import/iife-globals.ts'] } :
+      { entryPoints: { 'core.esm': 'src/index.ts' }, splitting: true, chunkNames: 'chunks/[name]-[hash]', outdir: 'dist' }),
+    ...(format === 'esm' ? {} : { outfile: `dist/${name}` }), bundle: true, format, target, platform: 'neutral', minify: true, legalComments: 'inline',
+    // Production headless hosts load globalThis.SuperJLUCore.createSuperJLU.
     globalName: format === 'iife' ? 'SuperJLUCore' : undefined, metafile: true,
   });
-  const file = await readFile(new URL(`../dist/${name}`, import.meta.url));
-  const gzip = gzipSync(file, { level: 9 }).length;
-  const brotli = brotliCompressSync(file, { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } }).length;
-  const output = Object.values(result.metafile.outputs)[0];
-  const importer = Object.entries(output.inputs).reduce((bytes, [path, input]) => path.startsWith('src/import/') ? bytes + input.bytesInOutput : bytes, 0);
-  console.log(`${name}  ${file.length} B  gzip ${gzip} B  brotli ${brotli} B  成绩导入模块 ${importer} B`);
+  for (const [path, output] of Object.entries(result.metafile.outputs)) {
+    const file = await readFile(new URL('../' + path, import.meta.url));
+    const gzip = gzipSync(file, { level: 9 }).length;
+    const brotli = brotliCompressSync(file, { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } }).length;
+    const importer = Object.entries(output.inputs).reduce((bytes, [inputPath, input]) =>
+      inputPath.startsWith('src/import/') && !inputPath.includes('/iife-') ? bytes + input.bytesInOutput : bytes, 0);
+    console.log(`${path.slice(5)}  ${file.length} B  gzip ${gzip} B  brotli ${brotli} B  成绩导入模块 ${importer} B`);
+  }
 }

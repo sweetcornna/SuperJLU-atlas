@@ -6,7 +6,6 @@ import { createDemo } from './demo/index.ts';
 import { builtinSchemes, computeGrades, createGradeRules, fillGradeNatures, saveScheme } from './grades/index.ts';
 import type { NewGpaRule } from './grades/index.ts';
 import { exportIcs } from './ics/index.ts';
-import { importBase64Grades } from './import/index.ts';
 import { createJwxtBatch } from './jwxt/index.ts';
 import type { JwxtModule, JwxtResult } from './jwxt/index.ts';
 import { renderCompletion } from './jwxt/plan.ts';
@@ -677,7 +676,10 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
       },
       async importFile(name, base64) {
         await init();
-        const { grades, notes } = importBase64Grades(name, base64);
+        const revision = epoch;
+      const { importBase64Grades } = await import('./import/index.ts');
+      if (revision !== epoch) throw new Error('账号或模式已变更，请重新导入成绩单');
+      const { grades, notes } = importBase64Grades(name, base64);
         const record: SavedState = { ...source(), gradeSource: 'import', imported: { name, notes, grades } };
         await commit(record, gradesState(record));
         return { count: grades.length, notes };

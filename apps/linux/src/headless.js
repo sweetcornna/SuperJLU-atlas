@@ -7,8 +7,8 @@
   let core;
   globalThis.__start = async mcp => {
     try {
-      // The bundler may expose its factory directly or in an IIFE namespace.
-      const create = globalThis.createSuperJLU ?? globalThis.SuperJLU?.createSuperJLU;
+      // The second factory belongs to the unbuilt development placeholder.
+      const create = globalThis.SuperJLUCore?.createSuperJLU ?? globalThis.createSuperJLU;
       core = create(host);
       await core.init();
       if (mcp) __readyForInput();
