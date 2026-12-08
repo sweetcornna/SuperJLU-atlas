@@ -24,8 +24,9 @@ static gboolean http_uri_allowed(Host *host G_GNUC_UNUSED, GUri *uri)
         return FALSE;
     g_autofree char *name = g_ascii_strdown(hostname, -1);
 #if APP_DEBUG
-    if (host->simulator_base && g_str_equal(name, "127.0.0.1"))
-        return g_str_equal(scheme, "http") && g_uri_get_port(uri) == host->simulator_port;
+    if (host->simulator_base)
+        return g_str_equal(name, "127.0.0.1") && g_str_equal(scheme, "http") &&
+            g_uri_get_port(uri) == host->simulator_port;
 #endif
     return host_allowed(name);
 }

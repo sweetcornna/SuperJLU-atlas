@@ -49,7 +49,7 @@ shown = False
 def read_line(source, result):
     global shown
     line, _ = source.read_line_finish_utf8(result)
-    if line is None or 'SuperJLU startup error visible' in line:
+    if line is None or 'SuperJLU ui.failed init crypto' in line:
         shown = line is not None
         loop.quit()
     else:

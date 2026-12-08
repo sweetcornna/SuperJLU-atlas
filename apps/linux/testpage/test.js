@@ -64,6 +64,61 @@ await test('L8 · first info waits for desktop capability probes', async () => {
 });
 await test('ui.setChrome', () => host.ui.setChrome({ colorScheme: config.colorScheme, background: '#262624' }));
 await test('ui.ready', () => host.ui.ready());
+await test('v1.3 · store-cas revisions survive deletion and reject stale writers', async () => {
+  equal(capabilities.includes('store-cas'), true);
+  equal(await host.store.getVersioned('revision'), { value: null, rev: 0 });
+  await host.store.set('revision', 'first');
+  equal(await host.store.compareAndSet('revision', 0, 'stale'), null);
+  equal(await host.store.compareAndSet('revision', 1, 'second'), 2);
+  equal(await host.store.getVersioned('revision'), { value: 'second', rev: 2 });
+  await host.store.delete('revision');
+  equal(await host.store.getVersioned('revision'), { value: null, rev: 3 });
+  equal((await host.store.list()).includes('revision'), false);
+  equal(await host.store.compareAndSet('revision', 2, 'stale'), null);
+});
+await test('v1.3 · encrypted record round trips match a generated revision model', async () => {
+  let seed = 817;
+  const random = () => (seed = Math.imul(seed, 1664525) + 1013904223 >>> 0);
+  let model = { rev: 0, value: null };
+  for (let i = 0; i < 24; i++) {
+    const value = [null, false, '课表\n"\\', [i, { data: random() }]][random() >>> 30];
+    switch (random() >>> 30) {
+      case 0:
+        await host.store.delete('generated');
+        model = { rev: model.rev + 1, value: null };
+        break;
+      case 1:
+        equal(await host.store.compareAndSet('generated', model.rev + 1, value), null);
+        break;
+      case 2:
+        equal(await host.store.compareAndSet('generated', model.rev, value), model.rev + 1);
+        model = { rev: model.rev + 1, value };
+        break;
+      default:
+        await host.store.set('generated', value);
+        model = { rev: model.rev + 1, value };
+    }
+    equal(await host.store.getVersioned('generated'), model);
+  }
+  await host.store.delete('generated');
+});
+await test('v1.3 · storeChanged observes another process and CAS preserves both writers', async () => {
+  for (let i = 0; i < 20; i++) {
+    for (;;) {
+      const { value, rev } = await host.store.getVersioned('interleaved');
+      await pause(5);
+      if (await host.store.compareAndSet('interleaved', rev, (value ?? 0) + 1) !== null) break;
+    }
+  }
+  for (let i = 0; i < 60; i++) {
+    const { value, rev } = await host.store.getVersioned('interleaved');
+    if (value === 40 && rev === 40) break;
+    await pause(50);
+  }
+  equal(await host.store.getVersioned('interleaved'), { value: 40, rev: 40 });
+  equal(events.some(event => event.type === 'storeChanged' && event.names.includes('interleaved')), true);
+  await host.store.delete('interleaved');
+});
 await test('http.request · raw redirect and cookies', async () => {
   const result = await request('/redirect');
   equal(result.status, 302);
@@ -192,6 +247,24 @@ await test('widget.publish', async () => {
   await rejects(host.widget.publish({ ...snapshot, v: 1 }), 'denied');
   await host.widget.publish(snapshot);
 });
+await test('v1.3 · coveredThrough distinguishes an expired snapshot from an empty day', async () => {
+  await host.widget.publish({ ...snapshot, termStart: '2000-01-01', coveredThrough: '2000-01-02', sessions: [] });
+  try {
+    equal(decodeURIComponent(escape(atob((await request('/tray')).body))).includes('打开 SuperJLU 更新课表'), true);
+  } finally {
+    await host.widget.publish(snapshot);
+  }
+});
+await test('L8 · a tray arriving after startup emits resume and refreshes info', async () => {
+  await request('/tray-restart');
+  for (let i = 0; i < 30 && (await host.info()).capabilities.includes('tray'); i++) await pause(30);
+  equal((await host.info()).capabilities.includes('tray'), false);
+  const before = events.length;
+  await request('/tray-start');
+  for (let i = 0; i < 100 && !events.slice(before).some(event => event.type === 'resume'); i++) await pause(30);
+  equal(events.slice(before).some(event => event.type === 'resume'), true);
+  equal((await host.info()).capabilities.includes('tray'), true);
+});
 await test('ui.haptic', () => rejects(host.ui.haptic('selection'), 'unsupported'));
 await test('ui.setBadge', () => rejects(host.ui.setBadge(1), 'unsupported'));
 await test('back.handled', () => rejects(host.back.handled(true), 'unsupported'));
@@ -205,8 +278,10 @@ await test('HostEvent.colorScheme', async () => {
 off();
 status.textContent = failures ? `${failures} 项失败` : `${results.children.length} 项全部通过`;
 document.title = `${failures ? 'FAIL' : 'PASS'} Linux HostBridge (${results.children.length})`;
-addEventListener('superjlu:host-event', event => {
-  if (event.detail.type === 'pause') void host.store.set('quit-test', { saved: true });
+addEventListener('superjlu:host-event', async event => {
+  if (event.detail.type !== 'pause') return;
+  const { rev } = await host.store.getVersioned('quit-test');
+  await host.store.compareAndSet('quit-test', rev, { saved: true });
 });
 await request('/result', { method: 'POST', headers: [['Content-Type', 'text/plain']],
   body: btoa(unescape(encodeURIComponent([...results.children].map(row => row.textContent).join('\n')))) });

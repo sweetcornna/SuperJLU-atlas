@@ -44,6 +44,20 @@ def cli(exe, base, env, output):
     empty = subprocess.run([exe, 'login', '--user', 'simstu'], input='', capture_output=True, text=True, env=env, timeout=10)
     assert empty.returncode == 130 and '交互输入已结束' in empty.stderr, empty
 
+    csv = output / '成绩.csv'
+    csv.write_text('课程,学分,成绩,学期\n样例课程,2,95,2026-2027-1\n')
+    cmd = [exe, 'gpa', str(csv), '--json']
+    result = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=10)
+    assert result.returncode == 0 and json.loads(result.stdout)['credits'] == 2, result
+    result = subprocess.check_output([exe, 'gpa', '-', '--json'], input=csv.read_text(), env=env, text=True)
+    assert json.loads(result)['credits'] == 2, result
+    schedule = output / '课表.csv'
+    schedule.write_text('课程,教师,地点,星期,开始节,结束节,周次\n样例课程,教师,教室,1,1,2,1\n')
+    ics = output / '课表.ics'
+    subprocess.run([exe, 'ics', schedule, '--first-monday', '2026-09-07', '--out', ics], env=env, check=True)
+    assert 'SUMMARY:样例课程' in ics.read_text()
+    print('R3-21 · CLI reads a CSV path and stdin, and writes UTF-8 ICS', flush=True)
+
     def wechat():
         try:
             return control(base, 'wechat-code?username=simstu')['code']
@@ -89,6 +103,11 @@ def cli(exe, base, env, output):
     assert set(responses) == {1, 3, 4} and all('result' in row for row in responses.values()), responses
     assert responses[4]['result']['structuredContent']['gpa'] == gpa['gpa'], responses[4]
     print('MCP cancellation sent during a network tool; ping and cached GPA completed before stdin EOF exit', flush=True)
+    mcp = subprocess.run([exe, 'mcp'], env={**env, 'JLU_GRADES_CSV': str(csv)}, input=data, capture_output=True,
+                         text=True, timeout=25, check=True)
+    response, = (row for row in map(json.loads, mcp.stdout.splitlines()) if row['id'] == 4)
+    assert response['result']['structuredContent']['credits'] == 2, response
+    print('R3-21 · MCP reads an environment-selected CSV', flush=True)
     control(base, 'config', b'{"rttMs": 30}')
 
 
@@ -135,18 +154,19 @@ def desktop(exe, env, output):
             print('L3 · background restart restored the cached timetable without showing a window', flush=True)
 
 
-exe, output = (Path(arg).resolve() for arg in sys.argv[1:])
-sim_src = Path(__file__).resolve().parents[3] / 'packages/sim/src/cli.ts'
-with (output / 'sim.log').open('w') as sim_log, running('node', sim_src, '--no-https',
-        stdout=subprocess.PIPE, stderr=sim_log, text=True) as sim:
-    assert select.select([sim.stdout], [], [], 10)[0], 'simulator did not start'
-    info = json.loads(sim.stdout.readline())
-    base = info['baseUrl']
-    env = {**os.environ, 'SUPERJLU_SIMULATOR_BASE': base}
-    cli(exe, base, env, output)
-    control(base, 'reset?state=1', b'')
-    desktop(exe, env, output)
-    stats = control(base, 'stats')
-    assert set(stats['byHost']) == {'cas.jlu.edu.cn', 'iedu.jlu.edu.cn', 'oa.jlu.edu.cn'}, stats['byHost']
-    (output / 'sim-stats.json').write_text(json.dumps(stats, ensure_ascii=False, indent=2))
-    print(f'Simulator only: desktop_requests={stats["requests"]}', flush=True)
+if __name__ == '__main__':
+    exe, output = (Path(arg).resolve() for arg in sys.argv[1:])
+    sim_src = Path(__file__).resolve().parents[3] / 'packages/sim/src/cli.ts'
+    with (output / 'sim.log').open('w') as sim_log, running('node', sim_src, '--no-https',
+            stdout=subprocess.PIPE, stderr=sim_log, text=True) as sim:
+        assert select.select([sim.stdout], [], [], 10)[0], 'simulator did not start'
+        info = json.loads(sim.stdout.readline())
+        base = info['baseUrl']
+        env = {**os.environ, 'SUPERJLU_SIMULATOR_BASE': base}
+        cli(exe, base, env, output)
+        control(base, 'reset?state=1', b'')
+        desktop(exe, env, output)
+        stats = control(base, 'stats')
+        assert set(stats['byHost']) == {'cas.jlu.edu.cn', 'iedu.jlu.edu.cn', 'oa.jlu.edu.cn'}, stats['byHost']
+        (output / 'sim-stats.json').write_text(json.dumps(stats, ensure_ascii=False, indent=2))
+        print(f'Simulator only: desktop_requests={stats["requests"]}', flush=True)

@@ -57,11 +57,11 @@ struct Desktop {
     GQueue info_requests;
     GdkContentProvider *clipboard_content;
     GCancellable *portal_cancel;
-    guint portal_sub, notifications_watch, gtk_notifications_watch, clipboard_timer;
+    guint portal_sub, notifications_watch, gtk_notifications_watch, clipboard_timer, storage_watch_id;
     gint64 tray_change, refresh_at;
     guint portal_scheme;
     guint probes;
-    gboolean notifications, gtk_notifications, ready, core_ready;
+    gboolean notifications, gtk_notifications, tray_capability, ready, core_ready;
     gboolean ui_dark, user_chrome;
     gboolean quitting;
 };
@@ -83,7 +83,8 @@ static void event(Desktop *desktop, JsonObject *object)
 {
     g_autoptr(JsonNode) node = json_object_node(object);
     const char *kind = event_kind(object);
-    if (desktop->ready || (desktop->core_ready && g_str_equal(kind, "activity"))) {
+    if (desktop->ready || (desktop->core_ready &&
+        (g_str_equal(kind, "activity") || g_str_equal(kind, "storeChanged")))) {
         dispatch_event(desktop, node);
         return;
     }
@@ -105,6 +106,11 @@ static void simple_event(Desktop *desktop, const char *type)
     JsonObject *object = json_object_new();
     json_object_set_string_member(object, "type", type);
     event(desktop, object);
+}
+
+static void storage_event(JsonObject *object, gpointer data)
+{
+    event(data, object);
 }
 
 static void emit_link(Desktop *desktop, const char *uri)
@@ -214,7 +220,13 @@ static void capability_probed(Desktop *desktop, guint probe)
 
 static void tray_probed(gpointer data)
 {
-    capability_probed(data, PROBE_TRAY);
+    Desktop *desktop = data;
+    gboolean available = tray_available(desktop->tray);
+    gboolean changed = desktop->tray_capability != available;
+    desktop->tray_capability = available;
+    capability_probed(desktop, PROBE_TRAY);
+    if (changed)
+        simple_event(desktop, "resume");
 }
 
 static void notification_status(Desktop *desktop, const char *name, gboolean owned)
@@ -224,7 +236,7 @@ static void notification_status(Desktop *desktop, const char *name, gboolean own
     if (gtk) desktop->gtk_notifications = owned;
     else desktop->notifications = owned;
     capability_probed(desktop, gtk ? PROBE_GTK : PROBE_FREEDESKTOP);
-    if (!available && owned && (desktop->ready || desktop->core_ready))
+    if (available != notifications_available(desktop))
         simple_event(desktop, "resume");
 }
 
@@ -571,6 +583,12 @@ void desktop_info(Desktop *desktop, JsonArray *caps, JsonObject *info)
 static void update_tray(Desktop *desktop, gint64 now)
 {
     desktop->tray_change = 0;
+    const char *covered = node_string(member(desktop->snapshot, "coveredThrough"));
+    gint64 expires = wall_clock_coverage_end(covered);
+    if (expires && expires <= now) {
+        tray_publish(desktop->tray, "打开 SuperJLU 更新课表");
+        return;
+    }
     g_autoptr(GTimeZone) zone = g_time_zone_new_identifier("Asia/Shanghai");
     JsonArray *sessions = node_array(member(desktop->snapshot, "sessions"));
     for (guint i = 0; sessions && i < json_array_get_length(sessions); i++) {
@@ -607,7 +625,8 @@ static void update_tray(Desktop *desktop, gint64 now)
 static gint64 refresh_at(Desktop *desktop, gint64 now)
 {
     return wall_clock_refresh(now, node_string(member(desktop->snapshot, "generatedAt")),
-        node_string(member(desktop->snapshot, "termBoundary")));
+        node_string(member(desktop->snapshot, "termBoundary")),
+        node_string(member(desktop->snapshot, "coveredThrough")));
 }
 
 static void clock_tick(gboolean changed, gpointer data)
@@ -632,6 +651,9 @@ static void clock_tick(gboolean changed, gpointer data)
 
 static void publish(Desktop *desktop, JsonObject *snapshot, HostReply reply, gpointer data)
 {
+#if APP_DEBUG
+    gint64 started = g_get_monotonic_time();
+#endif
     if (node_int(member(snapshot, "v")) != 2) {
         host_fail(reply, data, DENIED, "Only widget snapshot version 2 is supported");
         return;
@@ -644,6 +666,10 @@ static void publish(Desktop *desktop, JsonObject *snapshot, HostReply reply, gpo
     desktop->refresh_at = refresh_at(desktop, now);
     update_tray(desktop, now);
     arm_clock(desktop);
+#if APP_DEBUG
+    if (desktop->host->simulator_base)
+        g_print("SuperJLU tray.publish %.3f ms\n", (g_get_monotonic_time() - started) / 1000.0);
+#endif
     reply(NULL, NULL, data);
 }
 
@@ -652,7 +678,7 @@ void desktop_dispatch(Host *host, const char *op, JsonArray *args, HostReply rep
     Desktop *desktop = host->desktop;
     JsonObject *opts = node_object(arg(args, 0));
 #if APP_DEBUG
-    if (host->test_online && g_str_equal(op, "test.report")) {
+    if (host->simulator_base && g_str_equal(op, "test.report")) {
         g_print("%s\n", node_string(arg(args, 0)));
         reply(NULL, NULL, data);
         return;
@@ -677,8 +703,18 @@ void desktop_dispatch(Host *host, const char *op, JsonArray *args, HostReply rep
         }
         reply(NULL, NULL, data);
     } else if (g_str_equal(op, "ui.failed")) {
+        static const char *const phases[] = {"host", "core-load", "init", "render", NULL};
+        const char *code = node_string(arg(args, 0));
+        const char *reason = node_string(arg(args, 1));
+        if (!code || !g_strv_contains(phases, code)) {
+            host_fail(reply, data, DENIED, "Invalid startup failure code");
+            return;
+        }
+        if (reason && (!g_ascii_islower(*reason) || strlen(reason) > 32 ||
+            reason[strspn(reason, "abcdefghijklmnopqrstuvwxyz0123456789-")]))
+            reason = NULL;
         gtk_widget_set_visible(desktop->cover, FALSE);
-        g_print("SuperJLU startup error visible\n");
+        g_print("SuperJLU ui.failed %s%s%s\n", code, reason ? " " : "", reason ? reason : "");
         reply(NULL, NULL, data);
     } else if (g_str_equal(op, "ui.setChrome")) {
         const char *color = node_string(member(opts, "background"));
@@ -915,7 +951,7 @@ static void startup(GApplication *app, gpointer data)
         webkit_user_script_unref(user_script);
     }
 #if APP_DEBUG
-    if (desktop->host->test_online)
+    if (desktop->host->simulator_base)
         g_object_set(webkit_web_view_get_settings(desktop->web), "enable-write-console-messages-to-stdout", TRUE, NULL);
     if (desktop->host->simulator_base) {
         g_autoptr(JsonNode) base = json_string(desktop->host->simulator_base);
@@ -961,6 +997,10 @@ static void startup(GApplication *app, gpointer data)
 
     GDBusConnection *bus = g_application_get_dbus_connection(app);
     desktop->bus = bus ? g_object_ref(bus) : NULL;
+    desktop->host->storage_event = storage_event;
+    desktop->host->storage_event_data = desktop;
+    if (bus)
+        desktop->storage_watch_id = storage_watch(bus, storage_event, desktop);
     desktop->labels = g_key_file_new();
     g_autoptr(GBytes) labels = g_resources_lookup_data(ASSETS "/desktop/desktop.ini", 0, NULL);
     g_key_file_load_from_bytes(desktop->labels, labels, G_KEY_FILE_NONE, NULL);
@@ -1139,6 +1179,8 @@ int desktop_run(Host *host, int argc, char **argv)
     g_clear_handle_id(&desktop.notifications_watch, g_bus_unwatch_name);
     g_clear_handle_id(&desktop.gtk_notifications_watch, g_bus_unwatch_name);
     tray_free(desktop.tray);
+    if (desktop.storage_watch_id)
+        g_dbus_connection_signal_unsubscribe(desktop.bus, desktop.storage_watch_id);
     g_clear_object(&desktop.bus);
     g_clear_pointer(&desktop.labels, g_key_file_unref);
     g_clear_pointer(&desktop.widget_strings, g_key_file_unref);

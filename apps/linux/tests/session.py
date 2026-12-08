@@ -81,6 +81,8 @@ with (output / 'app.log').open('w') as log, (output / 'mock.log').open('w') as f
         app = subprocess.Popen([exe, '--testpage'], stdout=log, stderr=log)
         try:
             until(lambda: 'ui.ready' in (output / 'app.log').read_text(), 'ui.ready')
+            writer = subprocess.run([exe.with_name('storage-service-test'), '--increment'],
+                                    capture_output=True, text=True, timeout=10)
             subprocess.run([exe, '--testpage', 'superjlu://tab/schedule'], check=True, timeout=10)
             mock.send_signal(signal.SIGUSR1)
             until(lambda: (output / 'result.txt').is_file() or app.poll() is not None, 'results', 35)
@@ -91,6 +93,7 @@ with (output / 'app.log').open('w') as log, (output / 'mock.log').open('w') as f
         results = (output / 'result.txt').read_text()
         print(results, flush=True)
         assert all(row.endswith('✓') for row in results.splitlines())
+        assert writer.returncode == 0, writer.stderr
         assert 'PASS Linux HostBridge' in call('xwininfo', '-root', '-tree')
         window = call('xdotool', 'search', '--name', 'PASS Linux HostBridge').splitlines()[0]
         def pixels():
@@ -109,7 +112,14 @@ with (output / 'app.log').open('w') as log, (output / 'mock.log').open('w') as f
         assert len(key) == 32 and key != input_key
         written = (config / 'superjlu-atlas/store/cross.enc').read_bytes()
         assert written[:5] == b'JLUT1'
-        assert json.loads(AESGCM(key).decrypt(written[5:17], written[17:], b'jlu-toolkit:cross')) == {'text': 'C → Python', 'n': 12}
+        clear = AESGCM(key).decrypt(written[5:17], written[17:], b'jlu-toolkit:cross')
+        assert clear[:9] == b'\0' + (1).to_bytes(8, 'little')
+        assert json.loads(clear[9:]) == {'text': 'C → Python', 'n': 12}
+        old_atlas = config / 'superjlu-atlas/store/old-atlas.enc'
+        nonce = os.urandom(12)
+        old_atlas.write_bytes(b'JLUT1' + nonce + AESGCM(key).encrypt(nonce, b'"previous"', b'jlu-toolkit:old-atlas'))
+        subprocess.run([exe.with_name('storage-service-test'), '--read-old-atlas'], timeout=10, check=True)
+        print('v1.3 · existing unversioned Atlas storage starts at rev 1 and upgrades on write')
         print('SecretService: Python → C and C → Python; AES-GCM authenticated both ways')
         with dbus_init() as secret_bus:
             collection = get_default_collection(secret_bus)
@@ -141,7 +151,7 @@ with (output / 'app.log').open('w') as log, (output / 'mock.log').open('w') as f
         assert 'RemoveNotification scheduled' in notices_path.read_text()
         print('L15 · pause writes are persisted before quit')
         saved = quit_record.read_bytes()
-        assert json.loads(AESGCM(key).decrypt(saved[5:17], saved[17:], b'jlu-toolkit:quit-test')) == {'saved': True}
+        assert json.loads(AESGCM(key).decrypt(saved[5:17], saved[17:], b'jlu-toolkit:quit-test')[9:]) == {'saved': True}
         before = (output / 'app.log').read_text().count('SuperJLU ui.ready')
         app = subprocess.Popen([exe, '--testpage', '--background'], stdout=log, stderr=log)
         def ready():
@@ -159,6 +169,34 @@ with (output / 'app.log').open('w') as log, (output / 'mock.log').open('w') as f
                         str(Path(__file__).with_name('no-default-keyring.py')),
                         exe, config.parent / 'startup-keyring'], check=True)
         print('L11 · startup keyring error clears the native cover')
+        for reason in ('corrupt', 'key-missing'):
+            if reason == 'key-missing':
+                keyring.delete_password('superjlu-atlas', 'storage-key')
+            test_config = config.parent / reason
+            state = test_config / 'superjlu-atlas/store/core_state.enc'
+            state.parent.mkdir(parents=True)
+            state.write_bytes(b'JLUT1' + bytes(28))
+            with (output / f'{reason}.log').open('w') as reset_log:
+                app = subprocess.Popen([exe], env={**os.environ, 'XDG_CONFIG_HOME': str(test_config)},
+                                       stdout=reset_log, stderr=reset_log)
+                try:
+                    until(lambda: 'SuperJLU ui.ready' in (output / f'{reason}.log').read_text(), reason)
+                    def reset_saved():
+                        current_key = keyring.get_password('superjlu-atlas', 'storage-key')
+                        if not current_key or not state.exists() or state.stat().st_size <= 33:
+                            return False
+                        raw = state.read_bytes()
+                        clear = AESGCM(base64.b64decode(current_key)).decrypt(raw[5:17], raw[17:], b'jlu-toolkit:core_state')
+                        if clear.startswith(b'\0'):
+                            clear = clear[9:]
+                        return json.loads(clear).get('storageReset', {}).get('reason') == reason
+                    until(reset_saved, f'{reason} persisted by the real UI core')
+                    archived, = state.parents[1].glob(f'store-reset-{reason}-*/core_state.enc')
+                    assert archived.read_bytes() == b'JLUT1' + bytes(28)
+                    print(f'v1.3 · storageReset ({reason}) quarantines ciphertext and reaches the UI core')
+                finally:
+                    app.terminate()
+                    app.wait(timeout=10)
     finally:
         if app and app.poll() is None:
             app.terminate()
