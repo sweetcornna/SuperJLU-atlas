@@ -19,12 +19,14 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.DataInputStream;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
 import java.security.SecureRandom;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.TreeSet;
 import java.util.UUID;
@@ -42,20 +44,22 @@ final class HostStore {
     private static final int KEY_READ_ATTEMPTS = 4;
     private static final String QUARANTINE_PREFIX = "quarantine-";
     private static final long QUARANTINE_RETENTION_MS = 30 * 24 * 60 * 60_000L;
+    private static final long REVISION_SPAN = 1L << 32;
     private static final Pattern NAME = Pattern.compile("[a-z0-9_-]{1,64}");
     private static final Pattern RECORD_FILE = Pattern.compile("([a-z0-9_-]{1,64})\\.enc(?:\\.bak)?");
     private static final Object PROCESS_LOCK = new Object();
 
-    private final Context context;
-    private final File publicDir;
+    final File publicDir;
     private final File privateDir;
-    private final File controlDir;
+    final File controlDir;
     private final File wrapped;
     private final File moving;
     private final File pending;
+    private final File generation;
     private final SharedPreferences prefs;
     private final WrappingKeys wrappingKeys;
     private final SecureRandom random = new SecureRandom();
+    private final HashMap<String, LocalWrite> localWrites = new HashMap<>();
     private SecretKey master;
     private byte[] loadedWrap;
 
@@ -72,7 +76,6 @@ final class HostStore {
     }
 
     HostStore(Context context, WrappingKeys wrappingKeys) {
-        this.context = context;
         this.wrappingKeys = wrappingKeys;
         publicDir = new File(context.getFilesDir(), "store");
         privateDir = new File(context.getFilesDir(), "host");
@@ -80,6 +83,7 @@ final class HostStore {
         wrapped = new File(privateDir, "storage-key.wrapped");
         moving = new File(controlDir, "storage-reset.moving");
         pending = new File(controlDir, "storage-reset.pending");
+        generation = new File(controlDir, "storage.generation");
         prefs = context.getSharedPreferences("host-prefs", Context.MODE_PRIVATE);
     }
 
@@ -89,7 +93,6 @@ final class HostStore {
     }
 
     record Versioned(Object value, long rev, boolean deleted) {}
-    private static final Versioned MISSING = new Versioned(JSONObject.NULL, 0, true);
 
     Object get(String name) throws Exception {
         return getVersioned(name).value();
@@ -117,9 +120,15 @@ final class HostStore {
         return locked(() -> {
             long current = publicRecord(name).rev();
             if (expected != null && expected != current) return null;
-            if (current == StoreCodec.MAX_REVISION) throw new IOException("存储修订号已用尽");
+            long base = revisionBase();
+            if (current == StoreCodec.MAX_REVISION || (base != 0 && current - base == REVISION_SPAN - 1)) {
+                throw new IOException("存储修订号已用尽");
+            }
             long next = current + 1;
-            write(file(publicDir, name), StoreCodec.sealRecord(key(), name, nonce(), encode(value), next, deleted));
+            byte[] blob = StoreCodec.sealRecord(key(), name, nonce(), encode(value), next, deleted);
+            write(file(publicDir, name), blob);
+            if (source == null) localWrites.remove(name);
+            else localWrites.put(name, new LocalWrite(Arrays.copyOf(blob, StoreCodec.RECORD_PREFIX), source));
             if (name.equals(CORE_STATE) && value instanceof JSONObject archive && archive.has(RESET_RECEIPT)) {
                 try {
                     acknowledgeReset(readReset(), archive);
@@ -128,7 +137,6 @@ final class HostStore {
                     android.util.Log.e("SuperJLUStore", "Could not clear delivered storage reset", error);
                 }
             }
-            StoreEvents.send(context, name, source);
             return next;
         });
     }
@@ -139,7 +147,7 @@ final class HostStore {
             for (String name : recordNames(publicDir)) {
                 try {
                     if (!readPublic(name).deleted()) live.put(name);
-                } catch (GeneralSecurityException | JSONException corrupt) {
+                } catch (AEADBadTagException corrupt) {
                     quarantine("corrupt");
                     return new JSONArray();
                 }
@@ -151,12 +159,15 @@ final class HostStore {
     record ResetNotice(String id, String reason) {}
 
     ResetNotice pendingReset() throws Exception {
-        return locked(() -> {
-            if (!pending.exists()) return null;
-            Object archive = publicRecord(CORE_STATE).value();
-            ResetNotice reset = readReset();
-            return acknowledgeReset(reset, archive) ? null : reset;
-        });
+        return withLock(this::pendingResetLocked);
+    }
+
+    ResetNotice pendingResetLocked() throws Exception {
+        if (!pending.exists()) return null;
+        loadKey();
+        Object archive = publicRecord(CORE_STATE).value();
+        ResetNotice reset = readReset();
+        return acknowledgeReset(reset, archive) ? null : reset;
     }
 
     private ResetNotice readReset() throws IOException, JSONException {
@@ -214,26 +225,64 @@ final class HostStore {
     private Versioned publicRecord(String name) throws Exception {
         try {
             return readPublic(name);
-        } catch (GeneralSecurityException | JSONException corrupt) {
+        } catch (AEADBadTagException corrupt) {
             quarantine("corrupt");
-            return MISSING;
+            return missingRecord();
         }
     }
 
     private Versioned readPublic(String name) throws Exception {
         byte[] blob = read(file(publicDir, name));
-        if (blob == null) return MISSING;
+        if (blob == null) return missingRecord();
         StoreCodec.Record record = StoreCodec.openRecord(master, name, blob);
-        return new Versioned(decode(record.data()), record.rev(), record.deleted());
+        try {
+            return new Versioned(decode(record.data()), record.rev(), record.deleted());
+        } catch (JSONException invalid) {
+            throw new GeneralSecurityException("存储记录内容无效", invalid);
+        }
     }
 
-    private static TreeSet<String> recordNames(File directory) {
+    private Versioned missingRecord() throws IOException {
+        return new Versioned(JSONObject.NULL, revisionBase(), true);
+    }
+
+    private long revisionBase() throws IOException {
+        byte[] bytes = read(generation);
+        if (bytes == null) return 0;
+        if (bytes.length != Long.BYTES) throw new IOException("存储代次无效");
+        long base = ByteBuffer.wrap(bytes).getLong();
+        if (base < REVISION_SPAN || base >= StoreCodec.MAX_REVISION) throw new IOException("存储代次无效");
+        return base;
+    }
+
+    private long nextRevisionBase(File legacyRecords) throws IOException {
+        long base = revisionBase();
+        long next = base + REVISION_SPAN;
+        if (base == 0) {
+            // Older JLUT2 writers used the full safe-integer range without reserving generation bits.
+            for (String name : recordNames(legacyRecords)) {
+                File record = file(legacyRecords, name);
+                File backup = sibling(record, ".bak");
+                byte[] header = readPrefix(backup.isFile() ? backup : record, StoreCodec.RECORD_HEADER);
+                if (header != null) next = Math.max(next, StoreCodec.legacyRevision(header) + 1);
+            }
+        }
+        if (next >= StoreCodec.MAX_REVISION) throw new IOException("存储代次已用尽");
+        return next;
+    }
+
+    static String recordName(String filename) {
+        var match = RECORD_FILE.matcher(filename);
+        return match.matches() ? match.group(1) : null;
+    }
+
+    static TreeSet<String> recordNames(File directory) {
         var names = new TreeSet<String>();
         String[] files = directory.list();
         if (files != null) {
             for (String filename : files) {
-                var match = RECORD_FILE.matcher(filename);
-                if (match.matches()) names.add(match.group(1));
+                String name = recordName(filename);
+                if (name != null) names.add(name);
             }
         }
         return names;
@@ -246,7 +295,7 @@ final class HostStore {
         });
     }
 
-    private <T> T withLock(Work<T> operation) throws Exception {
+    <T> T withLock(Work<T> operation) throws Exception {
         synchronized (PROCESS_LOCK) {
             mkdir(controlDir);
             // Every process locks the same stable inode, including while the archive is moved.
@@ -337,8 +386,13 @@ final class HostStore {
     private void quarantine(String reason) throws Exception {
         master = null;
         loadedWrap = null;
+        beginReset(reason);
+    }
+
+    private void beginReset(String reason) throws Exception {
         String directory = QUARANTINE_PREFIX + UUID.randomUUID();
-        write(moving, encode(WireJson.object("reason", reason, "directory", directory)));
+        write(moving, encode(WireJson.object("reason", reason, "directory", directory,
+                "base", nextRevisionBase(publicDir))));
         finishQuarantine();
     }
 
@@ -347,11 +401,24 @@ final class HostStore {
         if (move == null) return;
         var notice = new JSONObject(new String(move, StandardCharsets.UTF_8));
         var archive = new File(controlDir, notice.getString("directory"));
+        if (!notice.has("base")) {
+            // Finish a reset journal left by an older app, including a directory that already moved.
+            File legacyRecords = publicDir.exists() ? publicDir : new File(archive, "store");
+            notice.put("base", nextRevisionBase(legacyRecords));
+            write(moving, encode(notice));
+        }
+        // Replay writes the same generation even if the previous process already moved the directories.
+        write(generation, ByteBuffer.allocate(Long.BYTES).putLong(notice.getLong("base")).array());
         mkdir(archive);
         if (publicDir.exists()) rename(publicDir, new File(archive, "store"));
         if (privateDir.exists()) rename(privateDir, new File(archive, "host"));
-        rename(moving, pending);
-        StoreEvents.send(context, null, null);
+        localWrites.clear();
+        if (notice.isNull("reason")) {
+            removeQuarantines(Long.MAX_VALUE);
+            unlink(moving);
+        } else {
+            rename(moving, pending);
+        }
     }
 
     void pruneQuarantines() throws Exception {
@@ -379,11 +446,9 @@ final class HostStore {
 
     void resetLocal() throws Exception {
         withLock(() -> {
-            removeQuarantines(Long.MAX_VALUE);
-            removeTree(publicDir);
-            removeTree(privateDir);
             master = null;
             loadedWrap = null;
+            beginReset(null);
             return null;
         });
     }
@@ -418,6 +483,21 @@ final class HostStore {
         return new File(file.getPath() + suffix);
     }
 
+    private record LocalWrite(byte[] prefix, String source) {}
+
+    byte[] recordPrefix(String name) throws IOException {
+        File record = file(publicDir, name);
+        File backup = sibling(record, ".bak");
+        return readPrefix(backup.isFile() ? backup : record, StoreCodec.RECORD_PREFIX);
+    }
+
+    String recordSource(String name, byte[] prefix) {
+        var local = localWrites.get(name);
+        if (local != null && Arrays.equals(local.prefix(), prefix)) return local.source();
+        localWrites.remove(name);
+        return null;
+    }
+
     private static void recoverBackup(File file) throws IOException {
         try {
             Os.rename(sibling(file, ".bak").getPath(), file.getPath());
@@ -430,6 +510,19 @@ final class HostStore {
         recoverBackup(file);
         try (var input = new FileInputStream(file)) {
             byte[] bytes = new byte[Math.toIntExact(input.getChannel().size())];
+            new DataInputStream(input).readFully(bytes);
+            return bytes;
+        } catch (FileNotFoundException missing) {
+            if (file.exists()) throw missing;
+            return null;
+        }
+    }
+
+    private static byte[] readPrefix(File file, int length) throws IOException {
+        if (!file.isFile()) return null;
+        try (var input = new FileInputStream(file)) {
+            int count = (int) Math.min(length, input.getChannel().size());
+            byte[] bytes = new byte[count];
             new DataInputStream(input).readFully(bytes);
             return bytes;
         } catch (FileNotFoundException missing) {
@@ -454,7 +547,7 @@ final class HostStore {
         }
     }
 
-    private static void mkdir(File directory) throws IOException {
+    static void mkdir(File directory) throws IOException {
         if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException("无法创建存储目录");
     }
 
@@ -484,5 +577,5 @@ final class HostStore {
     }
 
     private interface KeyRead<T> { T read(SecretKey key) throws GeneralSecurityException; }
-    private interface Work<T> { T run() throws Exception; }
+    interface Work<T> { T run() throws Exception; }
 }
