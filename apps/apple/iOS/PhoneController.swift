@@ -26,7 +26,8 @@ final class PhoneController: UIViewController, HostUI, UIDocumentPickerDelegate 
     private var scheme: String { traitCollection.userInterfaceStyle == .dark ? "dark" : "light" }
 
     var appAppearance: [String: Any] {
-        ["colorScheme": scheme, "reduceMotion": UIAccessibility.isReduceMotionEnabled, "safeArea": safeArea]
+        ["colorScheme": scheme, "reduceMotion": UIAccessibility.isReduceMotionEnabled, "safeArea": safeArea,
+         "textScale": UIFontMetrics.default.scaledValue(for: 1, compatibleWith: traitCollection)]
     }
 
     private var safeArea: [String: CGFloat] {

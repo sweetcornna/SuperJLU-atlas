@@ -265,7 +265,9 @@ final class AppleHost {
         let appearance: [String: Any] = ui?.appAppearance ?? [
             "colorScheme": "light", "reduceMotion": false, "safeArea": ["top": 0, "right": 0, "bottom": 0, "left": 0]
         ]
-        return info.merging(appearance) { value, _ in value }
+        var result = info.merging(appearance) { value, _ in value }
+        if result["textScale"] == nil { result["textScale"] = 1 }
+        return result
     }
 }
 
