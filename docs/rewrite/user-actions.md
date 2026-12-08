@@ -16,7 +16,10 @@
 
 ## Android
 7. **备份 Android 正式签名**：`~/.superjlu-signing/android/superjlu-release.jks` 与同目录 `keystore.env`（含密码）。丢失后将永远无法给已安装用户发更新。建议存到密码管理器或加密 U 盘。证书 SHA-256：40:3C:18:DD:36:10:C7:07:1F:28:B4:A7:69:CE:59:DC:19:67:4E:5B:C8:18:B6:6E:22:F5:3B:9D:30:DB:A4:D9。
-8. 同意我把 keystore（base64）与密码写入 GitHub 仓库 Actions secrets（只在 CI 签名时使用）。Apple API Key 与 Developer ID 证书同理。
+7b. **备份 Apple Distribution 证书私钥**：我已用 API 创建 "Apple Distribution" 证书（有效期至 2027-12-08）并导入登录钥匙串，私钥与 p12（含随机口令）在 `~/.superjlu-signing/apple/`（目录 700、文件 600）。同样建议备份；丢失只需吊销重建，不影响已发版本。
+8. 同意我把 keystore（base64）与密码写入 GitHub 仓库 Actions secrets（只在 CI 签名时使用）。Apple API Key、Developer ID 与 Apple Distribution 证书（p12）同理。
+
+> iOS 小组件与 App 之间改用"钥匙串共享"访问组传数据，**不需要**你在开发者后台创建 App Group。
 
 ## 绩点
 9. 提供吉大**新版**绩点换算的官方文件或截图（换算表、等级制对应、重修规则、从哪一级开始适用）。我检索公开网页只找到 2016 年版（校教字〔2016〕110 号），附表原文也没取到；新旧两套规则都会做，未核实的会在界面标"未核实"。
