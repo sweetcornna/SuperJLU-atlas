@@ -148,8 +148,10 @@ function Summary({ t, preview, scheme, rule, terms, gradeCount }: { t: GradeTota
 }
 
 // ---------- 列表 ----------
-const FIRST_BATCH = 40, BATCH = 80;
-interface ListProps { groups: { term: string; items: Grade[]; gpa: number | null }[]; rule: GpaRuleId; reasons: Map<string, ExcludeReason>; selected: Set<string> | null; total: number }
+// 分批渲染：进入时先画汇总卡（列表 0 行），之后每帧补 12 行。4× CPU 降速下实测（npm run perf）每帧的渲染+布局+绘制约 16 ms；
+// 一次画 30 行时单帧约 20 ms、首帧带行时 content-visibility 的二次布局会到 22 ms。
+const FIRST_BATCH = 0, BATCH = 12;
+interface ListProps { groups: { term: string; items: Grade[] }[]; termGpa(term: string): number | null; rule: GpaRuleId; reasons: Map<string, ExcludeReason>; selected: Set<string> | null; total: number }
 
 function Row({ g, rule, reason, selected }: { g: Grade; rule: GpaRuleId; reason?: ExcludeReason; selected: Set<string> | null }) {
   const p = app().grades.pointOf(g, rule), fail = isFail(g), rt = retakeLabel(g);
@@ -183,8 +185,8 @@ function Row({ g, rule, reason, selected }: { g: Grade; rule: GpaRuleId; reason?
   return <li class="gr-row" data-out={out ? '' : undefined} data-fail={fail ? '' : undefined}><div class="gr-row-in">{body}</div></li>;
 }
 
-function GradeList({ groups, rule, reasons, selected, total }: ListProps) {
-  // 分批渲染：首帧只画前 40 行，其余每帧补 80 行（200 门首次进入不超过一帧预算）
+function GradeList({ groups, termGpa, rule, reasons, selected, total }: ListProps) {
+  // 分批渲染（FIRST_BATCH / BATCH 见上）：200 门首次进入时每帧都不超过一帧预算
   const [limit, setLimit] = useState(FIRST_BATCH);
   useEffect(() => {
     if (limit >= total) return;
@@ -205,12 +207,12 @@ function GradeList({ groups, rule, reasons, selected, total }: ListProps) {
         if (left <= 0) return null;
         const items = gr.items.slice(0, left);
         left -= items.length;
-        const id = 'gt-' + gr.term;
+        const id = 'gt-' + gr.term, gpa = termGpa(gr.term); // 学期绩点只给已渲染的学期算
         return (
           <section class="gr-term" key={gr.term} aria-labelledby={id}>
             <h2 class="gr-term-h t-footnote" id={id}>
               <span>{termLabel(gr.term)}</span>
-              <span class="ink3 num">{gr.items.length} 门{gr.gpa !== null ? ' · 绩点 ' + fmtGpa(gr.gpa) : ''}</span>
+              <span class="ink3 num">{gr.items.length} 门{gpa !== null ? ' · 绩点 ' + fmtGpa(gpa) : ''}</span>
             </h2>
             <ul class="gr-rows card">{items.map(g => <Row key={g.key} g={g} rule={rule} reason={reasons.get(g.key)} selected={selected} />)}</ul>
           </section>
@@ -282,12 +284,19 @@ function Body() {
     for (const e of x?.excluded ?? []) if (!m.has(e.key) || e.reason !== 'unparseable') m.set(e.key, e.reason);
     return m;
   }, [x]);
-  const groups = useMemo(() => groupByTerm(visible).map(gr => {
-    let gpa: number | null = null;
-    try { gpa = ed ? previewTotals(grades, ed.selected, rule, a.grades.pointOf, [gr.term]).gpa : a.grades.compute({ scheme: scheme.id, rule, terms: [gr.term] }).gpa; } catch { /* 方案缺失时不显示 */ }
-    return { ...gr, gpa };
-  }), [visible, ed, scheme, rule, st.prefs.cohort]);
-  const list = useMemo(() => <GradeList groups={groups} rule={rule} reasons={reasons} selected={ed?.selected ?? null} total={visible.length} />, [groups, rule, reasons, ed, visible.length]);
+  const groups = useMemo(() => groupByTerm(visible), [visible]);
+  // 各学期绩点：按需计算并缓存（分批渲染时只算已画出来的学期）
+  const termGpa = useMemo(() => {
+    const cache = new Map<string, number | null>();
+    return (term: string) => {
+      if (cache.has(term)) return cache.get(term)!;
+      let gpa: number | null = null;
+      try { gpa = ed ? previewTotals(grades, ed.selected, rule, a.grades.pointOf, [term]).gpa : a.grades.compute({ scheme: scheme.id, rule, terms: [term] }).gpa; } catch { /* 方案缺失时不显示 */ }
+      cache.set(term, gpa);
+      return gpa;
+    };
+  }, [grades, ed, scheme, rule, st.prefs.cohort]);
+  const list = useMemo(() => <GradeList groups={groups} termGpa={termGpa} rule={rule} reasons={reasons} selected={ed?.selected ?? null} total={visible.length} />, [groups, termGpa, rule, reasons, ed, visible.length]);
 
   const sync = st.sync.grades, running = sync.status === 'running';
   const err = sync.status === 'error' ? sync.error : undefined;

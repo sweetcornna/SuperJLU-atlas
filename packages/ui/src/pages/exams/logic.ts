@@ -59,6 +59,6 @@ const ORDER: Record<ExamPhase, number> = { ongoing: 0, upcoming: 1, unscheduled:
 export function sortExams(views: ExamView[]): ExamView[] {
   return [...views].sort((a, b) => ORDER[a.phase] - ORDER[b.phase]
     || (a.phase === 'finished' ? (b.start ?? 0) - (a.start ?? 0) : (a.start ?? 0) - (b.start ?? 0))
-    || a.exam.name.localeCompare(b.exam.name, 'zh-CN'));
+    || (a.exam.name < b.exam.name ? -1 : a.exam.name > b.exam.name ? 1 : 0)); // 不用 localeCompare：首次调用初始化 ICU 很贵
 }
 

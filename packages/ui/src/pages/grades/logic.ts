@@ -16,7 +16,8 @@ export function termLabel(term: string, short = false): string {
 export function sortTerms(terms: Iterable<string>): string[] {
   return [...new Set(terms)].sort((x, y) => {
     const a = TERM.test(x), b = TERM.test(y);
-    return a !== b ? (a ? -1 : 1) : y.localeCompare(x);
+    // 不用 localeCompare：首次调用要初始化 ICU 排序器（4× 降速下约 20 ms），学期号是 ASCII，直接按码点比较
+    return a !== b ? (a ? -1 : 1) : x < y ? 1 : x > y ? -1 : 0;
   });
 }
 
