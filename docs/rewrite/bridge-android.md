@@ -40,13 +40,15 @@ Android WebView 的 UA 包含 `SuperJLU-Android`。入口页加载完时，宿�
 
 **R8-P3-2** 点击今日和本周小组件的课程行会打开 `superjlu://tab/schedule`。列表的可变 `PendingIntent` 模板固定目标为 `MainActivity` 和课表链接，课程行携带空的填充 Intent。小组件根布局继续使用原有不可变 Intent。[Android 集合小组件文档](https://developer.android.com/develop/ui/views/appwidgets/collections)
 
-**S6** 快照有效期截止于 `coveredThrough` 次日零点或 `termBoundary` 当日零点，以先到者为准。`coveredThrough` 为 null 或缺省表示今天起的覆盖尚未确认。此时小组件显示「打开 SuperJLU 更新课表」，同时展示快照中当前学期的已知课程。覆盖到期或无法读取快照时也显示更新提示。覆盖在本周内结束时，「下一节」和「本周剩余」立即显示更新文案，今日组件仍显示已确认的当天课表。更新通知只发送给已固定相关小组件或启用锁屏下一节的用户，同一覆盖截止时间最多发送一次。提醒队列独立恢复。
+**S6** 连续覆盖截止于 `coveredThrough` 次日零点或 `termBoundary` 当日零点，以先到者为准。`coveredThrough` 为 null 或缺省表示今天起的覆盖尚未确认。今日、下一节和本周剩余小组件都显示对应时段内的已知课程，包括假期空档后已同步的课程。组件没有可显示课程时，按覆盖范围决定显示「打开 SuperJLU 更新课表」还是无课文案。小组件继续按已知课程的起止时刻刷新。更新通知只发送给已固定相关小组件或启用锁屏下一节的用户，同一覆盖截止时间最多发送一次。
 
 课程边界用 `RTC_WAKEUP` 和 `setAndAllowWhileIdle`。系统小组件更新周期为 30 分钟，另有午夜任务。回到应用、开机、改时间、切换时区和更新应用时重新登记。强行停止应用后，需重新打开应用恢复调度。
 
 通知分为「上课提醒」「通知更新」「下一节课」三个系统渠道。上课提醒整体替换。宿主从提醒文案读取上海时间的开课时刻，支持提前提醒跨过午夜。到期记录先在队列中消费，再投递通知。Android 12 及以上可在「更多 → 小组件与后台设置 → 准时提醒」授权精确闹钟。未授权时用 `setAndAllowWhileIdle`，远期提醒先设一次提前唤醒。每次唤醒重算下一次登记时间，按当前系统窗口估计使最迟投递时间落在预定时刻后 10 分钟内。调度仍受系统合批和休眠配额影响。授权广播会重排待发提醒。Android 13 及以上启用提醒时申请通知权限。[Android 闹钟文档](https://developer.android.com/develop/background-work/services/alarms)
 
 **S15** 核心用上海时间的下课时刻填写 `expiresAt`。精确和非精确闹钟投递前均核对该字段，到下课时刻即丢弃。仍在上课的迟到提醒显示「已开课 N 分钟」。旧计划缺省 `expiresAt` 时沿用原判断，包括非精确路径读取快照中的下课时间，以及找不到匹配课程时使用原有最长窗口。
+
+**S16（AN9-2）** 新计划提交时，宿主在原有存储锁内读取加密待发队列。已到点且未过期的条目须在队列里仍有同一 ID，才按 S15 投递。投递前先从磁盘消费该条目，冷启动首帧前提交计划也能保留迟到提醒。未来提醒整批替换。上课提醒以 `NotificationSpec.id` 为通知标签，通知栏里仍在新计划且未过期的提醒继续保留。新计划遗漏或已过期的通知会撤下。
 
 部分厂商 ROM 若拦截后台唤醒，需用户在系统界面操作。「更多 → 小组件与后台设置」按厂商品牌显示说明，并尝试打开对应后台管理页。厂商页面随系统版本变化，入口失效时打开应用信息页。
 
@@ -315,3 +317,35 @@ adb shell am instrument -w -e case S15 "$runner"
 Android 15 的 `emulator-5554` 验证了全部 50 个设备用例入口，共 77 次运行。包括 14 个阶段的预期进程中断及逐个重启续做，以及禁用精确闹钟后再跑一次 S15。两个组件也在桌面直接点过课程行，均打开课表页。11 个 JVM 用例通过，Lint 为 0 个错误、102 个警告。
 
 点击到课表页就绪的单次设备用例耗时为今日 266 ms、本周 203 ms。桌面上 3 个固定小组件原生刷新 5 次，中位数 26.2 ms。未签名 release APK 为 349,885 字节，Debug APK 为 548,404 字节，androidTest APK 为 167,155 字节。
+
+## 第 9 轮回归
+
+`AN9-1` 从 WebView 请求系统通知权限，确认首次查询返回 `default`，点击系统授权框的拒绝按钮后返回 `denied`，再次请求并允许后返回 `granted`。锁屏下一节课开关由共享前端接入请求。
+
+`AN9-2` 的 S16 设备用例在启动页仍显示时，通过真实 WebView 提交新计划。旧 APK 漏掉了仍在磁盘待发的迟到提醒。修复后，精确和非精确模式均发出该提醒，留下未来计划和仍有效的已显示通知，撤下从新计划移除的通知。用例也核对已过期、未登记、已消费的提醒不会补发。
+
+小组件 JVM 用例覆盖连续覆盖日期到期后、假期中以及新学期开课当天的课程筛选与刷新时刻。`R5A-4` 同时检查实际 RemoteViews 的课程文案和空状态。
+
+```sh
+export ANDROID_SERIAL=emulator-5554
+pkg=io.github.sweetcornna.superjlu
+runner="$pkg.test/$pkg.HostRegression"
+adb shell pm revoke "$pkg" android.permission.POST_NOTIFICATIONS
+adb shell pm clear-permission-flags "$pkg" android.permission.POST_NOTIFICATIONS user-set user-fixed
+adb shell am instrument -w -e case AN9-1 "$runner"
+adb shell am instrument -w -e case S16 "$runner"
+adb shell am instrument -w -e case R5A-4 "$runner"
+```
+
+`assembleDebug assembleDebugAndroidTest assembleRelease testDebugUnitTest lintDebug` 构建成功，11 个 JVM 用例通过，Lint 为 0 个错误、102 个警告。Android 15 的 `emulator-5554` 最终回归覆盖全部 52 个设备用例入口，共 80 次运行，包含 14 次预期进程中断及逐个重启续做。首轮 `R3A-7` 的套接字关闭时间为 2,953 ms，超过用例的 2,900 ms。最终包复验为 2,232 ms。WebView 桥接、组件清单和未签名发布包检查通过。
+
+| 指标 | 实测 |
+| --- | ---: |
+| 未签名 release APK | 352,103 字节 |
+| Debug APK | 469,023 字节 |
+| androidTest APK | 175,402 字节 |
+| 冷启动到宿主 `ui.ready`，五轮中位数 | 1,314 ms |
+| 三个固定小组件刷新，五轮中位数 | 26.8 ms |
+| S16 从 WebView 提交到用例读到系统通知，精确 / 非精确各一次 | 60 ms / 57 ms |
+
+本分支的共享核心仍只发布未来提醒。冷启动端到端生效需合入核心的 S16 计划生成。设备用例从真实 WebView 向 Android 宿主提交含迟到条目的计划。
