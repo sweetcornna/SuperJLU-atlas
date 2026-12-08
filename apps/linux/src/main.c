@@ -4,6 +4,8 @@
 int main(int argc, char **argv)
 {
     Host host = {.started = g_get_monotonic_time()};
+    if (argc == 2 && g_str_equal(argv[1], "--sandbox-help"))
+        return desktop_sandbox_help();
 #if APP_DEBUG
     host.simulator_base = g_getenv("SUPERJLU_SIMULATOR_BASE");
     if (host.simulator_base) {

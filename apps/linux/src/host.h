@@ -49,4 +49,5 @@ JsonNode *storage_run(const char *, JsonArray *, GError **);
 void desktop_info(Desktop *, JsonArray *capabilities, JsonObject *info);
 void desktop_dispatch(Host *, const char *, JsonArray *, HostReply, gpointer);
 int desktop_run(Host *, int argc, char **argv);
+int desktop_sandbox_help(void);
 int headless_run(Host *, int argc, char **argv);

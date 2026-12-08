@@ -3,6 +3,7 @@
 #include "sj_theme.h"
 #include <gtk/gtk.h>
 #include <webkit/webkit.h>
+#include <stdio.h>
 #include <string.h>
 
 #define PORTAL "org.freedesktop.portal.Desktop"
@@ -12,6 +13,26 @@
 #define CHANNEL "superjlu"
 #define CSP "default-src 'self'; script-src 'self'; style-src 'self'; " \
     "img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'"
+
+static void dismiss_sandbox_help(GObject *source G_GNUC_UNUSED, GAsyncResult *result G_GNUC_UNUSED,
+                                 gpointer data)
+{
+    g_main_loop_quit(data);
+}
+
+int desktop_sandbox_help(void)
+{
+    const char *message = "AppArmor 限制了 WebKit 沙箱所需的用户命名空间。请安装 SuperJLU 的 deb 或 Flatpak 版本。";
+    fprintf(stderr, "SuperJLU: %s\n", message);
+    if (gtk_init_check()) {
+        g_autoptr(GtkAlertDialog) dialog = gtk_alert_dialog_new("%s", "SuperJLU 无法启动");
+        gtk_alert_dialog_set_detail(dialog, message);
+        g_autoptr(GMainLoop) loop = g_main_loop_new(NULL, FALSE);
+        gtk_alert_dialog_choose(dialog, NULL, NULL, dismiss_sandbox_help, loop);
+        g_main_loop_run(loop);
+    }
+    return 1;
+}
 
 struct Desktop {
     Host *host;

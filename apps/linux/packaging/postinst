@@ -1,0 +1,7 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = configure ] && [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ] &&
+   [ -r /sys/kernel/security/apparmor/profiles ]; then
+    apparmor_parser -r -T /etc/apparmor.d/superjlu
+fi

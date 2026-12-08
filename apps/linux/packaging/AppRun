@@ -2,4 +2,13 @@
 set -eu
 appdir=$(dirname "$(readlink -f "$0")")
 export XDG_DATA_DIRS="$appdir/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+case "${1:-}" in
+    ''|superjlu://*|--background|--settings)
+        restriction=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+        if [ -r "$restriction" ] && [ "$(cat "$restriction")" = 1 ] &&
+           ! bwrap --unshare-user --uid 0 --gid 0 --ro-bind / / -- /usr/bin/true 2>/dev/null; then
+            exec "$appdir/usr/bin/superjlu" --sandbox-help
+        fi
+        ;;
+esac
 exec "$appdir/usr/bin/superjlu" "$@"
