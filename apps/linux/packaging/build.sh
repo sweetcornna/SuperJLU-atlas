@@ -40,7 +40,7 @@ fi
 if [ "${APPIMAGETOOL:-}" ]; then
     install -m 755 "$here/AppRun" "$stage/AppRun"
     ln -s "usr/share/applications/$app_id.desktop" "$stage/$app_id.desktop"
-    ln -s "usr/share/icons/hicolor/48x48/apps/$app_id.png" "$stage/$app_id.png"
+    ln -s "usr/share/icons/hicolor/256x256/apps/$app_id.png" "$stage/$app_id.png"
     ln -s "$app_id.png" "$stage/.DirIcon"
     ln -s "$app_id.metainfo.xml" "$stage/usr/share/metainfo/$app_id.appdata.xml"
     APPIMAGE_EXTRACT_AND_RUN=1 ARCH=$(uname -m) "$APPIMAGETOOL" --runtime-file "$APPIMAGE_RUNTIME" \
