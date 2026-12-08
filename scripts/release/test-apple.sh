@@ -30,6 +30,4 @@ fi
 xcodebuild test -project apps/apple/SuperJLU.xcodeproj -scheme "SuperJLU-$platform" \
   -derivedDataPath "$DERIVED_DATA" -destination "$destination" \
   -parallel-testing-enabled NO "$signing"
-if [[ "$platform" == macOS ]]; then
-  python3 apps/apple/tests/test-cli.py "$DERIVED_DATA/Build/Products/Debug/SuperJLU.app" "$RUNNER_TEMP"
-fi
+# macOS 的 CLI/MCP 验收（test-cli.py）由 StorageTests.testStandaloneCLIAndMCPInIsolatedStorage 在隔离钥匙串里调用，这里不再单独跑
