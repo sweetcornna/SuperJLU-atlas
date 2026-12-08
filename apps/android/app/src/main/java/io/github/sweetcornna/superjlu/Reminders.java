@@ -9,7 +9,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Bundle;
 import android.util.Log;
+import java.util.HashSet;
+import java.util.Set;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -17,6 +20,7 @@ final class Reminders {
     static final String PLAN = "reminders";
     private static final String NOTICES_CHANNEL = "notice-updates";
     private static final String NEXT_CHANNEL = "next-class";
+    private static final String SCHEDULED_EXTRA = "io.github.sweetcornna.superjlu.SCHEDULED";
     private static final int POST_ID = 1;
     private static final int LOCK_ID = 2;
     private static final int SCHEDULE_UPDATE_ID = 3;
@@ -45,22 +49,54 @@ final class Reminders {
     }
 
     static void replace(ShellApp app, JSONArray list, Long basis) throws Exception {
-        var ids = new java.util.HashSet<String>();
-        var future = new JSONArray();
+        var ids = new HashSet<String>();
+        var unexpired = new HashSet<String>();
+        var pending = new JSONArray();
+        var late = new JSONArray();
         long now = System.currentTimeMillis();
         for (int i = 0; i < list.length(); i++) {
             JSONObject reminder = list.getJSONObject(i);
-            if (!ids.add(reminder.getString("id"))) throw new IllegalArgumentException("通知 ID 重复");
+            String id = reminder.getString("id");
+            if (!ids.add(id)) throw new IllegalArgumentException("通知 ID 重复");
             reminder.getString("title");
             reminder.getString("body");
-            if (!reminder.isNull("expiresAt")) SchoolTime.parse(reminder.getString("expiresAt"));
-            if (SchoolTime.parse(reminder.getString("at")) > now) future.put(reminder);
+            boolean valid = reminder.isNull("expiresAt") || SchoolTime.parse(reminder.getString("expiresAt")) > now;
+            if (valid) unexpired.add(id);
+            if (SchoolTime.parse(reminder.getString("at")) > now) pending.put(reminder);
+            else if (valid) late.put(reminder);
         }
         app.store.withLock(() -> {
-            app.store.publishLocked(PLAN, basis, future);
-            arm(app, future, System.currentTimeMillis());
+            int futureCount = pending.length();
+            // A cold WebView can publish before the first frame restores reminders.
+            if (late.length() != 0 && app.store.publicationLocked(PLAN).payload() instanceof JSONArray previous) {
+                var waiting = new HashSet<String>();
+                for (int i = 0; i < previous.length(); i++) {
+                    waiting.add(previous.getJSONObject(i).getString("id"));
+                }
+                for (int i = 0; i < late.length(); i++) {
+                    JSONObject reminder = late.getJSONObject(i);
+                    if (waiting.contains(reminder.getString("id"))) pending.put(reminder);
+                }
+            }
+            app.store.publishLocked(PLAN, basis, pending);
+            cancelRemoved(app, unexpired);
+            long publishedAt = System.currentTimeMillis();
+            if (pending.length() > futureCount) deliverLocked(app, publishedAt);
+            else arm(app, pending, publishedAt);
             return null;
         });
+    }
+
+    private static void cancelRemoved(Context context, Set<String> retained) {
+        var manager = manager(context);
+        for (var item : manager.getActiveNotifications()) {
+            if (item.getId() != POST_ID || item.getTag() == null || retained.contains(item.getTag())) continue;
+            var notification = item.getNotification();
+            boolean reminder = Build.VERSION.SDK_INT >= 26 ? PLAN.equals(notification.getChannelId())
+                    : notification.extras.getBoolean(SCHEDULED_EXTRA)
+                    || "class-reminders".equals(notification.getGroup()); // Posted by a previous build on API 24–25.
+            if (reminder) manager.cancel(item.getTag(), POST_ID);
+        }
     }
 
     static void deliver(ShellApp app) throws Exception {
@@ -203,6 +239,11 @@ final class Reminders {
                 .setStyle(new Notification.BigTextStyle().bigText(body))
                 .setContentIntent(open(context, data.optString("deepLink")))
                 .setOnlyAlertOnce(true).setAutoCancel(true);
+        if (Build.VERSION.SDK_INT < 26 && PLAN.equals(channel)) {
+            var extras = new Bundle();
+            extras.putBoolean(SCHEDULED_EXTRA, true);
+            builder.addExtras(extras);
+        }
         if (!data.isNull("threadId")) builder.setGroup(data.getString("threadId"));
         context.store.rememberNotification("tag:" + id);
         manager(context).notify(id, POST_ID, builder.build());

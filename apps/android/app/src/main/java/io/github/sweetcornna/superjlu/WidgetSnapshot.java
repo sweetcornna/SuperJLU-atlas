@@ -88,18 +88,15 @@ public final class WidgetSnapshot {
     }
 
     public Session next(long now) {
-        boolean knownCourses = showCoursesWithoutCoverage(now);
-        if (needsWeekUpdate(now) && !knownCourses) return null;
-        long end = knownCourses ? termBoundary : refreshAfter;
+        if (now >= termBoundary) return null;
         for (Session session : sessions) {
-            if (session.start() >= end) break;
+            if (session.start() >= termBoundary) break;
             if (session.end() > now) return session;
         }
         return null;
     }
 
     public List<Session> today(long now) {
-        if (needsUpdate(now) && !showCoursesWithoutCoverage(now)) return Collections.emptyList();
         long start = SchoolTime.today(now), end = Math.min(SchoolTime.nextMidnight(now), termBoundary);
         var result = new ArrayList<Session>();
         for (Session session : sessions) {
@@ -113,7 +110,6 @@ public final class WidgetSnapshot {
     }
 
     public List<Session> week(long now) {
-        if (needsWeekUpdate(now) && !showCoursesWithoutCoverage(now)) return Collections.emptyList();
         long start = SchoolTime.monday(now), end = Math.min(SchoolTime.nextMonday(now), termBoundary);
         var result = new ArrayList<Session>();
         for (Session session : sessions) {
@@ -124,18 +120,15 @@ public final class WidgetSnapshot {
 
     public long nextBoundary(long now) {
         long boundary = SchoolTime.nextMidnight(now);
-        if (showCoursesWithoutCoverage(now)) boundary = Math.min(boundary, termBoundary);
-        else if (needsUpdate(now)) return boundary;
-        else boundary = Math.min(boundary, refreshAfter);
+        if (now >= termBoundary) return boundary;
+        boundary = Math.min(boundary, termBoundary);
+        if (now < refreshAfter) boundary = Math.min(boundary, refreshAfter);
         for (Session session : sessions) {
+            if (session.start() >= termBoundary) break;
             if (session.start() > now) boundary = Math.min(boundary, session.start());
             if (session.end() > now) boundary = Math.min(boundary, session.end());
         }
         return boundary;
-    }
-
-    private boolean showCoursesWithoutCoverage(long now) {
-        return refreshAfter == Long.MIN_VALUE && now < termBoundary;
     }
 
     public static String date(long instant, String pattern) {

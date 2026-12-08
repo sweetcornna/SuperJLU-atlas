@@ -32,20 +32,17 @@ public final class WidgetRenderer {
                 view.setChronometer(R.id.widget_countdown, SystemClock.elapsedRealtime() + edge - now, null, true);
                 view.setChronometerCountDown(R.id.widget_countdown, true);
             } else {
+                if (data.needsWeekUpdate(now)) empty = WidgetSnapshot.UPDATE_PROMPT;
                 view.setViewVisibility(R.id.widget_countdown, View.GONE);
                 view.setChronometer(R.id.widget_countdown, 0, null, false);
             }
         } else if (kind == TODAY) {
             heading += " · " + WidgetSnapshot.date(now, "MM/dd");
+            if (data.needsUpdate(now)) empty = WidgetSnapshot.UPDATE_PROMPT;
         } else {
             heading += " · " + WidgetSnapshot.date(now, "MM/dd") + "–"
                     + WidgetSnapshot.date(data.nextWeek(now) - 1, "MM/dd");
-        }
-        if (kind == TODAY ? data.needsUpdate(now) : data.needsWeekUpdate(now)) {
-            empty = WidgetSnapshot.UPDATE_PROMPT;
-            if ((kind == TODAY && !data.today(now).isEmpty()) || (kind == WEEK && !data.week(now).isEmpty())) {
-                heading = empty;
-            }
+            if (data.needsWeekUpdate(now)) empty = WidgetSnapshot.UPDATE_PROMPT;
         }
         view.setTextViewText(R.id.widget_heading, heading);
         view.setTextViewText(R.id.widget_empty, empty);

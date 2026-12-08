@@ -59,13 +59,24 @@ public class WidgetSnapshotTest {
         }
     }
 
-    @Test public void partialWeekRetainsTodayButHidesNextAndWeek() throws Exception {
-        long now = SchoolTime.parse("2026-12-07T07:00");
-        WidgetSnapshot data = WidgetSnapshot.parse(snapshot().put("coveredThrough", "2026-12-09"));
-        assertFalse(data.needsUpdate(now));
-        assertEquals("周一早课", data.today(now).get(0).title());
-        assertNull(data.next(now));
-        assertTrue(data.week(now).isEmpty());
+    @Test public void syncedCoursesRemainVisibleAcrossAGapInCoverage() throws Exception {
+        var input = snapshot().put("coveredThrough", "2026-12-06").put("termBoundary", "2027-01-18");
+        input.getJSONArray("sessions").getJSONObject(1).put("title", "新学期第一节")
+                .put("start", "2026-12-21T08:00").put("end", "2026-12-21T09:30");
+        WidgetSnapshot data = WidgetSnapshot.parse(input);
+        long beforeGap = SchoolTime.parse("2026-12-06T23:55");
+        long holiday = SchoolTime.parse("2026-12-13T07:00");
+        long newTerm = SchoolTime.parse("2026-12-21T07:00");
+        assertEquals("周日晚课", data.next(beforeGap).title());
+        assertEquals("新学期第一节", data.next(holiday).title());
+        assertTrue(data.today(holiday).isEmpty());
+        assertTrue(data.week(holiday).isEmpty());
+        assertTrue(data.needsUpdate(newTerm));
+        assertTrue(data.needsWeekUpdate(newTerm));
+        assertEquals("新学期第一节", data.today(newTerm).get(0).title());
+        assertEquals("新学期第一节", data.next(newTerm).title());
+        assertEquals("新学期第一节", data.week(newTerm).get(0).title());
+        assertEquals(SchoolTime.parse("2026-12-21T08:00"), data.nextBoundary(newTerm));
     }
 
     @Test public void localAndOffsetTimesAgreeAcrossManyCalendarBoundaries() {
