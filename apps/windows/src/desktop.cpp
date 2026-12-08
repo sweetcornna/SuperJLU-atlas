@@ -450,6 +450,8 @@ void Tray::show(const JsonObject& item, const RememberToast& remember) {
 }
 
 bool Tray::try_show(const JsonObject& item, const RememberToast& remember) {
+    const auto expiry = notification_expiry(item);
+    if (expiry && utc_now() >= *expiry) return true;
     if (!notification_allowed()) return false;
     const auto link = item.GetNamedString(L"deepLink", L"");
     if (packaged_) {
@@ -466,10 +468,19 @@ bool Tray::try_show(const JsonObject& item, const RememberToast& remember) {
         winrt::check_hresult(CoCreateGuid(&guid));
         wchar_t tag[40]{};
         StringFromGUID2(guid, tag, static_cast<int>(std::size(tag)));
-        ToastNotification toast(xml);
-        toast.Tag(tag);
         remember(tag);
-        ToastNotificationManager::CreateToastNotifier().Show(toast);
+        const auto notifier = ToastNotificationManager::CreateToastNotifier();
+        const auto due = item.HasKey(L"at") ? notification_time(item.GetNamedString(L"at")) : 0;
+        if (due > utc_now()) {
+            const auto toast = make_scheduled_toast(xml, due, expiry);
+            toast.Tag(tag);
+            notifier.AddToSchedule(toast);
+        } else {
+            ToastNotification toast(xml);
+            toast.Tag(tag);
+            if (expiry) toast.ExpirationTime(toast_time(*expiry));
+            notifier.Show(toast);
+        }
         return true;
     }
     if (balloon_.busy()) return false;
@@ -495,6 +506,10 @@ std::wstring Tray::balloon_event(UINT message) {
 }
 
 void Tray::revoke_toast(std::wstring_view tag) {
+    const auto notifier = ToastNotificationManager::CreateToastNotifier();
+    for (const auto& pending : notifier.GetScheduledToastNotifications()) {
+        if (std::wstring_view(pending.Tag()) == tag) notifier.RemoveFromSchedule(pending);
+    }
     ToastNotificationManager::History().Remove(winrt::hstring(tag));
 }
 

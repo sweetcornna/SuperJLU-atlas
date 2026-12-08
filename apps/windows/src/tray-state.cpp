@@ -1,5 +1,6 @@
 #include "tray-state.h"
 
+#include <winrt/Windows.Data.Xml.Dom.h>
 #include <algorithm>
 
 namespace atlas {
@@ -28,7 +29,6 @@ int digits(std::wstring_view s, size_t start, size_t count) {
 constexpr uint64_t day = 24 * 60 * minute;
 constexpr uint64_t minute_ticks = minute;
 constexpr uint64_t retry_interval = minute_ticks / 2;
-constexpr uint64_t delivery_window = 10 * minute_ticks;
 }  // namespace
 
 uint64_t utc_now() {
@@ -70,6 +70,22 @@ uint64_t notification_time(std::wstring_view value) {
     require(hours < 24 && minutes < 60, L"denied", L"日期时区无效");
     const auto offset = ((hours * 60) + minutes) * minute;
     return as_ticks(time) + (suffix[0] == L'+' ? -offset : offset);
+}
+
+std::optional<uint64_t> notification_expiry(const JsonObject& item) {
+    if (!item.HasKey(L"expiresAt")) return std::nullopt;
+    return notification_time(item.GetNamedString(L"expiresAt"));
+}
+
+winrt::Windows::Foundation::DateTime toast_time(uint64_t ticks) {
+    return winrt::clock::time_point{winrt::clock::duration{static_cast<int64_t>(ticks)}};
+}
+
+winrt::Windows::UI::Notifications::ScheduledToastNotification make_scheduled_toast(
+    const winrt::Windows::Data::Xml::Dom::XmlDocument& xml, uint64_t due, std::optional<uint64_t> expiry) {
+    winrt::Windows::UI::Notifications::ScheduledToastNotification toast(xml, toast_time(due));
+    if (expiry) toast.ExpirationTime(toast_time(*expiry));
+    return toast;
 }
 
 std::wstring shanghai_now() {
@@ -128,7 +144,8 @@ std::vector<ReminderPlan::Entry> ReminderPlan::parse_plan(const JsonArray& value
         item.GetNamedString(L"title");
         item.GetNamedString(L"body");
         const auto due = notification_time(item.GetNamedString(L"at"));
-        if (ids.insert(id).second) result.push_back({due, std::move(id), item});
+        const auto expires_at = notification_expiry(item);
+        if (ids.insert(id).second) result.push_back({due, expires_at, std::move(id), item});
     }
     std::ranges::stable_sort(result, {}, &Entry::due);
     return result;
@@ -203,15 +220,16 @@ bool ReminderPlan::reconcile(const std::function<void()>& apply) {
 }
 
 void ReminderPlan::deliver(uint64_t now, const std::function<bool(const JsonObject&)>& send,
-                           const std::function<void()>& rearm) {
+                           const std::function<void()>& rearm, uint64_t lead) {
     cache_.use_cache(L"reminders", generation_, [&](const auto& saved, const auto& save) {
         load(saved);
         retry_at_ = 0;
-        while (!pending_.empty() && pending_.front().due <= now) {
+        while (!pending_.empty() && pending_.front().due <= now + lead) {
             const auto& entry = pending_.front();
-            if (now < entry.due + delivery_window) {
+            if (!entry.expires_at || std::max(now, entry.due) < *entry.expires_at) {
                 if (!send(entry.item)) {
-                    retry_at_ = std::min(now + retry_interval, entry.due + delivery_window);
+                    retry_at_ = now + retry_interval;
+                    if (entry.expires_at) retry_at_ = std::min(retry_at_, *entry.expires_at);
                     break;
                 }
                 delivered_.insert(entry.id);
@@ -223,9 +241,9 @@ void ReminderPlan::deliver(uint64_t now, const std::function<bool(const JsonObje
     });
 }
 
-uint64_t ReminderPlan::next(uint64_t now) const {
+uint64_t ReminderPlan::next(uint64_t now, uint64_t lead) const {
     if (pending_.empty()) return 0;
-    const auto due = pending_.front().due;
+    const auto due = pending_.front().due - lead;
     return due <= now && retry_at_ > now ? retry_at_ : due;
 }
 }  // namespace atlas

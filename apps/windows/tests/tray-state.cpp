@@ -1,5 +1,6 @@
 #include "tray-state.h"
 
+#include <winrt/Windows.Data.Xml.Dom.h>
 #include <wincred.h>
 #include <objbase.h>
 #include <iostream>
@@ -528,6 +529,52 @@ void test_tray_state(const fs::path& dir) {
     reminders.deliver(due, [&](const auto&) { ++delivered; return true; });
     expect(delivered == 1, L"S8: replaced reminders were delivered from stale memory");
     std::cout << "R3W-5 unavailable delivery, restart, and clock rollback\n";
+
+    const auto wake_plan = array({
+        object({{L"id", str(L"still-in-class")}, {L"title", str(L"仍在上课")},
+            {L"body", str(L"教室")}, {L"at", str(L"2026-01-05T12:00")},
+            {L"expiresAt", str(L"2026-01-05T13:45")}}),
+        object({{L"id", str(L"class-ended")}, {L"title", str(L"已下课")},
+            {L"body", str(L"教室")}, {L"at", str(L"2026-01-05T12:59")},
+            {L"expiresAt", str(L"2026-01-05T04:59:59Z")}}),
+        object({{L"id", str(L"at-end")}, {L"title", str(L"正好下课")},
+            {L"body", str(L"教室")}, {L"at", str(L"2026-01-05T12:59")},
+            {L"expiresAt", str(L"2026-01-05T13:00")}}),
+        object({{L"id", str(L"no-expiry")}, {L"title", str(L"无截止时间")},
+            {L"body", str(L"教室")}, {L"at", str(L"2026-01-05T12:50")}}),
+    });
+    reminders.replace(wake_plan);
+    ReminderPlan resumed(cache);
+    std::vector<std::wstring> shown;
+    resumed.deliver(due, [&](const auto& item) {
+        shown.emplace_back(item.GetNamedString(L"id"));
+        return true;
+    });
+    expect(shown == std::vector<std::wstring>{L"still-in-class", L"no-expiry"} && resumed.next(due) == 0,
+           L"S15: wake showed an ended class or missed a still-valid reminder");
+    std::cout << "S15 wake delivered only still-valid reminders\n";
+
+    const auto lesson = wake_plan.GetObjectAt(0);
+    lesson.Insert(L"id", str(L"msix-class"));
+    reminders.replace(array({lesson}));
+    const auto lesson_due = notification_time(lesson.GetNamedString(L"at"));
+    constexpr auto lead = 10'000'000ULL;
+    expect(reminders.next(lesson_due - lead, lead) == lesson_due - lead,
+           L"S15: MSIX timer did not arm before the native delivery time");
+    reminders.deliver(lesson_due - lead, [&](const auto& item) {
+        winrt::Windows::Data::Xml::Dom::XmlDocument xml;
+        xml.LoadXml(L"<toast><visual><binding template=\"ToastGeneric\"><text>课程</text></binding></visual></toast>");
+        const auto system_due = utc_now() + 60 * lead;
+        const auto duration = notification_expiry(item).value() - lesson_due;
+        const auto toast = make_scheduled_toast(xml, system_due, system_due + duration);
+        const auto expiry = toast.ExpirationTime();
+        expect(toast.DeliveryTime() == toast_time(system_due) && expiry &&
+               expiry.Value() == toast_time(system_due + 105 * 60 * lead),
+               L"S15: native scheduled toast did not preserve the class end time");
+        return true;
+    }, {}, lead);
+    expect(reminders.next(lesson_due, lead) == 0, L"S15: due reminder was not handed to the MSIX scheduler");
+    std::cout << "S15 scheduled toast carries the class end time\n";
 
     BalloonSlot balloon;
     balloon.submitted(L"superjlu://tab/schedule");
