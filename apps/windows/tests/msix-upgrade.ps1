@@ -34,12 +34,16 @@ public static class MsixUpgrade {
 '@
 
 function Run-Cli([string[]]$Arguments) {
-    $output = Join-Path $scratch 'cli.out'
-    $errors = Join-Path $scratch 'cli.err'
-    $cli = Start-Process $portablePath -ArgumentList $Arguments -RedirectStandardOutput $output -RedirectStandardError $errors -PassThru
-    if (!$cli.WaitForExit(30000)) { $cli.Kill(); throw 'Portable CLI timed out' }
-    if ($cli.ExitCode -ne 0) { throw (Get-Content $errors -Raw) }
-    Get-Content $output -Raw -Encoding UTF8 | ConvertFrom-Json
+    $run = @'
+import subprocess, sys
+cli = subprocess.run(sys.argv[1:], input='', capture_output=True, text=True, encoding='utf-8', timeout=30)
+if cli.returncode:
+    raise SystemExit(f'{sys.argv[2:]} exited {cli.returncode}: {cli.stderr}')
+print(cli.stdout)
+'@
+    $result = & python -c $run $portablePath @Arguments
+    if ($LASTEXITCODE) { throw 'Portable CLI failed during MSIX upgrade' }
+    $result | ConvertFrom-Json
 }
 
 $certificate = New-SelfSignedCertificate -Type CodeSigningCert -Subject $publisher -CertStoreLocation Cert:\CurrentUser\My
@@ -71,6 +75,7 @@ try {
     Add-AppxPackage -Path "$scratch\old.msix"
     $older = Get-AppxPackage -Name $identity
     if ($older.Version.ToString() -ne '2.0.0.0') { throw 'Old MSIX was not installed' }
+    Write-Host "Installed original MSIX $($older.PackageFullName)"
     $private = Join-Path $env:LOCALAPPDATA "Packages\$($older.PackageFamilyName)\LocalCache\Local\SuperJLU\Atlas"
     if (Test-Path $shared) { Move-Item $shared $backup }
     try {
@@ -84,6 +89,7 @@ try {
         $upgraded = Get-AppxPackage -Name $identity
         if ($upgraded.Version.ToString() -ne '2.0.0.1' -or $upgraded.PackageFamilyName -ne $older.PackageFamilyName -or
             (Get-FileHash $privateArchive).Hash -ne $hash) { throw 'The in-place upgrade lost its private archive' }
+        Write-Host "Upgraded MSIX $($upgraded.PackageFullName)"
         $proc = Get-Process -Id ([MsixUpgrade]::Start("$($upgraded.PackageFamilyName)!SuperJLU"))
         try {
             $deadline = [DateTime]::UtcNow.AddSeconds(30)
