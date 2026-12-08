@@ -28,6 +28,8 @@ html[data-big-text] .pgrid{grid-template-columns:repeat(auto-fill,minmax(3.5em,1
 .rgroup-head .icon{color:var(--warn)}
 .rseats{font-variant-numeric:tabular-nums;color:var(--ink2)}
 html[data-form=desktop] .rooms-layout{display:grid;grid-template-columns:minmax(300px,360px) minmax(0,1fr);gap:var(--sp-6);align-items:start}
+/* 大字号：表单列放不下两栏时结果落到下方（UI4-P2-5） */
+html[data-big-text][data-form=desktop] .rooms-layout{grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr))}
 html[data-form=desktop] .rooms-sum{margin-top:0}
 .rooms-results{min-width:0}
 /* 全天视图 */

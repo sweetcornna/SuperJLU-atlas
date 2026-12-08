@@ -17,6 +17,7 @@
 .exam-main{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
 .exam-name{display:flex;align-items:center;flex-wrap:wrap;gap:var(--sp-1) var(--sp-2);font-weight:600}
 .exam-title{min-width:0;overflow:hidden;text-overflow:ellipsis}
+html[data-big-text] .exam-title{overflow:visible;overflow-wrap:anywhere}
 .exam-when{color:var(--ink2)}
 .exam-where{display:flex;align-items:center;gap:4px;color:var(--ink3);min-width:0}
 .exam-where .icon{flex:none}

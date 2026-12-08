@@ -55,6 +55,8 @@ html[data-big-text] .row{flex-wrap:wrap}
 html[data-big-text] .row-text{flex-basis:8em}
 html[data-big-text] .row-title{white-space:normal;overflow-wrap:anywhere}
 html[data-big-text] .row-value{margin-left:auto}
+html[data-big-text] .sheet-head h2,html[data-big-text] .safehtml-link-text{white-space:normal;overflow-wrap:anywhere}
+html[data-big-text] .safehtml-link{flex-direction:column;align-items:flex-start;gap:0;overflow-wrap:anywhere}
 .row-sub{color:var(--ink3)}
 .row-value{color:var(--ink2);flex:none}
 .row-chev{color:var(--ink3)}
@@ -203,7 +205,7 @@ html[data-platform=android] .tab.on .tab-icon{background:var(--accent-soft);colo
 html[data-platform=macos] .side-brand{display:none}
 .side-items,.side-foot{display:flex;flex-direction:column;gap:2px}
 .side-items{flex:1}
-.side-item{display:flex;align-items:center;gap:var(--sp-2-5,10px);height:34px;padding:0 var(--sp-2-5,10px);border-radius:var(--r-md);color:var(--ink2);font-size:var(--fs-callout);font-weight:500;position:relative}
+.side-item{display:flex;align-items:center;gap:var(--sp-2-5,10px);min-height:2.125rem;padding:0 var(--sp-2-5,10px);border-radius:var(--r-md);color:var(--ink2);font-size:var(--fs-callout);font-weight:500;position:relative}
 .side-item:hover{background:var(--hover);color:var(--ink)}
 .side-item.on{background:var(--surface-raised);color:var(--ink);box-shadow:var(--sh-sm)}
 .side-item.on .icon{color:var(--accent)}
@@ -218,7 +220,7 @@ html[data-platform=macos] .side-brand{display:none}
 .sidebar.compact .side-brand{padding:var(--sp-1) 0 var(--sp-3)}
 .sidebar.compact .side-brand-name,.sidebar.compact .side-kbd{display:none}
 .sidebar.compact .side-label{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-.sidebar.compact .side-item{width:44px;justify-content:center;padding:0}
+.sidebar.compact .side-item{width:44px;min-height:34px;justify-content:center;padding:0}
 .sidebar.compact .side-item .badge-dot{position:absolute;top:7px;right:9px}
 .sidebar.compact .side-sync{flex-direction:column}
 .sidebar.compact .side-sync-btn{justify-content:center;width:44px;flex:none;padding:0}

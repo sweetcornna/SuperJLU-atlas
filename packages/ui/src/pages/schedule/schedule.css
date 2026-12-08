@@ -45,10 +45,13 @@ html[data-big-text] .now-title,html[data-big-text] .now-sub{white-space:normal;o
 .hdate{font-size:var(--fs-caption);color:var(--ink3);white-space:nowrap}
 .hcell.today .hday{color:var(--accent)}
 .hcell.today .hdate{color:var(--on-accent);background:var(--accent-fill);border-radius:var(--r-pill);padding:0 6px;font-weight:600}
-/* 大字号：表头只留「一」「26」，字号再按网格宽度封顶（周末窄列 ≈ 7.8cqi）。课表是二维时间表，不能重排成单列（UI4-P2-5） */
+/* 大字号且网格窄（手机、小窗口）：表头只留「一」「26」，字号再按网格宽度封顶（周末窄列 ≈ 7.8cqi）。
+   宽桌面放得下就保持「周一」「10/26」。课表是二维时间表，不能重排成单列（UI4-P2-5） */
 .hd-alt{display:none}
-html[data-big-text] .hd-pre{display:none}
-html[data-big-text] .hd-alt{display:inline}
+@container (max-width: 760px){
+  html[data-big-text] .hd-pre{display:none}
+  html[data-big-text] .hd-alt{display:inline}
+}
 html[data-big-text] .hday{font-size:min(var(--fs-footnote),6.5cqi)}
 html[data-big-text] .hdate{font-size:min(var(--fs-caption),6cqi)}
 html[data-big-text] .hcell.today .hdate{padding:0 .15em}
@@ -121,10 +124,10 @@ html[data-form=mobile] .cd-actions .btn-danger{grid-column:1 / -1}
 .cf-block .seg{width:100%}
 .weeks legend{padding:0;margin-bottom:var(--sp-1-5)}
 .wk-presets{display:flex;flex-wrap:wrap;gap:var(--sp-1-5)}
-.chip{height:28px;padding:0 var(--sp-3);border-radius:var(--r-pill);background:var(--bg-sunken);font-size:var(--fs-footnote);color:var(--ink2);font-weight:500}
+.chip{min-height:1.75rem;padding:0 var(--sp-3);border-radius:var(--r-pill);background:var(--bg-sunken);font-size:var(--fs-footnote);color:var(--ink2);font-weight:500}
 .chip:hover{background:var(--press)}
-.wk-chips{display:grid;grid-template-columns:repeat(auto-fill,minmax(38px,1fr));gap:6px;margin-top:var(--sp-1)}
-.wchip{height:34px;border-radius:var(--r-sm);background:var(--surface);box-shadow:inset 0 0 0 1px var(--line);font-size:var(--fs-footnote);color:var(--ink2);font-weight:500}
+.wk-chips{display:grid;grid-template-columns:repeat(auto-fill,minmax(2.375rem,1fr));gap:6px;margin-top:var(--sp-1)}
+.wchip{min-height:2.125rem;border-radius:var(--r-sm);background:var(--surface);box-shadow:inset 0 0 0 1px var(--line);font-size:var(--fs-footnote);color:var(--ink2);font-weight:500}
 .wchip.on{background:var(--accent-fill);color:var(--on-accent);box-shadow:none}
 .wchip.cur:not(.on){box-shadow:inset 0 0 0 1.5px var(--accent)}
 .cf-actions{display:flex;justify-content:flex-end;gap:var(--sp-2);position:sticky;bottom:calc(-1 * var(--sp-5));background:var(--surface-raised);padding:var(--sp-3) 0 var(--sp-1);margin-top:var(--sp-1)}

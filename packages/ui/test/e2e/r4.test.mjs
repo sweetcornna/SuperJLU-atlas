@@ -408,7 +408,8 @@ test('UI4-P2-5 通知正文 iframe 是独立文档：正文字号按根字号倍
  *   - 重叠：不同元素的文字字身框（行中线 ± 半个字号）在宽、高上都相交超过 2px（同一固定层 / 内容区内比较）；
  * 以及 tab 内容区横向溢出。ALLOW 里是逐个选择器的豁免与理由（回复里也列出）。
  */
-function reflowAudit(ALLOW) {
+function reflowAudit(opts) {
+  const { allow: ALLOW, scope = '.main .tabview:not([hidden]) *, .tabbar *, .sidebar *' } = Array.isArray(opts) ? { allow: opts } : opts;
   const allowed = el => ALLOW.some(s => el.closest(s));
   // content-visibility:auto 的屏外区块不排版（成绩页按学期分块），先展开再量
   for (const e of document.querySelectorAll('.tabview:not([hidden]) *')) if (getComputedStyle(e).contentVisibility === 'auto') e.style.contentVisibility = 'visible';
@@ -418,7 +419,7 @@ function reflowAudit(ALLOW) {
   const hiddenVisually = el => { for (let e = el; e && e !== document.body; e = e.parentElement) { const cs = getComputedStyle(e); if (cs.clipPath === 'inset(50%)' || (e.offsetWidth <= 1 && e.offsetHeight <= 1)) return true; } return false; };
   const visible = el => el.getClientRects().length && !el.closest('[hidden],[aria-hidden="true"],.vh,svg,.layer:not([data-top])') && getComputedStyle(el).visibility !== 'hidden' && !hiddenVisually(el);
   const texts = [];
-  for (const el of document.querySelectorAll('.main .tabview:not([hidden]) *, .tabbar *, .sidebar *')) {
+  for (const el of document.querySelectorAll(scope)) {
     if (!visible(el)) continue;
     const nodes = [...el.childNodes].filter(n => n.nodeType === 3 && n.textContent.trim());
     if (nodes.length) texts.push({ el, nodes });
@@ -450,6 +451,66 @@ function reflowAudit(ALLOW) {
   for (const sp of document.querySelectorAll('.tabview:not([hidden]) .stack-page:not([hidden])')) if (sp.scrollWidth > sp.clientWidth + 1) overflow.push(name(sp) + ' 横向溢出 ' + (sp.scrollWidth - sp.clientWidth) + 'px');
   return { checked: texts.length, truncated: [...new Set(truncated)], overlap: [...new Set(overlap)], overflow };
 }
+
+// 覆盖层与子页面：课程详情、登录、通知详情、考试列表。夹具里的名字都短，所以先把会被截断的标题改成超长文本再量（UI4-P2-5）
+test('UI4-P2-5 200% 文字 × 320×568：覆盖层与子页面（课程详情 / 登录 / 通知详情 / 考试），标题超长也不截断不重叠', async () => {
+  const view = { viewport: { width: 320, height: 568 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true };
+  const LONG = '数据结构与算法分析（含课程设计、上机实验与期末大作业，跨学院联合开设）';
+  const lengthen = page => page.evaluate(L => {
+    for (const e of document.querySelectorAll('.layer[data-top] .sheet-head h2, .exam-title, .nchan-text .note, .fact dd, .safehtml-link-text, .ndetail-head h1')) e.textContent = L;
+  }, LONG);
+  const problems = [];
+  const audit = async (page, tag, scope) => {
+    await settled(page);
+    await lengthen(page);
+    const r = await page.evaluate(reflowAudit, { allow: REFLOW_ALLOW, scope });
+    if (process.env.SJ_SHOTS_200) await page.screenshot({ path: `${process.env.SJ_SHOTS_200}/text200-android-${tag}.png` });
+    assert.ok(r.checked > 3, tag + ' 检查的文字太少');
+    for (const x of [...r.overflow, ...r.truncated, ...r.overlap]) problems.push(tag + ': ' + x);
+  };
+  {
+    const { page, ctx, diag } = await open(browser, srv.url, { platform: 'android', extra: 'textScale=2' }, view);
+    await page.locator('.course').first().click();
+    await page.waitForSelector('.layer[data-top] .course-detail');
+    await audit(page, 'course-detail', '.layer[data-top] *');
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => { location.hash = '#/notices'; });
+    await page.locator('.nrow-btn').first().click();
+    await page.waitForSelector('.stack-page.pushed .ndetail-head h1');
+    await audit(page, 'notice-detail', '.main .tabview:not([hidden]) .stack-page.pushed *');
+    await page.evaluate(() => { location.hash = '#/more'; });
+    await page.locator('.tabview[data-tab="more"] button', { hasText: '考试' }).first().click();
+    await page.waitForSelector('.exam-title');
+    await audit(page, 'exams-long', '.main .tabview:not([hidden]) *');
+    await clean(diag);
+    await ctx.close();
+  }
+  {
+    const { page, ctx, diag } = await open(browser, srv.url, { platform: 'android', seed: 'empty', extra: 'textScale=2' }, view);
+    await page.evaluate(() => { location.hash = '#/more'; });
+    await page.locator('.account-card button', { hasText: '登录' }).click();
+    await page.waitForSelector('.layer[data-top] .login');
+    await audit(page, 'login', '.layer[data-top] *');
+    await clean(diag);
+    await ctx.close();
+  }
+  assert.deepEqual(problems, []);
+});
+
+test('UI4-P2-5 课表表头：大字号只在网格窄时缩写成「一」「26」，宽桌面仍是「周一」「10/26」', async () => {
+  const head = page => page.evaluate(() => [...document.querySelectorAll('.wk-grid .hcell:not(.corner)')].slice(0, 2).map(h => h.innerText.replace(/\s+/g, ' ').trim()));
+  const wide = await open(browser, srv.url, { platform: 'windows', extra: 'textScale=1.4' }, { viewport: { width: 1280, height: 800 } });
+  await wide.page.waitForSelector('.wk-grid .hcell');
+  assert.equal(await wide.page.evaluate(() => document.documentElement.hasAttribute('data-big-text')), true);
+  assert.deepEqual(await head(wide.page), ['周一 10/26', '周二 今天']);
+  await wide.ctx.close();
+  const narrow = await open(browser, srv.url, { platform: 'android', extra: 'textScale=2' }, { viewport: { width: 320, height: 568 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  await narrow.page.waitForSelector('.wk-grid .hcell');
+  assert.deepEqual(await head(narrow.page), ['一 26', '二 27']);
+  await clean(narrow.diag);
+  await narrow.ctx.close();
+});
+
 // 豁免（理由见回复「200% 审计白名单」）：课表网格属于二维时间表（WCAG 1.4.10 例外），课块内名称/地点按格子大小截断，完整信息在课块的可访问名称与点开的课程详情里
 const REFLOW_ALLOW = ['.wk-grid .course'];
 

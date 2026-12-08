@@ -47,6 +47,7 @@ html[data-reduce-motion] .ibtn.spin .icon{animation:none} /* 减少动态效果�
 .nchan+.nchan{border-top:var(--bw-hairline) solid var(--line)}
 .nchan-text{flex:1;min-width:0;display:flex;flex-direction:column}
 .nchan-text .note{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+html[data-big-text] .nchan-text .note{white-space:normal}
 .nchan label{flex:1;min-width:0}
 .nsub-form{display:flex;flex-direction:column;gap:var(--sp-3);padding:var(--sp-4)}
 html[data-form=desktop] .nsub-form{flex-direction:row;align-items:flex-end;flex-wrap:wrap}

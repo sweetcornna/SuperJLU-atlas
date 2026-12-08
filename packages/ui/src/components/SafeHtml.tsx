@@ -10,6 +10,7 @@ import { DROP_TAGS, FRAME_SANDBOX, NEUTRAL_PREFIX, frameCss, neutralizeAttrs, sa
 import { scheme } from '../app/theme.ts';
 import { info } from '../app/context.ts';
 import { textSize } from '../app/fontScale.ts';
+import { hostScale } from '../app/textScale.ts';
 
 export interface SafeHtmlProps {
   html: string;
@@ -88,7 +89,7 @@ export function SafeHtml({ html, images = [], loadImage, onLink, title = '正文
 
   // 主题或字号变化时重新注入样式（iframe 是独立文档，rem 不跟父页走：正文 1× 时 15px，按父页根字号的倍率换算成像素传进去；UI4-P2-5）
   const theme = scheme.value;
-  const scale = textSize.value + ':' + String((info.value as { textScale?: unknown }).textScale ?? '');
+  const scale = textSize.value + ':' + hostScale(info.value);
   useEffect(() => { applyStyle(); }, [theme, srcdoc, scale]);
 
   function applyStyle() {
