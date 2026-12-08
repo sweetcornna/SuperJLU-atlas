@@ -13,6 +13,8 @@ gboolean autostart_enabled(const char *path)
     g_autoptr(GKeyFile) file = g_key_file_new();
     if (!g_key_file_load_from_file(file, path, G_KEY_FILE_NONE, NULL))
         return FALSE;
+    if (g_key_file_get_boolean(file, G_KEY_FILE_DESKTOP_GROUP, G_KEY_FILE_DESKTOP_KEY_HIDDEN, NULL))
+        return FALSE;
     g_autofree char *exec = g_key_file_get_string(file, G_KEY_FILE_DESKTOP_GROUP,
         G_KEY_FILE_DESKTOP_KEY_EXEC, NULL);
     g_auto(GStrv) argv = NULL;

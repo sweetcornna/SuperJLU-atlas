@@ -13,6 +13,8 @@
 #define PORTAL_NOTIFICATION "org.freedesktop.portal.Notification"
 #define GTK_NOTIFICATIONS "org.gtk.Notifications"
 #define GTK_NOTIFICATIONS_PATH "/org/gtk/Notifications"
+#define FDO_NOTIFICATIONS "org.freedesktop.Notifications"
+#define FDO_NOTIFICATIONS_PATH "/org/freedesktop/Notifications"
 
 typedef struct Desktop Desktop;
 typedef void (*HostEvent)(JsonObject *, gpointer);
@@ -78,8 +80,12 @@ gboolean storage_desktop_open(DesktopStorage *, GError **);
 void storage_desktop_close(DesktopStorage *);
 G_DEFINE_AUTO_CLEANUP_CLEAR_FUNC(DesktopStorage, storage_desktop_close)
 JsonNode *storage_publication_read(const DesktopStorage *, gboolean widget);
+gboolean storage_plan_write(const DesktopStorage *, JsonNode *, GError **);
 gboolean notification_time(JsonObject *, GTimeZone *, gint64 *when);
+gboolean notification_expired(JsonObject *, GTimeZone *, gint64 now);
 gboolean storage_record_notification(const DesktopStorage *, const char *app_id, const char *id, GError **);
+JsonNode *storage_fdo_journal(const DesktopStorage *, GDBusConnection *, const char *owner);
+gboolean storage_save_fdo_journal(const DesktopStorage *, JsonNode *, GError **);
 void storage_reconcile_notifications(const DesktopStorage *);
 gboolean storage_withdraw_notifications(const DesktopStorage *, GError **);
 void desktop_publications_changed(Desktop *, gboolean widget);

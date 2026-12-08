@@ -22,6 +22,13 @@ int main(void)
     g_assert_no_error(error);
     g_autofree char *expected = g_strdup_printf("\"%s/Super JLU 100%%%%.AppImage\" --background", config);
     g_assert_cmpstr(exec, ==, expected);
+    g_key_file_set_boolean(file, G_KEY_FILE_DESKTOP_GROUP, G_KEY_FILE_DESKTOP_KEY_HIDDEN, TRUE);
+    g_assert_true(g_key_file_save_to_file(file, path, &error));
+    g_assert_no_error(error);
+    g_assert_false(autostart_enabled(path));
+    g_assert_true(autostart_set(path, TRUE, &error));
+    g_assert_no_error(error);
+    g_assert_true(autostart_enabled(path));
     g_assert_true(autostart_set(path, FALSE, &error));
     g_assert_no_error(error);
     g_assert_false(autostart_enabled(path));

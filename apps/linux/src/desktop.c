@@ -50,19 +50,19 @@ struct Desktop {
     WallClock *clock;
     JsonObject *snapshot;
     char *widget_token, *plan_token;
+    char *notifications_owner;
     gint64 generation;
     GPtrArray *scheduled;
-    GHashTable *sent;
     GQueue events;
     GQueue info_requests;
     GdkContentProvider *clipboard_content;
     GCancellable *portal_cancel;
-    guint portal_sub, notifications_watch, gtk_notifications_watch, clipboard_timer;
+    guint portal_sub, notifications_watch, notifications_action, gtk_notifications_watch, clipboard_timer;
     StorageWatch *storage_watch;
     gint64 tray_change, refresh_at;
     guint portal_scheme;
     guint probes;
-    gboolean notifications, gtk_notifications, tray_capability, ready, core_ready;
+    gboolean gtk_notifications, tray_capability, ready, core_ready;
     gboolean flatpak, portal_notifications, portal_denied;
     gboolean text_scaling, color_setting;
     gboolean ui_dark, user_chrome;
@@ -206,11 +206,19 @@ static void portal_changed(GDBusConnection *bus G_GNUC_UNUSED, const char *sende
 
 static gboolean notifications_available(Desktop *desktop)
 {
-    return desktop->flatpak ? desktop->portal_notifications : desktop->notifications || desktop->gtk_notifications;
+    return desktop->flatpak ? desktop->portal_notifications : desktop->notifications_owner || desktop->gtk_notifications;
 }
+
+static void arm_clock(Desktop *desktop);
 
 enum { PROBE_GTK = 1, PROBE_FREEDESKTOP = 2, PROBE_TRAY = 4, PROBE_PORTAL = 8, PROBE_ALL = 15 };
 typedef struct { HostReply reply; gpointer data; } InfoRequest;
+
+static gboolean ready_for_reminders(Desktop *desktop)
+{
+    guint native_probes = PROBE_GTK | PROBE_FREEDESKTOP;
+    return notifications_available(desktop) && (desktop->flatpak || (desktop->probes & native_probes) == native_probes);
+}
 
 gboolean desktop_defer_info(Desktop *desktop, HostReply reply, gpointer data)
 {
@@ -244,62 +252,111 @@ static void tray_probed(gpointer data)
         simple_event(desktop, "resume");
 }
 
-static void notification_status(Desktop *desktop, const char *name, gboolean owned)
+static void notification_status(Desktop *desktop, const char *name, const char *owner)
 {
     gboolean available = notifications_available(desktop);
     gboolean gtk = g_str_equal(name, GTK_NOTIFICATIONS);
-    if (gtk) desktop->gtk_notifications = owned;
-    else desktop->notifications = owned;
+    if (gtk) {
+        desktop->gtk_notifications = owner != NULL;
+    } else {
+        g_free(desktop->notifications_owner);
+        desktop->notifications_owner = g_strdup(owner);
+    }
     capability_probed(desktop, gtk ? PROBE_GTK : PROBE_FREEDESKTOP);
+    arm_clock(desktop);
     if (available != notifications_available(desktop))
         simple_event(desktop, "resume");
 }
 
 static void notify_owner(GDBusConnection *connection G_GNUC_UNUSED, const char *name,
-                         const char *owner G_GNUC_UNUSED, gpointer data)
+                         const char *owner, gpointer data)
 {
-    notification_status(data, name, TRUE);
+    notification_status(data, name, owner);
 }
 
 static void notify_gone(GDBusConnection *connection G_GNUC_UNUSED, const char *name, gpointer data)
 {
-    notification_status(data, name, FALSE);
+    notification_status(data, name, NULL);
 }
 
-static void send_dbus_notification(Desktop *desktop, const DesktopStorage *storage,
-                                const char *id, GVariant *payload, HostReply reply, gpointer data)
+static gboolean send_dbus_notification(Desktop *desktop, const DesktopStorage *storage,
+                                       const char *id, GVariant *fields, GError **error)
 {
     gboolean portal = desktop->flatpak;
     const char *app_id = portal ? NULL : g_application_get_application_id(G_APPLICATION(desktop->app));
-    g_autoptr(GVariant) fields = g_variant_ref_sink(payload);
-    g_autoptr(GError) error = NULL;
-    if (!storage_record_notification(storage, app_id, id, &error)) {
-        if (reply)
-            reply(NULL, error, data);
-        else
-            g_warning("SuperJLU notification journal: %s", error->message);
-        return;
-    }
     // Keep the store lock until the notification service has handled the submission.
-    GVariant *args = portal ? g_variant_new("(s@a{sv})", id, g_variant_ref(fields)) :
-        g_variant_new("(ss@a{sv})", app_id, id, g_variant_ref(fields));
+    GVariant *args = portal ? g_variant_new("(s@a{sv})", id, fields) :
+        g_variant_new("(ss@a{sv})", app_id, id, fields);
     g_autoptr(GVariant) response = g_dbus_connection_call_sync(desktop->bus,
         portal ? PORTAL : GTK_NOTIFICATIONS, portal ? PORTAL_PATH : GTK_NOTIFICATIONS_PATH,
         portal ? PORTAL_NOTIFICATION : GTK_NOTIFICATIONS, "AddNotification", args,
-        G_VARIANT_TYPE_UNIT, G_DBUS_CALL_FLAGS_NONE, 3000, NULL, &error);
-    if (response) {
-        if (portal)
-            desktop->portal_denied = FALSE;
-        if (reply)
-            reply(NULL, NULL, data);
+        G_VARIANT_TYPE_UNIT, G_DBUS_CALL_FLAGS_NONE, 3000, NULL, error);
+    return response && storage_record_notification(storage, app_id, id, error);
+}
+
+static gboolean send_fdo_notification(Desktop *desktop, const DesktopStorage *storage,
+                                      const char *id, const char *title, const char *body,
+                                      const char *target, GError **error)
+{
+    const char *owner = desktop->notifications_owner;
+    g_autoptr(JsonNode) journal = storage_fdo_journal(storage, desktop->bus, owner);
+    JsonObject *ids = node_object(member(node_object(journal), "ids"));
+    guint replaces = (guint)node_int(member(node_object(member(ids, id)), "number"));
+    g_autofree char *label = g_key_file_get_string(desktop->labels, "Tray", "Open", NULL);
+    const char *actions[] = {"default", label, NULL};
+    g_autofree char *text = g_markup_escape_text(body ? body : "", -1);
+    GVariantBuilder hints;
+    g_variant_builder_init(&hints, G_VARIANT_TYPE_VARDICT);
+    g_variant_builder_add(&hints, "{sv}", "desktop-entry", g_variant_new_string(APP_ID));
+    g_autoptr(GVariant) response = g_dbus_connection_call_sync(desktop->bus, owner, FDO_NOTIFICATIONS_PATH,
+        FDO_NOTIFICATIONS, "Notify", g_variant_new("(susss^as@a{sv}i)", "SuperJLU", replaces, APP_ID,
+            title, text, actions, g_variant_builder_end(&hints), -1),
+        G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 3000, NULL, error);
+    if (!response)
+        return FALSE;
+    guint number;
+    g_variant_get(response, "(u)", &number);
+    JsonObject *receipt = json_object_new();
+    json_object_set_int_member(receipt, "number", number);
+    json_object_set_string_member(receipt, "target", target);
+    json_object_set_object_member(ids, id, receipt);
+    return storage_save_fdo_journal(storage, journal, error);
+}
+
+static void notification_action(GDBusConnection *bus, const char *sender,
+    const char *path G_GNUC_UNUSED, const char *iface G_GNUC_UNUSED, const char *signal,
+    GVariant *args, gpointer data)
+{
+    Desktop *desktop = data;
+    gboolean activation = g_str_equal(signal, "ActivationToken");
+    if (g_strcmp0(sender, desktop->notifications_owner) ||
+        (!activation && !g_str_equal(signal, "ActionInvoked")))
         return;
+    guint number;
+    const char *action;
+    g_variant_get(args, "(u&s)", &number, &action);
+    if (!activation && !g_str_equal(action, "default"))
+        return;
+    g_auto(DesktopStorage) storage = {.lock = -1, .generation = -1};
+    if (!storage_desktop_open(&storage, NULL))
+        return;
+    g_autoptr(JsonNode) journal = storage_fdo_journal(&storage, bus, sender);
+    JsonObject *ids = node_object(member(node_object(journal), "ids"));
+    JsonObjectIter iter;
+    JsonNode *value;
+    json_object_iter_init(&iter, ids);
+    while (json_object_iter_next(&iter, NULL, &value)) {
+        JsonObject *receipt = node_object(value);
+        if (node_int(member(receipt, "number")) == number) {
+            if (activation) {
+                gtk_window_set_startup_id(desktop->window, action);
+            } else {
+                const char *target = node_string(member(receipt, "target"));
+                g_action_group_activate_action(G_ACTION_GROUP(desktop->app), "open-link", g_variant_new_string(target));
+            }
+            break;
+        }
     }
-    g_autofree char *name = g_dbus_error_get_remote_error(error);
-    gboolean denied = g_strcmp0(name, "org.freedesktop.portal.Error.NotAllowed") == 0 ||
-        g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_ACCESS_DENIED);
-    desktop->portal_denied |= portal && denied;
-    if (reply)
-        host_fail(reply, data, denied ? DENIED : IO, error->message);
 }
 
 static void portal_notification_probe(GObject *source, GAsyncResult *result, gpointer data)
@@ -310,32 +367,32 @@ static void portal_notification_probe(GObject *source, GAsyncResult *result, gpo
     if (!g_cancellable_is_cancelled(cancel)) {
         probe->desktop->portal_notifications = response != NULL;
         capability_probed(probe->desktop, PROBE_PORTAL);
+        arm_clock(probe->desktop);
     }
 }
 
-static void show_notification(Desktop *desktop, const DesktopStorage *storage,
-                              JsonObject *spec, HostReply reply, gpointer data)
+static gboolean notification_denied(const GError *error)
 {
-    const char *expires_at = node_string(member(spec, "expiresAt"));
-    if (expires_at) {
-        g_autoptr(GTimeZone) zone = g_time_zone_new_identifier("Asia/Shanghai");
-        g_autoptr(GDateTime) expiry = g_date_time_new_from_iso8601(expires_at, zone);
-        if (expiry && g_date_time_to_unix_usec(expiry) <= g_get_real_time()) {
-            if (reply)
-                reply(NULL, NULL, data);
-            return;
-        }
-    }
+    g_autofree char *name = g_dbus_error_get_remote_error(error);
+    return g_strcmp0(name, "org.freedesktop.portal.Error.NotAllowed") == 0 ||
+        g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_ACCESS_DENIED);
+}
+
+static gboolean show_notification(Desktop *desktop, const DesktopStorage *storage,
+                                  JsonObject *spec, GError **error)
+{
     const char *id = node_string(member(spec, "id"));
     const char *title = node_string(member(spec, "title"));
     const char *body = node_string(member(spec, "body"));
     const char *link = node_string(member(spec, "deepLink"));
     g_autofree char *default_title = g_key_file_get_string(desktop->labels, "Notification", "DefaultTitle", NULL);
+    if (!title)
+        title = default_title;
     const char *target = link && g_str_has_prefix(link, "superjlu://") ? link : "";
     if (desktop->flatpak || desktop->gtk_notifications) {
         GVariantBuilder fields;
         g_variant_builder_init(&fields, G_VARIANT_TYPE_VARDICT);
-        g_variant_builder_add(&fields, "{sv}", "title", g_variant_new_string(title ? title : default_title));
+        g_variant_builder_add(&fields, "{sv}", "title", g_variant_new_string(title));
         if (body)
             g_variant_builder_add(&fields, "{sv}", "body", g_variant_new_string(body));
         g_variant_builder_add(&fields, "{sv}", "default-action", g_variant_new_string("app.open-link"));
@@ -345,19 +402,20 @@ static void show_notification(Desktop *desktop, const DesktopStorage *storage,
             g_autoptr(GVariant) serialized = g_icon_serialize(icon);
             g_variant_builder_add(&fields, "{sv}", "icon", serialized);
         }
-        send_dbus_notification(desktop, storage, id, g_variant_builder_end(&fields), reply, data);
-        return;
+        if (send_dbus_notification(desktop, storage, id, g_variant_builder_end(&fields), error)) {
+            desktop->portal_denied = FALSE;
+            return TRUE;
+        }
+        if (desktop->flatpak) {
+            desktop->portal_denied |= notification_denied(*error);
+            return FALSE;
+        }
+        g_autofree char *name = g_dbus_error_get_remote_error(*error);
+        if (!desktop->notifications_owner || g_strcmp0(name, GTK_NOTIFICATIONS ".Error.InvalidApp"))
+            return FALSE;
+        g_clear_error(error);
     }
-    g_autoptr(GNotification) notification = g_notification_new(title ? title : default_title);
-    g_autoptr(GIcon) icon = g_themed_icon_new(APP_ID);
-    g_notification_set_icon(notification, icon);
-    if (body)
-        g_notification_set_body(notification, body);
-    g_notification_set_default_action_and_target(notification, "app.open-link", "s", target);
-    g_application_send_notification(G_APPLICATION(desktop->app), id, notification);
-    g_hash_table_add(desktop->sent, g_strdup(id));
-    if (reply)
-        reply(NULL, NULL, data);
+    return send_fdo_notification(desktop, storage, id, title, body, target, error);
 }
 
 typedef struct { JsonObject *spec; gint64 when; } Notice;
@@ -376,21 +434,25 @@ static gint64 earlier(gint64 first, gint64 second)
 static void arm_clock(Desktop *desktop)
 {
     gint64 next = earlier(desktop->tray_change, desktop->refresh_at);
-    for (guint i = 0; i < desktop->scheduled->len; i++) {
-        Notice *notice = desktop->scheduled->pdata[i];
-        next = earlier(next, notice->when);
+    if (ready_for_reminders(desktop)) {
+        for (guint i = 0; i < desktop->scheduled->len; i++) {
+            Notice *notice = desktop->scheduled->pdata[i];
+            next = earlier(next, notice->when);
+        }
     }
     wall_clock_arm(desktop->clock, next);
 }
 
-static void load_schedule(Desktop *desktop, JsonArray *specs, gint64 now)
+static void load_schedule(Desktop *desktop, JsonObject *plan, gint64 now)
 {
     g_ptr_array_set_size(desktop->scheduled, 0);
+    JsonArray *specs = node_array(member(plan, "content"));
+    gboolean legacy = !member(plan, "delivered");
     g_autoptr(GTimeZone) zone = g_time_zone_new_identifier("Asia/Shanghai");
     for (guint i = 0; specs && i < json_array_get_length(specs); i++) {
         JsonObject *spec = node_object(arg(specs, i));
         gint64 when;
-        if (notification_time(spec, zone, &when) && when > now) {
+        if (notification_time(spec, zone, &when) && (!legacy || when > now)) {
             Notice *notice = g_new(Notice, 1);
             *notice = (Notice){json_object_ref(spec), when};
             g_ptr_array_add(desktop->scheduled, notice);
@@ -673,8 +735,7 @@ static void update_tray(Desktop *desktop, gint64 now)
              g_date_time_get_day_of_year(local_now) != g_date_time_get_day_of_year(local_start)) ?
             g_date_time_format(local_start, "%m-%d ") : NULL;
         g_autofree char *summary = g_strconcat(label, " · ", day ? day : "", title,
-            place && *place ? " · " : "", place ? place : "",
-            expires <= now ? "\n打开 SuperJLU 更新课表" : "", NULL);
+            place && *place ? " · " : "", place ? place : "", NULL);
         tray_publish(desktop->tray, summary);
         desktop->tray_change = current ? g_date_time_to_unix_usec(ends) : begins_at;
         return;
@@ -695,22 +756,11 @@ static gint64 refresh_at(Desktop *desktop, gint64 now)
         node_string(member(desktop->snapshot, "coveredThrough")));
 }
 
-static void withdraw_native_notifications(Desktop *desktop)
-{
-    GHashTableIter notices;
-    gpointer id;
-    g_hash_table_iter_init(&notices, desktop->sent);
-    while (g_hash_table_iter_next(&notices, &id, NULL))
-        g_application_withdraw_notification(G_APPLICATION(desktop->app), id);
-    g_hash_table_remove_all(desktop->sent);
-}
-
-static void reconcile_publications(Desktop *desktop, const DesktopStorage *storage, gint64 now)
+static JsonNode *reconcile_publications(Desktop *desktop, const DesktopStorage *storage, gint64 now)
 {
     gboolean changed = desktop->generation != storage->generation;
     if (changed) {
         desktop->generation = storage->generation;
-        withdraw_native_notifications(desktop);
         if (storage->generation >= 0)
             storage_reconcile_notifications(storage);
     }
@@ -732,8 +782,9 @@ static void reconcile_publications(Desktop *desktop, const DesktopStorage *stora
     if (g_strcmp0(desktop->plan_token, token)) {
         g_free(desktop->plan_token);
         desktop->plan_token = g_strdup(token);
-        load_schedule(desktop, node_array(member(saved, "content")), now);
+        load_schedule(desktop, saved, now);
     }
+    return g_steal_pointer(&plan);
 }
 
 static void clock_tick(gboolean changed, gpointer data)
@@ -743,13 +794,46 @@ static void clock_tick(gboolean changed, gpointer data)
     g_autoptr(GError) error = NULL;
     gboolean opened = storage_desktop_open(&storage, &error);
     gint64 now = g_get_real_time();
-    reconcile_publications(desktop, &storage, now);
-    for (guint i = desktop->scheduled->len; opened && i > 0; i--) {
+    g_autoptr(JsonNode) plan = reconcile_publications(desktop, &storage, now);
+    JsonObject *saved = node_object(plan);
+    g_autoptr(GTimeZone) zone = g_time_zone_new_identifier("Asia/Shanghai");
+    gboolean consumed = FALSE;
+    guint due = opened && ready_for_reminders(desktop) ? desktop->scheduled->len : 0;
+    for (guint i = due; i > 0; i--) {
         Notice *notice = desktop->scheduled->pdata[i - 1];
-        if (notice->when <= now) {
-            if (notifications_available(desktop))
-                show_notification(desktop, &storage, notice->spec, NULL, NULL);
-            g_ptr_array_remove_index_fast(desktop->scheduled, i - 1);
+        if (!notice->when || notice->when > now)
+            continue;
+        if (!notification_expired(notice->spec, zone, g_get_real_time())) {
+            g_autoptr(GError) delivery_error = NULL;
+            if (!show_notification(desktop, &storage, notice->spec, &delivery_error)) {
+                // Leave the rejected entry pending for the next publication or launch.
+                notice->when = 0;
+                continue;
+            }
+            JsonObject *delivered = node_object(member(saved, "delivered"));
+            if (!delivered) {
+                delivered = json_object_new();
+                json_object_set_object_member(saved, "delivered", delivered);
+            }
+            json_object_set_boolean_member(delivered, node_string(member(notice->spec, "id")), TRUE);
+        }
+        g_ptr_array_remove_index_fast(desktop->scheduled, i - 1);
+        consumed = TRUE;
+    }
+    if (consumed) {
+        JsonArray *pending = json_array_new();
+        for (guint i = 0; i < desktop->scheduled->len; i++) {
+            Notice *notice = desktop->scheduled->pdata[i];
+            json_array_add_object_element(pending, json_object_ref(notice->spec));
+        }
+        json_object_set_array_member(saved, "content", pending);
+        g_autofree char *token = g_uuid_string_random();
+        json_object_set_string_member(saved, "token", token);
+        if (storage_plan_write(&storage, plan, &error)) {
+            g_free(desktop->plan_token);
+            desktop->plan_token = g_steal_pointer(&token);
+        } else {
+            g_warning("SuperJLU reminder plan: %s", error->message);
         }
     }
     update_tray(desktop, now);
@@ -768,7 +852,7 @@ void desktop_publications_changed(Desktop *desktop, gboolean widget)
     g_auto(DesktopStorage) storage = {.lock = -1, .generation = -1};
     g_autoptr(GError) error = NULL;
     storage_desktop_open(&storage, &error);
-    reconcile_publications(desktop, &storage, g_get_real_time());
+    g_autoptr(JsonNode) plan = reconcile_publications(desktop, &storage, g_get_real_time());
     arm_clock(desktop);
     /* Hidden windows can publish before the page is eligible for a painted frame. */
     if (widget)
@@ -877,7 +961,12 @@ void desktop_dispatch(Host *host, const char *op, JsonArray *args, HostReply rep
             host_fail(reply, data, CONFLICT, "Notification is based on an older store generation");
             return;
         }
-        show_notification(desktop, &storage, opts, reply, data);
+        g_autoptr(GTimeZone) zone = g_time_zone_new_identifier("Asia/Shanghai");
+        if (notification_expired(opts, zone, g_get_real_time()) ||
+            show_notification(desktop, &storage, opts, &error))
+            reply(NULL, NULL, data);
+        else
+            host_fail(reply, data, notification_denied(error) ? DENIED : IO, error->message);
     } else {
         host_fail(reply, data, UNSUPPORTED, "Operation unavailable on this Linux desktop");
     }
@@ -1157,7 +1246,11 @@ static void startup(GApplication *app, gpointer data)
         g_dbus_connection_call(desktop->bus, PORTAL, PORTAL_PATH, SETTINGS, "Read",
             g_variant_new("(ss)", APPEARANCE, "color-scheme"), G_VARIANT_TYPE("(v)"),
             G_DBUS_CALL_FLAGS_NONE, -1, desktop->portal_cancel, portal_read, read);
-        desktop->notifications_watch = g_bus_watch_name_on_connection(desktop->bus, "org.freedesktop.Notifications",
+        if (!desktop->flatpak)
+            desktop->notifications_action = g_dbus_connection_signal_subscribe(desktop->bus,
+                FDO_NOTIFICATIONS, FDO_NOTIFICATIONS, NULL, FDO_NOTIFICATIONS_PATH, NULL,
+                G_DBUS_SIGNAL_FLAGS_NONE, notification_action, desktop, NULL);
+        desktop->notifications_watch = g_bus_watch_name_on_connection(desktop->bus, FDO_NOTIFICATIONS,
             G_BUS_NAME_WATCHER_FLAGS_AUTO_START, notify_owner, notify_gone, desktop, NULL);
         desktop->gtk_notifications_watch = g_bus_watch_name_on_connection(desktop->bus, GTK_NOTIFICATIONS,
             G_BUS_NAME_WATCHER_FLAGS_AUTO_START, notify_owner, notify_gone, desktop, NULL);
@@ -1246,7 +1339,6 @@ static int command_line(GApplication *app, GApplicationCommandLine *command, gpo
 
 static void finish_quit(Desktop *desktop)
 {
-    withdraw_native_notifications(desktop);
     g_auto(DesktopStorage) storage = {.lock = -1, .generation = -1};
     g_autoptr(GError) error = NULL;
     if (storage_desktop_open(&storage, &error))
@@ -1282,7 +1374,7 @@ int desktop_run(Host *host, int argc, char **argv)
     g_autoptr(GtkApplication) app = gtk_application_new(host->testpage ? APP_ID ".Test" : APP_ID,
         G_APPLICATION_HANDLES_OPEN | G_APPLICATION_HANDLES_COMMAND_LINE);
     Desktop desktop = {.host = host, .flatpak = g_getenv("FLATPAK_ID") != NULL, .app = app, .scheduled = g_ptr_array_new_with_free_func(notice_free),
-        .generation = -1, .sent = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL)};
+        .generation = -1};
     host->desktop = &desktop;
     g_signal_connect(app, "startup", G_CALLBACK(startup), &desktop);
     g_signal_connect(app, "activate", G_CALLBACK(activate), &desktop);
@@ -1309,13 +1401,15 @@ int desktop_run(Host *host, int argc, char **argv)
     g_clear_pointer(&desktop.snapshot, json_object_unref);
     g_free(desktop.widget_token);
     g_free(desktop.plan_token);
+    g_free(desktop.notifications_owner);
     g_clear_object(&desktop.clipboard_content);
     g_ptr_array_unref(desktop.scheduled);
-    g_hash_table_unref(desktop.sent);
     if (desktop.portal_cancel) {
         g_cancellable_cancel(desktop.portal_cancel);
         g_object_unref(desktop.portal_cancel);
         g_dbus_connection_signal_unsubscribe(desktop.bus, desktop.portal_sub);
+        if (desktop.notifications_action)
+            g_dbus_connection_signal_unsubscribe(desktop.bus, desktop.notifications_action);
     }
     g_clear_handle_id(&desktop.notifications_watch, g_bus_unwatch_name);
     g_clear_handle_id(&desktop.gtk_notifications_watch, g_bus_unwatch_name);

@@ -20,9 +20,10 @@ if (!response.ok) throw Object.assign(new Error(response.error.message), respons
 - CSP 拦截外部嵌入内容。对到达原生导航策略的请求，HTTP(S) 外链交给 `GtkUriLauncher`，其他外部协议被忽略。右键菜单保留文本复制及编辑区的剪切、粘贴和全选。重载或 Web 进程终止后，启动遮罩和事件队列由新页面的 `ui.ready` 接管。
 - `clipboard.write` 的 `sensitive` 会添加可被剪贴板管理器识别的提示。`expireSeconds` 到期时只清理自己的内容，提示是否被采纳取决于桌面环境。
 - 读取首份 `info` 前等待通知名称和托盘注册的首轮 D-Bus 探测。通知服务可用时公开 `notifications` 和 `schedule-notifications`。在有会话总线的桌面上，宿主可以提前接收提醒计划。原生通知服务出现或退出后触发 `resume`。核心重新读取能力，Linux 前端适配器刷新「更多」中的能力入口。原生包的 `notify.permission` 反映桌面通知服务状态。Flatpak 通过公开的通知门户投递，`notify.permission` 返回 `default`，此时提醒设置可以保存。门户明确拒绝即时或定时通知时，后续 `notify.permission` 返回 `denied`，直至本进程收到成功投递回执。即时调用同时返回 `denied` 错误。旧版门户可能先应答再丢弃，回执只表示门户收到了请求。计划整体替换并返回登记数量与最晚提醒时间。[通知门户接口](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Notification.html)
-- `widget.publish` 校验版本 `2`。StatusNotifierItem 显示正在上或下一节课，跨日课程显示日期。课前提醒、上课起止和跨日续排共享一个 `CLOCK_REALTIME` 计时器。覆盖日期按北京时间计算，包含 `coveredThrough` 当天。到覆盖到期的零点或未来的 `termBoundary` 时通知核心刷新，先到的日期生效。覆盖过期、为 `null` 或缺省时，托盘显示「打开 SuperJLU 更新课表」。已知课次仍然显示。无覆盖日期时次日零点请求核心刷新。
-- 关闭窗口后应用驻留，提醒随应用运行。通过托盘、桌面启动器或 `Ctrl+,` 打开“后台设置”。原生包默认关闭登录时启动。开启后，通过 XDG autostart 启动隐藏窗口，恢复本地数据和课前提醒。后台设置会读取启动项的 `Exec`。目标被移走或失去执行权限后，设置显示为关闭。重新开启时，AppImage 登记当前的 `$APPIMAGE` 路径。Flatpak 的后台权限由桌面管理。
-- 托盘退出与 `Ctrl+Q` 先发 `pause`，等页面完成存储操作，包括 CAS 所需的读取和提交，再撤回已送达的通知。提醒计划保存在档案目录，进程退出时取消内存计时器，下次启动时续排未来的提醒。`ui.haptic`、`ui.setBadge`、`back.handled` 返回 `unsupported`。
+- GNOME Shell 找不到便携版的桌面条目并返回 `InvalidApp` 时，当次通知改由 `org.freedesktop.Notifications` 投递。宿主以原通知 ID 记录服务分配的数字 ID，供点击打开课表和撤回使用。[GNOME Shell 48 投递实现](https://github.com/GNOME/gnome-shell/blob/48.0/js/ui/notificationDaemon.js#L659-L676) · [桌面通知协议](https://specifications.freedesktop.org/notification/latest-single/#protocol)
+- `widget.publish` 校验版本 `2`。StatusNotifierItem 显示正在上或下一节课，跨日课程显示日期。课前提醒、上课起止和跨日续排共享一个 `CLOCK_REALTIME` 计时器。覆盖日期按北京时间计算，包含 `coveredThrough` 当天。到覆盖到期的零点或未来的 `termBoundary` 时通知核心刷新，先到的日期生效。没有正在上或即将上的课程时，覆盖过期、为 `null` 或缺省会显示「打开 SuperJLU 更新课表」。无覆盖日期时次日零点请求核心刷新。
+- 关闭窗口后应用驻留，提醒随应用运行。通过托盘、桌面启动器或 `Ctrl+,` 打开“后台设置”。原生包默认关闭登录时启动。开启后，通过 XDG autostart 启动隐藏窗口，恢复本地数据和课前提醒。启动项设有 `Hidden=true`、目标被移走或失去执行权限时，设置显示为关闭。重新开启时，AppImage 登记当前的 `$APPIMAGE` 路径。Flatpak 的后台权限由桌面管理。[XDG 自启动规范](https://specifications.freedesktop.org/autostart/latest/#hidden)
+- 托盘退出与 `Ctrl+Q` 先发 `pause`，等页面完成存储操作，包括 CAS 所需的读取和提交，再撤回已送达的通知。提醒计划保存在档案目录。应用重启时恢复待发计划，上课提醒仍以北京时间的下课时间为投递截止。`ui.haptic`、`ui.setBadge`、`back.handled` 返回 `unsupported`。
 
 ## HTTP 与 Secret Service
 
@@ -47,11 +48,12 @@ GTK、CLI 和 MCP 共用 Atlas 目录下的 `.store-lock`。写操作持独占�
 8. **S8**　`widget.publish` 和 `notify.schedule` 可带 `basis`。它取自 `store.getVersioned('core_state')` 的宿主修订号。原生在 `.store-lock` 内核对，不一致就返回 `conflict`。WebKit 和 JavaScriptCore 共用错误封包。快照和完整计划连同代次、来源修订落盘，省略 `basis` 时沿用 v1.3。无关写入以后原计划仍有效。代次变化使旧计划失效。Linux 在启动、文件监视回调和唤醒时以持久计划对账，进程内计时器的登记与读取计划同在一把锁内。
 9. **S9**　`clearAll` 只需要档案目录的文件访问权限，不读取包装密钥。带 SHA-256 校验的 `.store-generation` 原子保存代次高水位。清理先分配高水位加一，就算旧 `.store-profile` 的绑定或代次已经损坏，新修订也不会重用。损坏的旧绑定先移入隔离目录，随后随显式清理一并删除。
 10. **S10**　`.store-clearing` 在第一次删除前持久化清理代次和损坏绑定的隔离目标。活动档案、原生发布缓存、通知日志和隔离目录的清理范围固定。忘记账号先记下新档案代次与待提交密文的摘要，密文提交后再推进代次并清理。隔离先记下来源档和目标目录，再搬移密文。旧版导入只读；钥匙串迁移保留原条目。测试在这些步骤之间终止真实进程，重启后从应用自己写下的意图续跑。
-11. **S11**　监视器也跟踪清理标记的消失，已观察到同一代次的实例仍会收到完成事件。Flatpak 门户及原生 GTK 通知的可撤回 ID 先进入持久日志，投递和撤回都持同一把锁。系统确认撤回后才删除日志。直接使用 freedesktop 通知服务时，守护进程在接到发送请求后分配撤回 ID，GLib 负责同进程撤回。
+11. **S11**　监视器也跟踪清理标记的消失，已观察到同一代次的实例仍会收到完成事件。投递、保存撤回凭据和撤回都持同一把档案锁。Flatpak 门户和原生 GTK 服务使用字符串 ID。freedesktop 服务分配数字 ID，宿主一并记录会话总线和服务实例，撤回时用原来的服务实例与数字 ID。
 12. **S12**　失效的托盘和提醒缓存按当前档案代次重新加载。启动后的维护会处理原子写遗留的临时文件。删不掉的过期隔离档案写日志，在下次就绪或写入核心档案时再试，普通保存仍然提交。忘记账号和整档清理会把实际删除错误返回界面。
 13. **S13**　到点后重新拿档案锁，读取当前代次和完整计划，再投递提醒或更新托盘。清理和替换计划由同一把锁串行化。测试暂停桌面对文件事件的处理，确认外部进程清档后，到点仍能阻止旧提醒并移除旧托盘信息。
 14. **S14**　测试在真实 WebKit 文档中点击启动失败页的「重置本地数据…」和「确认重置」。截断密文与找不到旧密钥的两条路径都经正式桥调用 `store.clearAll`，并等待重载后的 `ui.ready`。
 15. **S15**　上课提醒的 `expiresAt` 是北京时间的下课时刻。Linux 在提交给桌面通知服务前核对截止时间，休眠唤醒或进程延迟时，已下课的提醒直接丢弃，仍在上课的照常投递。省略该字段的通知没有投递截止时间。
+16. **S16**　新计划在档案锁内与本机的持久待发计划按 `NotificationSpec.id` 核对。已到点的提醒需要同 ID 的待发记录且仍在投递期限内。收到桌面服务的成功回执后，从待发列表移走并记录已送达 ID。重新发布时保留新计划中尚未过期的已送达提醒，撤回其余已送达提醒。旧版缓存记录未来提醒，已到点条目的投递状态不可辨认，因此升级时从未来的提醒继续。
 
 `info().textScale` 读取 GNOME 的 `org.gnome.desktop.interface` 中的 `text-scaling-factor`。没有该设置时取 1。设置变化发出 `resume`，前端照常重读 `info`。发布快照、计划和通知 ID 是权限为 `0600` 的本机缓存，核心档案仍由 AES-GCM 加密。
 
@@ -73,6 +75,7 @@ apps/linux/tests/run.sh build-linux/superjlu /tmp/superjlu-online online
 apps/linux/tests/run.sh build-linux/superjlu /tmp/superjlu-ui acceptance
 apps/linux/tests/run.sh build-linux/superjlu /tmp/superjlu-r7-ui r7_ui
 apps/linux/tests/run.sh build-linux/superjlu /tmp/superjlu-r8 r8
+apps/linux/tests/run.sh build-linux/superjlu /tmp/superjlu-r9 r9
 SUPERJLU_SIMULATOR_BASE=http://127.0.0.1:18123 build-linux/superjlu
 ```
 

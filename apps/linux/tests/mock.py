@@ -12,6 +12,9 @@ from gi.repository import Gio, GLib
 
 root = Path(sys.argv[1]).resolve()
 fast_tray = '--fast-tray' in sys.argv[2:]
+gnome_appimage = '--gnome-appimage' in sys.argv[2:]
+freedesktop = 'org.freedesktop.Notifications'
+freedesktop_path = '/org/freedesktop/Notifications'
 
 class HTTP(http.server.BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
@@ -53,6 +56,9 @@ class HTTP(http.server.BaseHTTPRequestHandler):
         elif self.path == '/portal-case':
             case = root / 'portal-case'
             self.send(200, [], case.read_bytes() if case.exists() else b'')
+        elif self.path == '/notice-click':
+            bus.emit_signal(None, freedesktop_path, freedesktop, 'ActionInvoked', GLib.Variant('(us)', (42, 'default')))
+            self.send(200, [])
         elif self.path == '/tray':
             owner, item = (root / 'tray.txt').read_text().split()
             value = bus.call_sync(owner, item, 'org.freedesktop.DBus.Properties', 'Get',
@@ -95,6 +101,14 @@ interfaces = '''<node>
 <method name="AddNotification"><arg type="s" direction="in"/><arg type="s" direction="in"/>
 <arg type="a{sv}" direction="in"/></method>
 <method name="RemoveNotification"><arg type="s" direction="in"/><arg type="s" direction="in"/></method>
+</interface>
+<interface name="org.freedesktop.Notifications">
+<method name="Notify"><arg type="s" direction="in"/><arg type="u" direction="in"/>
+<arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/>
+<arg type="as" direction="in"/><arg type="a{sv}" direction="in"/><arg type="i" direction="in"/>
+<arg type="u" direction="out"/></method>
+<method name="CloseNotification"><arg type="u" direction="in"/></method>
+<signal name="ActionInvoked"><arg type="u"/><arg type="s"/></signal>
 </interface>
 <interface name="org.freedesktop.impl.portal.PermissionStore">
 <method name="Lookup"><arg type="s" direction="in"/><arg type="s" direction="in"/>
@@ -145,8 +159,21 @@ def invoke(connection, sender, path, interface, method, args, invocation):
         permission = (root / 'portal-case').read_text()
         entries = {} if permission in ('unknown', 'rejected') else {'io.github.sweetcornna.SuperJLU': [permission]}
         invocation.return_value(GLib.Variant('(a{sas}v)', (entries, GLib.Variant('y', 0))))
+    elif interface == freedesktop:
+        with (root / 'notifications.txt').open('a') as log:
+            if method == 'Notify':
+                assert args[5][0] == 'default', args.unpack()
+                log.write(f'Notify {args[3]}\n')
+            else:
+                log.write(f'CloseNotification {args[0]}\n')
+        invocation.return_value(GLib.Variant('(u)', (42,)) if method == 'Notify' else None)
     elif method in ('AddNotification', 'RemoveNotification'):
         case = root / 'portal-case'
+        if gnome_appimage and interface == 'org.gtk.Notifications' and method == 'AddNotification':
+            with (root / 'notifications.txt').open('a') as log:
+                log.write(f'INVALID_APP {args[1]}\n')
+            invocation.return_dbus_error('org.gtk.Notifications.Error.InvalidApp', 'Unknown application')
+            return
         if method == 'AddNotification' and case.exists() and case.read_text() in ('no', 'rejected', 'scheduled-rejected'):
             invocation.return_dbus_error('org.freedesktop.portal.Error.NotAllowed', 'Notifications disabled')
             return
@@ -197,6 +224,10 @@ for iface in Gio.DBusNodeInfo.new_for_xml(interfaces).interfaces:
         name, path = iface.name, '/org/freedesktop/impl/portal/PermissionStore'
     elif iface.name == 'org.gtk.Notifications':
         name, path = iface.name, '/org/gtk/Notifications'
+    elif iface.name == freedesktop:
+        if not gnome_appimage:
+            continue
+        name, path = freedesktop, freedesktop_path
     else:
         name, path = ('org.freedesktop.portal.Desktop' if iface.name.endswith('.Settings') else None), portal
     bus.register_object(path, iface, invoke, prop, None)
