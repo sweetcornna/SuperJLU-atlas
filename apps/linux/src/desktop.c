@@ -940,6 +940,8 @@ void desktop_dispatch(Host *host, const char *op, JsonArray *args, HostReply rep
         *action = (Action){reply, data};
         gdk_clipboard_read_text_async(clipboard, NULL, clipboard_read, action);
     } else if (g_str_equal(op, "notify.permission")) {
+        if (desktop->flatpak && node_bool(arg(args, 0)))
+            desktop->portal_denied = FALSE;
         reply_string(reply, data, desktop->flatpak ? (desktop->portal_denied ? "denied" : "default") :
             notifications_available(desktop) ? "granted" : "denied");
     } else if (notifications_available(desktop) && g_str_equal(op, "notify.show")) {

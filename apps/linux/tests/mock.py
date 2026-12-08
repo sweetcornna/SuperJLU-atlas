@@ -85,6 +85,8 @@ class HTTP(http.server.BaseHTTPRequestHandler):
         if self.path == '/result':
             (root / 'result.tmp').write_bytes(body)
             (root / 'result.tmp').rename(root / 'result.txt')
+        elif self.path == '/portal-allow':
+            (root / 'portal-case').write_text('yes')
         self.send(200, [], body)
 
     def log_message(self, *args):
@@ -174,7 +176,8 @@ def invoke(connection, sender, path, interface, method, args, invocation):
                 log.write(f'INVALID_APP {args[1]}\n')
             invocation.return_dbus_error('org.gtk.Notifications.Error.InvalidApp', 'Unknown application')
             return
-        if method == 'AddNotification' and case.exists() and case.read_text() in ('no', 'rejected', 'scheduled-rejected'):
+        if method == 'AddNotification' and case.exists() and case.read_text() in (
+                'no', 'rejected', 'scheduled-rejected', 'permission-restored'):
             invocation.return_dbus_error('org.freedesktop.portal.Error.NotAllowed', 'Notifications disabled')
             return
         with (root / 'notifications.txt').open('a') as log:
