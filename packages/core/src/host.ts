@@ -17,6 +17,7 @@ export interface HttpRequest {
   body?: string | null;              // base64
   timeoutMs: number;                 // 整体超时
   tlsFallback?: boolean;             // 允许原生走系统 TLS 栈的兼容路径（如 WinHTTP/HttpsURLConnection），默认 true
+  maxBytes?: number;                 // v1.1：宿主读取时限制解压后的响应字节数，超出以 {code:'io'} 失败；缺省 24 MiB
 }
 export interface HttpResponse {
   status: number;
@@ -75,7 +76,8 @@ export interface HostBridge {
     list(): Promise<string[]>;                 // 相对路径
     read(path: string): Promise<string | null>;// base64；.enc 文件由原生用旧主密钥(jlu-toolkit/storage-key)按 JLUT1 解密后返回明文
   };
-  image: { decodeGray(jpegOrPng: string): Promise<{ width: number; height: number; pixels: string /* base64 8-bit gray, row-major */ }> };
+  // v1.1：opts.mask='rgb-lt-50' 时三个原始颜色通道都 < 50 的像素输出 0、其余 255（与 v1 验证码掩码一致）；缺省输出灰度
+  image: { decodeGray(jpegOrPng: string, opts?: { mask?: 'rgb-lt-50' }): Promise<{ width: number; height: number; pixels: string /* base64 8-bit, row-major */ }> };
   open: { url(url: string, opts?: { preferInApp?: boolean }): Promise<void> };
   file: {
     save(f: { name: string; mime: string; data: string }): Promise<'saved' | 'shared' | 'cancelled'>;
