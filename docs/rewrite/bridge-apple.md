@@ -92,6 +92,7 @@ iOS App、Widget 和 macOS App 各自打包隐私清单。三者用系统单调�
 - S12 临时文件、坏快照和过期隔离归档属于维护。维护错误记日志，后续启动或正常维护时重试。用户主动重置或忘记账号时，删除失败经桥返回给用户。iOS 整档重置中的共享钥匙串快照删除按上文续跑。
 - S13 提交系统通知、处理通知回调和请求小组件刷新时核对当前档案代次，计划提醒也核对当前计划。托盘和 WidgetKit 提供时间线时重新读取快照。iOS App 按档案代次清理旧快照，钥匙串不可用时按上文续跑。
 - S14 XCTest 通过正式 WebKit 桥加载构建出的正式界面，触发不可解密时的启动失败，点击“确认重置”，确认旧资料与提醒清除并打开新页面。
+- S15 核心用下课时间填入课程提醒的 `expiresAt`。macOS 的本地通知请求没有系统过期字段，宿主将下课时间存入 `userInfo`。应用启动和收到 `NSWorkspace.didWakeNotification` 时撤下已到期的待投递与已投递提醒，保留仍有效的迟到请求。应用在前台收到到期提醒时抑制展示。iOS 本地通知由系统定时投递，无需额外处理。 [Apple 本地通知请求](https://developer.apple.com/documentation/usernotifications/unnotificationrequest)
 
 
 ## CLI 与 MCP

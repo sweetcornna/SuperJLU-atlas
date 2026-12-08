@@ -434,7 +434,7 @@ actor DiskStore {
         }
     }
 
-    func reconcileNotifications(_ plan: NotificationPlan, keep: Set<String>, observed: Set<String>,
+    func reconcileNotifications(_ plan: NotificationPlan, keep: Set<String>, observed: Set<String>, expired: Set<String>,
                                 remove: ([String]) -> Void) throws -> Bool {
         try withWriteLock {
             guard try matches(plan) else { return false }
@@ -443,10 +443,10 @@ actor DiskStore {
                 item.retired || item.epoch != plan.epoch || (item.plan != nil && !keep.contains(id))
             }
             let legacy = observed.filter { ledger[$0] == nil && !keep.contains($0) }
-            let ids = Set(obsolete.keys).union(legacy)
+            let ids = Set(obsolete.keys).union(legacy).union(expired)
             if !ids.isEmpty {
                 remove(Array(ids))
-                for id in obsolete.keys { ledger.removeValue(forKey: id) }
+                for id in ids { ledger.removeValue(forKey: id) }
                 try saveLedger(ledger)
             }
             return true
