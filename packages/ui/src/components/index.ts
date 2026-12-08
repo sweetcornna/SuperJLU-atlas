@@ -8,4 +8,4 @@ export { OverlayHost, openSheet, confirmDialog, openMenu, type MenuItem } from '
 export { ToastHost } from './Toast.tsx';
 export { TabBar, Sidebar, type NavItem } from './Nav.tsx';
 export { PageHeader } from './PageHeader.tsx';
-export { SafeHtml } from './SafeHtml.tsx';
+export { SafeHtml, type SafeHtmlProps } from './SafeHtml.tsx';

@@ -26,7 +26,7 @@ export function frameCss(v: Record<string, string>): string {
   return `:root{color-scheme:${v.scheme};--ink:${v.ink};--ink2:${v.ink2};--line:${v.line};--accent:${v.accent};--surface:${v.surface}}
 html{background:transparent}body{margin:0;color:var(--ink);font:15px/1.7 ${v.font};word-break:break-word;overflow-wrap:anywhere}
 h1,h2,h3,h4{font-family:${v.serif};font-weight:500;line-height:1.35;margin:1.2em 0 .5em}h1{font-size:1.4em}h2{font-size:1.25em}h3{font-size:1.1em}
-p,ul,ol,table,blockquote{margin:0 0 .9em}ul,ol{padding-left:1.4em}a{color:var(--accent);text-decoration:underline;text-underline-offset:2px}
+p,ul,ol,table,blockquote{margin:0 0 .9em}ul,ol{padding-left:1.4em}a{color:inherit}a[data-href]{color:var(--accent);text-decoration:underline;text-underline-offset:2px;cursor:pointer}
 img{max-width:100%;height:auto;border-radius:8px;display:block;margin:.6em 0}img[data-missing]{display:none}
 table{border-collapse:collapse;width:100%;font-size:.92em;display:block;overflow-x:auto}td,th{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
 blockquote{border-left:3px solid var(--line);padding-left:12px;color:var(--ink2)}hr{border:0;border-top:1px solid var(--line);margin:1.2em 0}

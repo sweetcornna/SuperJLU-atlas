@@ -233,3 +233,7 @@ html[data-platform=macos] .nav-sidebar .page-head{padding-top:14px;min-height:va
 .brand-mark{flex:none}
 .safehtml{display:block;width:100%;border:0;background:transparent;color-scheme:normal}
 .safehtml-loading{height:120px;border-radius:var(--r-md);background:var(--skeleton)}
+.safehtml-links{display:flex;flex-direction:column;gap:2px;margin-top:var(--sp-3);padding-top:var(--sp-3);border-top:var(--bw-hairline) solid var(--line)}
+.safehtml-link{display:flex;align-items:baseline;justify-content:space-between;gap:var(--sp-3);min-height:var(--hit);padding:var(--sp-1) var(--sp-2);border-radius:var(--r-md);color:var(--accent);text-align:left}
+.safehtml-link:hover{background:var(--hover)}
+.safehtml-link-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
