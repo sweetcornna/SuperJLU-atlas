@@ -25,8 +25,12 @@ int main(void)
     gint64 before = instant("2026-12-31T15:59:00Z");
     gint64 boundary = instant("2026-12-31T16:00:00Z");
     const char *generated = "2026-12-31T23:59:00+08:00";
-    g_assert_cmpint(wall_clock_refresh(before, generated, "2027-01-01"), ==, boundary);
-    g_assert_cmpint(wall_clock_refresh(boundary, generated, "2027-01-01"), ==, boundary + 12 * G_TIME_SPAN_DAY);
-    g_assert_cmpint(wall_clock_refresh(before, generated, "2027-02-01"), ==, boundary + 12 * G_TIME_SPAN_DAY);
+    g_assert_cmpint(wall_clock_refresh(before, generated, "2027-01-01", NULL), ==, boundary);
+    g_assert_cmpint(wall_clock_refresh(boundary, generated, "2027-01-01", NULL), ==, boundary + 12 * G_TIME_SPAN_DAY);
+    g_assert_cmpint(wall_clock_refresh(before, generated, "2027-02-01", NULL), ==, boundary + 12 * G_TIME_SPAN_DAY);
+    g_assert_cmpint(wall_clock_coverage_end("2026-12-31"), ==, boundary);
+    g_assert_cmpint(wall_clock_refresh(before, generated, NULL, "2026-12-31"), ==, boundary);
+    g_assert_cmpint(wall_clock_refresh(boundary, generated, NULL, "2026-12-31"), ==, boundary + G_TIME_SPAN_DAY);
+    g_assert_cmpint(wall_clock_refresh(before, generated, "2027-01-01", "2027-02-01"), ==, boundary);
     return 0;
 }

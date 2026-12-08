@@ -1,8 +1,15 @@
 (() => {
+  const listeners = new Set();
   const host = __superjluCreateHost(
     request => new Promise(resolve => __nativeRequest(JSON.stringify(request), resolve)).then(JSON.parse),
-    () => () => {},
+    listener => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
   );
+  globalThis.__hostEvent = event => {
+    for (const listener of listeners) listener(event);
+  };
   Object.defineProperty(globalThis, 'host', { value: host });
   let core;
   const pending = new Set();
@@ -24,11 +31,16 @@
   };
   globalThis.__start = async mcp => {
     try {
-      core = globalThis.SuperJLUCore.createSuperJLU(host, /*SIMULATOR_OPTIONS*/{});
+      core = globalThis.SuperJLUCore.createSuperJLU(host, {
+        .../*SIMULATOR_OPTIONS*/{},
+        ...(mcp && { mcpFiles: { getEnv: name => __localEnv(name) ?? undefined, readFile: async path => __localRead(path, false) } }),
+      });
       if (mcp) __readyForInput();
       else __finish(await core.cli.run(__argv, {
         out: text => __write(String(text), false),
         err: text => __write(String(text), true),
+        readFile: async path => __localRead(path, path === '-'),
+        writeFile: async (path, text) => __localWrite(path, text),
         prompt: async (question, secret) => {
           const line = __prompt(question, !!secret);
           if (line === null) throw new Error('EOF');

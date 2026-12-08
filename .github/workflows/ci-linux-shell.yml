@@ -21,7 +21,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             meson ninja-build libgtk-4-dev libwebkitgtk-6.0-dev libsoup-3.0-dev libsecret-1-dev \
             libjson-glib-dev libgnutls28-dev glib-networking gnome-keyring python3-keyring \
-            python3-cryptography python3-gi xvfb xauth x11-utils xdotool imagemagick fonts-noto-cjk \
+            python3-cryptography python3-gi gir1.2-atspi-2.0 xvfb xauth x11-utils xdotool xclip imagemagick fonts-noto-cjk \
             desktop-file-utils appstream rpm squashfs-tools librsvg2-common flatpak flatpak-builder
       - name: Build and verify native bridge
         run: |
@@ -37,6 +37,7 @@ jobs:
           trap 'sudo apparmor_parser -R "$RUNNER_TEMP/superjlu-ci.profile"' EXIT
           apps/linux/tests/run.sh build-linux-test/superjlu linux-test-results
           apps/linux/tests/run.sh build-linux-test/superjlu linux-test-results/online online
+          apps/linux/tests/run.sh build-linux-test/superjlu linux-test-results/acceptance acceptance
           test -f packages/ui/dist/linux-ci-sentinel
           grep -qx 'independent core build' packages/core/dist/core.iife.js
       - name: Build Linux packages and measure the release shell
@@ -103,6 +104,7 @@ jobs:
             linux-test-results/online/*.png
             linux-test-results/online/*.log
             linux-test-results/online/*.json
+            linux-test-results/acceptance/
             build-linux-test/meson-logs/testlog.txt
       - uses: actions/upload-artifact@v6
         with:

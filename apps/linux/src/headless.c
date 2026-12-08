@@ -2,6 +2,7 @@
 #include <jsc/jsc.h>
 #include <gio/gunixinputstream.h>
 #include <stdio.h>
+#include <errno.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -72,6 +73,52 @@ static void send_to_js(const char *json, gpointer data)
 static void native_request(const char *message, JSCValue *callback, Runner *runner)
 {
     host_envelope(runner->host, message, send_to_js, g_object_ref(callback));
+}
+
+static void deliver_event(JsonObject *object, gpointer data)
+{
+    Runner *runner = data;
+    g_autoptr(JsonNode) event = json_object_node(object);
+    g_autofree char *json = json_to_string(event, FALSE);
+    g_autoptr(JSCValue) callback = jsc_context_get_value(runner->context, "__hostEvent");
+    g_autoptr(JSCValue) args = jsc_value_new_from_json(runner->context, json);
+    g_autoptr(JSCValue) ignored = jsc_value_function_callv(callback, 1, &args);
+}
+
+static char *local_read(const char *path, gboolean from_stdin, Runner *runner)
+{
+    if (from_stdin) {
+        g_autoptr(GByteArray) bytes = g_byte_array_new();
+        guint8 buffer[16384];
+        gsize size;
+        while ((size = fread(buffer, 1, sizeof buffer, stdin)))
+            g_byte_array_append(bytes, buffer, size);
+        if (ferror(stdin)) {
+            jsc_context_throw(runner->context, g_strerror(errno));
+            return NULL;
+        }
+        return g_base64_encode(bytes->data, bytes->len);
+    }
+    g_autoptr(GError) error = NULL;
+    g_autofree char *data = NULL;
+    gsize size;
+    if (!g_file_get_contents(path, &data, &size, &error)) {
+        jsc_context_throw(runner->context, error->message);
+        return NULL;
+    }
+    return g_base64_encode((const guint8 *)data, size);
+}
+
+static void local_write(const char *path, const char *text, Runner *runner)
+{
+    g_autoptr(GError) error = NULL;
+    if (!g_file_set_contents_full(path, text, -1, G_FILE_SET_CONTENTS_CONSISTENT, 0600, &error))
+        jsc_context_throw(runner->context, error->message);
+}
+
+static char *local_env(const char *name, Runner *runner G_GNUC_UNUSED)
+{
+    return g_strdup(g_getenv(name));
 }
 
 static void write_line(const char *text, gboolean error, gpointer data G_GNUC_UNUSED)
@@ -174,6 +221,12 @@ int headless_run(Host *host, int argc, char **argv)
         (GType[]){G_TYPE_STRING, JSC_TYPE_VALUE});
     add_function(&runner, "__write", G_CALLBACK(write_line), G_TYPE_NONE, 2,
         (GType[]){G_TYPE_STRING, G_TYPE_BOOLEAN});
+    add_function(&runner, "__localRead", G_CALLBACK(local_read), G_TYPE_STRING, 2,
+        (GType[]){G_TYPE_STRING, G_TYPE_BOOLEAN});
+    add_function(&runner, "__localWrite", G_CALLBACK(local_write), G_TYPE_NONE, 2,
+        (GType[]){G_TYPE_STRING, G_TYPE_STRING});
+    add_function(&runner, "__localEnv", G_CALLBACK(local_env), G_TYPE_STRING, 1,
+        (GType[]){G_TYPE_STRING});
     add_function(&runner, "__prompt", G_CALLBACK(prompt), JSC_TYPE_VALUE, 2,
         (GType[]){G_TYPE_STRING, G_TYPE_BOOLEAN});
     add_function(&runner, "__finish", G_CALLBACK(finish), G_TYPE_NONE, 1, (GType[]){G_TYPE_INT});
@@ -198,11 +251,18 @@ int headless_run(Host *host, int argc, char **argv)
     if (!eval_resource(context, ASSETS "/timers.js") || !eval_resource(context, ASSETS "/transport.js") ||
         !eval_resource(context, ASSETS "/headless.js") || !eval_resource(context, ASSETS "/core.iife.js"))
         return 1;
+    host->storage_event = deliver_event;
+    host->storage_event_data = &runner;
+    g_autoptr(GDBusConnection) bus = mcp ? g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL) : NULL;
+    guint watch = bus ? storage_watch(bus, deliver_event, &runner) : 0;
     g_autoptr(JSCValue) start = jsc_context_get_value(context, "__start");
     g_autoptr(JSCValue) flag = jsc_value_new_boolean(context, mcp);
     g_autoptr(JSCValue) started = jsc_value_function_callv(start, 1, &flag);
     if (!runner.finished)
         g_main_loop_run(loop);
+    if (watch)
+        g_dbus_connection_signal_unsubscribe(bus, watch);
+    host_drain_storage();
     g_clear_object(&host->session);
     return runner.exit_code;
 }

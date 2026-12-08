@@ -2,8 +2,49 @@
 #include <glib/gstdio.h>
 #include <string.h>
 
+static void increment(void)
+{
+    g_autoptr(JsonNode) name = json_from_string("[\"interleaved\"]", NULL);
+    g_autoptr(JsonNode) args = json_from_string("[\"interleaved\",0,0]", NULL);
+    gboolean checked = FALSE;
+    const char *reset = NULL;
+    for (guint i = 0; i < 20;) {
+        g_autoptr(GError) error = NULL;
+        g_autoptr(JsonNode) result = storage_run("store.getVersioned", node_array(name), &checked, &reset, &error);
+        g_assert_no_error(error);
+        JsonObject *record = node_object(result);
+        g_assert_nonnull(record);
+        json_node_set_int(arg(node_array(args), 1), node_int(member(record, "rev")));
+        json_node_set_int(arg(node_array(args), 2), node_int(member(record, "value")) + 1);
+        g_usleep(5000);
+        g_autoptr(JsonNode) rev = storage_run("store.compareAndSet", node_array(args), &checked, &reset, &error);
+        g_assert_no_error(error);
+        if (rev && !JSON_NODE_HOLDS_NULL(rev))
+            i++;
+    }
+}
+
 int main(int argc, char **argv)
 {
+    if (argc > 1 && g_str_equal(argv[1], "--increment")) {
+        increment();
+        return 0;
+    }
+    if (argc > 1 && g_str_equal(argv[1], "--read-old-atlas")) {
+        gboolean checked = FALSE;
+        const char *reset = NULL;
+        g_autoptr(GError) error = NULL;
+        g_autoptr(JsonNode) args = json_from_string("[\"old-atlas\",1,\"committed\"]", NULL);
+        g_autoptr(JsonNode) read = storage_run("store.getVersioned", node_array(args), &checked, &reset, &error);
+        g_assert_no_error(error);
+        g_assert_null(reset);
+        g_assert_cmpint(node_int(member(node_object(read), "rev")), ==, 1);
+        g_assert_cmpstr(node_string(member(node_object(read), "value")), ==, "previous");
+        g_autoptr(JsonNode) rev = storage_run("store.compareAndSet", node_array(args), &checked, &reset, &error);
+        g_assert_no_error(error);
+        g_assert_cmpint(node_int(rev), ==, 2);
+        return 0;
+    }
     g_autofree char *config = g_dir_make_tmp("superjlu-keyring-XXXXXX", NULL);
     g_setenv("XDG_CONFIG_HOME", config, TRUE);
     g_autofree char *bus = g_strdup_printf("unix:path=%s/no-bus", config);
@@ -12,7 +53,9 @@ int main(int argc, char **argv)
         g_setenv("DBUS_SESSION_BUS_ADDRESS", bus, TRUE);
     g_autoptr(JsonNode) node = json_from_string("[\"example\",42]", NULL);
     g_autoptr(GError) error = NULL;
-    g_autoptr(JsonNode) result = storage_run("store.set", json_node_get_array(node), &error);
+    gboolean checked = FALSE;
+    const char *reset = NULL;
+    g_autoptr(JsonNode) result = storage_run("store.set", node_array(node), &checked, &reset, &error);
     g_assert_null(result);
     g_assert_error(error, HOST_ERROR, CRYPTO);
     g_assert_nonnull(strstr(error->message, default_missing ? "默认钥匙串" : "Secret Service"));
@@ -21,7 +64,7 @@ int main(int argc, char **argv)
     g_autofree char *root = g_build_filename(config, "superjlu-atlas", NULL);
     g_autofree char *store = g_build_filename(root, "store", NULL);
     g_autofree char *record = g_build_filename(store, "example.enc", NULL);
-    g_autofree char *lock = g_build_filename(store, ".key-lock", NULL);
+    g_autofree char *lock = g_build_filename(root, ".store-lock", NULL);
     g_assert_false(g_file_test(record, G_FILE_TEST_EXISTS));
     g_unlink(lock);
     g_rmdir(store);

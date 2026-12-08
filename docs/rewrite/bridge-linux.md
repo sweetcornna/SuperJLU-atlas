@@ -14,15 +14,15 @@ if (!response.ok) throw Object.assign(new Error(response.error.message), respons
 - `id` 由调用者产生，回复原样带回。建议使用单调递增整数。
 - `op` 使用 `info` 或 `host.ts` 里的点分方法名。`args` 是方法的参数数组，无参传 `[]`，例如 `http.request` 的 `args` 为 `[request]`，`notify.schedule` 为 `[notifications]`。
 - 成功回复为 `{id, ok: true, result}`，空值和 `void` 用 `null`。失败回复为 `{id, ok: false, error: {code, message}}`。字节字段使用标准 base64。
-- `host.on` 在 `window` 上监听 `superjlu:host-event`，取事件的 `detail`。目前发送 `resume`、`pause`、`network`、`colorScheme`、`deepLink`。`ui.ready` 前缓存事件，网络、主题、窗口活动状态只保留最新值，深链保持到达顺序。
-- `ui.ready` 隐藏原生遮罩并输出 `SuperJLU ui.ready N.NNN ms`。核心初始化失败时，Linux 适配器撤掉遮罩，页面显示启动错误。遮罩从设计 C 头文件取色。原生深浅色优先读 Settings portal，也监听 GNOME 的 `org.gnome.desktop.interface`。`ui.setChrome` 负责页面偏好覆盖。
+- `host.on` 在 `window` 上监听 `superjlu:host-event`，取事件的 `detail`。原生发送窗口、网络、主题、深链和存储事件。`ui.ready` 前缓存事件。网络、主题和窗口活动状态只保留最新值，深链和存储重置事件按序保留。
+- `ui.ready` 隐藏原生遮罩并输出 `SuperJLU ui.ready N.NNN ms`。启动失败页绘制后，由前端调用 `ui.failed(code, reason?)` 撤下同一遮罩。日志只记录约定的失败阶段和短错误码。原生深浅色优先读 Settings portal，也监听 GNOME 的 `org.gnome.desktop.interface`。`ui.setChrome` 负责页面偏好覆盖。
 - `file.save`、`file.pick` 走 `GtkFileDialog`。取消分别返回 `"cancelled"`、`null`。`open.url` 将 HTTP(S) 链接交给系统默认浏览器。
 - CSP 拦截外部嵌入内容。对到达原生导航策略的请求，HTTP(S) 外链交给 `GtkUriLauncher`，其他外部协议被忽略。右键菜单保留文本复制及编辑区的剪切、粘贴和全选。重载或 Web 进程终止后，启动遮罩和事件队列由新页面的 `ui.ready` 接管。
 - `clipboard.write` 的 `sensitive` 会添加可被剪贴板管理器识别的提示。`expireSeconds` 到期时只清理自己的内容，提示是否被采纳取决于桌面环境。
-- 读取首份 `info` 前等待通知名称和托盘注册的首轮 D-Bus 探测。通知服务可用时公开 `notifications` 和 `schedule-notifications`。在有会话总线的桌面上，宿主可以提前接收提醒计划。服务晚到时触发 `resume`，由核心重发计划。`notify.permission` 反映当前服务状态。计划整体替换并返回实际登记数量与最晚提醒时间。
-- `widget.publish` 校验版本 `2`。StatusNotifierItem 显示正在上或下一节课，跨日课程显示日期。课前提醒、上课起止和续排共享一个 `CLOCK_REALTIME` 计时器。跨过截止时间后唤醒会立即处理到期事项，墙钟跳变会重新计算。宿主以北京时间计算快照续排时间，取现有 14 天覆盖期剩一天的时点和未来的 `termBoundary` 中较早者。
+- 读取首份 `info` 前等待通知名称和托盘注册的首轮 D-Bus 探测。通知服务可用时公开 `notifications` 和 `schedule-notifications`。在有会话总线的桌面上，宿主可以提前接收提醒计划。服务出现或退出后触发 `resume`。核心重新读取能力，Linux 前端适配器刷新「更多」中的能力入口。`notify.permission` 反映当前服务状态。计划整体替换并返回实际登记数量与最晚提醒时间。
+- `widget.publish` 校验版本 `2`。StatusNotifierItem 显示正在上或下一节课，跨日课程显示日期。课前提醒、上课起止和跨日续排共享一个 `CLOCK_REALTIME` 计时器。覆盖日期按北京时间计算，包含 `coveredThrough` 当天。到次日零点或未来的 `termBoundary` 时通知核心刷新，先到的日期生效。覆盖过期时托盘显示「打开 SuperJLU 更新课表」。老快照省略覆盖日期时沿用原来的 14 天续排口径。
 - 关闭窗口后应用驻留，提醒随应用运行。通过托盘、桌面启动器或 `Ctrl+,` 打开“后台设置”。原生包默认关闭登录时启动。开启后，通过 XDG autostart 启动隐藏窗口，恢复本地数据和课前提醒。AppImage 自动启动使用开启设置时的包路径。Flatpak 的后台权限由桌面管理。
-- 托盘退出与 `Ctrl+Q` 先发 `pause`，等页面提交的保存完成，再撤回已送达的通知并排空原生存储队列。待发送的提醒保存在应用进程里。`ui.haptic`、`ui.setBadge`、`back.handled` 返回 `unsupported`。
+- 托盘退出与 `Ctrl+Q` 先发 `pause`，等页面完成存储操作，包括 CAS 所需的读取和提交，再撤回已送达的通知。待发送的提醒保存在应用进程里。`ui.haptic`、`ui.setBadge`、`back.handled` 返回 `unsupported`。
 
 ## HTTP 与 Secret Service
 
@@ -31,6 +31,10 @@ libsoup 会话没有 CookieJar 或缓存，禁用自动重定向。同一主机�
 v1 的 Python keyring 默认 Secret Service 后端按 `service` 和 `username` 查询默认钥匙串，创建时附加 `application=Python keyring library`。GNOME Keyring 实测，v1 条目的 `xdg:schema` 是 `org.freedesktop.Secret.Generic`，Atlas 条目是 `io.github.sweetcornna.SuperJLU.Storage`。libsecret 的 `SECRET_SCHEMA_DONT_MATCH_NAME` 让两个条目都按 `service` 和 `username` 匹配。v1 密钥用 `jlu-toolkit/storage-key`，Atlas 用 `superjlu-atlas/storage-key`。两者的 Secret 值都是 32 字节随机密钥的 base64。工作线程负责密钥操作。使用加密存储需要可解锁的 Secret Service，缺少服务或默认钥匙串时，错误消息会提示如何恢复。[Python SecretService 后端](https://github.com/jaraco/keyring/blob/v25.7.0/keyring/backends/SecretService.py)
 
 GnuTLS 已随 WebKitGTK 使用，提供随机数和 AES-256-GCM。存储为 `JLUT1`、12 字节 nonce、密文、16 字节 tag。AAD 为 `jlu-toolkit:` 加记录名。旧版导入从 `$XDG_CONFIG_HOME/jlu-toolkit` 读取，默认 `~/.config/jlu-toolkit`，`.enc` 的 AAD 取文件名去掉后缀。迁移入口只读。配置中的旧版根目录可以是符号链接，根目录下按目录描述符读取，拒绝子路径中的符号链接和越界路径。GTK 与独立 CLI 使用同一 Atlas 数据目录与钥匙条目。
+
+GTK、CLI 和 MCP 共用 Atlas 目录下的 `.store-lock`，每次操作用 `flock` 串行化，锁在操作结束后释放。`store-cas` 的修订号和 JSON 放在同一个经认证的密文中，原子替换单个文件。删除保存无 JSON 的记录以保留修订号。旧 Atlas 文件从修订号 1 继续写入。提交后在同一 D-Bus 会话通知使用同一配置目录的其他进程，事件仅携带记录名。CLI 和 MCP 可以与 GUI 同时运行。
+
+有旧密文时，首次访问存储会查找密钥并检查记录。确认密钥缺失或现有密文损坏后，将原存储目录移到同目录的 `store-reset-<原因>-<唯一编号>`，随后使用空存储。宿主发出一次 `storageReset`，GUI 在 `ui.ready` 后派发给核心，提示由共享界面显示。密钥服务或默认钥匙串不可用时，界面显示启动失败，保留原目录。
 
 ## 构建与运行
 
@@ -43,14 +47,15 @@ apps/linux/tests/run.sh build-linux/superjlu /tmp/superjlu-linux-results
 
 构建需要 Node 24 或更新版本和 GdkPixbuf 的 SVG 构建加载器（Ubuntu 包 `librsvg2-common`）。首次构建及依赖锁文件变动后执行 `npm ci`。Meson 在各自的构建目录生成 UI 和独立 CLI 的 IIFE 资源。Linux 适配器为托盘提供小组件快照，并为调试版传递模拟器地址。构建日志报告 UI 的 Brotli 体积。图标在构建时转换为 PNG，运行期使用已有的 GdkPixbuf。
 
-`superjlu mcp` 使用换行分隔的 JSON-RPC，持续读取 stdin 以便转发取消通知。stdin 结束后等待已接收的结果，再退出。其他参数通过 `globalThis.SuperJLUCore.createSuperJLU` 进入真实 CLI。无界面宿主使用 JavaScriptCore 和 GLib 定时器，交互输入 EOF 返回 130。`--help`、`--version` 和 MCP `ping` 可以直接运行，登录和同步等持久化操作需要会话总线和已解锁的 Secret Service。
+`superjlu mcp` 使用换行分隔的 JSON-RPC，持续读取 stdin 以便转发取消通知。stdin 结束后等待已接收的结果，再退出。其他参数通过 `globalThis.SuperJLUCore.createSuperJLU` 进入真实 CLI。无界面宿主使用 JavaScriptCore 和 GLib 定时器，交互输入 EOF 返回 130。CLI 能读取本地 CSV 文件或 `-` 标准输入，并以 UTF-8 写出 CSV 和 ICS。MCP 在启动处理器时读取 `JLU_SCHEDULE_CSV`、`JLU_GRADES_CSV` 和 `JLU_EXAMS_CSV` 指定的文件。登录和同步等持久化操作需要会话总线和已解锁的 Secret Service。
 
 ```sh
 apps/linux/tests/run.sh build-linux/superjlu /tmp/superjlu-online online
+apps/linux/tests/run.sh build-linux/superjlu /tmp/superjlu-ui acceptance
 SUPERJLU_SIMULATOR_BASE=http://127.0.0.1:18123 build-linux/superjlu
 ```
 
-`SUPERJLU_SIMULATOR_BASE` 由调试宿主传给核心的 `simulatorBase`。调试宿主仅在显式设置时接受指定的 IPv4 回环端口。`--test-online` 在正式 UI 中通过核心 API 执行两步登录、全量同步和提醒登记，再检查课表和托盘。发布验收会解出资源并检查模拟器、测试页和 mock 钩子。
+`SUPERJLU_SIMULATOR_BASE` 由调试宿主传给核心的 `simulatorBase`。一旦设置，原生 HTTP 只接受指定的 IPv4 回环端口。`--test-online` 通过核心 API 验证登录、全量同步和提醒。`acceptance` 用 X11 键鼠操作真实界面，用 AT-SPI 观察页面状态。验收五轮两步登录与同步，检查进程沙箱、托盘能力变化及 GUI、CLI、MCP 共存，并保存七页浅色和深色截图。需要已加载的 AppArmor 应用配置、`gir1.2-atspi-2.0`、`xdotool`、`xclip` 和 ImageMagick。发布验收会解出资源并检查模拟器、测试页和 mock 钩子。
 
 ## WebKitGTK 实测
 
@@ -83,3 +88,18 @@ sh scripts/build-linux/flatpak.sh build-linux-release linux-packages
 flatpak install --user linux-packages/SuperJLU-*.flatpak
 flatpak run --user io.github.sweetcornna.SuperJLU --version
 ```
+
+## 第四轮测量
+
+4090x2，Ubuntu 24.04，WebKitGTK 2.52.6，Xvfb 软件渲染。用 deb 安装 AppArmor 配置，系统的非特权用户命名空间限制保持启用。WebKit 内容进程有独立的 PID 命名空间，并启用 seccomp。界面验收在仅有回环接口的网络命名空间内完成，模拟器直连延迟为每请求 30 ms。
+
+| 项目 | 五次中位数 | 口径 |
+|---|---:|---|
+| 冷启动 | 477.332 ms | 发布 deb，入口到 `ui.ready`。每轮新启应用进程。 |
+| 登录 | 575 ms | 调试 deb，从点击「登录」到微信验证码校验通过。包含测试端取码和填码。 |
+| 全量同步 | 528 ms | 登录自动触发的 `sync.all`，从调用到所有模块成功返回。 |
+| 七页往返 | 394.264 ms | 七页均已打开过，由 X11 点击到 AT-SPI 观察到每个页面可见，七段求和。 |
+| 托盘刷新 | 0.244 ms | 同步快照进入原生发布处理到托盘和计时器更新完毕。 |
+| 稳态内存 | 353,518 KiB PSS | 登录同步后走完七页，等待 2 秒，累加应用及子进程的 `smaps_rollup`。 |
+
+五轮各有 40–41 个回环请求，模拟器未记录未匹配路由。浅色和深色各七张截图。原生桥的交错计数测试完成 40 次提交，值和修订号都为 40。实际界面另用五个 CLI 并发添加订阅，同时从 GUI 更改主题，五条订阅在运行中的 GUI 可见。先启动的 MCP 保持运行，GUI 登录后同一 MCP 可以读取成绩。

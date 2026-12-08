@@ -22,6 +22,7 @@ config.plugins.unshift(guard({
       contents: `
         import { createSuperJLU as create } from ${JSON.stringify(coreEntry('real'))};
         import { widgetTheme, widgetStrings } from './packages/design/generated/tokens.ts';
+        import { info as uiInfo } from './packages/ui/src/app/context.ts';
         export * from ${JSON.stringify(coreEntry('real'))};
         export function createSuperJLU(host, opts) {
           // A Linux tray consumes the same snapshot as a native widget.
@@ -30,16 +31,51 @@ config.plugins.unshift(guard({
             // The native queue can be populated even before a notification daemon starts.
             return { ...value, capabilities: [...new Set([...value.capabilities, 'widgets', 'schedule-notifications'])] };
           };
-          const app = create({ ...host, info }, {
+          // Core handles resume independently. The shared UI only reads AppInfo at boot.
+          host.on(event => {
+            if (event.type === 'resume') void host.info().then(value => {
+              uiInfo.value = { ...uiInfo.peek(), capabilities: value.capabilities };
+            }).catch(() => {});
+          });
+          ${debug ? 'const app =' : 'return'} create({ ...host, info }, {
             ...opts, widgetStyle: { theme: widgetTheme, strings: widgetStrings },
             ${debug ? 'simulatorBase: globalThis.__sjSimulatorBase,' : ''}
           });
-          const init = app.init;
-          app.init = () => init().catch(error => {
-            void window.webkit.messageHandlers.superjlu.postMessage({ id: 0, op: 'ui.failed', args: [] });
-            throw error;
-          });
-          return app;
+          ${debug ? `
+          if (globalThis.__sjSimulatorBase) {
+            const sendReport = text => {
+              void window.webkit.messageHandlers.superjlu.postMessage({ id: 0, op: 'test.report', args: [text] });
+            };
+            const report = (name, started) => {
+              sendReport('SuperJLU ' + name + ' ' + (performance.now() - started).toFixed(3) + ' ms');
+            };
+            const consoleError = console.error.bind(console);
+            const reportError = () => sendReport('SuperJLU console-error');
+            console.error = (...args) => { reportError(); consoleError(...args); };
+            addEventListener('error', reportError, true);
+            addEventListener('unhandledrejection', reportError);
+            const { start, verify } = app.auth;
+            const syncAll = app.sync.all;
+            let loginStarted;
+            app.auth.start = (...args) => {
+              loginStarted = performance.now();
+              return start(...args);
+            };
+            app.auth.verify = async (...args) => {
+              const step = await verify(...args);
+              if (step.step === 'success' && loginStarted !== undefined)
+                report('ui-login', loginStarted);
+              return step;
+            };
+            app.sync.all = async (...args) => {
+              const started = performance.now();
+              const result = await syncAll(...args);
+              if (Object.values(result).every(module => module.status === 'ok'))
+                report('ui-sync', started);
+              return result;
+            };
+          }
+          return app;` : ''}
         }`,
     }));
     if (!debug) {

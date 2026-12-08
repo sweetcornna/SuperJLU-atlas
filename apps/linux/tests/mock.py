@@ -10,6 +10,7 @@ import time
 from gi.repository import Gio, GLib
 
 root = Path(sys.argv[1]).resolve()
+fast_tray = '--fast-tray' in sys.argv[2:]
 
 class HTTP(http.server.BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
@@ -39,6 +40,19 @@ class HTTP(http.server.BaseHTTPRequestHandler):
         elif self.path.startswith('/gzip/'):
             size = int(self.path.rsplit('/', 1)[1])
             self.send(200, [('Content-Encoding', 'gzip')], gzip.compress(b'x' * size))
+        elif self.path == '/tray':
+            owner, item = (root / 'tray.txt').read_text().split()
+            value = bus.call_sync(owner, item, 'org.freedesktop.DBus.Properties', 'Get',
+                GLib.Variant('(ss)', ('org.kde.StatusNotifierItem', 'ToolTip')), None,
+                Gio.DBusCallFlags.NONE, 2000, None)
+            self.send(200, [], str(value).encode())
+        elif self.path in ('/tray-restart', '/tray-start'):
+            args = GLib.Variant('(su)', ('org.kde.StatusNotifierWatcher', 0)) if self.path == '/tray-start' else \
+                GLib.Variant('(s)', ('org.kde.StatusNotifierWatcher',))
+            bus.call_sync('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus',
+                'RequestName' if self.path == '/tray-start' else 'ReleaseName', args, None,
+                Gio.DBusCallFlags.NONE, 2000, None)
+            self.send(200, [])
         elif self.path.startswith('/external'):
             (root / 'unexpected-web-request').write_text(self.path)
             self.send(200, [])
@@ -102,6 +116,9 @@ interfaces = '''<node>
 def invoke(connection, sender, path, interface, method, args, invocation):
     if method == 'RegisterStatusNotifierItem':
         (root / 'tray.txt').write_text(f'{sender} {args[0]}\n')
+        if fast_tray:
+            invocation.return_value(None)
+            return
         def finish_register():
             invocation.return_value(None)
             return False
