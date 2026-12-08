@@ -224,7 +224,7 @@ def aggregate(rows):
     }
 
 
-def main(v1, old, atlas, output):
+def main(v1, old, atlas, output, old_msix=None, atlas_msix=None):
     programs = {name: Path(path).resolve() for name, path in [("v1_edge", v1), ("old_shell", old), ("atlas", atlas)]}
     rows = {name: [] for name in [*programs, "atlas_flags", "atlas_fresh_profile"]}
     with TemporaryDirectory(prefix="atlas-bench-") as scratch_name:
@@ -252,7 +252,9 @@ def main(v1, old, atlas, output):
         "exe_bytes": {name: path.stat().st_size for name, path in programs.items()},
         "samples": rows, "medians": {key: aggregate(value) for key, value in rows.items()}, "tray": tray,
     }
-    print(json.dumps({key: report[key] for key in ("exe_bytes", "medians", "tray")}), flush=True)
+    if old_msix and atlas_msix:
+        report["msix_bytes"] = {"old_shell": Path(old_msix).stat().st_size, "atlas": Path(atlas_msix).stat().st_size}
+    print(json.dumps({key: value for key, value in report.items() if key != "samples"}), flush=True)
     Path(output).write_text(json.dumps(report, indent=2), encoding="utf-8")
 
 

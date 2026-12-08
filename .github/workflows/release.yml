@@ -142,6 +142,7 @@ jobs:
         run: |
           mkdir -p dist/android
           bash scripts/release/sign-android.sh "dist/android/SuperJLU-$RELEASE_VERSION.apk"
+          python3 apps/android/tests/release_apk.py "dist/android/SuperJLU-$RELEASE_VERSION.apk"
           wc -c dist/android/*.apk
       - uses: actions/upload-artifact@v6
         with:

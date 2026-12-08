@@ -44,10 +44,20 @@
   globalThis.host = host;
 
   async function run() {
-    const { argv } = await call('stdio.args');
+    const { argv, tray } = await call('stdio.args');
     const factory = globalThis.SuperJLUCore?.createSuperJLU ?? globalThis.SuperJLU?.createSuperJLU;
     if (!factory) throw new Error('Atlas 核心尚未打包（core.iife.js）');
-    const core = await factory(host);
+    const core = await factory(host, tray ? { widgetStyle: globalThis.atlasWidgetStyle } : undefined);
+    if (tray) {
+      try {
+        await core.init();
+        await core.widgets.publish();
+        await call('tray.refresh.complete');
+      } catch (error) {
+        await call('tray.refresh.complete', String(error.message ?? error));
+      }
+      return null;
+    }
     await core.init?.();
     await host.ui.ready();
     if (argv[0] !== 'mcp') {
@@ -102,7 +112,7 @@
   }
 
   run().then(
-    code => call('stdio.exit', code),
+    code => code === null ? undefined : call('stdio.exit', code),
     async error => {
       await call('stdio.err', String(error.message ?? error) + '\n');
       await call('stdio.exit', 2);

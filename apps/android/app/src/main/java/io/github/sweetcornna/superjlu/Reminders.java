@@ -19,6 +19,8 @@ final class Reminders {
     private static final String NEXT_CHANNEL = "next-class";
     private static final int POST_ID = 1;
     private static final int LOCK_ID = 2;
+    private static final int SCHEDULE_UPDATE_ID = 3;
+    private static final long DELIVERY_WINDOW_MS = 15 * 60_000L;
 
     static void createChannels(Context context) {
         if (Build.VERSION.SDK_INT < 26) return;
@@ -30,8 +32,8 @@ final class Reminders {
 
     static PendingIntent open(Context context, String link) {
         var intent = new Intent(context, MainActivity.class)
-                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        if (link.startsWith("superjlu://")) intent.setData(Uri.parse(link));
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (link.startsWith("superjlu://")) intent.setAction(Intent.ACTION_VIEW).setData(Uri.parse(link));
         return PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE);
     }
 
@@ -54,14 +56,20 @@ final class Reminders {
         Object stored = app.store.internal(CHANNEL);
         if (!(stored instanceof JSONArray queue)) return;
         var future = new JSONArray();
+        var due = new java.util.ArrayList<JSONObject>();
         long now = System.currentTimeMillis();
         for (int i = 0; i < queue.length(); i++) {
             JSONObject reminder = queue.getJSONObject(i);
-            if (SchoolTime.parse(reminder.getString("at")) > now) future.put(reminder);
-            else if (manager(app).areNotificationsEnabled()) post(app, reminder, CHANNEL, R.color.sj_accent);
+            long at = SchoolTime.parse(reminder.getString("at"));
+            if (at > now) future.put(reminder);
+            else if (now - at < DELIVERY_WINDOW_MS) due.add(reminder);
         }
+        // Consume each due ID on disk before alerting, so a restart cannot ring twice.
         if (future.length() != queue.length()) app.store.internal(CHANNEL, future);
         arm(app, future);
+        if (manager(app).areNotificationsEnabled()) {
+            for (JSONObject reminder : due) post(app, reminder, CHANNEL, R.color.sj_accent);
+        }
     }
 
     private static void arm(Context context, JSONArray pending) throws Exception {
@@ -95,9 +103,22 @@ final class Reminders {
                 .setContentTitle(title).setContentText(body)
                 .setStyle(new Notification.BigTextStyle().bigText(body))
                 .setContentIntent(open(context, data.optString("deepLink")))
-                .setAutoCancel(true);
+                .setOnlyAlertOnce(true).setAutoCancel(true);
         if (!data.isNull("threadId")) builder.setGroup(data.getString("threadId"));
         manager(context).notify(id, POST_ID, builder.build());
+    }
+
+    static void scheduleUpdate(Context context, boolean needed) {
+        var manager = manager(context);
+        if (!needed || !manager.areNotificationsEnabled()) {
+            manager.cancel(SCHEDULE_UPDATE_ID);
+            return;
+        }
+        var notice = builder(context, NEXT_CHANNEL, NotificationManager.IMPORTANCE_LOW)
+                .setContentTitle(WidgetSnapshot.UPDATE_PROMPT)
+                .setContentIntent(open(context, "superjlu://tab/schedule"))
+                .setOnlyAlertOnce(true).setAutoCancel(true);
+        manager.notify(SCHEDULE_UPDATE_ID, notice.build());
     }
 
     static void lockscreen(ShellApp context, WidgetSnapshot.Session next, long now) throws Exception {

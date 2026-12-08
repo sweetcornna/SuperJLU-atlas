@@ -2,6 +2,7 @@ package io.github.sweetcornna.superjlu;
 
 import android.content.ActivityNotFoundException;
 import android.net.Uri;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
@@ -81,7 +82,12 @@ final class WebAssets extends WebViewClient {
     }
 
     @Override public void onPageFinished(WebView view, String url) {
-        if (entry.equals(url)) connect.run();
+        if (view == activity.web && entry.equals(url)) connect.run();
+    }
+
+    @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+        activity.rendererGone(view);
+        return true;
     }
 
     private void openExternal(Uri uri) {

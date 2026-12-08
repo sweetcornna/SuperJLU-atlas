@@ -1,0 +1,178 @@
+#include "tray-state.h"
+
+#include <algorithm>
+
+namespace atlas {
+namespace {
+uint64_t as_ticks(const FILETIME& time) {
+    return (uint64_t(time.dwHighDateTime) << 32) | time.dwLowDateTime;
+}
+
+uint64_t as_ticks(const SYSTEMTIME& time) {
+    FILETIME file{};
+    check_win(SystemTimeToFileTime(&time, &file), L"denied", L"日期时间无效");
+    return as_ticks(file);
+}
+
+constexpr int64_t minute = 60LL * 10'000'000;
+
+int digits(std::wstring_view s, size_t start, size_t count) {
+    int value = 0;
+    for (const auto c : s.substr(start, count)) {
+        require(c >= L'0' && c <= L'9', L"denied", L"日期时间无效");
+        value = 10 * value + c - L'0';
+    }
+    return value;
+}
+
+constexpr uint64_t day = 24 * 60 * minute;
+constexpr uint64_t minute_ticks = minute;
+constexpr uint64_t retry_interval = minute_ticks / 2;
+constexpr uint64_t delivery_window = 10 * minute_ticks;
+}  // namespace
+
+uint64_t utc_now() {
+    FILETIME now{};
+    GetSystemTimePreciseAsFileTime(&now);
+    return as_ticks(now);
+}
+
+uint64_t notification_time(std::wstring_view value) {
+    require(value.size() >= 16 && value[4] == L'-' && value[7] == L'-' &&
+            (value[10] == L'T' || value[10] == L' ') && value[13] == L':', L"denied", L"日期时间无效");
+    SYSTEMTIME time{};
+    time.wYear = static_cast<WORD>(digits(value, 0, 4));
+    time.wMonth = static_cast<WORD>(digits(value, 5, 2));
+    time.wDay = static_cast<WORD>(digits(value, 8, 2));
+    time.wHour = static_cast<WORD>(digits(value, 11, 2));
+    time.wMinute = static_cast<WORD>(digits(value, 14, 2));
+    size_t end = 16;
+    if (value.size() >= 19 && value[16] == L':') {
+        time.wSecond = static_cast<WORD>(digits(value, 17, 2));
+        end = 19;
+    }
+    if (end < value.size() && value[end] == L'.') {
+        const auto start = ++end;
+        while (end < value.size() && value[end] >= L'0' && value[end] <= L'9') ++end;
+        require(end > start, L"denied", L"日期时间无效");
+        const auto length = std::min<size_t>(3, end - start);
+        const auto fraction = digits(value, start, length);
+        time.wMilliseconds = static_cast<WORD>(fraction * (length == 3 ? 1 : length == 2 ? 10 : 100));
+    }
+    const auto suffix = value.substr(end);
+    // The shared core emits local Shanghai times without a suffix.
+    if (suffix.empty()) return as_ticks(time) - 480 * minute;
+    if (suffix == L"Z") return as_ticks(time);
+    require(suffix.size() == 6 && (suffix[0] == L'+' || suffix[0] == L'-') && suffix[3] == L':',
+            L"denied", L"日期时区无效");
+    const auto hours = digits(suffix, 1, 2);
+    const auto minutes = digits(suffix, 4, 2);
+    require(hours < 24 && minutes < 60, L"denied", L"日期时区无效");
+    const auto offset = ((hours * 60) + minutes) * minute;
+    return as_ticks(time) + (suffix[0] == L'+' ? -offset : offset);
+}
+
+std::wstring shanghai_now() {
+    const uint64_t wall = utc_now() + 480 * minute;
+    const FILETIME file{static_cast<DWORD>(wall), static_cast<DWORD>(wall >> 32)};
+    SYSTEMTIME time{};
+    FileTimeToSystemTime(&file, &time);
+    wchar_t iso[24]{};
+    swprintf_s(iso, L"%04u-%02u-%02uT%02u:%02u:%02u", time.wYear, time.wMonth, time.wDay,
+               time.wHour, time.wMinute, time.wSecond);
+    return iso;
+}
+
+uint64_t tray_refresh_time(const JsonObject& snapshot) {
+    const auto generated = std::wstring(snapshot.GetNamedString(L"generatedAt"));
+    const auto generated_at = notification_time(generated);
+    const auto shanghai_day = (generated_at + 480 * minute_ticks) / day;
+    const auto coverage = (shanghai_day + 14) * day - 480 * minute_ticks;
+    const auto boundary = snapshot.GetNamedValue(L"termBoundary", nil());
+    if (boundary.ValueType() != JsonValueType::Null) {
+        const auto midnight = notification_time(std::wstring(boundary.GetString()) + L"T00:00");
+        if (midnight > generated_at) return std::min(coverage, midnight);
+    }
+    return coverage;
+}
+
+bool restore_tray_record(Storage& cache, std::wstring_view name,
+                         const std::function<void(const IJsonValue&)>& restore) {
+    try {
+        const auto value = cache.get(name, true);
+        if (value.ValueType() == JsonValueType::Null) return false;
+        restore(value);
+        return true;
+    } catch (const HostError& error) {
+        OutputDebugStringW(error.message.c_str());
+    } catch (const winrt::hresult_error& error) {
+        OutputDebugStringW(error.message().c_str());
+    }
+    return false;
+}
+
+std::vector<ReminderPlan::Entry> ReminderPlan::parse_plan(const JsonArray& values,
+                                                          const std::set<std::wstring>& delivered) {
+    std::vector<Entry> result;
+    auto ids = delivered;
+    for (const auto& value : values) {
+        const auto item = value.GetObject();
+        auto id = std::wstring(item.GetNamedString(L"id"));
+        item.GetNamedString(L"title");
+        item.GetNamedString(L"body");
+        const auto due = notification_time(item.GetNamedString(L"at"));
+        if (ids.insert(id).second) result.push_back({due, std::move(id), item});
+    }
+    std::ranges::stable_sort(result, {}, &Entry::due);
+    return result;
+}
+
+void ReminderPlan::restore(const IJsonValue& saved) {
+    if (saved.ValueType() == JsonValueType::Array) {
+        pending_ = parse_plan(saved.GetArray(), delivered_);
+        return;
+    }
+    const auto data = saved.GetObject();
+    std::set<std::wstring> delivered;
+    for (const auto& id : data.GetNamedArray(L"delivered")) delivered.emplace(id.GetString());
+    pending_ = parse_plan(data.GetNamedArray(L"pending"), delivered);
+    delivered_ = std::move(delivered);
+}
+
+void ReminderPlan::save(const std::vector<Entry>& pending) {
+    JsonArray values, ids;
+    for (const auto& entry : pending) values.Append(entry.item);
+    for (const auto& id : delivered_) ids.Append(str(id));
+    cache_.set(L"reminders", object({{L"pending", values}, {L"delivered", ids}}), true);
+}
+
+void ReminderPlan::replace(const JsonArray& values) {
+    auto plan = parse_plan(values, delivered_);
+    save(plan);
+    pending_ = std::move(plan);
+    retry_at_ = 0;
+}
+
+void ReminderPlan::deliver(uint64_t now, const std::function<bool(const JsonObject&)>& send) {
+    retry_at_ = 0;
+    while (!pending_.empty() && pending_.front().due <= now) {
+        const auto& entry = pending_.front();
+        if (now >= entry.due + delivery_window) {
+            pending_.erase(pending_.begin());
+        } else if (delivered_.contains(entry.id) || send(entry.item)) {
+            delivered_.insert(entry.id);
+            pending_.erase(pending_.begin());
+        } else {
+            retry_at_ = std::min(now + retry_interval, entry.due + delivery_window);
+            break;
+        }
+        save(pending_);
+    }
+}
+
+uint64_t ReminderPlan::next(uint64_t now) const {
+    if (pending_.empty()) return 0;
+    const auto due = pending_.front().due;
+    return due <= now && retry_at_ > now ? retry_at_ : due;
+}
+}  // namespace atlas

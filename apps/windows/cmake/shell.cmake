@@ -31,6 +31,7 @@ file(GLOB_RECURSE shared_sources CONFIGURE_DEPENDS LIST_DIRECTORIES false
     "${root}/packages/design/generated/*" "${root}/packages/design/scripts/*"
     "${root}/packages/design/icons/*"
     "${root}/scripts/build-windows/*.mjs" "${root}/scripts/build-windows/*.ts"
+    "${root}/scripts/build-windows/*.ps1"
     "headless/*" "testpage/*")
 set(asset_dir "${generated}/assets-${ATLAS_DEBUG_BRIDGE}")
 set(asset_outputs "${asset_dir}/resources.rc" "${asset_dir}/assets.generated.h"
@@ -54,4 +55,4 @@ target_compile_definitions(superjlu PRIVATE
 target_link_options(superjlu PRIVATE /MANIFEST:NO)
 target_link_libraries(superjlu PRIVATE atlas-native
     "${webview2_dir}/build/native/${webview2_arch}/WebView2LoaderStatic.lib"
-    dwmapi gdi32 user32 shlwapi windowscodecs version)
+    cabinet dwmapi gdi32 user32 shlwapi windowscodecs version)
