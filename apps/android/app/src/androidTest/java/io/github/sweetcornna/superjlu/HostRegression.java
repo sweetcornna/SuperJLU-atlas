@@ -187,7 +187,7 @@ public final class HostRegression extends Instrumentation {
 
         writer = new HostStore(fixture);
         long previous = writer.getVersioned("sample").rev();
-        writer.resetLocal();
+        writer.clearAll();
         writer.set("sample", "fresh", null);
         check(reader.compareAndSet("sample", previous, "stale", null) == null, "old CAS survived manual reset");
         check(reader.getVersioned("sample").rev() > previous, "manual reset reused a revision");
@@ -244,11 +244,13 @@ public final class HostRegression extends Instrumentation {
         webValue("fixtureCall('ui.ready'); true");
         waitFor(this::pageVisible);
         app().state.submit(() -> {
+            Widgets.publish(app(), WireJson.object("v", 2, "timezone", "Asia/Shanghai",
+                    "generatedAt", Instant.now().toString(), "termStart", "2026-01-01",
+                    "sessions", new JSONArray(), "strings", new JSONObject(), "theme", new JSONObject()));
             Reminders.replace(app(), new JSONArray().put(reminder("clear-all-future", 180)));
             Reminders.show(app(), reminder("clear-all-posted", 0));
             return null;
         }).get();
-        store.internal("widget-snapshot", WireJson.object("v", 2));
         var wrapped = new File(fixture.getFilesDir(), "host/storage-key.wrapped");
         var binding = StoreCodec.binding(Files.readAllBytes(wrapped.toPath()));
         var deviceKeys = java.security.KeyStore.getInstance("AndroidKeyStore");
@@ -298,6 +300,8 @@ public final class HostRegression extends Instrumentation {
             check(event != null && event.containsKey("names"), "no storeChanged in observer process");
             var names = Arrays.asList(event.getStringArray("names"));
             check(empty ? names.isEmpty() : names.contains("sample"), "wrong changed names: " + names);
+            waitFor(() -> empty ? "true".equals(webValue("fixtureEvents.some(e => e.type === 'storeChanged' && !e.names.length)"))
+                    : storeEventIncludes("sample"));
             android.util.Log.i("SuperJLUClearAll", name + " bridge_ms=" + webValue("window.cleared"));
 
             check(!archive.exists() && !pending.exists(), "clearAll kept an archive or its reset marker");
@@ -588,7 +592,7 @@ public final class HostRegression extends Instrumentation {
         check(!new File(fixture.getNoBackupFilesDir(), "storage-reset.pending").exists(), "made a reset marker");
         keys.missing = false;
         check("saved".equals(new HostStore(fixture, keys).get("sample")), "could not read after recovery");
-        app().store.resetLocal();
+        app().store.clearAll();
         keys.unwrapFailures = 4;
         var failed = bridge(new HostProtocol(activity, operations()), "store.set", "sample", "new");
         check("crypto".equals(failed.getJSONObject("error").getString("code")), failed.toString());
@@ -723,7 +727,7 @@ public final class HostRegression extends Instrumentation {
         java.nio.ByteBuffer.wrap(blob).putLong(5, StoreCodec.MAX_REVISION);
         Files.write(record.toPath(), blob);
         var reopened = new HostStore(fixture, keys);
-        reopened.resetLocal();
+        reopened.clearAll();
         check(!record.exists(), "bad legacy record remained active");
         check(reopened.getVersioned("core_state").rev() == (1L << 32), "reset trusted an unauthenticated revision");
     }

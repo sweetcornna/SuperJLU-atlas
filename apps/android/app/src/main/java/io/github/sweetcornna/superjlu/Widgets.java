@@ -49,24 +49,53 @@ final class Widgets {
         refresh(app, load(app));
     }
 
-    @SuppressWarnings("deprecation") // The collection service also serves API 24–30.
     private static void refresh(ShellApp app, WidgetSnapshot data) throws Exception {
         long began = SystemClock.elapsedRealtime();
         long now = System.currentTimeMillis();
-        var manager = AppWidgetManager.getInstance(app);
+        var rendered = render(app, data, now);
+        var alarms = app.getSystemService(AlarmManager.class);
+        var tick = tick(app);
+        boolean lock = Boolean.TRUE.equals(app.store.pref("lockscreennextclass"));
+        long next = data.nextBoundary(now);
+        boolean hasSnapshot = data.hasSchedule() || !data.needsUpdate(now);
+        if (hasSnapshot && (rendered.count() != 0 || lock)) {
+            alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, tick);
+        } else alarms.cancel(tick);
+        Reminders.lockscreen(app, lock ? data.next(now) : null, now);
+        Reminders.scheduleUpdate(app, hasSnapshot && (rendered.needsUpdate() || lock && data.needsWeekUpdate(now)),
+                data.coverageEnd());
+        Log.i("SuperJLUWidget", "widgets=" + rendered.count() + " next=" + next
+                + " render_ms=" + (SystemClock.elapsedRealtime() - began));
+    }
+
+    static void clear(Context context) {
+        context.getSystemService(AlarmManager.class).cancel(tick(context));
+        render(context, WidgetSnapshot.empty(), System.currentTimeMillis());
+    }
+
+    private static PendingIntent tick(Context context) {
+        return PendingIntent.getBroadcast(context, 0,
+                new Intent(context, WidgetReceiver.class).setAction(WidgetReceiver.TICK), PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private record Rendering(int count, boolean needsUpdate) {}
+
+    @SuppressWarnings("deprecation") // The collection service also serves API 24–30.
+    private static Rendering render(Context context, WidgetSnapshot data, long now) {
+        var manager = AppWidgetManager.getInstance(context);
         int total = 0;
         boolean updateForWidget = false;
         for (int kind = 0; kind < PROVIDERS.length; kind++) {
-            int[] ids = manager.getAppWidgetIds(new ComponentName(app, PROVIDERS[kind]));
+            int[] ids = manager.getAppWidgetIds(new ComponentName(context, PROVIDERS[kind]));
             total += ids.length;
             if (ids.length != 0) {
                 updateForWidget |= kind == WidgetRenderer.TODAY ? data.needsUpdate(now) : data.needsWeekUpdate(now);
             }
             for (int id : ids) {
-                RemoteViews views = WidgetRenderer.render(app, kind, data, now);
-                views.setOnClickPendingIntent(R.id.widget_root, Reminders.open(app, "superjlu://tab/schedule"));
+                RemoteViews views = WidgetRenderer.render(context, kind, data, now);
+                views.setOnClickPendingIntent(R.id.widget_root, Reminders.open(context, "superjlu://tab/schedule"));
                 if (kind != WidgetRenderer.NEXT) {
-                    var rows = new Intent(app, WidgetRows.class)
+                    var rows = new Intent(context, WidgetRows.class)
                             .setData(new Uri.Builder().scheme("superjlu").authority("widget")
                                     .appendPath(Integer.toString(kind)).appendPath(Integer.toString(id)).build());
                     views.setRemoteAdapter(R.id.widget_rows, rows);
@@ -76,16 +105,7 @@ final class Widgets {
                 if (kind != WidgetRenderer.NEXT) manager.notifyAppWidgetViewDataChanged(id, R.id.widget_rows);
             }
         }
-        var alarms = app.getSystemService(AlarmManager.class);
-        var tick = PendingIntent.getBroadcast(app, 0,
-                new Intent(app, WidgetReceiver.class).setAction(WidgetReceiver.TICK), PendingIntent.FLAG_IMMUTABLE);
-        boolean lock = Boolean.TRUE.equals(app.store.pref("lockscreennextclass"));
-        long next = data.nextBoundary(now);
-        if (total != 0 || lock) alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, tick);
-        else alarms.cancel(tick);
-        Reminders.lockscreen(app, lock ? data.next(now) : null, now);
-        Reminders.scheduleUpdate(app, updateForWidget || lock && data.needsWeekUpdate(now), data.coverageEnd());
-        Log.i("SuperJLUWidget", "widgets=" + total + " next=" + next + " render_ms=" + (SystemClock.elapsedRealtime() - began));
+        return new Rendering(total, updateForWidget);
     }
 
     static void ensureMidnight(Context context) {

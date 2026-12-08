@@ -40,6 +40,7 @@ import javax.crypto.spec.SecretKeySpec;
 final class HostStore {
     private static final String CORE_STATE = "core_state";
     private static final String RESET_RECEIPT = "_androidStorageReset";
+    private static final String SCHEDULE_NOTICE_PERIODS = "android.schedule-update-periods";
     private static final int KEY_READ_ATTEMPTS = 4;
     private static final String QUARANTINE_PREFIX = "quarantine-";
     private static final long QUARANTINE_RETENTION_MS = 30 * 24 * 60 * 60_000L;
@@ -48,6 +49,7 @@ final class HostStore {
     private static final Pattern RECORD_FILE = Pattern.compile("([a-z0-9_-]{1,64})\\.enc(?:\\.bak)?");
     private static final Object PROCESS_LOCK = new Object();
 
+    private final Context context;
     final File publicDir;
     private final File privateDir;
     final File controlDir;
@@ -55,7 +57,7 @@ final class HostStore {
     private final File moving;
     private final File pending;
     private final File forgetting;
-    private final File generation;
+    final File generation;
     private final File legacyHighWater;
     private final SharedPreferences prefs;
     private final WrappingKeys wrappingKeys;
@@ -87,6 +89,7 @@ final class HostStore {
     }
 
     HostStore(Context context, WrappingKeys wrappingKeys) {
+        this.context = context;
         this.wrappingKeys = wrappingKeys;
         publicDir = new File(context.getFilesDir(), "store");
         privateDir = new File(context.getFilesDir(), "host");
@@ -233,13 +236,12 @@ final class HostStore {
     }
 
     boolean recordScheduleNotice(long coverageEnd) throws IOException {
-        String name = "android.schedule-update-periods";
-        var previous = prefs.getStringSet(name, Collections.emptySet());
+        var previous = prefs.getStringSet(SCHEDULE_NOTICE_PERIODS, Collections.emptySet());
         String period = Long.toString(coverageEnd);
         if (previous.contains(period)) return false;
         var periods = new HashSet<>(previous);
         periods.add(period);
-        if (!prefs.edit().putStringSet(name, periods).commit()) throw new IOException("无法保存课表通知");
+        if (!prefs.edit().putStringSet(SCHEDULE_NOTICE_PERIODS, periods).commit()) throw new IOException("无法保存课表通知");
         return true;
     }
 
@@ -283,7 +285,7 @@ final class HostStore {
         return new Versioned(JSONObject.NULL, revisionBase(), true);
     }
 
-    private long revisionBase() throws IOException {
+    long revisionBase() throws IOException {
         byte[] bytes = read(generation);
         if (bytes == null) return 0;
         if (bytes.length != Long.BYTES) throw new IOException("存储代次无效");
@@ -439,6 +441,7 @@ final class HostStore {
         String directory = QUARANTINE_PREFIX + UUID.randomUUID();
         write(moving, encode(WireJson.object("reason", reason, "directory", directory,
                 "base", nextRevisionBase())));
+        syncDirectory(controlDir);
         finishQuarantine();
     }
 
@@ -459,8 +462,17 @@ final class HostStore {
         if (privateDir.exists()) rename(privateDir, new File(archive, "host"));
         localWrites.clear();
         if (notice.isNull("reason")) {
+            unlink(sibling(pending, ".bak"));
+            unlink(pending);
             removeQuarantines(Long.MAX_VALUE);
+            if (!prefs.edit().remove(SCHEDULE_NOTICE_PERIODS).commit()) throw new IOException("无法清除课表通知记录");
+            Reminders.clear(context);
+            Widgets.clear(context);
+            mkdir(publicDir.getParentFile());
+            syncDirectory(publicDir.getParentFile());
+            syncDirectory(controlDir);
             unlink(moving);
+            syncDirectory(controlDir);
         } else {
             rename(moving, pending);
         }
@@ -506,7 +518,7 @@ final class HostStore {
         }
     }
 
-    void resetLocal() throws Exception {
+    void clearAll() throws Exception {
         withLock(() -> {
             master = null;
             loadedWrap = null;
