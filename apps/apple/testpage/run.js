@@ -29,7 +29,7 @@ async function call(op, ...args) {
 
 async function rejects(code, op, ...args) {
   try { await call(op, ...args); }
-  catch (error) { assert(error.code === code, `预期 ${code}，得到 ${error.code}`); return; }
+  catch (error) { assert(error.code === code, `预期 ${code}，得到 ${error.code} · ${error.message}`); return; }
   throw new Error(`预期 ${code}`);
 }
 

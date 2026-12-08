@@ -75,7 +75,7 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
             let center = UNUserNotificationCenter.current()
             let ids = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix(prefix) }
             center.removePendingNotificationRequests(withIdentifiers: ids)
-            for request in requests { try await center.add(request) }
+            for request in requests { try await self.add(request) }
         }
         replacement = task
         try await task.value
@@ -91,11 +91,17 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
     #endif
 
     func show(_ notice: Notice) async throws {
+        try await add(UNNotificationRequest(identifier: "superjlu.show." + notice.id, content: notice.content, trigger: nil))
+    }
+
+    private func add(_ request: UNNotificationRequest) async throws {
         do {
-            try await UNUserNotificationCenter.current().add(
-                UNNotificationRequest(identifier: "superjlu.show." + notice.id, content: notice.content, trigger: nil))
-        } catch let error as UNError where error.code == .notificationsNotAllowed {
-            throw HostFailure("denied", error.localizedDescription)
+            try await UNUserNotificationCenter.current().add(request)
+        } catch {
+            if try await permission(request: false) != "granted" {
+                throw HostFailure("denied", "Notification permission is required")
+            }
+            throw error
         }
     }
 
