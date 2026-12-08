@@ -263,6 +263,8 @@ public:
             bounds.right - bounds.left, bounds.bottom - bounds.top, parent, nullptr, instance, this);
         check_win(created != nullptr, L"io", L"创建应用窗口失败");
         worker_replies_->window = window_;
+        window_ready_ = true;
+        if (environment_) create_controller();
         if (startup_failed_) PostMessageW(window_, fatal_window, 0, 0);
 
         if (!options_.headless) {
@@ -346,32 +348,36 @@ private:
                 }
                 environment_.copy_from(environment);
                 environment_ready_ = utc_now();
-                const auto callback = Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
-                    [this](HRESULT result, ICoreWebView2Controller* controller) {
-                        if (FAILED(result) || !controller) {
-                            startup_error(result);
-                            return S_OK;
-                        }
-                        try {
-                            webview_starting_ = false;
-                            install(controller);
-                        } catch (const winrt::hresult_error& error) {
-                            startup_error(error.code());
-                        } catch (...) {
-                            startup_error(E_FAIL);
-                        }
-                        return S_OK;
-                    });
-                webview_stage_ = L"Controller";
-                const auto parent = options_.headless ? HWND_MESSAGE : window_;
-                const auto result = environment->CreateCoreWebView2Controller(parent, callback.Get());
-                if (FAILED(result)) startup_error(result);
+                if (window_ready_) create_controller();
                 return S_OK;
             });
         const auto options = Microsoft::WRL::Make<CoreWebView2EnvironmentOptions>();
         options->put_AreBrowserExtensionsEnabled(FALSE);
         const auto status = CreateCoreWebView2EnvironmentWithOptions(nullptr, profile.c_str(), options.Get(), callback.Get());
         if (FAILED(status)) startup_error(status);
+    }
+
+    void create_controller() {
+        const auto callback = Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
+            [this](HRESULT result, ICoreWebView2Controller* controller) {
+                if (FAILED(result) || !controller) {
+                    startup_error(result);
+                    return S_OK;
+                }
+                try {
+                    webview_starting_ = false;
+                    install(controller);
+                } catch (const winrt::hresult_error& error) {
+                    startup_error(error.code());
+                } catch (...) {
+                    startup_error(E_FAIL);
+                }
+                return S_OK;
+            });
+        webview_stage_ = L"Controller";
+        const auto parent = options_.headless ? HWND_MESSAGE : window_;
+        const auto result = environment_->CreateCoreWebView2Controller(parent, callback.Get());
+        if (FAILED(result)) startup_error(result);
     }
 
     void install(ICoreWebView2Controller* controller) {
@@ -1080,6 +1086,7 @@ private:
     bool ready_ = false;
     bool first_ready_ = true;
     bool startup_failed_ = false;
+    bool window_ready_ = false;
     bool webview_starting_ = false;
     bool webview_visible_ = false;
     bool release_requested_ = false;
