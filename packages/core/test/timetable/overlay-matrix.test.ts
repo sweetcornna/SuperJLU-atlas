@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createSuperJLU } from '../../src/index.ts';
+import type { StateArchive } from '../../src/state.ts';
 import { makeHost, makeSchool } from '../app/fake.ts';
 
 const term = '2026-2027-1';
 const at = () => new Date('2026-09-06T23:30:00Z');
 const first = { KCM: '数学', SKXQ: 1, KSJC: 1, JSJC: 2, SKZC: '1100', SKJS: '张/01', JASMC: '一', JXBID: 'A' };
 const later = { ...first, SKZC: '0011', JASMC: '二' };
+const sameRoom = { ...first, SKZC: '0011' };
 const wednesday = { ...first, SKXQ: 3, JASMC: '二' };
 const otherClass = { ...first, SKZC: '0110', JASMC: '二', JXBID: 'B' };
 const backup = JSON.stringify({ version: 1, ops: [
@@ -35,6 +37,14 @@ const matrix: { shape: string; sibling?: typeof first; rows: readonly [Row, Row,
     ['旧12 旧34', '旧12 旧34', '旧12 旧34', '旧123 旧34', '旧34', '—*'],
     ['旧12 旧34', '旧12 旧34', '旧12 旧34', '旧123 旧34', '旧34', '—*'],
   ] },
+  { shape: 'R12-1 同班同教室同时段按周分段', sibling: sameRoom, rows: [
+    ['改1 一2 一34', '改1 一2 一34', '改1 三2 一34', '改1 一23 一34', '一34*', '—*'],
+    ['改12 一34', '改12 一34', '改12 一34', '改123 一34', '一34*', '—*'],
+    ['一2 一34', '一2 一34', '三2 一34', '一23 一34', '一34*', '—*'],
+    ['一34', '一34', '一34', '一34', '一34*', '—*'],
+    ['旧12 旧34', '旧12 旧34', '旧12 旧34', '旧123 旧34', '旧34', '—*'],
+    ['旧12 旧34', '旧12 旧34', '旧12 旧34', '旧123 旧34', '旧34', '—*'],
+  ] },
   { shape: '同班周一周三各一次', sibling: wednesday, rows: [
     ['改1 一2 二12周三', '改1 一2 二12周三', '改1 三2 二12周三', '改1 一23 二12周三', '二12周三*', '—*'],
     ['改12 二12周三', '改12 二12周三', '改12 二12周三', '改123 二12周三', '二12周三*', '—*'],
@@ -54,7 +64,7 @@ const matrix: { shape: string; sibling?: typeof first; rows: readonly [Row, Row,
 ];
 
 function fixture(sibling?: typeof first, migrated?: string) {
-  const { host, record } = makeHost();
+  const { host, record, values } = makeHost();
   const school = makeSchool();
   const siblings = sibling ? [sibling] : [];
   school.responses.cxxszhxqkb = [first, ...siblings];
@@ -63,7 +73,7 @@ function fixture(sibling?: typeof first, migrated?: string) {
     read: async () => Buffer.from(migrated).toString('base64'),
   };
   const open = () => createSuperJLU(host, { client: school.client, now: at });
-  return { school, siblings, record, open, app: open() };
+  return { school, siblings, record, values, open, app: open() };
 }
 
 type App = ReturnType<typeof createSuperJLU>;
@@ -170,24 +180,67 @@ test('R11-3：升级后按已保存的周次识别旧 Atlas 对 v1 派生课的�
   assert.deepEqual(snapshot(app), expected('旧34*'));
 });
 
-test('C8-5：分段课只改一周教室，其余提醒 ID 和所有日历 UID 稳定', async () => {
-  const { app, record, school } = fixture(later);
+for (const segment of [later, sameRoom]) test(`C8-5 / R12-1：${segment.JASMC}教室分段课只改一周，其余提醒 ID 和日历 UID 稳定`, async () => {
+  const { app, record, school } = fixture(segment);
   await app.sync.all();
   await app.settings.set('classReminderMinutes', 15);
   await app.widgets.publish();
   const uids = () => app.schedule.exportIcs().match(/^UID:.+$/gm);
   const before = uids();
   assert.equal(before?.length, 4);
+  assert.equal(new Set(before).size, 4);
   const reminders = record.notifications.at(-1)!;
   assert.equal(reminders.length, 4);
+  assert.equal(new Set(reminders.map(item => item.id)).size, 4);
+  const slotIds = [1, 3].map(week => app.schedule.week(week)[0]!.slotId);
+  assert.equal(new Set(slotIds).size, 2);
   const id = app.schedule.week(1)[0]!.slotId;
   await app.schedule.overlay({ op: 'edit', id, week: 1, patch: { place: '改' } });
   await app.widgets.publish();
   assert.match(app.schedule.exportIcs(), /LOCATION:改/);
   assert.deepEqual(uids(), before);
   assert.deepEqual(record.notifications.at(-1)?.slice(1), reminders.slice(1));
-  school.responses.cxxszhxqkb = [later, first];
+  school.responses.cxxszhxqkb = [segment, first];
   await app.sync.module('schedule');
+  assert.equal(app.schedule.week(3)[0]?.slotId, slotIds[1]);
   assert.deepEqual(uids(), before);
   assert.deepEqual(record.notifications.at(-1)?.slice(1), reminders.slice(1));
+});
+
+test('R12-1：详情及所有周修改针对第 3 周选中的同教室分段', async () => {
+  const { app, school, open, values } = fixture(sameRoom);
+  await app.sync.all();
+  const visibleIds = () => [1, 3].map(week => app.schedule.week(week)[0]!.slotId);
+  const ids = visibleIds();
+  assert.equal(new Set(ids).size, 2);
+  assert.deepEqual((values.get('core_state') as StateArchive).active.schoolSlots.map(slot => slot.id), ids);
+  const clicked = app.state.get().slots.find(slot => slot.id === ids[1]);
+  assert.deepEqual(clicked?.weeks, [3, 4]);
+  school.responses.cxxszhxqkb = [sameRoom, first];
+  await app.sync.module('schedule');
+  assert.deepEqual(visibleIds(), ids);
+  await app.schedule.overlay({ op: 'edit', id: ids[1]!, patch: { place: '改' } });
+  const reopened = open();
+  await reopened.init();
+  assert.deepEqual(snapshot(reopened), expected('一12 改34'));
+});
+
+test('R12-1：升级前的共享 ID 按保存周次归属，另一段沿用旧 ID 时保持暂未生效', async () => {
+  const { app, school, open } = fixture(sameRoom);
+  await app.sync.all();
+  const slotId = JSON.stringify(['A', 1, 1, 2, '一', '张']);
+  const edit = { id: 'saved-edit', op: 'edit', target: '数学|1|1-2', slotId, jxbid: 'A', weeks: null,
+    base: { weeks: [3, 4], location: '一', teacher: '张' }, set: { location: '改' } };
+  const hide = { ...edit, id: 'saved-hide', op: 'hide', base: { ...edit.base, weeks: [1, 2] }, set: undefined };
+  await app.schedule.importOverlay(JSON.stringify({ version: 2, terms: { [term]: [hide, edit] } }));
+  assert.deepEqual(snapshot(app), expected('改34'));
+  const saved = app.schedule.exportOverlay();
+  school.responses.cxxszhxqkb = [sameRoom];
+  await app.sync.module('schedule');
+  assert.equal(app.state.get().slots.length, 1);
+  const reopened = open();
+  await reopened.init();
+  assert.deepEqual(snapshot(reopened), expected('改34*'));
+  assert.equal(reopened.schedule.week(3)[0]?.place, '改');
+  assert.equal(reopened.schedule.exportOverlay(), saved);
 });

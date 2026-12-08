@@ -109,8 +109,19 @@ export function carryOccurrences(original: TimetableSlot, weeks: number[]): Reco
   return fromEntries(weeks.map(week => [week, occurrenceKey(original, week)]));
 }
 
+export const schoolSlotBaseId = (id: string): string => id.replace(/:weeks:[\d,]+$/, '');
+
+export function splitSchoolSlots(slots: TimetableSlot[]): TimetableSlot[] {
+  const counts = new Map<string, number>();
+  for (const { id } of slots) counts.set(id, (counts.get(id) ?? 0) + 1);
+  if (counts.size === slots.length) return slots;
+  const segments = slots.map(slot => counts.get(slot.id) === 1 ? slot : { ...slot, id: `${slot.id}:weeks:${slot.weeks}` });
+  return [...new Map(segments.map(slot => [slot.id, slot])).values()];
+}
+
 export function applyAdjustments(slots: TimetableSlot[], adjustments: TimetableAdjustment[]) {
-  let merged = slots;
+  // Use the same segment IDs for freshly synced rows and pre-upgrade cached timetables.
+  let merged = splitSchoolSlots(slots);
   const cancelled: TimetableSlot[] = [];
   // EMAP orders by descending application time, including ties.
   const personal = adjustments.filter(change => !change.campus);

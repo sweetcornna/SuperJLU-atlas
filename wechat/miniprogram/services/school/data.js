@@ -1,5 +1,5 @@
 // Field mappings and read-only endpoints ported from the pinned SuperJLU modules (MIT).
-const {parseScore,parseGrades,validDay,addDays,weekdayOf}=require('../../vendor/offline');
+const {parseScore,parseGrades,parseExam,validDay,addDays,weekdayOf,localISO,inExamTermBoundary,precedingTerm,examStatus,pendingExam}=require('../../vendor/offline');
 const {failure,resolveUrl,parseUrl}=require('./http'),{decode,attr}=require('./cas');
 const s=v=>v===null||v===undefined?'':String(v).trim().replace(/^(-?\d+)\.0$/,'$1');
 const number=v=>s(v)!==''&&Number.isFinite(Number(v))?Number(v):null;
@@ -28,14 +28,6 @@ function periods(rows) {
   const campus=Object.keys(counts).sort((a,b)=>counts[b]-counts[a])[0],out={};
   for(const r of useful.filter(r=>s(r.XXXQ)===campus)){const i=Number(r.DM||r.PX||s(r.MC).replace(/\D/g,'')),a=time(r.KSSJ),b=time(r.JSSJ);if(i&&a&&b&&!out[i])out[i]=[a,b];}return out;
 }
-function exam(r) {
-  const name=s(r.KCM);if(!name)return null;
-  const m=/(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?\s*(\d{1,2}):(\d{2})\s*[-~至到]\s*(\d{1,2}):(\d{2})/.exec(s(r.KSSJMS));
-  const day=m?m[1]+'-'+m[2].padStart(2,'0')+'-'+m[3].padStart(2,'0'):date(r.KSRQ)||date(r.KSSJMS);
-  const start=m?day+'T'+m[4].padStart(2,'0')+':'+m[5]:'';
-  const end=m?day+'T'+m[6].padStart(2,'0')+':'+m[7]:'';
-  return {name,date:day,start,end,location:s(r.JASMC)||'待定',seat:s(r.ZWH),kind:s(r.KSMC),term:s(r.XNXQDM)};
-}
 function completion(summary,plan,rows) {
   const required=number(summary.YQXF)===null?number(plan.ZSYQXF):number(summary.YQXF),earned=number(summary.WCXF)===null?number(plan.YWCXF):number(summary.WCXF);
   return {plan:s(summary.PYFAMC)||s(plan.PYFAMC),required,earned,groups:rows.map(g=>{
@@ -61,6 +53,8 @@ class SchoolData {
     const terms=await c.query('wdkb','modules/jshkcb/dqxnxq.do',{},'dqxnxq');
     const term=terms[0]&&s(terms[0].DM);if(!term)throw failure('学校未返回当前学期，请稍后重试','SCHOOL_FORMAT_CHANGED');
     await step('courses',async()=> (await c.query('wdkb','modules/xskcb/cxxszhxqkb.do',{XNXQDM:term},'cxxszhxqkb')).map(course).filter(Boolean));
+    await step('calendar',async()=>{const bits=term.split('-'),xq=bits.pop(),r=await c.query('wdkb','modules/xskcb/cxxljc.do',{XN:bits.join('-'),XQ:xq},'cxxljc');return calendar(r[0]||{},term);});
+    await step('periods',async()=>{const p=periods(await c.query('wdkb','modules/jshkcb/jc.do',{},'jc'));if(!Object.keys(p).length)throw failure('学校未返回节次时间');return p;});
     await step('grades',async()=>{
       await c.enter('cjcx');const querySetting=JSON.stringify([{name:'SFYX',caption:'是否有效',linkOpt:'AND',builderList:'cbl_m_List',builder:'m_value_equal',value:'1',value_display:'是'},{name:'SHOWMAXCJ',caption:'显示最高成绩',linkOpt:'AND',builderList:'cbl_m_List',builder:'m_value_equal',value:'0',value_display:'否'}]);
       let rows=await c.query('cjcx','modules/cjcx/xscjcx.do',{querySetting,'*order':'-XNXQDM,-KCH,-KXH'},'xscjcx',true);
@@ -68,13 +62,29 @@ class SchoolData {
       studentId=rows.length?s(rows[0].XH):'';return grades(rows);
     });
     await step('exams',async()=>{
-      await c.enter('studentWdksapApp');let rows;
-      try{rows=await c.query('studentWdksapApp','WdksapController/cxxsksap.do',{requestParamStr:JSON.stringify({XNXQDM:term,'*order':'-KSRQ,-KSSJMS'})},'cxxsksap');}
-      catch(e){if(['SCHOOL_SESSION_EXPIRED','LOGIN_CANCELLED','SCHOOL_DATA_LIMIT','UNTRUSTED_REDIRECT'].includes(e.code))throw e;rows=await c.query('studentWdksapApp','modules/wdksap/wdksap.do',{XNXQDM:term},'wdksap');}return rows.map(exam).filter(Boolean);
+      await c.enter('studentWdksapApp');
+      const read=async term=>{
+        let rows;
+        try{rows=await c.query('studentWdksapApp','WdksapController/cxxsksap.do',{requestParamStr:JSON.stringify({XNXQDM:term,'*order':'-KSRQ,-KSSJMS'})},'cxxsksap');}
+        catch(e){if(['SCHOOL_SESSION_EXPIRED','LOGIN_CANCELLED','SCHOOL_DATA_LIMIT','UNTRUSTED_REDIRECT'].includes(e.code))throw e;rows=await c.query('studentWdksapApp','modules/wdksap/wdksap.do',{XNXQDM:term},'wdksap');}
+        return rows.map(row=>{
+          const originalTerm=s(row.XNXQDM)||term;
+          const exam=parseExam(row,originalTerm);
+          const day=exam&&!exam.date&&date(row.KSSJMS);
+          return day?parseExam({...row,KSRQ:day},originalTerm):exam;
+        }).filter(Boolean);
+      };
+      const current=await read(term),items=new Map(current.map(exam=>[exam.id,exam]));
+      const at=localISO(new Date()),day=at.slice(0,10),prior=precedingTerm(term);
+      const start=data.calendar&&data.calendar.term===term?data.calendar.first_monday:null;
+      const pending=exam=>pendingExam(examStatus(exam,at),exam.date,day);
+      const knownTerm=previous.calendar&&previous.calendar.term;
+      if(prior&&(inExamTermBoundary(term,day,start,knownTerm)||(previous.exams||[]).some(exam=>exam.term===prior&&pending(exam)))){
+        for(const exam of await read(prior))if(pending(exam)&&!items.has(exam.id))items.set(exam.id,exam);
+      }
+      return [...items.values()].map(exam=>({name:exam.name,date:exam.date||'',start:exam.start||'',end:exam.end||'',
+        location:exam.place,seat:exam.seat||'',kind:exam.kind||'',term:exam.term}));
     });
-    await c.enter('wdkb');
-    await step('calendar',async()=>{const bits=term.split('-'),xq=bits.pop(),r=await c.query('wdkb','modules/xskcb/cxxljc.do',{XN:bits.join('-'),XQ:xq},'cxxljc');return calendar(r[0]||{},term);});
-    await step('periods',async()=>{const p=periods(await c.query('wdkb','modules/jshkcb/jc.do',{},'jc'));if(!Object.keys(p).length)throw failure('学校未返回节次时间');return p;});
     await step('official_gpa',async()=>{
       await c.enter('cjcx');const rows=await c.query('cjcx','modules*cjcx/rxylgpacx/rxylgpacxcx.do',{pageSize:'10',pageNumber:'1'},'rxylgpacxcx');
       const r=rows[0]||{},labels={ZGCJGPA:'官方GPA（最高成绩）',PJJD:'平均绩点',JQPJF:'加权平均分',GPA:'官方GPA',PPJDCX:'平均学分绩点（初修）',PPJDZG:'平均学分绩点（最高）'};
@@ -141,4 +151,4 @@ class SchoolData {
     return {rooms:rows.map(r=>({name:pick(r,['JASMC','JSMC','MC']),building:pick(r,['JXLDM_DISPLAY','JZWDM_DISPLAY','JXLMC']),campus:pick(r,['XXXQDM_DISPLAY','XXXQ_DISPLAY']),seats:pick(r,['SKZWS','ZWS','ZWS1','JASRL']),kind:pick(r,['JASLXDM_DISPLAY','JSLXDM_DISPLAY','JASLX']),free_periods:body.periods})).filter(r=>r.name&&(!minimum||number(r.seats)!==null&&number(r.seats)>=minimum))};
   }
 }
-module.exports={SchoolData,course,grades,calendar,periods,exam,completion,planCourses};
+module.exports={SchoolData,course,grades,calendar,periods,completion,planCourses};

@@ -140,7 +140,7 @@ export function WeekGrid(p: WeekGridProps) {
           ))}
           {todayIdx >= 0 && <div class="today-col" style={{ gridRow: `1 / ${p.maxP + 2}`, gridColumn: todayIdx + 2 }} aria-hidden="true" />}
           {cells}
-          {placed.map(x => <Block x={x} periods={p.periods} highlight={p.highlight === x.s.slotId + x.s.date} user={p.userIds?.has(x.s.slotId) ?? false} onOpen={p.onOpen} />)}
+          {placed.map(x => <Block key={x.s.slotId} x={x} periods={p.periods} highlight={p.highlight === x.s.slotId + x.s.date} user={p.userIds?.has(x.s.slotId) ?? false} onOpen={p.onOpen} />)}
           {line !== null && todayIdx >= 0 && (
             <div class="now-wrap" style={{ gridRow: `2 / ${p.maxP + 2}`, gridColumn: todayIdx + 2 }} aria-hidden="true">
               <div class="now-line" style={{ top: `calc(${line} * var(--row))` }} />

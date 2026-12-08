@@ -2,9 +2,11 @@ import type { Calendar, Exam, Grade, ModuleId, OfficialGpa, Period, UserError } 
 import type { Clock, Persist, SchoolClient } from '../internal.ts';
 import { NetworkError, ParseError } from '../internal.ts';
 import type { ArchivedTerm, SavedState, TermSyncTimes } from '../state.ts';
+import { splitSchoolSlots } from '../timetable/index.ts';
 import type { TimetableAdjustment, TimetableSlot } from '../timetable/index.ts';
 import { readOverlay, termOverlay } from '../timetable/overlay.ts';
-import { dayDiff, localISO } from '../timetable/time.ts';
+import { localISO } from '../timetable/time.ts';
+import { inExamTermBoundary, precedingTerm, validTerm } from './exam-boundary.ts';
 import { pendingExam } from './exam-status.ts';
 import { fetchOfficial, unavailable } from './official.ts';
 import type { EmapCall } from './official.ts';
@@ -46,16 +48,14 @@ export type TermResult<K extends TermModule> = { value: JwxtResult[K] } | { erro
 type TermResponses = { [K in TermModule]: TermResult<K> | undefined } & {
   previousExams?: TermResult<'exams'> & { term: string };
 };
-const validTerm = (value: string) => /^\d{4}-\d{4}-[123]$/.test(value);
-
 function previousExamTerm(record: SavedState, current: string, calendar: Calendar | null | undefined, at: string): string | undefined {
-  const [first, next, semester] = current.split('-');
-  const previous = semester === '1' ? `${Number(first) - 1}-${first}-2` : `${first}-${next}-${Number(semester) - 1}`;
+  const previous = precedingTerm(current);
+  if (!previous) return;
   const oldExams = previous === record.term ? record.exams : record.history?.[previous]?.exams ?? [];
   const day = at.slice(0, 10);
-  if (oldExams.some(exam => pendingExam(examStatus(exam, at), exam.date, day))) return previous;
-
-  return calendar?.termStart && Math.abs(dayDiff(day, calendar.termStart)) <= 6 * 7 ? previous : undefined;
+  const knownTerm = record.examTerm ?? record.term;
+  if (inExamTermBoundary(current, day, calendar?.termStart, knownTerm) ||
+      oldExams.some(exam => pendingExam(examStatus(exam, at), exam.date, day))) return previous;
 }
 
 export function saveTermHistory(record: SavedState, term: string, updates: ArchivedTerm, syncedAt: TermSyncTimes) {
@@ -268,7 +268,7 @@ export function createJwxtBatch(client: SchoolClient, persist: Persist, clock: C
     async schedule() {
       const { value: xnxq } = await term('schedule');
       const data = await load('schedule', 'wdkb', 'modules/xskcb/cxxszhxqkb', 'cxxszhxqkb', { XNXQDM: xnxq });
-      return { term: xnxq, slots: data.rows.map(parseCourse).filter(present) };
+      return { term: xnxq, slots: splitSchoolSlots(data.rows.map(parseCourse).filter(present)) };
     },
     grades,
     async exams() {
@@ -350,7 +350,7 @@ export function createJwxtBatch(client: SchoolClient, persist: Persist, clock: C
     const cachedCalendar = checkPrevious && record
       ? selection.value === record.term ? record.schoolCalendar : record.history?.[selection.value]?.calendar
       : undefined;
-    const calendarTask = checkPrevious && record && !cachedCalendar && !requested.includes('calendar')
+    const calendarTask = checkPrevious && record && !cachedCalendar?.termStart && !requested.includes('calendar')
       ? loadTerm(selection.value, 'calendar', fetch.calendar) : load('calendar');
     const previousTask = checkPrevious
       ? calendarTask.then(async result => {
