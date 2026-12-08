@@ -4,6 +4,7 @@ import test from 'node:test';
 import { createNoticesModule } from '../../src/notices/index.ts';
 import { createNetwork } from '../../src/net/index.ts';
 import { createSuperJLU } from '../../src/app.ts';
+import { blankSaved, STATE_KEY } from '../../src/state.ts';
 import { cleanHtml } from '../../src/notices/article.ts';
 
 import { OA_BASE, parseOaTime } from '../../src/notices/oa.ts';
@@ -155,6 +156,18 @@ test('REV2-5 OA login pages report site oa and leave the list cursor usable', as
   }
 });
 
+test('REV2-4/5 a login redirect on a later page preserves the successful prefix', async () => {
+  const client = fakeClient({ async request(_, url) {
+    return url.endsWith('=1') ? response(anchors(1, '第一页') + '共 2 页', url) : response('', OA_BASE + 'login.jsp');
+  } });
+  const persist = memory();
+  const ctx = { client, host: emptyHost, persist, clock: { now } };
+  await assert.rejects(createNoticesModule(ctx).refresh(), { site: 'oa' });
+  const reopened = createNoticesModule(ctx);
+  await reopened.init();
+  assert.deepEqual(reopened.search('').map(item => item.title), ['第一页']);
+});
+
 test('REV2-6 stale migrated OA bodies remain visible and fetch missing attachments once', async () => {
   let fails = true;
   let calls = 0;
@@ -257,25 +270,37 @@ test('REV2-12 duplicate OA pages do not hide later pages', async () => {
   assert.deepEqual(mod.search('').map(item => item.id), ['3', '1']);
 });
 
-test('REV2-10 old row-number caches recover read status by URL and discard ambiguous bodies', async () => {
+test('REV2-10 old row-number caches keep one app entry and discard ambiguous bodies', async () => {
   const url = 'https://www.zrlyyy.com/news/a.html';
   const id = 'zrlyyy-tzgg:1';
   const cached = { id, url, title: '文章 A', source: 'college:zrlyyy-tzgg', read: true,
     dept: '', pinned: false, publishedAt: null, matched: [] };
-  const persist = memory({ notices: {
+  const { host, values } = makeHost();
+  values.set(STATE_KEY, { ...blankSaved(), notices: [cached] });
+  values.set('notices', {
     items: [cached], subscriptions: [], pins_verified: {}, oaChannelById: {}, nextSubscription: 1,
     details: { [id]: { html: '<p>另一篇</p>', text: '另一篇', attachments: [], images: [] } },
-  } });
-  const host = fakeHost(async req => {
+  });
+  host.http.request = async req => {
     assert.equal(req.url, url);
     return { status: 200, url: req.url, headers: [], body: Buffer.from('<div class=text>正确正文</div>').toString('base64') };
-  });
-  const mod = createNoticesModule({ client: fakeClient(), host, persist, clock: { now } });
-  await mod.init();
-  const [item] = mod.search('');
-  assert.equal(item?.id, 'zrlyyy-tzgg:' + url);
-  assert.equal(item?.read, true);
-  assert.equal((await mod.detail(item!.id)).text, '正确正文');
+  };
+  const core = createSuperJLU(host, { client: fakeClient(), now });
+  await core.init();
+  assert.deepEqual(core.notices.search('').map(item => [item.id, item.read]), [[id, true]]);
+  assert.equal((await core.notices.detail(id)).text, '正确正文');
+  const reopened = createSuperJLU(host, { client: fakeClient(), now });
+  await reopened.init();
+  host.http.request = async req => {
+    const content = '<div class=li><a href="/news/1.html"><p class=p>文章 B</p></a></div>' +
+      '<div class=li><a href="/news/a.html#top"><p class=p>文章 A</p></a></div>';
+    return { status: 200, url: req.url, headers: [], body: Buffer.from(content).toString('base64') };
+  };
+  await reopened.settings.set('noticeChannels', ['college:zrlyyy-tzgg']);
+  await reopened.notices.refresh();
+  assert.deepEqual(reopened.notices.search('文章 A').map(item => [item.id, item.read]), [[id, true]]);
+  assert.deepEqual(reopened.notices.search('文章 B').map(item => [item.id, item.read]), [['zrlyyy-tzgg:https://www.zrlyyy.com/news/1.html', false]]);
+  assert.equal((await reopened.notices.detail(id)).text, '正确正文');
 });
 
 test('REV2-13 reject impossible calendar dates and times in all OA date shapes', () => {

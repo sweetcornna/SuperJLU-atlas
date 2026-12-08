@@ -48,6 +48,7 @@ const oaOrigin = new URL(OA_BASE).origin;
 const referer = { Referer: OA_BASE };
 const accept: [string, string][] = [['Accept', 'text/html,image/*,*/*'], ['Accept-Language', 'zh-CN,zh;q=0.9']];
 const descending = (a: string, b: string) => a === b ? 0 : a > b ? -1 : 1;
+const articleKey = (item: NoticeItem) => restoreCollegeIdentity(item).id;
 
 function noticeOrder(a: NoticeItem, b: NoticeItem) {
   const byDate = Number(b.pinned) - Number(a.pinned) || descending(a.publishedAt ?? '', b.publishedAt ?? '');
@@ -103,12 +104,14 @@ export function createNoticesModule(ctx: Context) {
       const items = new Map<string, NoticeItem>();
       const details: Cache['details'] = Object.create(null);
       for (const old of saved.items) {
-        const item = restoreCollegeIdentity(old);
-        if (!items.get(item.id)?.read) items.set(item.id, item.source === 'oa' &&
+        const identity = restoreCollegeIdentity(old);
+        // Keep the public ID copied into older app-state snapshots. Match and store by stable identity.
+        const item = { ...old, url: identity.url };
+        if (!items.get(identity.id)?.read) items.set(identity.id, item.source === 'oa' &&
           !saved.pins_verified[saved.oaChannelById?.[item.id] ?? OA_CHANNEL] ? { ...item, pinned: false } : item);
-        // Row-number entries have no trustworthy body-to-URL association.
-        const article = saved.details?.[old.id];
-        if (item.id === old.id && article) details[item.id] = item.source === 'oa'
+        // Bodies under old row numbers have no trustworthy URL association.
+        const article = saved.details?.[identity.id];
+        if (article) details[identity.id] = item.source === 'oa'
           ? { ...article, attachments: checkedOaAttachments(article.attachments) } : article;
       }
       cache = { ...saved, oaChannelById: saved.oaChannelById ?? {}, details, items: [...items.values()].sort(noticeOrder) };
@@ -198,23 +201,30 @@ export function createNoticesModule(ctx: Context) {
     } catch (error) {
       if (cursor < start || !(error instanceof NetworkError)) throw error;
       // Let the app publish the successful pages. The next "more" starts at the failed page.
+    } finally {
+      if (cursor >= start) {
+        cache = { ...cache, oaChannelById: { ...cache.oaChannelById, ...channelIds },
+          pins_verified: verified ? { ...cache.pins_verified, [OA_CHANNEL]: true } : cache.pins_verified };
+        merge('oa', [...items.values()], verified);
+        page = cursor;
+        lastPage = total;
+        hasMore = next;
+      }
     }
-    cache = { ...cache, oaChannelById: { ...cache.oaChannelById, ...channelIds },
-      pins_verified: verified ? { ...cache.pins_verified, [OA_CHANNEL]: true } : cache.pins_verified };
-    merge('oa', [...items.values()], verified);
-    page = cursor;
-    lastPage = total;
-    hasMore = next;
   }
 
   function merge(source: NoticeSource, added: NoticeItem[], verified = false) {
-    const old = new Map(cache.items.map(i => [i.id, i]));
+    const old = new Map(cache.items.map(i => [articleKey(i), i]));
+    const publicIds = new Set(cache.items.map(i => i.id));
     if (verified) for (const [id, item] of old) {
       if (item.source === 'oa' && item.pinned && (cache.oaChannelById[id] ?? OA_CHANNEL) === OA_CHANNEL) old.set(id, { ...item, pinned: false });
     }
     for (const item of added) {
       const previous = old.get(item.id);
-      old.set(item.id, { ...item, read: previous?.read ?? false, pinned: item.pinned || (!verified && !!previous?.pinned) });
+      // A new numeric article can share an old public row number.
+      const id = previous?.id ?? (publicIds.has(item.id) ? `${source.slice(8)}:${item.url}` : item.id);
+      publicIds.add(id);
+      old.set(item.id, { ...item, id, read: previous?.read ?? false, pinned: item.pinned || (!verified && !!previous?.pinned) });
     }
     const items = [...old.values()].map(i => i.source === source ? { ...i, matched: matched(i) } : i);
     cache = { ...cache, items: items.sort(noticeOrder) };
@@ -246,7 +256,8 @@ export function createNoticesModule(ctx: Context) {
   }
 
   async function fetchDetail(item: NoticeItem): Promise<CachedArticle> {
-    const previous = cache.details[item.id];
+    const key = articleKey(item);
+    const previous = cache.details[key];
     let found: Article;
     if (item.source === 'oa') {
       const channel = httpUrl(item.url, OA_BASE)?.searchParams.get('channelId');
@@ -262,7 +273,7 @@ export function createNoticesModule(ctx: Context) {
       // X1: a refresh returning no attachment links must not erase the cached list.
       attachments: item.source === 'oa' ? checkedOaAttachments(attachments) : attachments,
       ...(item.source === 'oa' ? { oaVersion: OA_DETAIL_VERSION } : {}) };
-    cache = { ...cache, details: { ...cache.details, [item.id]: detail } };
+    cache = { ...cache, details: { ...cache.details, [key]: detail } };
     await save();
     return detail;
   }
@@ -271,7 +282,7 @@ export function createNoticesModule(ctx: Context) {
     await init();
     const item = cache.items.find(i => i.id === id);
     if (!item) throw new ParseError('notice.detail', '本地没有这条通知');
-    let article = cache.details[id];
+    let article = cache.details[articleKey(item)];
     if (item.url && (!article?.html || item.source === 'oa' && (article.oaVersion ?? 0) < OA_DETAIL_VERSION)) {
       let pending = pendingDetails.get(id);
       if (!pending) {
@@ -292,9 +303,9 @@ export function createNoticesModule(ctx: Context) {
   async function image(id: string) {
     await init();
     const hash = id.lastIndexOf('#');
-    const key = id.slice(0, hash);
+    const item = cache.items.find(item => item.id === id.slice(0, hash));
     const index = id.slice(hash + 1);
-    const url = /^\d+$/.test(index) && hash >= 0 ? cache.details[key]?.images[Number(index)] : undefined;
+    const url = item && hash >= 0 && /^\d+$/.test(index) ? cache.details[articleKey(item)]?.images[Number(index)] : undefined;
     if (!url) throw new ParseError('notice.image', '未知的通知图片');
     const bytes = safeOaUrl(url) ? (await oaGet(url, true)).bytes() : decodeBase64((await readCollege(url, 15_000)).body);
     return { mime: imageMime(bytes), data: encodeBase64(bytes) };

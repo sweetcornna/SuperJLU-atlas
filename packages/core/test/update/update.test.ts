@@ -35,10 +35,14 @@ test('REV2-2 Linux update checks send the Atlas User-Agent with the running vers
   assert.equal(await createUpdateModule({ host }).check(), null);
 });
 
-test('REV2-15 shorter version cores are padded with zeroes, keeping prerelease precedence', () => {
+test('REV2-15 shorter versions keep precedence and malformed release versions report a check error', async () => {
   assert.equal(compareVersions('v2.1.0', '2.0'), 1);
   assert.equal(compareVersions('v2.1', '2'), 1);
   assert.equal(compareVersions('v2.1-rc.1', '2.1.0'), -1);
   assert.equal(compareVersions('v2', '2.0.0'), 0);
   assert.equal(compareVersions('2.0.0.4', '2'), null);
+  const host = fakeHost(async req => ({ status: 200, url: req.url, headers: [],
+    body: Buffer.from('{"tag_name":"latest"}').toString('base64') }));
+  host.info = async () => ({ platform: 'linux', appVersion: '2.0' }) as Awaited<ReturnType<typeof host.info>>;
+  await assert.rejects(createUpdateModule({ host }).check(), /无法识别发布版本/);
 });
