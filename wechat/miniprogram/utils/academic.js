@@ -63,6 +63,14 @@ function schedule(snapshot, monday) {
 function examList(exams, now = Date.now()) {
   const at = localISO(new Date(now));
   return (exams || []).map(exam => {
+    // Older bookmarks represented a date-only exam as a midnight start without an end.
+    const legacyDate = !exam.date && !exam.end && exam.start?.endsWith('T00:00');
+    const day = !exam.start ? exam.date : legacyDate && exam.start.slice(0, 10);
+    if (day) {
+      const past = day < at.slice(0, 10);
+      return { ...exam, past, unknown: !past, urgent: false, countdown: past ? '已结束' : '时间待定',
+        dateLabel: day, sort: Date.parse(day + 'T00:00+08:00') };
+    }
     const status = core.examStatus(exam, at);
     const start = exam.start && new Date(/(?:Z|[+-]\d{2}:?\d{2})$/.test(exam.start) ? exam.start : exam.start + '+08:00').getTime();
     const days = Math.ceil((start - now) / 86400000);

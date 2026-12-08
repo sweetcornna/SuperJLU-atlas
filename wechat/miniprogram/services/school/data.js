@@ -31,9 +31,10 @@ function periods(rows) {
 function exam(r) {
   const name=s(r.KCM);if(!name)return null;
   const m=/(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?\s*(\d{1,2}):(\d{2})\s*[-~至到]\s*(\d{1,2}):(\d{2})/.exec(s(r.KSSJMS));
-  let start='',end='';if(m){const d=m[1]+'-'+m[2].padStart(2,'0')+'-'+m[3].padStart(2,'0');start=d+'T'+m[4].padStart(2,'0')+':'+m[5];end=d+'T'+m[6].padStart(2,'0')+':'+m[7];}
-  else {const d=date(r.KSRQ);if(d)start=d+'T00:00';}
-  return {name,start,end,location:s(r.JASMC)||'待定',seat:s(r.ZWH),kind:s(r.KSMC),term:s(r.XNXQDM)};
+  const day=m?m[1]+'-'+m[2].padStart(2,'0')+'-'+m[3].padStart(2,'0'):date(r.KSRQ)||date(r.KSSJMS);
+  const start=m?day+'T'+m[4].padStart(2,'0')+':'+m[5]:'';
+  const end=m?day+'T'+m[6].padStart(2,'0')+':'+m[7]:'';
+  return {name,date:day,start,end,location:s(r.JASMC)||'待定',seat:s(r.ZWH),kind:s(r.KSMC),term:s(r.XNXQDM)};
 }
 function completion(summary,plan,rows) {
   const required=number(summary.YQXF)===null?number(plan.ZSYQXF):number(summary.YQXF),earned=number(summary.WCXF)===null?number(plan.YWCXF):number(summary.WCXF);
