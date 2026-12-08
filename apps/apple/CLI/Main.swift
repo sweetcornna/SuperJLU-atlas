@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import JavaScriptCore
+import Security
 
 @main
 struct CLI {
@@ -12,6 +13,12 @@ struct CLI {
         let resource = contents.appendingPathComponent("Resources/core.iife.js")
         let code: Int32
         do {
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["SUPERJLU_TEST_NO_KEYCHAIN_UI"] == "1" {
+                let result = SecKeychainSetUserInteractionAllowed(false)
+                guard result == errSecSuccess else { throw KeychainFailure(status: result) }
+            }
+            #endif
             let runtime = try CoreRuntime(script: resource, host: .standard(platform: "headless", bundle: bundle))
             let argv = Array(CommandLine.arguments.dropFirst())
             if argv == ["mcp"] {

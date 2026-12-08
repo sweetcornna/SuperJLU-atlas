@@ -156,6 +156,33 @@ final class StorageTests: XCTestCase {
         XCTAssertNil(stale)
     }
 
+    func testKeychainRetriesOnlyTemporaryFailuresAndUnconfirmedAbsence() async throws {
+        let fixture = try IsolatedStorage()
+        defer { fixture.remove() }
+        let disk = DiskStore(root: fixture.root, keys: fixture.keys)
+        for (status, expected) in [(errSecUserCanceled, 1), (errSecAuthFailed, 1),
+                                   (errSecNoSuchKeychain, 1), (errSecNotAvailable, 3)] {
+            var attempts = 0
+            do {
+                let _: Data? = try await disk.retryKeychain {
+                    attempts += 1
+                    throw KeychainFailure(status: status)
+                }
+                XCTFail("Expected a Keychain error")
+            } catch let error as KeychainFailure {
+                XCTAssertEqual(error.status, status)
+                XCTAssertEqual(attempts, expected)
+            }
+        }
+        var attempts = 0
+        let key = try await disk.retryKeychain(while: { $0 == nil }) { () throws -> Data? in
+            attempts += 1
+            return attempts < 3 ? nil : Data(0..<32)
+        }
+        XCTAssertEqual(key, Data(0..<32))
+        XCTAssertEqual(attempts, 3)
+    }
+
     #if os(macOS)
     func testLockedArchiveKeychainPreservesCiphertext() async throws {
         let fixture = try IsolatedStorage()
@@ -182,22 +209,15 @@ final class StorageTests: XCTestCase {
     func testUnboundLegacyArchiveWithUnverifiedKeyIsPreserved() async throws {
         let fixture = try IsolatedStorage()
         defer { fixture.remove() }
-        var original: CFArray?
-        XCTAssertEqual(SecKeychainCopySearchList(&original), errSecSuccess)
-        let search = try XCTUnwrap(original as? [SecKeychain])
         let keychain = try XCTUnwrap(fixture.keys.keychain)
-        defer { XCTAssertEqual(SecKeychainSetSearchList(search as CFArray), errSecSuccess) }
-        XCTAssertEqual(SecKeychainSetSearchList((search + [keychain]) as CFArray), errSecSuccess)
-        var candidate = fixture.keys
-        candidate.service += "." + UUID().uuidString
+        let candidate = fixture.keys
         try candidate.add(Data(repeating: 42, count: 32))
         let directory = fixture.root.appendingPathComponent("store")
         try privateDirectory(directory)
         let url = directory.appendingPathComponent("core_state.enc")
         let ciphertext = try JLUT1.seal(Data("true".utf8), name: "core_state", key: Data(0..<32))
         try ciphertext.write(to: url)
-        let implicit = Keychain(service: candidate.service)
-        XCTAssertNotNil(try implicit.read())
+        let implicit = Keychain(service: candidate.service, userKeychains: { [keychain] })
         let disk = DiskStore(root: fixture.root, keys: implicit)
         do {
             _ = try await disk.getVersioned("core_state")
@@ -213,22 +233,81 @@ final class StorageTests: XCTestCase {
     func testRemovingArchiveKeychainFromSearchListKeepsExistingRecord() async throws {
         let fixture = try IsolatedStorage()
         defer { fixture.remove() }
-        var original: CFArray?
-        XCTAssertEqual(SecKeychainCopySearchList(&original), errSecSuccess)
-        let search = try XCTUnwrap(original as? [SecKeychain])
+        let unrelated = try IsolatedStorage()
+        defer { unrelated.remove() }
         let keychain = try XCTUnwrap(fixture.keys.keychain)
-        defer { XCTAssertEqual(SecKeychainSetSearchList(search.filter { $0 != keychain } as CFArray), errSecSuccess) }
-        XCTAssertEqual(SecKeychainSetSearchList((search + [keychain]) as CFArray), errSecSuccess)
-        let implicit = Keychain(service: fixture.keys.service + "." + UUID().uuidString)
-        var explicit = implicit
-        explicit.keychain = keychain
-        try explicit.add(Data(0..<32))
-        let first = DiskStore(root: fixture.root, keys: implicit)
+        let other = try XCTUnwrap(unrelated.keys.keychain)
+        let first = DiskStore(root: fixture.root, keys: Keychain(service: fixture.keys.service, userKeychains: { [keychain] }))
         try await first.set("record", "still here", encrypted: true)
-        XCTAssertEqual(SecKeychainSetSearchList(search.filter { $0 != keychain } as CFArray), errSecSuccess)
-        let reopened = DiskStore(root: fixture.root, keys: implicit)
+        let reopened = DiskStore(root: fixture.root, keys: Keychain(service: fixture.keys.service, userKeychains: { [other] }))
         let value = try await reopened.get("record", encrypted: true) as? String
         XCTAssertEqual(value, "still here")
+    }
+
+    func testArchiveRebindsAfterKeychainRelocation() async throws {
+        let archive = try IsolatedStorage()
+        defer { archive.remove() }
+        let migrated = try IsolatedStorage()
+        defer { migrated.remove() }
+        let unrelated = try IsolatedStorage()
+        defer { unrelated.remove() }
+        let original = try XCTUnwrap(archive.keys.keychain)
+        let wrong = try XCTUnwrap(unrelated.keys.keychain)
+        let correct = try XCTUnwrap(migrated.keys.keychain)
+        let service = archive.keys.service
+        let first = DiskStore(root: archive.root, keys: Keychain(service: service, userKeychains: { [original] }))
+        try await first.set("core_state", "before migration", encrypted: true)
+        let key = try XCTUnwrap(archive.keys.read())
+        let binding = archive.root.appendingPathComponent("store-keychain")
+        let oldPath = try archive.keys.path()
+        // Simulate an archive carried over from the path-only release.
+        try Data(oldPath.utf8).write(to: binding, options: .atomic)
+        XCTAssertEqual(SecKeychainDelete(original), errSecSuccess)
+        try Keychain(service: service, keychain: wrong).add(Data(repeating: 42, count: 32))
+        try Keychain(service: service, keychain: correct).add(key)
+        let reopened = DiskStore(root: archive.root, keys: Keychain(service: service, userKeychains: { [wrong, correct] }))
+        let started = ContinuousClock.now
+        let value = try await reopened.getVersioned("core_state")
+        print("R6P-1 relocated archive read: \(started.duration(to: .now))")
+        XCTAssertEqual(value["value"] as? String, "before migration")
+        XCTAssertEqual(value["rev"] as? Int, 1)
+        let updated = try JSONSerialization.jsonObject(with: Data(contentsOf: binding)) as? [String: String]
+        XCTAssertEqual(updated?["path"], try migrated.keys.path())
+        let removedFromSearch = DiskStore(root: archive.root, keys: Keychain(service: service, userKeychains: { [wrong] }))
+        let recovered = try await removedFromSearch.get("core_state", encrypted: true)
+        XCTAssertEqual(recovered as? String, "before migration")
+
+        let id = try XCTUnwrap(updated?["id"].flatMap(UUID.init(uuidString:)))
+        try unrelated.keys.archiveMarker(id).add(Data())
+        try encodedJSON(["path": oldPath, "id": id.uuidString]).write(to: binding, options: .atomic)
+        let movedAgain = DiskStore(root: archive.root, keys: Keychain(service: service, userKeychains: { [wrong, correct] }))
+        let moved = try await movedAgain.get("core_state", encrypted: true)
+        XCTAssertEqual(moved as? String, "before migration")
+        let rebound = try JSONSerialization.jsonObject(with: Data(contentsOf: binding)) as? [String: String]
+        XCTAssertEqual(rebound?["id"], id.uuidString)
+        XCTAssertEqual(rebound?["path"], try migrated.keys.path())
+    }
+
+    func testStandaloneCLIAndMCPInIsolatedStorage() throws {
+        let fixture = try IsolatedStorage()
+        defer { fixture.remove() }
+        let marker = UUID()
+        try fixture.keys.archiveMarker(marker).add(Data())
+        let products = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
+        let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        process.arguments = [source.appendingPathComponent("test-cli.py").path,
+                             products.appendingPathComponent("SuperJLU.app").path,
+                             fixture.root.path, try fixture.keys.path(), marker.uuidString]
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = output
+        try process.run()
+        let transcript = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+        print(transcript)
+        XCTAssertEqual(process.terminationStatus, 0, transcript)
     }
 
     func testLegacyPlainAndEncryptedFilesAndSymlinks() async throws {
@@ -265,23 +344,39 @@ final class StorageTests: XCTestCase {
 struct IsolatedStorage {
     let root: URL
     let keys: Keychain
+    #if os(macOS)
+    private let password = UUID().uuidString
+
+    func unlock() throws {
+        let keychain = try XCTUnwrap(keys.keychain)
+        XCTAssertEqual(SecKeychainUnlock(keychain, UInt32(password.utf8.count), password, true), errSecSuccess)
+    }
+    #endif
 
     init() throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("SuperJLU-tests-" + UUID().uuidString)
         try privateDirectory(root)
         #if os(macOS)
         var keychain: SecKeychain?
-        let password = UUID().uuidString
         let path = root.appendingPathComponent("test.keychain").path
         // Tests must never show a Keychain password prompt: fail fast instead of asking the user.
-        _ = SecKeychainSetUserInteractionAllowed(false)
+        let interaction = SecKeychainSetUserInteractionAllowed(false)
+        guard interaction == errSecSuccess else { throw KeychainFailure(status: interaction) }
         let status = SecKeychainCreate(path, UInt32(password.utf8.count), password, false, nil, &keychain)
         guard status == errSecSuccess, let keychain else { throw HostFailure("crypto", "test Keychain \(status)") }
         // Keep the throwaway keychain unlocked for the whole run (no idle or sleep lock).
         var settings = SecKeychainSettings(version: UInt32(SEC_KEYCHAIN_SETTINGS_VERS1), lockOnSleep: false,
-                                           useLockInterval: false, lockInterval: UInt32.max)
-        _ = SecKeychainSetSettings(keychain, &settings)
-        _ = SecKeychainUnlock(keychain, UInt32(password.utf8.count), password, true)
+                                           useLockInterval: false, lockInterval: UInt32(Int32.max))
+        let unlocked = SecKeychainUnlock(keychain, UInt32(password.utf8.count), password, true)
+        guard unlocked == errSecSuccess else {
+            SecKeychainDelete(keychain)
+            throw HostFailure("crypto", "Could not unlock the test keychain: \(unlocked)")
+        }
+        let configured = SecKeychainSetSettings(keychain, &settings)
+        guard configured == errSecSuccess else {
+            SecKeychainDelete(keychain)
+            throw HostFailure("crypto", "Could not disable test keychain auto-lock: \(configured)")
+        }
         keys = Keychain(service: appID + ".tests", keychain: keychain)
         #else
         keys = Keychain(service: appID + ".tests." + UUID().uuidString)
@@ -374,6 +469,32 @@ extension StorageTests {
         XCTAssertEqual(value, true)
         XCTAssertEqual(try fixture.keys.read(), key)
         XCTAssertNil(try old.read())
+    }
+
+    func testMigrationReadbackMismatchPreservesTheSharedKey() async throws {
+        let fixture = try IsolatedStorage()
+        defer { fixture.remove() }
+        let shared = fixture.keys.sharedItem
+        let key = Data(0..<32)
+        try shared.add(key)
+        let file = fixture.root.appendingPathComponent("store/core_state.enc")
+        try privateDirectory(file.deletingLastPathComponent())
+        let ciphertext = try JLUT1.seal(Data("true".utf8), name: "core_state", key: key)
+        try ciphertext.write(to: file)
+        let disk = DiskStore(root: fixture.root, keys: fixture.keys)
+        do {
+            try await disk.migrateFromSharedGroup { Data(repeating: 42, count: 32) }
+            XCTFail("An unverified private key must not replace the shared key")
+        } catch let error as HostFailure {
+            XCTAssertEqual(error.code, "crypto")
+            XCTAssertEqual(error.message, "Could not verify storage key migration")
+        }
+        XCTAssertEqual(try shared.read(), key)
+        XCTAssertEqual(try Data(contentsOf: file), ciphertext)
+        let reopened = DiskStore(root: fixture.root, keys: fixture.keys)
+        let value = try await reopened.get("core_state", encrypted: true)
+        XCTAssertEqual(value as? Bool, true)
+        XCTAssertNil(try shared.read())
     }
     #endif
 }

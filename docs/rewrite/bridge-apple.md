@@ -27,6 +27,7 @@ if (!ok) throw Object.assign(new Error(error.message), { code: error.code })
 | `info` | 平台 `ios`，含实际系统主题、安全区、动效设置与能力 | 平台 `macos`，其余字段相同 |
 | `http.request` | Network.framework 字节流。保留同名响应头顺序，限制解压后体积 | 同左 |
 | `store.get/set/delete/list` | App 私有钥匙串组保存主密钥，密文目录排除出备份 | 登录钥匙串保存主密钥，App 与 CLI 共享加密目录 |
+| `store.clearAll` | 用户确认后清空档案、隔离归档、快照与提醒计划，提升档案代次 | 同左，CLI 也接入 |
 | `prefs.get/set` | 明文 JSON，键名同加密存储 | 同左 |
 | `legacy.list/read` | `unsupported` | 按 v1 约定探测旧目录，在后台读取相对路径。普通文件返回原始字节，`.enc` 返回解密后字节，统一 base64。文件缺失返回 `null` |
 | `image.decodeGray` | 输出 8 位灰度。验证码模式按原始 RGB 三个通道是否均小于 50 生成掩码 | 同左 |
@@ -51,11 +52,15 @@ macOS 导航栏快捷键 ⌘1 至 ⌘7 分别发出 `open-tab:schedule`、`open-
 
 `JLUT1` 文件依次为 5 字节标识、12 字节 nonce、密文、16 字节认证标签。AES-256-GCM 的 AAD 是 UTF-8 `jlu-toolkit:<name>`。Atlas 使用服务 `io.github.sweetcornna.superjlu` 和账户 `storage-key`。macOS 旧版从 `jlu-toolkit/storage-key` 读取 Python keyring 保存的 base64 主密钥，`.enc` 的 AAD 名称取文件名去掉扩展名。旧版钥匙串可能弹出 macOS 授权。应用的 v2 登录钥匙串访问控制信任 App 主程序和其内置 CLI。
 
-iOS 使用 `AfterFirstUnlockThisDeviceOnly`。从共享组迁移时，宿主在写锁内核对活动档案能被哪把密钥解密。读回私有组密钥并验证原密文后才清除旧条目。两把密钥分别用于不同活动记录时保留两把密钥并报告错误。Widget 通过共享组读取 `widget-snapshot`。档案目录排除出备份。macOS 把实际密钥所在的钥匙串路径记到档案目录，以后始终查询该钥匙串。旧档案会在用原密钥成功解密后建立绑定。旧档案还未绑定且无法用现有密文确认候选钥匙串时，返回 `crypto` 并保留档案。 [Apple 钥匙串说明](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains)
+iOS 使用 `AfterFirstUnlockThisDeviceOnly`。从共享组迁移时，宿主在写锁内核对活动档案能被哪把密钥解密。读回私有组密钥并验证原密文后才清除旧条目。两把密钥分别用于不同活动记录时保留两把密钥并报告错误。Widget 通过共享组读取 `widget-snapshot`。档案目录排除出备份。 [Apple 钥匙串说明](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains)
+
+macOS 在钥匙串条目中保存档案 ID，并在 `store-keychain` 中记录该 ID 和路径线索。用户主目录内的钥匙串使用相对主目录的路径。路径失效时，从当前用户域的默认钥匙串和搜索列表查找同一档案 ID，验证原密文后才更新路径。早期只有路径或没有绑定的档案同样需要用密文确认密钥。找不到可验证的候选时返回 `crypto` 并保留数据。暂时不可用的密钥查询有限退避，取消、拒绝和找不到指定钥匙串均立即结束当前查询。持有 `store.lock` 时关闭钥匙串交互。
 
 两端都声明 `store-cas`。修改档案的操作在 `store.lock` 上获取 `flock`。正常读取使用原子写入的记录，档案代次发生变化时重读。每条 `SJRV1` 记录把修订号和密文一起提交，修订号也参与 AES-GCM 认证。代次和序号分别占 21 位和 32 位，可用 JavaScript 安全整数传输。旧 `JLUT1` 记录从修订号 0 读起。删除写入带修订号的空记录，`store.list()` 跳过空记录。
 
 宿主先原子更新 `store-state.json`，记下新代次、待送达原因和隔离目标，再把 `store` 移入隔离目录。进程中途退出时，下次取得写锁后完成移动。隔离后，各记录从新代次开始，损坏的头部和过期归档都不影响 CAS。宿主清理旧快照并向已注册的核心交付提示。核心把提示持久化到 `core_state` 后接手，用户确认再清除。到期隔离档案在应用就绪时清理。核心提交忘记账号操作或删除 `core_state` 时清理隔离档案。
+
+用户确认重置后，`store.clearAll` 在同一写锁内清除快照、提升代次、清掉待送达标记，并删除活动记录、隔离归档和 macOS 本地绑定文件。操作直接处理文件和原生缓存，无需读取主密钥。空档案也会提升代次并发送 `storeChanged`。图形宿主通过提醒队列撤销系统中的课程提醒。CLI 清除档案里保存的提醒计划，系统提醒由运行中的 macOS App 接到变更时撤销，App 已退出时在下次进入前台续排时撤销。
 
 应用同时监听 Darwin 通知、`store` 和档案父目录。记录原子替换、目录创建和隔离都会触发文件标记比较。报告变化的记录名，目录换代后重新安装监听。
 
@@ -162,7 +167,7 @@ uv tool run --from cryptography python apps/apple/tests/generate-vectors.py
 uv tool run --from cryptography python apps/apple/tests/generate-vectors.py "$SCRATCH/swift-vectors.json"
 ```
 
-在单独终端用 `python3 apps/apple/tests/http-fixture.py` 启动回环样例。Debug App 加 `--bridge-test` 载入自测页，自动模式再加 `--automatic`，保存与打开面板按取消结束。通知未获授权时，测试页检查系统拒绝行为。外链操作使用非法地址验证拦截。正常样例不会访问学校。macOS 加环境变量 `SUPERJLU_TEST_CAPTURE` 可输出页面 PNG，iOS 用 `xcrun simctl io "$SIMULATOR_ID" screenshot "$SCRATCH/ios-testpage.png"`。CLI 自测在一次临时复制的 App 内装入合成核心，使用 `python3 apps/apple/tests/test-cli.py "$MAC_APP" "$SCRATCH"`。
+在单独终端用 `python3 apps/apple/tests/http-fixture.py` 启动回环样例。Debug App 加 `--bridge-test` 载入自测页，自动模式再加 `--automatic`，保存与打开面板按取消结束。通知未获授权时，测试页检查系统拒绝行为。外链操作使用非法地址验证拦截。正常样例不会访问学校。macOS 加环境变量 `SUPERJLU_TEST_CAPTURE` 可输出页面 PNG，iOS 用 `xcrun simctl io "$SIMULATOR_ID" screenshot "$SCRATCH/ios-testpage.png"`。macOS 的 `StorageTests/testStandaloneCLIAndMCPInIsolatedStorage` 调用 `test-cli.py`。脚本在临时复制的 App 内替换测试核心，使用 XCTest 提供的临时钥匙串，并禁用交互。
 
 日志子系统是 `io.github.sweetcornna.superjlu`。在 macOS 用 `/usr/bin/log stream --predicate 'subsystem == "io.github.sweetcornna.superjlu"'`，在模拟器把同样的命令交给 `xcrun simctl spawn "$SIMULATOR_ID"`。启动消息 `ui.ready elapsed_ms=...` 计到首次就绪。优先取系统进程创建时间，系统不可读时从原生启动构造函数计时。自测结束另有 `Bridge complete` 日志。Release 采用 `-Osize`、全模块优化和链接裁剪。应用打包大小按包内文件字节之和计，IPA 报告压缩后的字节数。
 

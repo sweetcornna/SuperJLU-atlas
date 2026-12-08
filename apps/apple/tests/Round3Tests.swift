@@ -184,9 +184,12 @@ extension Round3Tests {
         let snapshots = SnapshotStore(root: file.root)
         #endif
         let disk = DiskStore(root: file.root, keys: file.keys)
-        let host = AppleHost(platform: "test", store: disk, snapshots: snapshots)
         let url = file.root.appendingPathComponent("store/core_state.enc")
-        try await disk.set("core_state", "previous", encrypted: true)
+        let key = Data(0..<32)
+        try file.keys.add(key)
+        try privateDirectory(url.deletingLastPathComponent())
+        try JLUT1.seal(encodedJSON("previous"), name: "core_state", key: key).write(to: url)
+        let host = AppleHost(platform: "test", store: disk, snapshots: snapshots)
         _ = try await host.call("store.getVersioned", ["core_state"])
         for directoryMove in [false, true] {
             let changed = expectation(description: directoryMove ? "Store directory moved" : "Record replaced")
@@ -305,16 +308,25 @@ extension Round3Tests {
         let file = try IsolatedStorage()
         defer { file.remove() }
         let notices = Notifications(store: DiskStore(root: file.root, keys: file.keys), test: true)
-        var scheduled = false
-        let wake = Task { @MainActor in
-            try await notices.refreshFromBackground { scheduled = true }
-        }
+        var handler: Notifications.BackgroundRefreshHandler?
+        var scheduled: Date?
+        var result: Bool?
+        notices.registerBackgroundRefresh({ id, callback in
+            XCTAssertEqual(id, Notifications.refreshID)
+            handler = callback
+        }, arrange: { needed, date in
+            XCTAssertTrue(needed)
+            scheduled = date
+        })
+        let before = Date.now
+        let callback = try XCTUnwrap(handler)
+        let wake = callback { result = $0 }
         wake.cancel()
-        do {
-            try await wake.value
-            XCTFail("The cancelled wake completed")
-        } catch is CancellationError {}
-        XCTAssertTrue(scheduled)
+        await wake.value
+        XCTAssertEqual(result, false)
+        let next = try XCTUnwrap(scheduled)
+        XCTAssertGreaterThanOrEqual(next, before.addingTimeInterval(15 * 60))
+        XCTAssertLessThanOrEqual(next, Date.now.addingTimeInterval(15 * 60))
     }
     #endif
 }

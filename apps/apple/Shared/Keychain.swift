@@ -23,6 +23,20 @@ struct Keychain {
     #else
     var keychain: SecKeychain? = nil
     var trustedExecutables: [URL] = []
+    var userKeychains: (() throws -> [SecKeychain])? = nil
+    private static let interactionLock = NSRecursiveLock()
+
+    static func withoutInteraction<T>(_ body: () throws -> T) throws -> T {
+        interactionLock.lock()
+        defer { interactionLock.unlock() }
+        var previous: DarwinBoolean = false
+        let status = SecKeychainGetUserInteractionAllowed(&previous)
+        guard status == errSecSuccess else { throw KeychainFailure(status: status) }
+        let disabled = SecKeychainSetUserInteractionAllowed(false)
+        guard disabled == errSecSuccess else { throw KeychainFailure(status: disabled) }
+        defer { SecKeychainSetUserInteractionAllowed(previous.boolValue) }
+        return try body()
+    }
 
     func scoped(to path: String) throws -> Self {
         var opened: SecKeychain?
@@ -36,23 +50,49 @@ struct Keychain {
     }
 
     func defaultScope() throws -> Self {
+        if keychain != nil { return self }
+        if let userKeychains {
+            guard let preferred = try userKeychains().first else { throw KeychainFailure(status: errSecNoSuchKeychain) }
+            return scoped(to: preferred)
+        }
         var scoped = self
-        let status = SecKeychainCopyDefault(&scoped.keychain)
+        let status = SecKeychainCopyDomainDefault(.user, &scoped.keychain)
         guard status == errSecSuccess, scoped.keychain != nil else { throw KeychainFailure(status: status) }
         return scoped
     }
 
-    func located() throws -> Self? {
-        var attributes = query
-        attributes[kSecReturnRef as String] = true
-        var result: CFTypeRef?
-        let status = SecItemCopyMatching(attributes as CFDictionary, &result)
-        if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess, let result else { throw KeychainFailure(status: status) }
-        var scoped = self
-        let copied = SecKeychainItemCopyKeychain(result as! SecKeychainItem, &scoped.keychain)
-        guard copied == errSecSuccess else { throw KeychainFailure(status: copied) }
-        return scoped
+    func candidateScopes() throws -> [Self] {
+        if keychain != nil { return [self] }
+        if let userKeychains { return try userKeychains().map(scoped(to:)) }
+        var list: CFArray?
+        let status = SecKeychainCopyDomainSearchList(.user, &list)
+        guard status == errSecSuccess else { throw KeychainFailure(status: status) }
+        let preferred: Self?
+        do { preferred = try defaultScope() }
+        catch let error as KeychainFailure where error.status == errSecNoSuchKeychain { preferred = nil }
+        return (preferred.map { [$0] } ?? []) + (list as? [SecKeychain] ?? [])
+            .filter { $0 != preferred?.keychain }.map(scoped(to:))
+    }
+
+    private func scoped(to keychain: SecKeychain) -> Self {
+        var scope = self
+        scope.keychain = keychain
+        return scope
+    }
+
+    func archiveMarker(_ id: UUID) -> Self {
+        var marker = self
+        marker.service = appID + ".archive"
+        marker.account = "archive-" + id.uuidString
+        marker.trustedExecutables = []
+        return marker
+    }
+
+    func exists() throws -> Bool {
+        let status = SecItemCopyMatching(query as CFDictionary, nil)
+        if status == errSecItemNotFound { return false }
+        guard status == errSecSuccess else { throw KeychainFailure(status: status) }
+        return true
     }
 
     func path() throws -> String {
@@ -79,6 +119,10 @@ struct Keychain {
     }
 
     func read() throws -> Data? {
+        #if os(macOS)
+        Self.interactionLock.lock()
+        defer { Self.interactionLock.unlock() }
+        #endif
         var attributes = query
         attributes[kSecReturnData as String] = true
         attributes[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -103,6 +147,10 @@ struct Keychain {
 
     @discardableResult
     func add(_ data: Data) throws -> Bool {
+        #if os(macOS)
+        Self.interactionLock.lock()
+        defer { Self.interactionLock.unlock() }
+        #endif
         var attributes = query
         attributes[kSecValueData as String] = data
         #if os(iOS)

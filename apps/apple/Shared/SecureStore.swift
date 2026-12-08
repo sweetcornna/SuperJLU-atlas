@@ -1,6 +1,7 @@
 import CryptoKit
 import Darwin
 import Foundation
+import Security
 import notify
 
 enum JLUT1 {
@@ -56,11 +57,15 @@ private struct ArchiveState: Codable {
     var generation = 0
     var pending: ResetNotice?
     var movingTo: String?
+    var clearing: Bool?
+    var lastClear: Int?
 
     var baseRevision: Int { generation << 32 }
     static let sequenceLimit = 0xffff_ffff
     static let generationLimit = DiskRecord.maxRevision >> 32
 }
+
+private struct KeychainRebinding: Error {}
 
 private struct DiskRecord {
     static let magic = Data("SJRV1".utf8)
@@ -185,6 +190,25 @@ actor DiskStore {
         }
     }
 
+    func clearAll(snapshots: SnapshotStore) throws {
+        try withWriteLock {
+            try snapshots.clear()
+            var state = try archiveState()
+            try advanceGeneration(&state)
+            state.pending = nil
+            state.clearing = true
+            state.lastClear = state.generation
+            try save(state)
+            try finishReset(&state)
+        }
+    }
+
+    func lastClearGeneration() throws -> Int? { try archiveState().lastClear }
+
+    func publishSnapshot(_ data: Data, to snapshots: SnapshotStore) throws {
+        try withWriteLock { try snapshots.write(data) }
+    }
+
     func expireQuarantine() throws {
         let expired = try quarantineFolders(expiredBefore: .now.addingTimeInterval(-30 * 24 * 3600))
         if !expired.isEmpty {
@@ -209,6 +233,17 @@ actor DiskStore {
     }
 
     private func finishReset(_ state: inout ArchiveState) throws {
+        if state.clearing == true {
+            try removeIfPresent(directory)
+            for folder in try quarantineFolders() { try FileManager.default.removeItem(at: folder) }
+            #if os(macOS)
+            try removeIfPresent(keychainBinding)
+            #endif
+            state.clearing = nil
+            try save(state)
+            notify_post(changeNotification)
+            return
+        }
         guard let target = state.movingTo else { return }
         let quarantine = root.appendingPathComponent(target, isDirectory: true)
         if !FileManager.default.fileExists(atPath: quarantine.path) {
@@ -219,36 +254,50 @@ actor DiskStore {
         notify_post(changeNotification)
     }
 
+    private func removeIfPresent(_ file: URL) throws {
+        do { try FileManager.default.removeItem(at: file) }
+        catch let error as CocoaError where error.code == .fileNoSuchFile {}
+    }
+
     private func observeRecords() throws {
         if observed == nil { observed = try recordFiles().compactMapValues(stamp) }
     }
 
     private func read<T>(_ body: (Bool) throws -> T) throws -> T {
-        #if os(iOS)
-        if !prepared, !checkedSharedKey, recoverOnRead {
-            if try readStorageKey(keys.sharedItem, retryMissing: false) != nil {
-                return try withWriteLock { try body(true) }
-            }
-            checkedSharedKey = true
-        }
-        #else
-        if recoverOnRead, keys.keychain == nil, !FileManager.default.fileExists(atPath: keychainBinding.path),
-           FileManager.default.fileExists(atPath: directory.path) {
-            return try withWriteLock { try body(true) }
-        }
-        #endif
         if recoverOnRead { try observeRecords() }
         while true {
             let before = try archiveState()
             do {
+                if before.clearing == true {
+                    guard recoverOnRead else { throw HostFailure("crypto", "Storage reset is in progress") }
+                    return try withStorageLock { try body(true) }
+                }
                 if let reason = before.pending?.reason, before.movingTo != nil { throw reason }
+                #if os(iOS)
+                if !prepared, !checkedSharedKey, recoverOnRead, FileManager.default.fileExists(atPath: directory.path) {
+                    if try readStorageKey(keys.sharedItem, retryMissing: false) != nil {
+                        return try withStorageLock {
+                            try prepareStorage()
+                            return try body(true)
+                        }
+                    }
+                    checkedSharedKey = true
+                }
+                #endif
                 let result = try body(false)
                 let after = try archiveState()
                 if before.generation == after.generation { return result }
+            } catch is KeychainRebinding {
+                return try withStorageLock { try body(true) }
             } catch let reason as StorageReset {
                 guard recoverOnRead else { throw HostFailure("crypto", reason.rawValue) }
                 // Recheck under the writers' lock before moving an archive another process may have repaired.
-                return try withWriteLock { try body(true) }
+                return try withStorageLock {
+                    #if os(iOS)
+                    try prepareStorage()
+                    #endif
+                    return try body(true)
+                }
             }
         }
     }
@@ -261,7 +310,21 @@ actor DiskStore {
         guard flock(fd, LOCK_EX) == 0 else { throw HostFailure("io", "Unable to lock store: \(errno)") }
         var state = try archiveState()
         try finishReset(&state)
-        #if os(iOS)
+        try observeRecords()
+        return try body()
+    }
+
+    private func withStorageLock<T>(_ body: () throws -> T) throws -> T {
+        #if os(macOS)
+        // Take the process-wide interaction lock before the archive's cross-process lock.
+        return try Keychain.withoutInteraction { try withWriteLock(body) }
+        #else
+        return try withWriteLock(body)
+        #endif
+    }
+
+    #if os(iOS)
+    private func prepareStorage() throws {
         if !prepared {
             var path = root
             var values = URLResourceValues()
@@ -270,12 +333,8 @@ actor DiskStore {
             try migrateFromSharedGroup()
             prepared = true
         }
-        #else
-        try establishExistingKeychainBinding()
-        #endif
-        try observeRecords()
-        return try body()
     }
+    #endif
 
     private func readStorageKey(_ item: Keychain, retryMissing: Bool) throws -> Data? {
         func read() throws -> Data? {
@@ -286,25 +345,25 @@ actor DiskStore {
         return try retryKeychain(while: { retryMissing && $0 == nil }, read)
     }
 
-    private func retryKeychain<T>(while retry: (T) -> Bool = { _ in false }, _ operation: () throws -> T) throws -> T {
+    func retryKeychain<T>(while retry: (T) -> Bool = { _ in false }, _ operation: () throws -> T) throws -> T {
         for delay: useconds_t in [20_000, 80_000] {
             do {
                 let value = try operation()
                 if !retry(value) { return value }
-            } catch is KeychainFailure {
-                // Locked keychains and temporary Security service errors may clear between attempts.
-            }
+            } catch let error as KeychainFailure where [errSecInteractionNotAllowed, errSecNotAvailable,
+                                                        errSecServiceNotAvailable, errSecInternalComponent].contains(error.status) {}
             usleep(delay)
         }
         return try operation()
     }
 
     #if os(iOS)
-    private func migrateFromSharedGroup() throws {
+    func migrateFromSharedGroup(readInstalledKey: (() throws -> Data?)? = nil) throws {
+        let files = try recordFiles()
         let shared = keys.sharedItem
-        guard let old = try readStorageKey(shared, retryMissing: false) else { return }
+        guard !files.isEmpty, let old = try readStorageKey(shared, retryMissing: false) else { return }
         let current = try readStorageKey(keys, retryMissing: false)
-        let records = try recordFiles().map { name, url in (name, try Data(contentsOf: url)) }
+        let records = try files.map { name, url in (name, try Data(contentsOf: url)) }
         func authenticated(by key: Data) -> Set<String> {
             Set(records.compactMap { name, data in
                 (try? DiskRecord.decrypt(data, name: name, key: key)) == nil ? nil : name
@@ -317,62 +376,80 @@ actor DiskStore {
             guard currentRecords.isEmpty else { throw HostFailure("crypto", "Records use both storage keys") }
             try keys.replace(old)
         }
-        guard let installed = try readStorageKey(keys, retryMissing: true),
+        let installed = try readInstalledKey.map { try $0() } ?? readStorageKey(keys, retryMissing: true)
+        guard let installed,
               authenticated(by: installed).isSuperset(of: oldRecords) else {
             throw HostFailure("crypto", "Could not verify storage key migration")
         }
         try shared.delete()
     }
     #else
+    private struct ArchiveKeychain: Codable {
+        let path: String
+        let id: UUID
+    }
+
     private var keychainBinding: URL { root.appendingPathComponent("store-keychain") }
 
-    private func storageKeychain() throws -> (scope: Keychain, bound: Bool) {
-        if let path = try readIfPresent(keychainBinding) {
-            let scope = try keys.scoped(to: String(decoding: path, as: UTF8.self))
-            return (scope, true)
+    private func storageKeychain(repair: Bool) throws -> Keychain {
+        if keys.keychain != nil { return keys }
+        let data = try readIfPresent(keychainBinding)
+        let binding = data.flatMap { try? JSONDecoder().decode(ArchiveKeychain.self, from: $0) }
+        let path = binding?.path ?? data.map { String(decoding: $0, as: UTF8.self) }
+        var hinted: Keychain?
+        if let path {
+            do {
+                hinted = try retryKeychain { try keys.scoped(to: (path as NSString).expandingTildeInPath) }
+                if let hinted, let binding, try retryKeychain({ try hinted.archiveMarker(binding.id).exists() }) {
+                    return hinted
+                }
+            } catch let error as KeychainFailure where error.status == errSecNoSuchKeychain {}
         }
-        if keys.keychain != nil { return (keys, true) }
-        // Old builds used the system default for writes and the search list for reads.
-        let preferred = try keys.defaultScope()
-        return (try preferred.located() ?? keys.located() ?? preferred, false)
-    }
-
-    private func bindKeychain(_ scope: Keychain) throws {
-        if try readIfPresent(keychainBinding) == nil {
-            try Data(scope.path().utf8).write(to: keychainBinding, options: .atomic)
-        }
-    }
-
-    private func establishExistingKeychainBinding() throws {
-        guard keys.keychain == nil, !FileManager.default.fileExists(atPath: keychainBinding.path) else { return }
         let records = try recordFiles()
-        guard !records.isEmpty else { return }
-        let (scope, _) = try retryKeychain { try storageKeychain() }
-        guard let key = try readStorageKey(scope, retryMissing: true),
-              try records.contains(where: { name, url in
-                  let data = try Data(contentsOf: url)
-                  return (try? DiskRecord.decrypt(data, name: name, key: key)) != nil
-              }) else {
-            throw HostFailure("crypto", "The location of the existing archive key is unknown")
+        if records.isEmpty { return try retryKeychain { try keys.defaultScope() } }
+        let scopes = (hinted.map { [$0] } ?? []) + (try retryKeychain { try keys.candidateScopes() })
+            .filter { $0.keychain != hinted?.keychain }
+        for scope in scopes {
+            do {
+                if let binding, try !scope.archiveMarker(binding.id).exists() { continue }
+                guard let key = try readStorageKey(scope, retryMissing: false), try records.contains(where: { name, url in
+                    let data = try Data(contentsOf: url)
+                    return (try? DiskRecord.decrypt(data, name: name, key: key)) != nil
+                }) else { continue }
+            } catch let error as KeychainFailure where error.status != errSecUserCanceled && error.status != errSecAuthFailed {
+                continue
+            }
+            if repair { try bindKeychain(scope, id: binding?.id ?? UUID()) }
+            else if recoverOnRead { throw KeychainRebinding() }
+            return scope
         }
-        try bindKeychain(scope)
+        throw HostFailure("crypto", "The location of the existing archive key is unknown")
+    }
+
+    private func bindKeychain(_ scope: Keychain, id: UUID) throws {
+        let marker = scope.archiveMarker(id)
+        if try !marker.exists() { try marker.add(Data()) }
+        let path = try scope.path()
+        let home = FileManager.default.homeDirectoryForCurrentUser.path + "/"
+        let portable = path.hasPrefix(home) ? "~/" + path.dropFirst(home.count) : path
+        let binding = ArchiveKeychain(path: portable, id: id)
+        try JSONEncoder().encode(binding).write(to: keychainBinding, options: .atomic)
     }
     #endif
 
     private func readKey(repair: Bool) throws -> Data? {
+        guard FileManager.default.fileExists(atPath: directory.path) else { return nil }
         #if os(macOS)
-        let (item, bound) = try retryKeychain { try storageKeychain() }
-        return try readKey(in: item, bound: bound, repair: repair)
+        return try readKey(in: storageKeychain(repair: repair), repair: repair)
         #else
-        return try readKey(in: keys, bound: true, repair: repair)
+        return try readKey(in: keys, repair: repair)
         #endif
     }
 
-    private func readKey(in item: Keychain, bound: Bool, repair: Bool) throws -> Data? {
+    private func readKey(in item: Keychain, repair: Bool) throws -> Data? {
         if let key = try readStorageKey(item, retryMissing: false) { return key }
         guard try !recordFiles().isEmpty else { return nil }
         if let key = try readStorageKey(item, retryMissing: true) { return key }
-        guard bound else { throw HostFailure("crypto", "The location of the existing archive key is unknown") }
         try resetStore(.keyMissing, repair: repair)
         return nil
     }
@@ -427,11 +504,13 @@ actor DiskStore {
 
     private func update(_ name: String, _ value: Any?, expected: Int? = nil) throws -> Int? {
         let url = try file(name, true)
-        return try withWriteLock { () -> Int? in
+        return try withStorageLock { () -> Int? in
+            if let expected, expected >> 32 != (try archiveState()).generation { return nil }
             #if os(macOS)
-            let (item, bound) = try retryKeychain { try storageKeychain() }
-            let key = try readKey(in: item, bound: bound, repair: true)
+            let item = try storageKeychain(repair: true)
+            let key = try readKey(in: item, repair: true)
             #else
+            try prepareStorage()
             let key = try readKey(repair: true)
             #endif
             let previous = try load(name, url, key: key, repair: true)
@@ -443,7 +522,9 @@ actor DiskStore {
             let next = DiskRecord(rev: previous.rev + 1, value: value)
             #if os(macOS)
             let writeKey = try key ?? retryKeychain { try item.storageKey(create: true) }
-            try bindKeychain(item)
+            if keys.keychain == nil, try readIfPresent(keychainBinding) == nil {
+                try bindKeychain(item, id: UUID())
+            }
             #else
             let writeKey = try key ?? retryKeychain { try keys.storageKey(create: true) }
             #endif
@@ -470,13 +551,17 @@ actor DiskStore {
     private func resetStore(_ reason: StorageReset, repair: Bool) throws {
         guard repair else { throw reason }
         var state = try archiveState()
-        guard state.generation < ArchiveState.generationLimit else { throw HostFailure("io", "Store generation exhausted") }
-        state.generation += 1
+        try advanceGeneration(&state)
         state.pending = ResetNotice(generation: state.generation, reason: reason)
         let timestamp = Int(Date.now.timeIntervalSince1970)
         state.movingTo = "quarantine-\(timestamp)-\(reason.rawValue)-\(UUID().uuidString)"
         try save(state)
         try finishReset(&state)
+    }
+
+    private func advanceGeneration(_ state: inout ArchiveState) throws {
+        guard state.generation < ArchiveState.generationLimit else { throw HostFailure("io", "Store generation exhausted") }
+        state.generation += 1
     }
 
     private func recordFiles() throws -> [String: URL] {

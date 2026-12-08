@@ -16,7 +16,8 @@ from time import monotonic
 from uuid import uuid4
 
 
-app, scratch = map(Path, sys.argv[1:])
+app, scratch = map(Path, sys.argv[1:3])
+keychain_path, archive_id = sys.argv[3:]
 fixture = Path(__file__).with_name("core-fixture.js")
 app_id = "io.github.sweetcornna.superjlu"
 
@@ -27,14 +28,11 @@ def isolated_school():
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
         worker = Thread(target=server.serve_forever, daemon=True)
         worker.start()
-        profile = f"school-simulator-{server.server_port}"
         try:
-            yield server.server_port, profile
+            yield server.server_port, f"school-simulator-{server.server_port}"
         finally:
             server.shutdown()
             worker.join()
-            subprocess.run(["security", "delete-generic-password", "-s", f"{app_id}.{profile}", "-a", "storage-key"],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 with tempfile.TemporaryDirectory(prefix="cli-test-", dir=scratch) as tmp, isolated_school() as (port_number, profile):
@@ -50,13 +48,15 @@ with tempfile.TemporaryDirectory(prefix="cli-test-", dir=scratch) as tmp, isolat
     content = "课程,教室\n微积分,甲楼\n"
     imported.write_text(content, encoding="utf-8")
 
-    env = {**os.environ, "SUPERJLU_SCHOOL_SIMULATOR": f"http://127.0.0.1:{port_number}"}
+    env = {**os.environ, "SUPERJLU_SCHOOL_SIMULATOR": f"http://127.0.0.1:{port_number}",
+           "SUPERJLU_TEST_NO_KEYCHAIN_UI": "1"}
 
     def run(*args, stdin=""):
         return subprocess.run([command, *args], input=stdin, text=True, capture_output=True, timeout=15, env=env)
 
     # Use real storage and fail on any attempted host write before it can alter the fixture.
     home = tmp / "home"
+    home.mkdir()
     env["CFFIXED_USER_HOME"] = str(home)
     root = home / "Library/Application Support" / app_id / profile
     for name in ("JLU_SCHEDULE_CSV", "JLU_GRADES_CSV", "JLU_EXAMS_CSV"):
@@ -66,7 +66,7 @@ with tempfile.TemporaryDirectory(prefix="cli-test-", dir=scratch) as tmp, isolat
         ;(() => {
           const create = SuperJLUCore.createSuperJLU;
           SuperJLUCore = {createSuperJLU(host, options) {
-            for (const [group, method] of [['store', 'set'], ['store', 'delete'], ['store', 'compareAndSet'],
+            for (const [group, method] of [['store', 'set'], ['store', 'delete'], ['store', 'compareAndSet'], ['store', 'clearAll'],
               ['prefs', 'set'], ['widget', 'publish'], ['notify', 'schedule'], ['notify', 'show']]) {
               host[group][method] = () => {
                 const operation = group + '.' + method;
@@ -111,6 +111,7 @@ with tempfile.TemporaryDirectory(prefix="cli-test-", dir=scratch) as tmp, isolat
     shutil.copyfile(imported, root / "fixture.csv")
     readonly_mcp("profile with an existing file")
 
+    (root / "store-keychain").write_text(json.dumps({"path": keychain_path, "id": archive_id}), encoding="utf-8")
     shutil.copyfile(fixture, fixture_destination)
     env["JLU_SCHEDULE_CSV"] = str(imported)
     for source in (str(imported), "-"):
@@ -141,6 +142,14 @@ with tempfile.TemporaryDirectory(prefix="cli-test-", dir=scratch) as tmp, isolat
         mcp.stdin.close()
         assert mcp.wait(timeout=15) == 0, mcp.stderr.read()
     print(f"Cross-process CAS: rev {2 * increments}, value {2 * increments}, {conflicts} conflicts")
+
+    start = monotonic()
+    cleared = run("clear")
+    clear_ms = (monotonic() - start) * 1000
+    assert cleared.returncode == 0, cleared
+    saved = run("version", name)
+    assert saved.returncode == 0 and json.loads(saved.stdout) == {"value": None, "rev": 1 << 32}, saved
+    print(f"R6P-2 CLI clearAll: old record absent at rev {1 << 32}, process and bridge {clear_ms:.1f} ms")
 
     today = run("today")
     assert (today.returncode, today.stdout, today.stderr) == (0, "clean\n", ""), today
