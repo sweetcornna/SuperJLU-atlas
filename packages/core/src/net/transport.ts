@@ -1,16 +1,17 @@
-import { isAllowed, isSchoolHost } from '../allowlist.ts';
+import { isAllowed, isSchoolHost, upgradeSchoolUrl } from '../allowlist.ts';
 import type { HostBridge, HostError, HttpRequest, HttpResponse } from '../host.ts';
 import { NetworkError, SessionExpiredError } from '../internal.ts';
 import type { RequestOptions, Response, Route, Site } from '../internal.ts';
 import { canonicalUrl, isProxiedHost, isVpnHost, routeUrl, VPN_ORIGIN } from '../vpn/route.ts';
 import type { CookieJar } from './cookies.ts';
 import { timeoutError, within } from './deadline.ts';
-import { decodeResponse, encodeBase64 } from './response.ts';
+import { decodeResponse, encodeBase64, enforceBodyLimit, responseHead } from './response.ts';
 import { HTML_ACCEPT, isCasLogin, looksLikeLogin, looksLikeVpnLogin, siteFor } from './sites.ts';
 import { parseUrl } from './url.ts';
 
 export const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 const DEFAULT_TIMEOUT = 25_000;
+const MAX_RESPONSE_BYTES = 24 * 1024 * 1024;
 const TEXT = new TextEncoder();
 const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 
@@ -22,7 +23,8 @@ export class CasRedirect extends SessionExpiredError {
   }
 }
 
-interface TransportOptions extends RequestOptions {
+export interface TransportOptions extends RequestOptions {
+  maxBytes?: number;
   stopAtCas?: boolean;
   // CAS login posts navigate with GET on every redirect, including 307/308.
   casRedirect?: boolean;
@@ -44,7 +46,7 @@ function hostError(error: unknown): Partial<HostError> {
   return error !== null && typeof error === 'object' ? error as Partial<HostError> : {};
 }
 
-function failure(error: unknown, url: URL, method: HttpRequest['method'], opts: RequestOptions): NetworkError {
+function failure(error: unknown, url: URL, wire: URL, method: HttpRequest['method'], opts: RequestOptions): NetworkError {
   if (error instanceof NetworkError) return error;
   const { code, message } = hostError(error);
   const certificate = code === 'tls' && /cert|证书/i.test(message ?? '');
@@ -61,7 +63,7 @@ function failure(error: unknown, url: URL, method: HttpRequest['method'], opts: 
   const stage = isCasLogin(url) ? method === 'POST' ?
     (opts.form?.WxCode === undefined ? '提交账号认证' : '提交二次认证验证码') : '获取统一认证页面' :
     url.hostname === 'iedu.jlu.edu.cn' ? '访问教务或完成认证回跳' : '连接学校服务';
-  return new NetworkError(kind, `${stage}时，${messages[kind]}：${url.hostname}:${url.port || (url.protocol === 'https:' ? 443 : 80)}。已保留本地数据。`);
+  return new NetworkError(kind, `${stage}时，${messages[kind]}：${wire.hostname}:${wire.port || (wire.protocol === 'https:' ? 443 : 80)}。已保留本地数据。`);
 }
 
 function transient(error: unknown, result: NetworkError): boolean {
@@ -88,9 +90,10 @@ function locationFor(location: string, logical: URL, routed: URL, wire: URL): UR
   return canonicalUrl(target);
 }
 
-function inspect(site: Site | undefined, initial: URL, final: URL, route: Route, response: Response): void {
+function inspect(site: Site | undefined, initial: URL, final: URL, route: Route, response: Response, body: string): void {
   const type = response.headers.get('content-type')?.[0] ?? '';
-  const head = () => /^\s*(?:image\/|application\/(?:json|octet-stream)\b)/i.test(type) ? '' : response.text();
+  let text: string | undefined;
+  const head = () => text ??= responseHead(body, type);
   if (route === 'webvpn' && isProxiedHost(initial.hostname) &&
       (looksLikeVpnLogin(final, head()) || (isVpnHost(final.hostname) && final.hostname !== initial.hostname))) {
     throw new NetworkError('need-vpn', '应用内 WebVPN 会话不可用，请在「更多 → 登录」选择「校外 WebVPN」重新连接；教务登录和本地数据已保留。');
@@ -129,7 +132,7 @@ export class Transport {
     return base.href.replace(/\/$/, '');
   }
 
-  async #hop(request: HttpRequest, logical: URL, opts: TransportOptions, deadline: number): Promise<HttpResponse> {
+  async #hop(request: HttpRequest, logical: URL, wire: URL, opts: TransportOptions, deadline: number): Promise<HttpResponse> {
     const mayRetry = request.method !== 'POST' && /(?:^|\.)jlu\.edu\.cn$/.test(logical.hostname) &&
       logical.protocol === 'https:' && mayReplay(request.method, logical, opts);
     for (let attempt = 0; ; attempt++) {
@@ -142,7 +145,7 @@ export class Transport {
         response = await within(this.#host.http.request({ ...request, timeoutMs }), timeoutMs);
         return response;
       } catch (error) {
-        const mapped = failure(error, logical, request.method, opts);
+        const mapped = failure(error, logical, wire, request.method, opts);
         const remaining = deadline - performance.now();
         if (attempt || !mayRetry || remaining < 1000 || !transient(error, mapped)) throw mapped;
       } finally {
@@ -199,17 +202,19 @@ export class Transport {
       const cookie = jar.header(routed);
       if (cookie) headers.push(['Cookie', cookie]);
       const wireUrl = wire.href.split('#', 1)[0]!;
-      const raw = await this.#hop({ method, url: wireUrl, headers, body, timeoutMs: 0 }, current, opts, deadline);
+      const raw = await this.#hop({ method, url: wireUrl, headers, body, timeoutMs: 0 }, current, wire, opts, deadline);
+      enforceBodyLimit(raw, opts.maxBytes ?? MAX_RESPONSE_BYTES);
       const response = decodeResponse(raw, current.href);
       for (const line of response.headers.get('set-cookie') ?? []) jar.set(line, routed);
       const location = REDIRECTS.has(response.status) ? response.headers.get('location')?.[0] : undefined;
       if (!location || opts.followRedirects === false) {
-        if (!opts.raw) inspect(site, initial, current, route, response);
+        if (!opts.raw) inspect(site, initial, current, route, response, raw.body);
         return response;
       }
       if (hops === 8) throw new NetworkError('http', '重定向超过 8 跳。', response.status);
       const target = locationFor(location, current, routed, wire);
       if (!target || !isAllowed(target)) throw new NetworkError('http', '重定向地址不在网络白名单中。', response.status);
+      upgradeSchoolUrl(target);
       if (!opts.raw && route === 'webvpn' && isProxiedHost(initial.hostname) &&
           (isVpnHost(target.hostname) || looksLikeVpnLogin(target, ''))) {
         throw new NetworkError('need-vpn', '应用内 WebVPN 会话不可用，请在「更多 → 登录」选择「校外 WebVPN」重新连接；教务登录和本地数据已保留。');

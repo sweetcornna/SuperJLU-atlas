@@ -15,12 +15,19 @@ type LegacyCookie = Omit<Cookie, 'hostOnly' | 'path' | 'secure' | 'expires'> & {
   expires?: number | null;
 };
 
-const NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
-const VALUE = /^(?:"[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]*"|[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]*)$/;
+const INVALID_FIELD = /[\x00-\x1f\x7f;]/;
+const cookieEncoder = new TextEncoder();
 const DOMAIN = /^(?:[a-z0-9-]+\.)+[a-z0-9-]+$/;
 const HOST = /^(?:[a-z0-9-]+(?:\.[a-z0-9-]+)*|\[[\da-f:.]+\])$/;
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-const SUFFIXES = new Set(['edu.cn', 'com.cn', 'net.cn', 'org.cn', 'co.uk', 'githubusercontent.com']);
+// Keep these suffixes in sync with the registrable domains covered by HOST_ALLOWLIST.
+const SUFFIXES = new Set(['edu.cn', 'com.cn', 'net.cn', 'org.cn', 'gov.cn', 'co.uk', 'github.io', 'githubusercontent.com']);
+
+function validPair(name: string, value: string): boolean {
+  return !!name && !name.includes('=') && !INVALID_FIELD.test(name) && !INVALID_FIELD.test(value) &&
+    name.length + value.length <= 4096 &&
+    (!/[^\x00-\x7f]/.test(name + value) || cookieEncoder.encode(name + value).length <= 4096);
+}
 
 function domainMatches(host: string, domain: string): boolean {
   return host === domain || (!/^\d+(?:\.\d+)+$/.test(host) && host.endsWith('.' + domain));
@@ -47,16 +54,18 @@ function cookieDate(value: string): number | null {
   if (year < 100) year += year >= 70 ? 1900 : 2000;
   const [, hour, minute, second] = time.map(Number);
   if (year < 1601 || hour! > 23 || minute! > 59 || second! > 59) return null;
-  return Date.UTC(year, month, day, hour, minute, second) / 1000;
+  const date = new Date(Date.UTC(year, month, day, hour, minute, second));
+  return date.getUTCDate() === day ? date.getTime() / 1000 : null;
 }
 
 export function parseSetCookie(line: string, url: URL, nowMs = Date.now()): Cookie | null {
   const [pair, ...attributes] = line.split(';');
   const equal = pair!.indexOf('=');
-  if (equal < 1) return null;
-  const name = pair!.slice(0, equal).trim();
-  const value = pair!.slice(equal + 1).trim();
-  if (!NAME.test(name) || !VALUE.test(value)) return null;
+  if (equal < 1 || /[\r\n]/.test(line)) return null;
+  const trim = (s: string) => s.replace(/^[\t ]+|[\t ]+$/g, '');
+  const name = trim(pair!.slice(0, equal));
+  const value = trim(pair!.slice(equal + 1));
+  if (!validPair(name, value)) return null;
   const host = url.hostname;
   let domain = host;
   let hostOnly = true;
@@ -116,8 +125,16 @@ export class CookieJar {
 
   set(line: string, url: string | URL): void {
     const now = this.#now();
-    const cookie = parseSetCookie(line, typeof url === 'string' ? new URL(url) : url, now);
-    if (cookie) this.#put(cookie, now / 1000);
+    const target = typeof url === 'string' ? new URL(url) : url;
+    const cookie = parseSetCookie(line, target, now);
+    if (!cookie) return;
+    if (target.protocol !== 'https:') {
+      for (const existing of this.#active()) {
+        if (existing.secure && existing.name === cookie.name && pathMatches(cookie.path, existing.path) &&
+            (domainMatches(cookie.domain, existing.domain) || domainMatches(existing.domain, cookie.domain))) return;
+      }
+    }
+    this.#put(cookie, now / 1000);
   }
 
   #active(): IterableIterator<Cookie> {
@@ -163,7 +180,7 @@ export class CookieJar {
     const now = this.#now() / 1000;
     for (const entry of items as (LegacyCookie | null)[]) {
       if (!entry || typeof entry.name !== 'string' || typeof entry.value !== 'string' ||
-          typeof entry.domain !== 'string' || !NAME.test(entry.name) || !VALUE.test(entry.value)) continue;
+          typeof entry.domain !== 'string' || !validPair(entry.name, entry.value)) continue;
       const domain = entry.domain.toLowerCase().replace(/^\./, '');
       const hostOnly = typeof entry.hostOnly === 'boolean' ? entry.hostOnly : !entry.domain.startsWith('.');
       if (!(hostOnly ? HOST.test(domain) : DOMAIN.test(domain) && !SUFFIXES.has(domain))) continue;

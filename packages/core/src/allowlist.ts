@@ -11,6 +11,11 @@ export function isSchoolHost(host: string): boolean {
   return /(?:^|\.)(?:jlu\.edu\.cn|jdyy\.cn|jdey\.com\.cn|zrlyyy\.com)$/.test(host);
 }
 
+export function upgradeSchoolUrl(url: URL): URL {
+  if (url.protocol === 'http:' && isSchoolHost(url.hostname)) url.protocol = 'https:';
+  return url;
+}
+
 export function isAllowed(url: string | URL): boolean {
   const target = typeof url === 'string' ? parseUrl(url) : url;
   return target != null && (target.protocol === 'https:' || target.protocol === 'http:') &&

@@ -60,3 +60,38 @@ test('cookie fields round-trip and arbitrary input never throws', () => {
     if (parsed) assert.doesNotMatch(parsed.name + parsed.value, /[\r\n;]/);
   }));
 });
+
+test('REV1-3 an insecure response cannot overwrite, delete or shadow a Secure cookie', () => {
+  const jar = new CookieJar();
+  const http = 'http://iedu.jlu.edu.cn/jwapp/app/index.do';
+  jar.set('session=original; Secure; Path=/jwapp', URL_A);
+  jar.set('session=overwrite; Path=/jwapp', http);
+  jar.set('session=delete; Path=/jwapp; Max-Age=0', http);
+  jar.set('session=shadow; Domain=jlu.edu.cn; Path=/jwapp/app', http);
+  jar.set('session=broader; Path=/', http);
+  jar.set('session=sibling; Path=/jwappX', http);
+  assert.equal(jar.header(URL_A), 'session=original; session=broader');
+  assert.equal(jar.get('session', 'https://iedu.jlu.edu.cn/jwappX'), 'sibling');
+});
+
+test('REV1-7 store and import legacy Cookie names and values verbatim', () => {
+  const jar = new CookieJar();
+  const pairs = ['a=b c', 'k=v,w', 'q="x y"', 'z=a\\b', 'n[1]=v'];
+  for (const pair of pairs) jar.set(pair, URL_A);
+  jar.set('bad=hello\r\nworld', URL_A);
+  const copy = new CookieJar();
+  copy.import(jar.serialize());
+  assert.equal(copy.header(URL_A), pairs.join('; '));
+});
+
+test('REV1-12 impossible Cookie dates are ignored', () => {
+  const url = new URL(URL_A);
+  assert.equal(parseSetCookie('a=1; Expires=Sun, 31-Feb-2027 10:18:14 GMT', url)?.expires, null);
+  assert.equal(parseSetCookie('a=1; Expires=Tue, 29-Feb-2028 10:18:14 GMT', url)?.expires, Date.UTC(2028, 1, 29, 10, 18, 14) / 1000);
+});
+
+test('REV1-13 known shared hosting suffixes cannot set domain cookies', () => {
+  for (const domain of ['gov.cn', 'github.io']) {
+    assert.equal(parseSetCookie('a=1; Domain=' + domain, new URL('https://example.' + domain)), null);
+  }
+});
