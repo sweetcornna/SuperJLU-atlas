@@ -13,6 +13,7 @@ trap 'rm -rf "$work"' EXIT HUP INT TERM
 
 stage="$work/AppDir"
 DESTDIR="$stage" meson install -C "$build" --no-rebuild
+sh "$here/../tests/release.sh" "$stage/usr/bin/superjlu" "$version"
 size=$(du -sk "$stage" | cut -f1)
 mkdir "$stage/DEBIAN"
 install -Dm644 "$here/apparmor" "$stage/etc/apparmor.d/superjlu"

@@ -152,8 +152,11 @@ static void work_done(GObject *object G_GNUC_UNUSED, GAsyncResult *result, gpoin
     g_autoptr(GError) error = NULL;
     g_autoptr(JsonNode) node = g_task_propagate_pointer(G_TASK(result), &error);
     Host *host = call->host;
+    gboolean cleared = !error && g_str_equal(call->op, "store.clearAll");
     if (call->reset.generation >= 0 && call->page == host->storage_page) {
         gint64 seen = host->seen_storage_generation;
+        if (!call->reset.reason && seen >= 0 && call->reset.generation != seen)
+            cleared = TRUE;
         if (call->reset.reason && call->reset.generation != seen &&
             (seen >= 0 || call->reset.pending)) {
             host->reset_needs_ack = call->reset.pending;
@@ -167,6 +170,11 @@ static void work_done(GObject *object G_GNUC_UNUSED, GAsyncResult *result, gpoin
             }
         }
         host->seen_storage_generation = call->reset.generation;
+    }
+    if (cleared) {
+        host->reset_needs_ack = FALSE;
+        if (host->desktop)
+            desktop_clear_snapshot(host->desktop);
     }
     call->reply(node, error, call->data);
     host->reply_reset = NULL;
@@ -212,7 +220,7 @@ void host_drain_storage(void)
 void host_dispatch(Host *host, const char *op, JsonArray *args, HostReply reply, gpointer data)
 {
     static const char *const storage_ops[] = {"store.get", "store.set", "store.delete", "store.list",
-        "store.getVersioned", "store.compareAndSet",
+        "store.getVersioned", "store.compareAndSet", "store.clearAll",
         "prefs.get", "prefs.set", "legacy.list", "legacy.read", NULL};
     if (g_str_equal(op, "info")) {
         if (!host->desktop || !desktop_defer_info(host->desktop, reply, data))

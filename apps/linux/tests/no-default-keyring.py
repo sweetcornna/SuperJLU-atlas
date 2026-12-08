@@ -18,7 +18,7 @@ service = Gio.DBusNodeInfo.new_for_xml('''<node><interface name="org.freedesktop
 
 
 def read_alias(connection, sender, path, iface, method, args, invocation):
-    assert args.unpack() == ('default',)
+    assert args.unpack()[0] in ('default', 'login', 'session')
     invocation.return_value(GLib.Variant('(o)', ('/',)))
 
 

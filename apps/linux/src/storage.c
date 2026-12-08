@@ -22,9 +22,9 @@
 typedef struct {
     gint64 generation;
     guint64 collection_created;
-    char *id, *collection, *quarantine;
+    char *id, *collection, *quarantine, *prune;
     const char *reason;
-    gboolean pending;
+    gboolean pending, clear;
 } Profile;
 
 static void profile_clear(Profile *profile)
@@ -32,6 +32,7 @@ static void profile_clear(Profile *profile)
     g_free(profile->id);
     g_free(profile->collection);
     g_free(profile->quarantine);
+    g_free(profile->prune);
 }
 G_DEFINE_AUTO_CLEANUP_CLEAR_FUNC(Profile, profile_clear)
 
@@ -57,7 +58,30 @@ static GHashTable *key_attributes(const char *service, const char *id)
 
 typedef enum { KEY_UNAVAILABLE, KEY_ABSENT, KEY_FOUND } KeyStatus;
 
-static KeyStatus key_search(const char *service, const Profile *profile, guint8 key[KEY_SIZE])
+static gboolean key_authenticates(const char *dir, GPtrArray *names, const guint8 key[KEY_SIZE]);
+
+static gboolean item_key(SecretService *connection, SecretItem *item, guint8 key[KEY_SIZE])
+{
+    if (secret_item_get_locked(item)) {
+        GList locked = {.data = item};
+        if (secret_service_unlock_sync(connection, &locked, NULL, NULL, NULL) < 1)
+            return FALSE;
+    }
+    if (!secret_item_load_secret_sync(item, NULL, NULL))
+        return FALSE;
+    g_autoptr(SecretValue) secret = secret_item_get_secret(item);
+    const char *encoded = secret ? secret_value_get_text(secret) : NULL;
+    gsize size = 0;
+    g_autofree guint8 *decoded = encoded ? g_base64_decode(encoded, &size) : NULL;
+    if (size == KEY_SIZE)
+        memcpy(key, decoded, KEY_SIZE);
+    if (decoded)
+        gnutls_memset(decoded, 0, size);
+    return size == KEY_SIZE;
+}
+
+static KeyStatus key_search(const char *service, const Profile *profile, const char *dir,
+                            GPtrArray *evidence, guint8 key[KEY_SIZE])
 {
     g_autoptr(GError) cause = NULL;
     g_autoptr(SecretService) connection = secret_service_get_sync(SECRET_SERVICE_NONE, NULL, &cause);
@@ -89,34 +113,37 @@ static KeyStatus key_search(const char *service, const Profile *profile, guint8 
             g_variant_lookup(properties, "Created", "t", &created) && created == profile->collection_created ?
             KEY_ABSENT : KEY_UNAVAILABLE;
     }
+    if (evidence) {
+        // Legacy attributes identify the application. An authenticated record identifies the archive.
+        guint8 candidate[KEY_SIZE] = {0};
+        KeyStatus status = KEY_UNAVAILABLE;
+        for (GList *entry = items; entry; entry = entry->next) {
+            if (!item_key(connection, entry->data, candidate) ||
+                !key_authenticates(dir, evidence, candidate))
+                continue;
+            if (status == KEY_FOUND && gnutls_memcmp(key, candidate, KEY_SIZE)) {
+                status = KEY_UNAVAILABLE;
+                break;
+            }
+            memcpy(key, candidate, KEY_SIZE);
+            status = KEY_FOUND;
+        }
+        gnutls_memset(candidate, 0, KEY_SIZE);
+        return status;
+    }
     if (items->next)
         return KEY_UNAVAILABLE;
-    SecretItem *item = items->data;
-    if (secret_item_get_locked(item)) {
-        GList locked = {.data = item};
-        if (secret_service_unlock_sync(connection, &locked, NULL, NULL, &cause) < 1)
-            return KEY_UNAVAILABLE;
-    }
-    if (!secret_item_load_secret_sync(item, NULL, &cause))
-        return KEY_UNAVAILABLE;
-    g_autoptr(SecretValue) secret = secret_item_get_secret(item);
-    const char *encoded = secret ? secret_value_get_text(secret) : NULL;
-    gsize size = 0;
-    g_autofree guint8 *decoded = encoded ? g_base64_decode(encoded, &size) : NULL;
-    if (size == KEY_SIZE)
-        memcpy(key, decoded, KEY_SIZE);
-    if (decoded)
-        gnutls_memset(decoded, 0, size);
-    return size == KEY_SIZE ? KEY_FOUND : KEY_UNAVAILABLE;
+    return item_key(connection, items->data, key) ? KEY_FOUND : KEY_UNAVAILABLE;
 }
 
-static KeyStatus key_lookup(const char *service, const Profile *profile, guint8 key[KEY_SIZE])
+static KeyStatus key_lookup(const char *service, const Profile *profile, const char *dir,
+                            GPtrArray *evidence, guint8 key[KEY_SIZE])
 {
     gboolean absent = TRUE;
     for (guint attempt = 0; attempt < 3; attempt++) {
         if (attempt)
             g_usleep(attempt * 50000);
-        KeyStatus status = key_search(service, profile, key);
+        KeyStatus status = key_search(service, profile, dir, evidence, key);
         if (status == KEY_FOUND)
             return status;
         absent &= status == KEY_ABSENT;
@@ -124,7 +151,17 @@ static KeyStatus key_lookup(const char *service, const Profile *profile, guint8 
     return absent ? KEY_ABSENT : KEY_UNAVAILABLE;
 }
 
-static gboolean key_create(Profile *profile, guint8 key[KEY_SIZE], gboolean have_key, GError **error)
+static gboolean is_persistent(SecretCollection *collection, const char *session_path)
+{
+    if (!collection)
+        return FALSE;
+    const char *path = g_dbus_proxy_get_object_path(G_DBUS_PROXY(collection));
+    return g_strcmp0(path, session_path) != 0 &&
+        !g_str_equal(path, "/org/freedesktop/secrets/collection/session");
+}
+
+static gboolean key_create(Profile *profile, guint8 key[KEY_SIZE], const char *dir,
+                            GPtrArray *evidence, GError **error)
 {
     g_autoptr(GError) cause = NULL;
     g_autoptr(SecretService) connection = secret_service_get_sync(SECRET_SERVICE_NONE, NULL, &cause);
@@ -134,11 +171,20 @@ static gboolean key_create(Profile *profile, guint8 key[KEY_SIZE], gboolean have
     }
     g_autoptr(SecretCollection) collection = secret_collection_for_alias_sync(
         connection, SECRET_COLLECTION_DEFAULT, SECRET_COLLECTION_NONE, NULL, &cause);
-    if (!collection) {
-        fail(error, CRYPTO, "无法打开默认钥匙串。请在系统钥匙串中创建或解锁默认钥匙串后重试。");
+    g_autoptr(SecretCollection) session_collection = NULL;
+    if (!cause)
+        session_collection = secret_collection_for_alias_sync(
+            connection, SECRET_COLLECTION_SESSION, SECRET_COLLECTION_NONE, NULL, &cause);
+    const char *session = session_collection ? g_dbus_proxy_get_object_path(G_DBUS_PROXY(session_collection)) : NULL;
+    if (!cause && !is_persistent(collection, session)) {
+        g_clear_object(&collection);
+        collection = secret_collection_for_alias_sync(connection, "login", SECRET_COLLECTION_NONE, NULL, &cause);
+    }
+    if (cause || !is_persistent(collection, session)) {
+        fail(error, CRYPTO, "无法打开持久钥匙串。请在系统钥匙串中创建或解锁默认钥匙串后重试。");
         return FALSE;
     }
-    if (!have_key && !crypto_random(key, KEY_SIZE, &cause)) {
+    if (!evidence && !crypto_random(key, KEY_SIZE, &cause)) {
         fail(error, CRYPTO, cause->message);
         return FALSE;
     }
@@ -153,6 +199,14 @@ static gboolean key_create(Profile *profile, guint8 key[KEY_SIZE], gboolean have
         fail(error, CRYPTO, cause ? cause->message : KEY_RECOVERY);
         return FALSE;
     }
+    guint8 stored[KEY_SIZE] = {0};
+    gboolean verified = item_key(connection, item, stored) && !gnutls_memcmp(stored, key, KEY_SIZE) &&
+        (!evidence || key_authenticates(dir, evidence, stored));
+    gnutls_memset(stored, 0, sizeof stored);
+    if (!verified) {
+        fail(error, CRYPTO, KEY_RECOVERY);
+        return FALSE;
+    }
     profile->id = g_steal_pointer(&id);
     profile->collection = g_strdup(g_dbus_proxy_get_object_path(G_DBUS_PROXY(collection)));
     profile->collection_created = secret_collection_get_created(collection);
@@ -164,7 +218,7 @@ static GBytes *legacy_decrypt(const char *name, GBytes *bytes, GError **error)
     guint8 key[KEY_SIZE];
     g_autoptr(GError) cause = NULL;
     GBytes *result = NULL;
-    if (key_lookup(LEGACY_SERVICE, &(Profile){0}, key) == KEY_FOUND)
+    if (key_lookup(LEGACY_SERVICE, &(Profile){0}, NULL, NULL, key) == KEY_FOUND)
         result = jlut_decrypt(key, name, bytes, &cause);
     if (!result)
         fail(error, CRYPTO, cause ? cause->message : KEY_RECOVERY);
@@ -284,6 +338,19 @@ static char *record_path(const char *dir, const char *name)
     return g_build_filename(dir, file, NULL);
 }
 
+static gboolean key_authenticates(const char *dir, GPtrArray *names, const guint8 key[KEY_SIZE])
+{
+    for (guint i = 0; i < names->len; i++) {
+        const char *name = names->pdata[i];
+        g_autofree char *path = record_path(dir, name);
+        g_autoptr(GBytes) sealed = read_file(path, NULL);
+        g_autoptr(GBytes) clear = sealed ? jlut_decrypt(key, name, sealed, NULL) : NULL;
+        if (clear)
+            return TRUE;
+    }
+    return FALSE;
+}
+
 static gboolean load_record(const char *dir, const char *name, const guint8 key[KEY_SIZE],
                             gint64 *rev, JsonNode **value, const char **recover, GError **error)
 {
@@ -303,8 +370,8 @@ static gboolean load_record(const char *dir, const char *name, const guint8 key[
     return decode_record(clear, rev, value, error);
 }
 
-static gboolean save_record(const char *dir, const char *name, const guint8 key[KEY_SIZE],
-                            gint64 rev, JsonNode *value, GError **error)
+static GBytes *seal_record(const char *name, const guint8 key[KEY_SIZE],
+                          gint64 rev, JsonNode *value, GError **error)
 {
     g_autofree char *json = value && !JSON_NODE_HOLDS_NULL(value) ? json_to_string(value, FALSE) : NULL;
     gsize size = json ? strlen(json) : 0;
@@ -316,22 +383,19 @@ static gboolean save_record(const char *dir, const char *name, const guint8 key[
         memcpy(data + RECORD_HEADER, json, size);
     g_autoptr(GBytes) clear = g_bytes_new_take(data, RECORD_HEADER + size);
     g_autoptr(GError) cause = NULL;
-    g_autoptr(GBytes) sealed = jlut_encrypt(key, name, clear, &cause);
-    if (!sealed) {
+    GBytes *sealed = jlut_encrypt(key, name, clear, &cause);
+    if (!sealed)
         fail(error, CRYPTO, cause->message);
-        return FALSE;
-    }
-    g_autofree char *path = record_path(dir, name);
-    const char *bytes = g_bytes_get_data(sealed, &size);
-    return write_bytes(path, bytes, size, error);
+    return sealed;
 }
 
 struct StorageWatch {
     HostEvent event;
     gpointer data;
-    GFile *root, *dir;
+    GFile *config, *root, *dir, *config_anchor, *config_next;
     GFileMonitor *config_monitor, *root_monitor, *dir_monitor;
     GHashTable *names;
+    gint64 generation;
 };
 
 static void send_store_changed(StorageWatch *watch, GHashTable *changed)
@@ -406,37 +470,82 @@ static gboolean path_moved(GFile *path, GFile *file, GFile *other, GFileMonitorE
         (g_file_equal(path, file) || (other && g_file_equal(path, other)));
 }
 
+static void watch_generation(StorageWatch *watch)
+{
+    g_autofree char *root = g_file_get_path(watch->root);
+    g_autofree char *path = g_build_filename(root, ".store-profile", NULL);
+    g_autoptr(GKeyFile) file = g_key_file_new();
+    if (!g_key_file_load_from_file(file, path, G_KEY_FILE_NONE, NULL))
+        return;
+    gint64 generation = g_key_file_get_int64(file, "Store", "generation", NULL);
+    if (generation != watch->generation) {
+        watch->generation = generation;
+        // An empty archive still advances the revision for missing core_state.
+        g_autoptr(GHashTable) changed = g_hash_table_new(g_str_hash, g_str_equal);
+        g_hash_table_add(changed, "core_state");
+        send_store_changed(watch, changed);
+    }
+}
+
 static void root_changed(GFileMonitor *monitor G_GNUC_UNUSED, GFile *file, GFile *other,
                          GFileMonitorEvent kind, gpointer data)
 {
     StorageWatch *watch = data;
     if (path_moved(watch->dir, file, other, kind))
         rewatch_store(watch);
+    g_autoptr(GFile) profile = g_file_get_child(watch->root, ".store-profile");
+    if (path_moved(profile, file, other, kind))
+        watch_generation(watch);
 }
+
+static void rewatch_config(StorageWatch *watch);
 
 static void config_changed(GFileMonitor *monitor G_GNUC_UNUSED, GFile *file, GFile *other,
                            GFileMonitorEvent kind, gpointer data)
 {
     StorageWatch *watch = data;
-    if (path_moved(watch->root, file, other, kind)) {
-        g_clear_object(&watch->root_monitor);
-        watch->root_monitor = watch_directory(watch->root, G_CALLBACK(root_changed), watch);
-        rewatch_store(watch);
-    }
+    GFile *next = watch->config_next ? watch->config_next : watch->root;
+    if (path_moved(next, file, other, kind) || path_moved(watch->config_anchor, file, other, kind))
+        rewatch_config(watch);
+}
+
+static void rewatch_config(StorageWatch *watch)
+{
+    GFile *anchor;
+    GFile *next;
+    do {
+        g_clear_object(&watch->config_monitor);
+        g_clear_object(&watch->config_next);
+        g_clear_object(&watch->config_anchor);
+        anchor = g_object_ref(watch->config);
+        next = NULL;
+        while (g_file_query_file_type(anchor, G_FILE_QUERY_INFO_NONE, NULL) != G_FILE_TYPE_DIRECTORY) {
+            g_clear_object(&next);
+            next = anchor;
+            anchor = g_file_get_parent(next);
+        }
+        watch->config_anchor = anchor;
+        watch->config_next = next;
+        watch->config_monitor = watch_directory(anchor, G_CALLBACK(config_changed), watch);
+        // Close the gap between finding the existing ancestor and adding its watch.
+    } while (next && g_file_query_file_type(next, G_FILE_QUERY_INFO_NONE, NULL) == G_FILE_TYPE_DIRECTORY);
+
+    g_clear_object(&watch->root_monitor);
+    watch->root_monitor = watch_directory(watch->root, G_CALLBACK(root_changed), watch);
+    watch_generation(watch);
+    rewatch_store(watch);
 }
 
 StorageWatch *storage_watch(HostEvent event, gpointer data)
 {
     StorageWatch *watch = g_new0(StorageWatch, 1);
-    g_autoptr(GFile) config = g_file_new_for_path(g_get_user_config_dir());
+    watch->config = g_file_new_for_path(g_get_user_config_dir());
     watch->event = event;
     watch->data = data;
-    watch->root = g_file_get_child(config, ATLAS_SERVICE);
+    watch->root = g_file_get_child(watch->config, ATLAS_SERVICE);
     watch->dir = g_file_get_child(watch->root, "store");
     watch->names = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
-    watch->config_monitor = watch_directory(config, G_CALLBACK(config_changed), watch);
-    watch->root_monitor = watch_directory(watch->root, G_CALLBACK(root_changed), watch);
-    rewatch_store(watch);
+    rewatch_config(watch);
     return watch;
 }
 
@@ -445,6 +554,9 @@ void storage_unwatch(StorageWatch *watch)
     g_clear_object(&watch->config_monitor);
     g_clear_object(&watch->root_monitor);
     g_clear_object(&watch->dir_monitor);
+    g_clear_object(&watch->config_anchor);
+    g_clear_object(&watch->config_next);
+    g_object_unref(watch->config);
     g_object_unref(watch->dir);
     g_object_unref(watch->root);
     g_hash_table_unref(watch->names);
@@ -559,7 +671,9 @@ static gboolean profile_load(const char *path, Profile *profile, GError **error)
     profile->collection_created = g_key_file_get_uint64(file, "Store", "collection-created", NULL);
     profile->generation = g_key_file_get_int64(file, "Store", "generation", &cause);
     profile->quarantine = g_key_file_get_string(file, "Store", "quarantine", NULL);
+    profile->prune = g_key_file_get_string(file, "Store", "prune", NULL);
     profile->pending = g_key_file_get_boolean(file, "Store", "pending", NULL);
+    profile->clear = g_key_file_get_boolean(file, "Store", "clear", NULL);
     g_autofree char *reason = g_key_file_get_string(file, "Store", "reason", NULL);
     if (g_strcmp0(reason, "key-missing") == 0)
         profile->reason = "key-missing";
@@ -568,8 +682,9 @@ static gboolean profile_load(const char *path, Profile *profile, GError **error)
     if (cause || profile->generation < 0 || profile->generation > MAX_GENERATION ||
         (profile->id && (!g_uuid_string_is_valid(profile->id) || !profile->collection ||
                         !g_variant_is_object_path(profile->collection))) ||
-        (profile->generation && !profile->reason) ||
-        (profile->quarantine && (!profile->reason || !g_uuid_string_is_valid(profile->quarantine)))) {
+        (profile->pending && !profile->reason) ||
+        (profile->quarantine && (!profile->reason || !g_uuid_string_is_valid(profile->quarantine))) ||
+        (profile->prune && (strlen(profile->prune) != 64 || strspn(profile->prune, "0123456789abcdef") != 64))) {
         fail(error, IO, "Invalid storage profile");
         return FALSE;
     }
@@ -591,6 +706,10 @@ static gboolean profile_save(const char *path, const Profile *profile, GError **
     }
     if (profile->quarantine)
         g_key_file_set_string(file, "Store", "quarantine", profile->quarantine);
+    if (profile->prune)
+        g_key_file_set_string(file, "Store", "prune", profile->prune);
+    if (profile->clear)
+        g_key_file_set_boolean(file, "Store", "clear", TRUE);
     gsize size;
     g_autofree char *data = g_key_file_to_data(file, &size, NULL);
     return write_bytes(path, data, size, error);
@@ -663,27 +782,41 @@ static gboolean forgets_account(JsonNode *previous, JsonNode *next)
     return FALSE;
 }
 
-static void remove_archive(GFile *file)
+static gboolean remove_tree(GFile *file, GFileType type, GError **error)
 {
-    g_autoptr(GFileEnumerator) children = g_file_enumerate_children(file,
-        G_FILE_ATTRIBUTE_STANDARD_NAME "," G_FILE_ATTRIBUTE_STANDARD_TYPE,
-        G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL, NULL);
-    if (children) {
+    g_autoptr(GError) cause = NULL;
+    if (type == G_FILE_TYPE_DIRECTORY) {
+        g_autoptr(GFileEnumerator) children = g_file_enumerate_children(file,
+            G_FILE_ATTRIBUTE_STANDARD_NAME "," G_FILE_ATTRIBUTE_STANDARD_TYPE,
+            G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL, &cause);
+        if (!children)
+            goto failed;
         GFileInfo *info;
         GFile *child;
-        while (g_file_enumerator_iterate(children, &info, &child, NULL, NULL) && info) {
-            if (g_file_info_get_file_type(info) == G_FILE_TYPE_DIRECTORY)
-                remove_archive(child);
-            else
-                g_file_delete(child, NULL, NULL);
+        while (g_file_enumerator_iterate(children, &info, &child, NULL, &cause) && info) {
+            if (!remove_tree(child, g_file_info_get_file_type(info), error))
+                return FALSE;
         }
+        if (cause)
+            goto failed;
     }
-    g_file_delete(file, NULL, NULL);
+    if (g_file_delete(file, NULL, &cause))
+        return TRUE;
+failed:
+    if (g_error_matches(cause, G_IO_ERROR, G_IO_ERROR_NOT_FOUND))
+        return TRUE;
+    fail(error, IO, cause->message);
+    return FALSE;
 }
 
-static void prune_archives(const char *root, gboolean forget)
+static gboolean prune_archives(const char *root, gboolean forget, GError **error)
 {
-    g_autoptr(GDir) dir = g_dir_open(root, 0, NULL);
+    g_autoptr(GError) cause = NULL;
+    g_autoptr(GDir) dir = g_dir_open(root, 0, &cause);
+    if (!dir) {
+        fail(error, IO, cause->message);
+        return FALSE;
+    }
     const char *entry;
     while (dir && (entry = g_dir_read_name(dir))) {
         const char *id = NULL;
@@ -695,12 +828,68 @@ static void prune_archives(const char *root, gboolean forget)
             continue;
         g_autofree char *path = g_build_filename(root, entry, NULL);
         struct stat st;
-        if (g_lstat(path, &st) == 0 && S_ISDIR(st.st_mode) &&
-            (forget || st.st_ctime <= time(NULL) - 30 * 86400)) {
+        if (g_lstat(path, &st) < 0) {
+            if (errno == ENOENT)
+                continue;
+            fail(error, IO, g_strerror(errno));
+            return FALSE;
+        }
+        if (S_ISDIR(st.st_mode) && (forget || st.st_ctime <= time(NULL) - 30 * 86400)) {
             g_autoptr(GFile) archive = g_file_new_for_path(path);
-            remove_archive(archive);
+            if (!remove_tree(archive, G_FILE_TYPE_DIRECTORY, error))
+                return FALSE;
         }
     }
+    return TRUE;
+}
+
+static gboolean finish_prune(const char *root, const char *dir, const char *profile_path,
+                             Profile *profile, GError **error)
+{
+    g_autofree char *path = record_path(dir, "core_state");
+    g_autoptr(GBytes) sealed = read_file(path, error);
+    if (*error)
+        return FALSE;
+    g_autofree char *digest = sealed ? g_compute_checksum_for_bytes(G_CHECKSUM_SHA256, sealed) : NULL;
+    // If the write stopped before the record's rename, this forget was never committed.
+    if (g_strcmp0(digest, profile->prune) == 0 &&
+        (!prune_archives(root, TRUE, error) || !sync_directory(root, error)))
+        return FALSE;
+    g_clear_pointer(&profile->prune, g_free);
+    return profile_save(profile_path, profile, error);
+}
+
+static gboolean finish_clear(const char *root, const char *dir, const char *profile_path,
+                             Profile *profile, GError **error)
+{
+    g_autoptr(GFile) active = g_file_new_for_path(dir);
+    GFileType type = g_file_query_file_type(active, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL);
+    if (!remove_tree(active, type, error) || !prune_archives(root, TRUE, error) || !sync_directory(root, error))
+        return FALSE;
+    profile->clear = FALSE;
+    return profile_save(profile_path, profile, error);
+}
+
+static gboolean clear_store(const char *root, const char *dir, const char *profile_path,
+                            Profile *profile, GError **error)
+{
+    if (!profile->clear) {
+        if (profile->generation == MAX_GENERATION) {
+            fail(error, IO, "Store generation exceeds JavaScript's safe integer range");
+            return FALSE;
+        }
+        g_clear_pointer(&profile->id, g_free);
+        g_clear_pointer(&profile->collection, g_free);
+        g_clear_pointer(&profile->quarantine, g_free);
+        g_clear_pointer(&profile->prune, g_free);
+        profile->generation++;
+        profile->reason = NULL;
+        profile->pending = FALSE;
+        profile->clear = TRUE;
+        if (!profile_save(profile_path, profile, error) || !sync_directory(root, error))
+            return FALSE;
+    }
+    return finish_clear(root, dir, profile_path, profile, error);
 }
 
 static JsonNode *store_access(const char *root, const char *dir, const char *profile_path, Profile *profile,
@@ -726,7 +915,7 @@ static JsonNode *store_access(const char *root, const char *dir, const char *pro
     gint64 epoch = profile->generation * REV_STRIDE;
     if (cas && expected / REV_STRIDE != profile->generation)
         return NULL;
-    g_autoptr(GPtrArray) names = (!*checked || list || (write && !profile->id)) ? record_names(dir, error) : NULL;
+    g_autoptr(GPtrArray) names = (!*checked || list || !profile->id) ? record_names(dir, error) : NULL;
     if (*error)
         return NULL;
     g_autofree char *path = list ? NULL : record_path(dir, name);
@@ -739,7 +928,7 @@ static JsonNode *store_access(const char *root, const char *dir, const char *pro
     JsonNode *result = NULL;
 
     if (have_records || (write && profile->id)) {
-        KeyStatus status = key_lookup(ATLAS_SERVICE, profile, key);
+        KeyStatus status = key_lookup(ATLAS_SERVICE, profile, dir, profile->id ? NULL : names, key);
         if (status != KEY_FOUND) {
             if (status == KEY_ABSENT && have_records)
                 *recover = "key-missing";
@@ -779,18 +968,31 @@ static JsonNode *store_access(const char *root, const char *dir, const char *pro
             fail(error, IO, "Store revision sequence exhausted");
             goto done;
         }
-        if (!profile->id && (!key_create(profile, key, have_records, error) ||
+        if (!profile->id && (!key_create(profile, key, dir, have_records ? names : NULL, error) ||
                             !profile_save(profile_path, profile, error) || !sync_directory(root, error)))
             goto done;
         if (g_mkdir_with_parents(dir, 0700) < 0) {
             fail(error, IO, g_strerror(errno));
             goto done;
         }
-        if (!save_record(dir, name, key, rev + 1, next, error))
+        g_autoptr(GBytes) sealed = seal_record(name, key, rev + 1, next, error);
+        if (!sealed)
             goto done;
-        if (g_str_equal(name, "core_state")) {
-            gboolean cleared = !next || JSON_NODE_HOLDS_NULL(next);
-            prune_archives(root, cleared || forgets_account(value, next));
+        gboolean core = g_str_equal(name, "core_state");
+        if (core && (!next || JSON_NODE_HOLDS_NULL(next) || forgets_account(value, next))) {
+            profile->prune = g_compute_checksum_for_bytes(G_CHECKSUM_SHA256, sealed);
+            if (!profile_save(profile_path, profile, error) || !sync_directory(root, error))
+                goto done;
+        } else if (core && !prune_archives(root, FALSE, error)) {
+            goto done;
+        }
+        gsize size;
+        const char *bytes = g_bytes_get_data(sealed, &size);
+        if (!write_bytes(path, bytes, size, error))
+            goto done;
+        if (profile->prune && !finish_prune(root, dir, profile_path, profile, error))
+            goto done;
+        if (core) {
             JsonObject *before = node_object(member(node_object(value), "storageReset"));
             JsonObject *after = node_object(next);
             if (profile->pending && node_bool(member(after, "legacyMigrationBlocked")) &&
@@ -832,6 +1034,7 @@ static JsonNode *store_run(const char *root, const char *op, JsonArray *args, gb
     g_autofree char *profile_path = g_build_filename(root, ".store-profile", NULL);
     g_autofree char *lock = g_build_filename(root, ".store-lock", NULL);
     gboolean ready = g_str_equal(op, "store.ready");
+    gboolean clear = g_str_equal(op, "store.clearAll");
     gboolean read = store_read(op);
     gboolean exclusive = !read;
     g_autoptr(JsonNode) result = NULL;
@@ -853,15 +1056,28 @@ static JsonNode *store_run(const char *root, const char *op, JsonArray *args, gb
         if (ready && fd < 0)
             return NULL;
         const char *recover = NULL;
+        gboolean resume_cleanup = FALSE;
         gboolean was_checked = *checked;
         if (profile_load(profile_path, &profile, error)) {
-            if (profile.quarantine && !exclusive) {
+            if (clear) {
+                if (clear_store(root, dir, profile_path, &profile, error))
+                    *checked = FALSE;
+            } else if (profile.clear && !exclusive) {
+                if (reset)
+                    resume_cleanup = TRUE;
+                else
+                    fail(error, IO, "Storage clear is pending");
+            } else if (profile.quarantine && !exclusive) {
                 recover = profile.reason;
                 fail(error, CRYPTO, "Storage quarantine is pending");
-            } else if (!profile.quarantine || finish_reset(root, dir, profile_path, &profile, error)) {
+            } else if (profile.prune && !exclusive && reset) {
+                resume_cleanup = TRUE;
+            } else if ((!profile.clear || finish_clear(root, dir, profile_path, &profile, error)) &&
+                       (!profile.quarantine || finish_reset(root, dir, profile_path, &profile, error)) &&
+                       (!profile.prune || !exclusive || finish_prune(root, dir, profile_path, &profile, error))) {
                 if (ready) {
-                    prune_archives(root, FALSE);
-                    if (profile.pending && profile.generation == node_int(arg(args, 0))) {
+                    if (prune_archives(root, FALSE, error) &&
+                        profile.pending && profile.generation == node_int(arg(args, 0))) {
                         profile.pending = FALSE;
                         profile_save(profile_path, &profile, error);
                     }
@@ -888,13 +1104,13 @@ static JsonNode *store_run(const char *root, const char *op, JsonArray *args, gb
             g_clear_error(error);
             continue;
         }
-        if (!exclusive && recover && reset) {
+        if (resume_cleanup || (!exclusive && recover && reset)) {
             *checked = was_checked;
             g_clear_error(error);
             exclusive = TRUE;
             continue;
         }
-        if (reset && read && !*error)
+        if (reset && (read || clear) && !*error)
             *reset = (StorageReset){profile.generation, profile.reason, profile.pending};
         return g_steal_pointer(&result);
     }

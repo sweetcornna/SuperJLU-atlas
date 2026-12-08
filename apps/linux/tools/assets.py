@@ -56,7 +56,8 @@ with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
     if not output.exists() or output.read_bytes() != generated:
         output.write_bytes(generated)
 
-inputs = [lockfile, root / 'package.json', ui_builder, root / 'scripts/build-common/guard.mjs', icon]
+inputs = [lockfile, root / 'package.json', ui_builder, root / 'scripts/build-common/guard.mjs',
+          root / 'scripts/build-common/version.mjs', icon]
 inputs += [source / 'src' / script for script in ('headless.js', 'transport.js', 'timers.js', 'bridge.js')]
 for path in [source / 'data/ui', root / 'packages/core/src', root / 'packages/core/scripts',
              root / 'packages/ui/src', root / 'packages/ui/scripts', root / 'packages/design',

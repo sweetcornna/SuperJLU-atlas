@@ -6,12 +6,15 @@ import { brotliCompressSync } from 'node:zlib';
 import { coreEntry, options, UI } from '../../packages/ui/scripts/build.mjs';
 import { genIcons, ROOT as DESIGN } from '../../packages/design/scripts/gen.mjs';
 import { guard } from '../build-common/guard.mjs';
+import { coreDefine } from '../build-common/version.mjs';
 
 const debug = process.argv[2] === 'debug';
 const output = resolve(process.argv[3]);
 const config = options({ core: 'real' });
+const versionDefine = coreDefine();
 config.outdir = join(output, 'ui');
 config.write = false;
+Object.assign(config.define, versionDefine);
 config.define.__SJ_DEV__ = String(debug);
 config.plugins.unshift(guard({
   name: 'superjlu-linux',
@@ -99,6 +102,7 @@ const [ui, html, core] = await Promise.all([
       resolveDir: root, sourcefile: 'headless-entry.js',
     },
     inject: ['./src/net/globals.ts'], bundle: true, format: 'iife', target: 'es2020',
+    define: versionDefine,
     globalName: 'SuperJLUCore', platform: 'neutral', minify: true, legalComments: 'inline',
     outfile: join(output, 'core.iife.js'), write: false,
   }),
