@@ -1,7 +1,11 @@
 """Run on the development host, then adb reverse tcp:18766 tcp:18766."""
 from gzip import compress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from time import sleep
+from socket import timeout
+from time import monotonic, sleep
+
+
+closures = {}
 
 
 class Fixture(BaseHTTPRequestHandler):
@@ -34,6 +38,26 @@ class Fixture(BaseHTTPRequestHandler):
                 except (BrokenPipeError, ConnectionResetError):
                     break
                 sleep(0.15)
+        elif self.path.startswith("/stall/"):
+            key = self.path.removeprefix("/stall/")
+            closures[key] = "waiting"
+            started = monotonic()
+            sleep(0.24)
+            self.send_response(200)
+            self.send_header("Content-Length", "8")
+            self.end_headers()
+            self.wfile.write(b"a")
+            self.wfile.flush()
+            self.connection.settimeout(3)
+            try:
+                self.connection.recv(1)
+                closures[key] = str(round((monotonic() - started) * 1000))
+            except ConnectionResetError:
+                closures[key] = str(round((monotonic() - started) * 1000))
+            except timeout:
+                closures[key] = "open"
+        elif self.path.startswith("/closure/"):
+            self.respond(closures.get(self.path.removeprefix("/closure/"), "missing").encode())
         elif self.path == "/cookie":
             self.respond(self.headers.get("Cookie", "").encode())
         elif self.path == "/limit":

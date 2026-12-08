@@ -8,6 +8,17 @@ const portReady = new Promise(resolve => addEventListener('message', event => {
 const pending = new Map(), listeners = [];
 let id = 0;
 let call;
+const frameMessages = [];
+addEventListener('message', event => {
+  if (event.data?.probe === 'frame') frameMessages.push({origin: event.origin, state: event.data.state});
+});
+for (const opaque of [false, true]) {
+  const frame = document.createElement('iframe');
+  if (opaque) frame.sandbox = 'allow-scripts';
+  frame.src = 'frame-probe.html';
+  frame.hidden = true;
+  document.body.append(frame);
+}
 function log(text) {
   output.append(text + '\n');
   console.log('SJLU_TEST ' + text);
@@ -71,6 +82,15 @@ test('sandboxed HTML stays on the local page', async () => {
     frame.remove();
     URL.revokeObjectURL(url);
   }
+});
+test('R3A-12 only the entry main frame receives the host port', async () => {
+  expect(await call('info').then(info => info.platform) === 'android');
+  await pause(100);
+  expect(frameMessages.some(event => event.origin === location.origin && event.state === 'armed'),
+    JSON.stringify(frameMessages));
+  expect(frameMessages.some(event => event.origin === 'null' && event.state === 'armed'),
+    JSON.stringify(frameMessages));
+  expect(!frameMessages.some(event => event.state === 'port'), JSON.stringify(frameMessages));
 });
 test('ui.ready + ui.setChrome + ui.haptic', async () => {
   expect(listeners.length === 0, 'Host events arrived before ui.ready');
@@ -142,6 +162,19 @@ test('http.request concurrent + overall timeout', async () => {
   const fast = await request('/echo');
   expect(fast.status === 200);
   expect(await slow === 'timeout');
+});
+test('R3A-8 overall timeout closes a stalled response body', async () => {
+  const token = Date.now();
+  await denied('http.request', 'timeout', {method: 'GET', url: endpoint + '/stall/' + token,
+    headers: [], timeoutMs: 400});
+  let close;
+  for (let i = 0; i < 20; i++) {
+    close = atob((await request('/closure/' + token)).body);
+    if (close !== 'waiting') break;
+    await pause(5);
+  }
+  expect(Number(close) < 500, 'server socket closed at ' + close + ' ms');
+  log('R3A-8 server socket closed at ' + close + ' ms');
 });
 test('http.request rejects oversized decoded bodies and accepts the boundary', async () => {
   for (const path of ['/limit', '/gzip-limit']) {
