@@ -20,4 +20,8 @@ html[data-form=mobile] .chip{min-height:36px}
 .pill-ok{background:var(--ok-soft);color:var(--ok)}.pill-warn{background:var(--warn-soft);color:var(--warn)}.pill-bad{background:var(--bad-soft);color:var(--bad)}.pill-mute{background:var(--bg-sunken);color:var(--ink2)}
 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--accent-fill);flex:none}
 .select{min-height:var(--hit)}
+.actions{display:flex;flex-direction:column-reverse;gap:var(--sp-2);margin-top:var(--sp-4)}
+html[data-form=desktop] .actions{flex-direction:row;justify-content:flex-end}
+html[data-form=desktop] .actions .btn{min-width:96px}
+.sub{display:block}
 textarea.field-input{min-height:120px;padding:var(--sp-2) var(--sp-3);resize:vertical;font-family:var(--font-mono);font-size:var(--fs-footnote);line-height:1.5}

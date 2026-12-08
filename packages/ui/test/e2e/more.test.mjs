@@ -1,0 +1,216 @@
+// 更多页：设置持久化（主题、提醒、连接方式、更新开关在刷新后保留）、验证教务会话（ui-B12）、退出登录、
+// 校园服务一键直达（票据 / WebVPN / 演示 / 票据失败）、检测连接与切换建议、导出/导入课表修改、iCal、检查更新指向 Atlas（R1）、
+// 关于页署名与许可、隐私说明、小组件说明、离线与过期横幅。
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { launch, canLaunch, startServer, open, VIEW } from './helpers.mjs';
+
+let browser, srv;
+before(async () => { browser = await launch(); srv = await startServer(); });
+after(async () => { await browser?.close(); await srv?.close(); });
+
+const calls = (page, op) => page.evaluate(o => window.__mockHost.calls.filter(c => c.op === o).map(c => c.args), op);
+const faults = (page, f) => page.evaluate(v => window.__mockHost.prefs.set('fake_faults', v), f);
+const toastText = page => page.locator('.toast').last().innerText();
+async function more(page) {
+  await page.evaluate(() => { window.open = () => null; });
+  await page.locator('[data-tab="more"]').first().click();
+  await page.waitForSelector('.account-card');
+}
+async function clean(diag, ctx) {
+  assert.deepEqual(await diag.cspNow(), [], 'CSP 零违规');
+  assert.deepEqual(diag.external, [], '零外部请求');
+  assert.deepEqual(diag.errors, [], '零控制台错误');
+  await ctx.close();
+}
+
+test('设置持久化：主题、上课提醒、连接方式、更新开关在刷新后保留', async () => {
+  const { page, ctx, diag } = await open(browser, srv.url, { platform: 'windows' });
+  await more(page);
+  await page.getByRole('radio', { name: '深色' }).click();
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
+  await page.locator('#more-reminder').click();
+  await page.getByRole('menuitemradio', { name: '提前 10 分钟' }).or(page.getByRole('menuitem', { name: '提前 10 分钟' })).click();
+  await page.waitForFunction(() => document.querySelector('#more-reminder')?.textContent.includes('提前 10 分钟'));
+  assert.ok((await calls(page, 'notify.permission')).length >= 1, '开启提醒前先请求通知权限');
+  await page.getByRole('radio', { name: '校外 WebVPN' }).first().click();
+  await page.getByRole('switch', { name: '自动检查新版本' }).click();
+  await page.waitForFunction(() => document.querySelector('[role=switch][aria-label="自动检查新版本"]')?.getAttribute('aria-checked') === 'false');
+  await page.reload();
+  await more(page);
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'dark');
+  assert.match(await page.locator('#more-reminder').innerText(), /提前 10 分钟/);
+  assert.equal(await page.getByRole('radio', { name: '校外 WebVPN' }).first().getAttribute('aria-checked'), 'true');
+  assert.equal(await page.getByRole('switch', { name: '自动检查新版本' }).getAttribute('aria-checked'), 'false');
+  assert.equal(await page.getByRole('button', { name: /检查更新/ }).isDisabled(), true, '关闭后不能手动检查');
+  await clean(diag, ctx);
+});
+
+test('ui-B12：「验证教务会话」点击后文字不变，结果用提示告知；退出登录可同时删除保存的密码', async () => {
+  const { page, ctx, diag } = await open(browser, srv.url, { platform: 'macos', latency: 200 });
+  await more(page);
+  const btn = page.getByRole('button', { name: '验证教务会话' });
+  await btn.click();
+  await page.waitForFunction(() => /教务会话有效/.test(document.querySelector('.toast:last-child')?.textContent ?? ''));
+  assert.equal(await btn.innerText(), '验证教务会话');
+  await btn.click();
+  await page.waitForFunction(() => document.querySelectorAll('.toast').length >= 1);
+  assert.equal(await page.getByRole('button', { name: '验证教务会话' }).count(), 1, '第二次点击后仍是同一文字');
+  await page.getByRole('button', { name: '退出登录' }).first().click();
+  await page.getByRole('switch', { name: '同时删除保存的密码' }).click();
+  await page.locator('.panel .btn-danger').click();
+  await page.waitForFunction(() => document.querySelector('.account-card')?.textContent.includes('未登录'));
+  await page.locator('.account-card').getByRole('button', { name: '登录' }).click();
+  await page.locator('form.login').waitFor();
+  assert.equal(await page.locator('.login-accounts').count(), 0, '保存的账号已删除');
+  await clean(diag, ctx);
+});
+
+test('校园服务：需要票据的服务经核心跳转；WebVPN 下改写地址；票据失败给「直接打开」；演示模式直接打开原地址', async () => {
+  const { page, ctx, diag } = await open(browser, srv.url, { platform: 'android' }, VIEW.pixel);
+  await more(page);
+  await page.getByRole('button', { name: /教务系统/ }).click();
+  await page.waitForFunction(() => window.__mockHost.calls.some(c => c.op === 'open.url'));
+  let urls = (await calls(page, 'open.url')).map(a => a[0]);
+  assert.match(urls.at(-1), /^https:\/\/iedu\.jlu\.edu\.cn\/.*ticket=ST-fake/);
+  await page.getByRole('radio', { name: '校外 WebVPN' }).first().click();
+  await page.getByRole('button', { name: /校园网缴费/ }).click();
+  await page.waitForFunction(() => window.__mockHost.calls.filter(c => c.op === 'open.url').length === 2);
+  urls = (await calls(page, 'open.url')).map(a => a[0]);
+  assert.match(urls.at(-1), /^https:\/\/vpn\.jlu\.edu\.cn\//, '校外 WebVPN 时经 VPN 打开');
+  assert.match(await toastText(page), /WebVPN/);
+  await faults(page, { campusJump: 'session' });
+  await page.getByRole('button', { name: /学在吉大/ }).click();
+  await page.locator('.toast', { hasText: '没能自动登录' }).waitFor();
+  await page.locator('.toast button', { hasText: '直接打开' }).click();
+  await page.waitForFunction(() => window.__mockHost.calls.filter(c => c.op === 'open.url').length === 3);
+  assert.equal((await calls(page, 'open.url')).at(-1)[0], 'https://ilearntec.jlu.edu.cn/');
+  await clean(diag, ctx);
+  const d = await open(browser, srv.url, { platform: 'android', seed: 'demo' }, VIEW.pixel);
+  await more(d.page);
+  assert.match(await d.page.locator('.account-card').innerText(), /演示模式/);
+  await d.page.getByRole('button', { name: /教务系统/ }).click();
+  await d.page.waitForFunction(() => window.__mockHost.calls.some(c => c.op === 'open.url'));
+  assert.equal((await calls(d.page, 'open.url'))[0][0], 'https://iedu.jlu.edu.cn/jwapp/sys/emaphome/portal/index.do', '演示模式不取票据');
+  await clean(d.diag, d.ctx);
+});
+
+test('检测连接：校外时建议切换到 WebVPN 并生效；检测失败可重试；演示模式说明不联网', async () => {
+  const { page, ctx, diag } = await open(browser, srv.url, { platform: 'linux' });
+  await more(page);
+  await faults(page, { networkCheck: 'fail' });
+  await page.getByRole('button', { name: /检测连接/ }).click();
+  await page.getByRole('button', { name: '开始检测' }).click();
+  await page.locator('.banner', { hasText: '检测没有完成' }).waitFor();
+  await faults(page, { networkCheck: 'offcampus' });
+  await page.locator('.banner button', { hasText: '重试' }).click();
+  await page.locator('.banner', { hasText: '看起来你在校外' }).waitFor();
+  assert.equal(await page.locator('.net-list .pill-bad').count(), 2);
+  await page.locator('.banner button', { hasText: '切换到 WebVPN' }).click();
+  await page.waitForFunction(() => [...document.querySelectorAll('[role=radio][aria-checked=true]')].some(r => r.textContent.includes('校外 WebVPN')));
+  assert.equal((await page.evaluate(() => window.__mockHost.calls.filter(c => c.op === 'prefs.set' && c.args[0] === 'fake_prefs').at(-1).args[1].route)), 'webvpn');
+  await clean(diag, ctx);
+  const d = await open(browser, srv.url, { platform: 'linux', seed: 'demo', hash: '#/more/network' });
+  await d.page.locator('.empty', { hasText: '演示模式不联网' }).waitFor();
+  await clean(d.diag, d.ctx);
+});
+
+test('数据：导出课表修改（JSON）与 iCal 走宿主 file.save；导入无效内容给出原因；空课表不能导出 iCal', async () => {
+  const { page, ctx, diag } = await open(browser, srv.url, { platform: 'macos' });
+  await page.evaluate(() => { HTMLAnchorElement.prototype.click = function () {}; }); // mock 宿主的下载不真的触发
+  await more(page);
+  await page.getByRole('button', { name: /导出课表修改/ }).click();
+  await page.getByRole('button', { name: /导出到日历/ }).click();
+  await page.waitForFunction(() => window.__mockHost.calls.filter(c => c.op === 'file.save').length === 2);
+  const saves = await calls(page, 'file.save');
+  assert.match(saves[0][0], /^SuperJLU-课表修改-2026\d{4}\.json$/);
+  assert.equal(saves[0][1], 'application/json');
+  assert.match(saves[1][0], /\.ics$/);
+  assert.equal(saves[1][1], 'text/calendar');
+  await page.getByRole('button', { name: /导入课表修改/ }).click();
+  await page.locator('#import-text').fill('not json');
+  await page.locator('.panel .btn-primary', { hasText: '导入' }).click();
+  await page.locator('.panel .banner', { hasText: '没有导入任何修改' }).waitFor();
+  assert.match(await page.locator('.panel .banner').innerText(), /不是课表修改备份/);
+  await page.locator('#import-text').fill(JSON.stringify({ format: 'superjlu-schedule-edits', version: 2, ops: [{ op: 'add', slot: { name: '自习', teacher: '', place: '图书馆', weekday: 7, periods: [1, 2], weeks: [8] } }] }));
+  await page.locator('.panel .btn-primary', { hasText: '导入' }).click();
+  await page.locator('.toast', { hasText: '已导入 1 项课表修改' }).waitFor();
+  await clean(diag, ctx);
+  const e = await open(browser, srv.url, { platform: 'macos', seed: 'empty' });
+  await more(e.page);
+  await e.page.getByRole('button', { name: /导出到日历/ }).click();
+  await e.page.locator('.toast', { hasText: '还没有课表' }).waitFor();
+  assert.equal((await calls(e.page, 'file.save')).length, 0);
+  await clean(e.diag, e.ctx);
+});
+
+test('R1：检查更新发现新版本 → 前往 Atlas 发布页；失败只提示；iOS 不显示检查更新', async () => {
+  const { page, ctx, diag } = await open(browser, srv.url, { platform: 'windows' });
+  await more(page);
+  await faults(page, { update: 'fail' });
+  await page.getByRole('button', { name: /检查更新/ }).click();
+  await page.locator('.toast', { hasText: '暂时无法检查新版本' }).waitFor();
+  await faults(page, { update: 'available' });
+  await page.getByRole('button', { name: /检查更新/ }).click();
+  await page.locator('.banner', { hasText: '发现新版本 1.2.0' }).waitFor();
+  await page.locator('.banner button', { hasText: '前往下载' }).click();
+  await page.getByRole('button', { name: /发布页/ }).click();
+  await page.waitForFunction(() => window.__mockHost.calls.filter(c => c.op === 'open.url').length === 2);
+  const urls = (await calls(page, 'open.url')).map(a => a[0]);
+  assert.ok(urls.every(u => u.startsWith('https://github.com/sweetcornna/SuperJLU-atlas/releases')), urls.join(' '));
+  await clean(diag, ctx);
+  const i = await open(browser, srv.url, { platform: 'ios' }, VIEW.iphone);
+  await more(i.page);
+  assert.equal(await i.page.getByRole('button', { name: /检查更新/ }).count(), 0);
+  await clean(i.diag, i.ctx);
+});
+
+test('关于：保留原作者署名与原仓库链接、非官方声明、开源许可全文；隐私说明与小组件说明可打开', async () => {
+  const { page, ctx, diag } = await open(browser, srv.url, { platform: 'ios' }, VIEW.iphone);
+  await more(page);
+  await page.getByRole('button', { name: /关于 SuperJLU/ }).click();
+  await page.waitForSelector('.stack-page.pushed .about');
+  const about = page.locator('.stack-page.pushed .about');
+  assert.match(await about.innerText(), /非吉林大学官方应用/);
+  await about.getByRole('button', { name: /原作者 Runa-Asahi/ }).click();
+  await about.getByRole('button', { name: /SuperJLU Atlas/ }).click();
+  await page.waitForFunction(() => window.__mockHost.calls.filter(c => c.op === 'open.url').length === 2);
+  assert.deepEqual((await calls(page, 'open.url')).map(a => a[0]), ['https://github.com/Runa-Asahi/SuperJLU', 'https://github.com/sweetcornna/SuperJLU-atlas']);
+  await about.getByRole('button', { name: /^SuperJLU 本应用/ }).click();
+  assert.match(await page.locator('.license-text').innerText(), /Copyright \(c\) 2026 Runa-Asahi[\s\S]*Permission is hereby granted/);
+  await page.keyboard.press('Escape');
+  await page.locator('.license-text').waitFor({ state: 'detached' });
+  await page.locator('.stack-page.pushed .back-btn').click();
+  await page.getByRole('button', { name: /隐私说明/ }).click();
+  assert.match(await page.locator('.stack-page.pushed .privacy').innerText(), /不收集、不上传任何个人数据/);
+  await page.locator('.stack-page.pushed .back-btn').click();
+  await page.getByRole('button', { name: /小组件/ }).click();
+  assert.match(await page.locator('.stack-page.pushed .guide').innerText(), /添加小组件/);
+  await clean(diag, ctx);
+});
+
+test('状态：离线横幅随宿主 network 事件出现/消失；登录过期给出「重新登录」', async () => {
+  const { page, ctx, diag } = await open(browser, srv.url, { platform: 'android', seed: 'error' }, VIEW.pixel);
+  await more(page);
+  await page.evaluate(() => window.__mockHost.emit({ type: 'network', online: false }));
+  await page.locator('.more .banner', { hasText: '当前离线' }).waitFor();
+  await page.evaluate(() => window.__mockHost.emit({ type: 'network', online: true }));
+  await page.locator('.more .banner', { hasText: '当前离线' }).waitFor({ state: 'detached' });
+  await page.locator('.more .banner', { hasText: '登录已过期' }).locator('button', { hasText: '重新登录' }).click();
+  await page.locator('form.login').waitFor();
+  assert.match(await page.locator('form.login .banner').first().innerText(), /登录已过期/);
+  await clean(diag, ctx);
+});
+
+test('WebKit：更多页设置与关于', async t => {
+  if (!(await canLaunch('webkit'))) { t.skip('webkit 未安装'); return; }
+  const wk = await launch('webkit');
+  t.after(() => wk.close());
+  const { page, ctx, diag } = await open(wk, srv.url, { platform: 'macos' });
+  await more(page);
+  await page.getByRole('radio', { name: '深色' }).click();
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
+  await page.getByRole('button', { name: /关于 SuperJLU/ }).click();
+  await page.waitForSelector('.stack-page.pushed .about');
+  await clean(diag, ctx);
+});

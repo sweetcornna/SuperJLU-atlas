@@ -88,6 +88,8 @@ const DEPTS = ['教务处', '学生处', '研究生院', '图书馆', '信息化
 
 export function createPagesB(c: Ctx) {
   const { state, set, wait, host } = c;
+  // 与核心 app.ts 一致：宿主的 network 事件更新 state.network.online（e2e 用 __mockHost.emit({type:'network', online:false}) 模拟离线）
+  host.on(e => { if (e.type === 'network') set({ network: { ...state.get().network, online: e.online } }); });
   const faults = async (): Promise<Faults> => ((await host.prefs.get('fake_faults').catch(() => null)) as Faults | null) ?? {};
   const demo = () => state.get().demo;
 
