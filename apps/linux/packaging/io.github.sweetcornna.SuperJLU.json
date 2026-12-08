@@ -1,0 +1,26 @@
+{
+  "id": "io.github.sweetcornna.SuperJLU",
+  "runtime": "org.gnome.Platform",
+  "runtime-version": "49",
+  "sdk": "org.gnome.Sdk",
+  "command": "superjlu",
+  "finish-args": [
+    "--share=network",
+    "--share=ipc",
+    "--socket=wayland",
+    "--socket=fallback-x11",
+    "--device=dri",
+    "--talk-name=org.freedesktop.secrets",
+    "--talk-name=org.kde.StatusNotifierWatcher",
+    "--filesystem=xdg-config/jlu-toolkit:ro"
+  ],
+  "modules": [
+    {
+      "name": "superjlu",
+      "buildsystem": "meson",
+      "subdir": "apps/linux",
+      "config-opts": ["-Ddebug_bridge=false", "-Db_lto=true", "-Dstrip=true"],
+      "sources": [{"type": "dir", "path": "../../..", "skip": [".git", ".claude", ".Codex", "node_modules"]}]
+    }
+  ]
+}
