@@ -1,6 +1,7 @@
 // R12（真实核心 + 内存宿主）：FakeApp 复现不了、要真实核心才有的用户路径。
 //   R12-UI1 重开 App 后通知「加载更多」：核心的翻页位置以前只在内存里，重开后从第 1 页重读、界面按"条数没增加"显示「没有更多了」。
 //           这里用宿主 http.request 模拟 OA（200 条、每页 15 条、共 14 页），先加载到 150 条，再在新页面里用存下的状态重开。
+//   R12-UI4 只公布了日期、没公布时段的未来考试要计入待考（考试页页头、手机「更多」的考试角标），仍标「时间待定」、不给导出日历。
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { relative } from 'node:path';
@@ -110,5 +111,34 @@ test('R12-UI1（真实核心）旧版缓存没有翻页位置：这次没取到�
   for (let k = 0; k < 4 && (await listCount(page)) < TOTAL; k++) await loadMore(page);
   assert.equal(await listCount(page), TOTAL);
   await page.locator('.nmore', { hasText: '没有更多了' }).waitFor({ timeout: 3000 });
+  assert.deepEqual(errors, []);
+});
+
+const tbdExam = { id: 'KSRW-tbd', name: '线性代数', date: '2026-11-10', start: null, end: null, place: '待定', kind: '期末考试', term, status: 'unscheduled' };
+const pastTbd = { id: 'KSRW-old', name: '大学英语', date: '2026-10-20', start: null, end: null, place: '待定', kind: '期中考试', term, status: 'unscheduled' };
+
+test('R12-UI4（真实核心）只公布了日期的未来考试：考试页页头计入待考，行内仍是「时间待定」，不给加入日历', async t => {
+  const { page, errors } = await open(t, { ...base(), exams: [tbdExam, pastTbd] });
+  await page.evaluate(() => { window.__sj.host.file.save = async () => 'saved'; }); // 有 file-save 能力时才会出现导出按钮
+  await page.locator('.side-item[data-tab="exams"]').click();
+  await page.waitForSelector('.page.exams .exam');
+  const head = await page.locator('.page.exams .page-head').innerText();
+  assert.doesNotMatch(head, /没有待考的考试/);
+  assert.match(head, /1 场待考/, '11 月 10 日的考试算待考；10 月 20 日（已过）的不算');
+  assert.match(head, /最近：线性代数 11月10日 周二 · 时间待定/, '「最近」不编倒计时');
+  const row = page.locator('.exam', { hasText: '线性代数' });
+  assert.match(await row.innerText(), /11月10日 周二 · 时间待定/);
+  assert.equal(await row.getByRole('button', { name: /加入日历/ }).count(), 0, '时段公布前不给导出');
+  assert.equal(await page.getByRole('button', { name: '全部加入日历' }).count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+test('R12-UI4（真实核心）手机「更多」的考试行显示待考数 1（只有日期的未来考试）', async t => {
+  const { page, errors } = await open(t, { ...base(), exams: [tbdExam, pastTbd] }, VIEW.iphone);
+  await page.locator('button[data-tab="more"]').first().click();
+  const row = page.locator('.page.more .row', { hasText: '考试' }).first();
+  await row.waitFor();
+  const value = row.locator('.row-value');
+  assert.equal(await value.count() ? (await value.innerText()).trim() : '', '1');
   assert.deepEqual(errors, []);
 });

@@ -54,8 +54,12 @@ export function examView(exam: Exam, now: Date): ExamView {
   return { ...base, phase: 'upcoming', big, unit, aria: `${exam.name}，${spoken}`, soon: days <= 3 };
 }
 
-/** 待考（开考前 + 进行中）：按「现在」判定，与考试页「N 场待考」同口径（UI8-6：「更多」不读核心快照里的 status）。 */
-export const pendingExams = (exams: readonly Exam[], now: Date): Exam[] => exams.filter(e => { const t = examTimes(e); return !!t && now.getTime() < t.end; });
+/**
+ * 待考：开考前 + 进行中，按「现在」判定，与考试页「N 场待考」同口径（UI8-6：「更多」不读核心快照里的 status）。
+ * R12-UI4：只公布了日期、还没公布时段的，日期是今天或以后也算（与核心 pendingExam 一致）；阶段仍是「时间待定」，不倒计时、不导出日历。
+ */
+export const isPending = (e: Exam, now: Date): boolean => { const t = examTimes(e); return t ? now.getTime() < t.end : !!e.date && e.date >= shDate(now); };
+export const pendingExams = (exams: readonly Exam[], now: Date): Exam[] => exams.filter(e => isPending(e, now));
 
 const ORDER: Record<ExamPhase, number> = { ongoing: 0, upcoming: 1, unscheduled: 2, finished: 3 };
 /** 进行中 → 即将（按开始时间升序）→ 待定（按名称）→ 已结束（最近的在前）。 */
