@@ -51,7 +51,7 @@ macOS 导航栏快捷键 ⌘1 至 ⌘7 分别发出 `open-tab:schedule`、`open-
 
 `JLUT1` 文件依次为 5 字节标识、12 字节 nonce、密文、16 字节认证标签。AES-256-GCM 的 AAD 是 UTF-8 `jlu-toolkit:<name>`。Atlas 使用服务 `io.github.sweetcornna.superjlu` 和账户 `storage-key`。macOS 旧版从 `jlu-toolkit/storage-key` 读取 Python keyring 保存的 base64 主密钥，`.enc` 的 AAD 名称取文件名去掉扩展名。旧版钥匙串可能弹出 macOS 授权。应用的 v2 登录钥匙串访问控制信任 App 主程序和其内置 CLI。
 
-iOS 使用 `AfterFirstUnlockThisDeviceOnly`。从共享组迁移时，宿主在写锁内核对活动档案能被哪把密钥解密。读回私有组密钥并验证原密文后才清除旧条目。两把密钥分别用于不同活动记录时保留两把密钥并报告错误。Widget 通过共享组读取 `widget-snapshot`。档案目录排除出备份。macOS 把实际密钥所在的钥匙串路径记到档案目录，以后始终查询该钥匙串。旧档案会在用原密钥成功解密后建立绑定。旧档案还未绑定且找不到原密钥时，返回 `crypto` 并保留档案。 [Apple 钥匙串说明](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains)
+iOS 使用 `AfterFirstUnlockThisDeviceOnly`。从共享组迁移时，宿主在写锁内核对活动档案能被哪把密钥解密。读回私有组密钥并验证原密文后才清除旧条目。两把密钥分别用于不同活动记录时保留两把密钥并报告错误。Widget 通过共享组读取 `widget-snapshot`。档案目录排除出备份。macOS 把实际密钥所在的钥匙串路径记到档案目录，以后始终查询该钥匙串。旧档案会在用原密钥成功解密后建立绑定。旧档案还未绑定且无法用现有密文确认候选钥匙串时，返回 `crypto` 并保留档案。 [Apple 钥匙串说明](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains)
 
 两端都声明 `store-cas`。修改档案的操作在 `store.lock` 上获取 `flock`。正常读取使用原子写入的记录，档案代次发生变化时重读。每条 `SJRV1` 记录把修订号和密文一起提交，修订号也参与 AES-GCM 认证。代次和序号分别占 21 位和 32 位，可用 JavaScript 安全整数传输。旧 `JLUT1` 记录从修订号 0 读起。删除写入带修订号的空记录，`store.list()` 跳过空记录。
 
@@ -144,7 +144,7 @@ Apple Xcode 阶段已包含正式资源构建。主 Agent 可在 `.github/workfl
 
 ### 发布脚本
 
-两个脚本读取 `ASC_KEY_PATH`、`ASC_KEY_ID`、`ASC_ISSUER_ID` 和 `APPLE_TEAM_ID`，使用 XcodeGen 生成项目。CI 先将对应的签名身份导入钥匙串。macOS 靠团队 ID 选择 Developer ID Application 证书。iOS 编译时使用 Xcode 自动签名，导出后检查 App 和 Widget 的签名及 App Store 描述文件，并用 `xcrun plutil` 校验 IPA 内两份隐私清单。指定 `APPLE_UPLOAD=1` 可让 Xcode 将归档上传至 App Store Connect，默认值 `0` 导出到本地。Mac DMG 提交公证后装订票据，再检查 Gatekeeper 和代码签名。 [Apple 公证说明](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
+两个脚本读取 `ASC_KEY_PATH`、`ASC_KEY_ID`、`ASC_ISSUER_ID` 和 `APPLE_TEAM_ID`，使用 XcodeGen 生成项目。CI 先将对应的签名身份导入钥匙串。macOS 靠团队 ID 选择 Developer ID Application 证书。iOS 编译时使用 Xcode 自动签名，导出后检查 App 和 Widget 的签名及 App Store 描述文件，并核验 IPA 内的隐私清单与实际用到的 API。指定 `APPLE_UPLOAD=1` 可让 Xcode 将归档上传至 App Store Connect，默认值 `0` 导出到本地。Mac DMG 提交公证后装订票据，再检查 Gatekeeper 和代码签名。 [Apple 公证说明](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
 
 ```sh
 export ASC_KEY_PATH ASC_KEY_ID ASC_ISSUER_ID APPLE_TEAM_ID

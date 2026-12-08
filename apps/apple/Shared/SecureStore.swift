@@ -233,18 +233,8 @@ actor DiskStore {
         }
         #else
         if recoverOnRead, keys.keychain == nil, !FileManager.default.fileExists(atPath: keychainBinding.path),
-           try !recordFiles().isEmpty {
-            return try withWriteLock {
-                let (item, _) = try retryKeychain { try storageKeychain() }
-                if let key = try readStorageKey(item, retryMissing: false),
-                   try recordFiles().contains(where: { name, url in
-                       let data = try Data(contentsOf: url)
-                       return (try? DiskRecord.decrypt(data, name: name, key: key)) != nil
-                   }) {
-                    try bindKeychain(item)
-                }
-                return try body(true)
-            }
+           FileManager.default.fileExists(atPath: directory.path) {
+            return try withWriteLock { try body(true) }
         }
         #endif
         if recoverOnRead { try observeRecords() }
@@ -280,6 +270,8 @@ actor DiskStore {
             try migrateFromSharedGroup()
             prepared = true
         }
+        #else
+        try establishExistingKeychainBinding()
         #endif
         try observeRecords()
         return try body()
@@ -350,15 +342,33 @@ actor DiskStore {
             try Data(scope.path().utf8).write(to: keychainBinding, options: .atomic)
         }
     }
+
+    private func establishExistingKeychainBinding() throws {
+        guard keys.keychain == nil, !FileManager.default.fileExists(atPath: keychainBinding.path) else { return }
+        let records = try recordFiles()
+        guard !records.isEmpty else { return }
+        let (scope, _) = try retryKeychain { try storageKeychain() }
+        guard let key = try readStorageKey(scope, retryMissing: true),
+              try records.contains(where: { name, url in
+                  let data = try Data(contentsOf: url)
+                  return (try? DiskRecord.decrypt(data, name: name, key: key)) != nil
+              }) else {
+            throw HostFailure("crypto", "The location of the existing archive key is unknown")
+        }
+        try bindKeychain(scope)
+    }
     #endif
 
     private func readKey(repair: Bool) throws -> Data? {
         #if os(macOS)
         let (item, bound) = try retryKeychain { try storageKeychain() }
+        return try readKey(in: item, bound: bound, repair: repair)
         #else
-        let item = keys
-        let bound = true
+        return try readKey(in: keys, bound: true, repair: repair)
         #endif
+    }
+
+    private func readKey(in item: Keychain, bound: Bool, repair: Bool) throws -> Data? {
         if let key = try readStorageKey(item, retryMissing: false) { return key }
         guard try !recordFiles().isEmpty else { return nil }
         if let key = try readStorageKey(item, retryMissing: true) { return key }
@@ -418,7 +428,12 @@ actor DiskStore {
     private func update(_ name: String, _ value: Any?, expected: Int? = nil) throws -> Int? {
         let url = try file(name, true)
         return try withWriteLock { () -> Int? in
+            #if os(macOS)
+            let (item, bound) = try retryKeychain { try storageKeychain() }
+            let key = try readKey(in: item, bound: bound, repair: true)
+            #else
             let key = try readKey(repair: true)
+            #endif
             let previous = try load(name, url, key: key, repair: true)
             if let expected, expected != previous.rev { return nil }
             var state = try archiveState()
@@ -427,7 +442,6 @@ actor DiskStore {
             }
             let next = DiskRecord(rev: previous.rev + 1, value: value)
             #if os(macOS)
-            let item = try retryKeychain { try storageKeychain().scope }
             let writeKey = try key ?? retryKeychain { try item.storageKey(create: true) }
             try bindKeychain(item)
             #else

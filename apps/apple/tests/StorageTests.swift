@@ -134,7 +134,82 @@ final class StorageTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: recent.path))
     }
 
+    func testInterruptedDirectoryIsolationFinishesOnReopen() async throws {
+        let fixture = try IsolatedStorage()
+        defer { fixture.remove() }
+        let first = DiskStore(root: fixture.root, keys: fixture.keys)
+        try await first.set("core_state", "saved", encrypted: true)
+        let active = fixture.root.appendingPathComponent("store/core_state.enc")
+        let ciphertext = try Data(contentsOf: active)
+        let target = "quarantine-1-corrupt-interrupted"
+        let state: [String: Any] = ["generation": 1, "pending": ["generation": 1, "reason": "corrupt"], "movingTo": target]
+        try encodedJSON(state).write(to: fixture.root.appendingPathComponent("store-state.json"), options: .atomic)
+
+        let reopened = DiskStore(root: fixture.root, keys: fixture.keys)
+        let result = try await reopened.getVersioned("core_state")
+        XCTAssertTrue(result["value"] is NSNull)
+        let pending = try await reopened.pendingReset()
+        XCTAssertEqual(pending?.reason, .corrupt)
+        let isolated = fixture.root.appendingPathComponent(target).appendingPathComponent("core_state.enc")
+        XCTAssertEqual(try Data(contentsOf: isolated), ciphertext)
+        let stale = try await reopened.compareAndSet("core_state", 1, "stale")
+        XCTAssertNil(stale)
+    }
+
     #if os(macOS)
+    func testLockedArchiveKeychainPreservesCiphertext() async throws {
+        let fixture = try IsolatedStorage()
+        defer { fixture.remove() }
+        let disk = DiskStore(root: fixture.root, keys: fixture.keys)
+        try await disk.set("core_state", "saved", encrypted: true)
+        let url = fixture.root.appendingPathComponent("store/core_state.enc")
+        let ciphertext = try Data(contentsOf: url)
+        var interactionAllowed: DarwinBoolean = true
+        XCTAssertEqual(SecKeychainGetUserInteractionAllowed(&interactionAllowed), errSecSuccess)
+        defer { XCTAssertEqual(SecKeychainSetUserInteractionAllowed(interactionAllowed.boolValue), errSecSuccess) }
+        XCTAssertEqual(SecKeychainSetUserInteractionAllowed(false), errSecSuccess)
+        XCTAssertEqual(SecKeychainLock(try XCTUnwrap(fixture.keys.keychain)), errSecSuccess)
+
+        let host = await AppleHost(platform: "headless", store: disk, snapshots: SnapshotStore(root: fixture.root))
+        let reply = await host.reply(["id": 1, "op": "store.getVersioned", "args": ["core_state"]])
+        let error = reply["error"] as? [String: String]
+        XCTAssertEqual(error?["code"], "crypto")
+        XCTAssertEqual(try Data(contentsOf: url), ciphertext)
+        let pending = try await disk.pendingReset()
+        XCTAssertNil(pending)
+    }
+
+    func testUnboundLegacyArchiveWithUnverifiedKeyIsPreserved() async throws {
+        let fixture = try IsolatedStorage()
+        defer { fixture.remove() }
+        var original: CFArray?
+        XCTAssertEqual(SecKeychainCopySearchList(&original), errSecSuccess)
+        let search = try XCTUnwrap(original as? [SecKeychain])
+        let keychain = try XCTUnwrap(fixture.keys.keychain)
+        defer { XCTAssertEqual(SecKeychainSetSearchList(search as CFArray), errSecSuccess) }
+        XCTAssertEqual(SecKeychainSetSearchList((search + [keychain]) as CFArray), errSecSuccess)
+        var candidate = fixture.keys
+        candidate.service += "." + UUID().uuidString
+        try candidate.add(Data(repeating: 42, count: 32))
+        let directory = fixture.root.appendingPathComponent("store")
+        try privateDirectory(directory)
+        let url = directory.appendingPathComponent("core_state.enc")
+        let ciphertext = try JLUT1.seal(Data("true".utf8), name: "core_state", key: Data(0..<32))
+        try ciphertext.write(to: url)
+        let implicit = Keychain(service: candidate.service)
+        XCTAssertNotNil(try implicit.read())
+        let disk = DiskStore(root: fixture.root, keys: implicit)
+        do {
+            _ = try await disk.getVersioned("core_state")
+            XCTFail("The archive key could not be verified")
+        } catch let error as HostFailure {
+            XCTAssertEqual(error.code, "crypto")
+        }
+        XCTAssertEqual(try Data(contentsOf: url), ciphertext)
+        let pending = try await disk.pendingReset()
+        XCTAssertNil(pending)
+    }
+
     func testRemovingArchiveKeychainFromSearchListKeepsExistingRecord() async throws {
         let fixture = try IsolatedStorage()
         defer { fixture.remove() }
