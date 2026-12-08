@@ -892,9 +892,17 @@ private:
     void reconcile_tray() {
         if (!tray_ || storage_error_ || !storage_complete_) return;
         const auto snapshot = restore_snapshot();
-        const auto reminders = reminders_.reconcile([this] { arm_notification(); });
+        const auto reminders = reconcile_notifications();
         if (!snapshot || !reminders) tray_refresh_due_ = utc_now();
         arm_tray_refresh();
+    }
+
+    bool reconcile_notifications() {
+        return reminders_.reconcile([this](const auto& active) {
+            if (tray_->packaged()) storage_.revoke_reminder_toasts(generation_, active, Tray::revoke_toast);
+            else tray_->retain_balloon(active);
+            arm_notification();
+        });
     }
 
     void retract_toasts() {
@@ -914,10 +922,6 @@ private:
         if (!tray_ || storage_error_) return;
         if (!storage_.while_current(generation_, [&] { tray_->refresh(); }))
             apply_storage_reset(storage_.reset_state());
-    }
-
-    void remember_toast(std::wstring_view tag) {
-        storage_.remember_toast(generation_, tag);
     }
 
     void arm_at(UINT_PTR timer, uint64_t due, uint64_t now) {
@@ -969,7 +973,9 @@ private:
         const auto lead = tray_->packaged() ? toast_schedule_lead : 0;
         reminders_.deliver(utc_now(), [this](const auto& item) {
             try {
-                return tray_->try_show(item, [this](auto tag) { remember_toast(tag); });
+                return tray_->try_show(item, [this](auto marker, auto id) {
+                    storage_.remember_toast(generation_, marker, id);
+                });
             } catch (const HostError& error) {
                 OutputDebugStringW(windows_error(error).c_str());
             } catch (const winrt::hresult_error& error) {
@@ -1004,7 +1010,6 @@ private:
             storage_.clear_for_user(options_.test_dir.empty() ? package_family() : std::wstring{});
             storage_error_.reset();
             apply_storage_reset(storage_.reset_state());
-            retract_toasts();
             return nil();
         }
         if (op.starts_with(L"store.") && storage_error_) throw *storage_error_;
@@ -1081,7 +1086,7 @@ private:
             } else {
                 require(basis || view_generation_ == generation_, L"io", L"本地存储已重置，旧托盘提醒未保存");
                 reminders_.replace(args.GetArrayAt(0), basis);
-                if (tray_) reminders_.reconcile([this] { arm_notification(); });
+                if (tray_) reconcile_notifications();
             }
         } else if (options_.headless) return headless_call(op, args);
         else if (op == L"file.save") return save_file(window_, args.GetObjectAt(0));
@@ -1089,8 +1094,8 @@ private:
         else if (op == L"notify.permission") return str(tray_->notification_allowed() ? L"granted" : L"denied");
         else if (op == L"notify.show") {
             require(storage_.while_current(view_generation_, [&] {
-                tray_->show(args.GetObjectAt(0), [this](auto tag) {
-                    storage_.remember_toast(view_generation_, tag);
+                tray_->show(args.GetObjectAt(0), [this](auto marker, auto id) {
+                    storage_.remember_toast(view_generation_, marker, id);
                 });
             }),
                     L"io", L"本地存储已重置，旧托盘通知未发送");
@@ -1259,6 +1264,7 @@ private:
         if (tray_ && (new_generation || !reset.complete)) {
             tray_->reset();
             reminders_.reset(generation_);
+            retract_toasts();
             badge_ = 0;
             update_badge();
             arm_notification();
@@ -1276,7 +1282,6 @@ private:
         const auto changed = store_changes_->take(notified);
         if (changed.reset) {
             apply_storage_reset(*changed.reset);
-            retract_toasts();
             if (changed.reset->complete && ready_ && web_ && !tray_refreshing_) {
                 if (!webview_visible_) winrt::check_hresult(web_.as<ICoreWebView2_3>()->Resume());
                 if (const auto payload = prepare_reset_event(*changed.reset)) {
@@ -1415,7 +1420,7 @@ private:
             return 0;
         case WM_TIMECHANGE:
             refresh_tray_tip();
-            if (tray_ && !storage_error_) reminders_.reconcile([this] { arm_notification(); });
+            if (tray_ && !storage_error_) reconcile_notifications();
             arm_tray_refresh();
             return 0;
         case WM_MEASUREITEM:

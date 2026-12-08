@@ -76,7 +76,7 @@ chrome.webview.postMessage({ id: 5, op: 'ui.ready', args: [] })
 - **S3**　修订号的高 21 位是档案代次，低 32 位是单键序号。空键序号为 0。清空、隔离和忘记账号都推进代次，旧 CAS 读数随之作废。忘记账号时，先验证保留记录原有的认证头，再把它们的逻辑修订号提升到新代次。
 - **S4**　恢复记录保存批次、原因、阶段和待通知状态。隔离将主存储和托盘缓存移到 `storage-quarantine/<代次>/`。GUI、普通 CLI 和仅托盘的隐藏核心都在档案锁内同时读取档案与该代次的待送状态，通过首个读取回复的 `before` 发送重置事件。核心成功持久化提示后，宿主清除待送标记。提示留在核心档案内，直到用户确认。新代次停用旧版迁移。
 - **S5**　隔离批次保留 30 天，在启动和常驻时的每日清理中处理。用户忘记账号或调用 `store.clearAll` 时，一并清除隔离归档。
-- **S6**　`coveredThrough` 为 `null`、缺省或已过期时，托盘展示「打开 SuperJLU 更新课表」，并继续显示快照中的已知课程。只有已确认覆盖的空白日才显示「今天没有课」。
+- **S6**　托盘优先显示快照中的已知课程。没有课程可显示时，`coveredThrough` 为 `null`、缺省或已过期才提示「打开 SuperJLU 更新课表」。只有已确认覆盖的空白日才显示「今天没有课」。
 - **S7**　接收端监视档案根目录，在原子替换、目录移出和恢复完成时比较上一次成功扫描的键与修订号。零字节通知和 `ERROR_NOTIFY_ENUM_DIR` 都触发重新扫描。扫描遇到占用等错误会记录诊断、保留上次结果，并在文件释放后补扫。常驻应用看到新的隔离代次就清空旧课表、提醒和角标，等恢复完成后再加载。 [Windows 目录变化通知](https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-readdirectorychangesw)
 - **S8**　`widget.publish` 和 `notify.schedule` 的 `basis` 使用 `store.getVersioned('core_state')` 返回的宿主修订号。Windows 在同一档案锁内比较修订号，失配返回 `conflict`，匹配才写入加密快照或计划及其 `basis`。GUI 和隐藏 WebView2 保留该错误码。已保存的内容在同代次内继续有效。缺省时沿用 v1.3 的代次检查。启动和目录变更后读取持久计划，在档案锁内设置进程计时器，回调也在锁内重读计划。
 - **S9**　`clearAll` 仅使用文件系统和档案锁。独立的 `storage-generation.watermark` 保存代次及其反码，原子更新。档案元数据损坏时保留为 `storage-generation.invalid`，以可验证的高水位推进代次后继续清理。
@@ -86,6 +86,8 @@ chrome.webview.postMessage({ id: 5, op: 'ui.ready', args: [] })
 - **S13**　便携版开始显示下一条气泡、MSIX 调用系统 Toast、定时提醒派发和托盘快照刷新时，在档案锁内复核代次。定时提醒还会重读当前持久计划。代次变化时取消旧气泡队列和提醒计时器。
 - **S14**　Windows CI 用 Playwright 打开正式启动失败页，在截断密文的情况下点「重置本地数据…」和「确认重置」，走真实 WebView2 桥的 `store.clearAll`。同一用例检查隔离归档已删除，重载后恢复登录入口。
 - **S15**　便携版的定时器和唤醒回调按 `expiresAt` 筛选。MSIX 的托盘计时器提前一秒醒来，把提醒交给 Windows 在原时刻投递，并将下课时间写入 `ScheduledToastNotification.ExpirationTime`。唤醒时已错过原时刻的提醒，在仍有效时用携带同一过期时间的即时 Toast 投递。档案重置时一并撤下待显示的系统 Toast。Windows 对已接管的计划 Toast 有五分钟离线投递窗口。 [计划 Toast 的过期属性](https://learn.microsoft.com/en-us/uwp/api/windows.ui.notifications.scheduledtoastnotification.expirationtime) · [Windows 计划通知](https://learn.microsoft.com/en-us/windows/apps/develop/notifications/app-notifications/app-notifications-scheduled)
+- **S16 / W9-1**　重发提醒计划时，在档案锁内读取磁盘待发队列。已到点且仍有效的提醒只有同 ID 仍待发才会留下。未来提醒按新计划替换，关闭提醒或移除课程会撤销对应条目。仍有效且仍在计划中的已投递提醒继续显示。便携版气泡与 MSIX 计划和即时课程 Toast 均使用核心提供的 `NotificationSpec.id`。
+- **W9-3**　便携版托盘按当前 EXE 的命令核对 `HKCU` 的 `Run` 登记。移动 EXE 后「开机启动」显示为未开启，点击一次写入当前位置。
 
 ## CLI 与 MCP
 

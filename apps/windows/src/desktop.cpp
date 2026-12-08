@@ -397,13 +397,19 @@ void Tray::clear_snapshot() {
 
 void Tray::reset() {
     balloons_.clear();
-    if (balloon_.busy()) {
-        auto data = tray_data(window_);
-        data.uFlags = NIF_INFO;
-        Shell_NotifyIconW(NIM_MODIFY, &data);
-        balloon_.closed();
-    }
+    if (balloon_.busy()) dismiss_balloon();
     clear_snapshot();
+}
+
+void Tray::dismiss_balloon() {
+    auto data = tray_data(window_);
+    data.uFlags = NIF_INFO;
+    Shell_NotifyIconW(NIM_MODIFY, &data);
+    balloon_.closed();
+}
+
+void Tray::retain_balloon(const ReminderPlan::ActiveReminders& active) {
+    if (!balloon_.reminder().empty() && !active.contains(balloon_.reminder())) dismiss_balloon();
 }
 
 void Tray::tip(std::wstring_view text) const {
@@ -416,8 +422,6 @@ void Tray::tip(std::wstring_view text) const {
 void Tray::refresh() {
     if (!added_) return;
     const auto now = shanghai_now();
-    const bool needs_update = has_snapshot_ && tray_coverage_expired(covered_through_, now);
-    constexpr std::wstring_view update = L"打开 SuperJLU 更新课表";
     for (const auto& item : sessions_) {
         const auto course = item.GetObject();
         const auto start = std::wstring(course.GetNamedString(L"start"));
@@ -426,10 +430,11 @@ void Tray::refresh() {
         const auto label = start.substr(0, 19) <= now ? labels::now : labels::next;
         const auto lesson = std::wstring(label) + L" " + start.substr(11, 5) + L" " +
                             std::wstring(course.GetNamedString(L"title"));
-        tip(needs_update ? std::wstring(update) + L"\n" + lesson : lesson);
+        tip(lesson);
         return;
     }
-    tip(needs_update ? update : has_snapshot_ ? labels::noClassToday : labels::empty);
+    tip(has_snapshot_ && tray_needs_update(covered_through_, now) ? L"打开 SuperJLU 更新课表" :
+        has_snapshot_ ? labels::noClassToday : labels::empty);
 }
 
 bool Tray::notification_allowed() const {
@@ -453,6 +458,8 @@ bool Tray::try_show(const JsonObject& item, const RememberToast& remember) {
     if (expiry && utc_now() >= *expiry) return true;
     if (!notification_allowed()) return false;
     const auto link = item.GetNamedString(L"deepLink", L"");
+    const auto scheduled = item.HasKey(L"at");
+    const auto id = scheduled ? item.GetNamedString(L"id") : winrt::hstring{};
     if (packaged_) {
         XmlDocument xml;
         xml.LoadXml(L"<toast><visual><binding template=\"ToastGeneric\"><text/><text/></binding></visual></toast>");
@@ -465,18 +472,16 @@ bool Tray::try_show(const JsonObject& item, const RememberToast& remember) {
         texts.Item(1).InnerText(item.GetNamedString(L"body"));
         GUID guid{};
         winrt::check_hresult(CoCreateGuid(&guid));
-        wchar_t tag[40]{};
-        StringFromGUID2(guid, tag, static_cast<int>(std::size(tag)));
-        remember(tag);
+        wchar_t marker[40]{};
+        StringFromGUID2(guid, marker, static_cast<int>(std::size(marker)));
+        remember(marker, id);
         const auto notifier = ToastNotificationManager::CreateToastNotifier();
-        const auto due = item.HasKey(L"at") ? notification_time(item.GetNamedString(L"at")) : 0;
+        const auto due = scheduled ? notification_time(item.GetNamedString(L"at")) : 0;
         if (due > utc_now()) {
-            const auto toast = make_scheduled_toast(xml, due, expiry);
-            toast.Tag(tag);
-            notifier.AddToSchedule(toast);
+            notifier.AddToSchedule(make_scheduled_toast(xml, due, expiry, id));
         } else {
             ToastNotification toast(xml);
-            toast.Tag(tag);
+            toast.Tag(scheduled ? id : winrt::hstring(marker));
             if (expiry) toast.ExpirationTime(toast_time(*expiry));
             notifier.Show(toast);
         }
@@ -489,7 +494,7 @@ bool Tray::try_show(const JsonObject& item, const RememberToast& remember) {
     copy_label(data.szInfoTitle, item.GetNamedString(L"title"));
     copy_label(data.szInfo, item.GetNamedString(L"body"));
     if (!Shell_NotifyIconW(NIM_MODIFY, &data)) return false;
-    balloon_.submitted(std::wstring_view(link).starts_with(L"superjlu://") ? std::wstring(link) : L"");
+    balloon_.submitted(std::wstring_view(link).starts_with(L"superjlu://") ? std::wstring(link) : L"", id);
     return true;
 }
 

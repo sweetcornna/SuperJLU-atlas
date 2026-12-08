@@ -437,8 +437,9 @@ void test_r9_tray(std::wstring_view bug, const fs::path& dir) {
     BalloonSlot balloon;
     std::vector<std::wstring> shown;
     const auto send = [&](const auto& item) {
-        if (!balloon.submitted(L"superjlu://tab/schedule")) return false;
-        shown.emplace_back(item.GetNamedString(L"id"));
+        const auto id = item.GetNamedString(L"id");
+        if (!balloon.submitted(L"superjlu://tab/schedule", id)) return false;
+        shown.emplace_back(id);
         return true;
     };
     sleeping.deliver(wake, send);
@@ -452,7 +453,9 @@ void test_r9_tray(std::wstring_view bug, const fs::path& dir) {
     expect(persisted.Size() == 2 && persisted.GetObjectAt(0).GetNamedString(L"id") == L"class-second" &&
            persisted.GetObjectAt(1).GetNamedString(L"id") == L"class-new-future",
            L"W9-1: wake republish must keep only the waiting class and the new future class");
-    expect(balloon.busy(), L"W9-1: wake republish dismissed the already-shown balloon");
+    republish.reconcile([&](const auto& active) {
+        expect(active.contains(balloon.reminder()), L"W9-1: wake republish stopped retaining the already-shown balloon");
+    });
     balloon.closed();
     sleeping.deliver(wake + 1, send);
     expect(shown == std::vector<std::wstring>{L"class-first", L"class-second"},
@@ -574,12 +577,16 @@ void test_tray_state(const fs::path& dir) {
     snapshot.Insert(L"sessions", JsonArray());
     expect(tray_refresh_time(snapshot) == notification_time(L"2026-02-02T00:00"),
            L"coveredThrough should be inclusive in Shanghai");
-    expect(!tray_coverage_expired(L"2026-02-01", L"2026-02-01T23:59:59") &&
-           tray_coverage_expired(L"2026-02-01", L"2026-02-02T00:00:00"),
+    expect(!tray_needs_update(L"2026-02-01", L"2026-02-01T23:59:59") &&
+           tray_needs_update(L"2026-02-01", L"2026-02-02T00:00:00"),
            L"coveredThrough display changed at the wrong time");
     std::cout << "R3W-4 term boundary and Shanghai coverage expiry notifications\n";
-    expect(tray_coverage_expired(L"", L"2026-02-02T00:00:00"),
+    expect(tray_needs_update(L"", L"2026-02-02T00:00:00"),
            L"R5W-7: null or missing coverage was shown as a known empty day");
+    expect(!tray_needs_update(L"2026-02-01", L"2026-03-02T08:00:00", true) &&
+           !tray_needs_update(L"", L"2026-03-02T08:00:00", true),
+           L"S6: a known class after the holiday still prompted the user to update");
+    std::cout << "S6 known classes beyond continuous coverage take priority over the update prompt\n";
     expect(headless_profile(L"profile", 9, L"WinSta0", L"Default") !=
            headless_profile(L"profile", 10, L"WinSta0", L"Default") &&
            headless_profile(L"profile", 9, L"WinSta0", L"Default") !=
@@ -598,14 +605,14 @@ void test_tray_state(const fs::path& dir) {
     expect(delivered == 1, L"R3W-5: no delivery after restart");
     ReminderPlan rollback(cache);
     rollback.restore(cache.get_cache(L"reminders"));
-    rollback.replace(plan);
+    rollback.replace(plan, {}, due - 1);
     rollback.deliver(due - 1, deliver);
     rollback.deliver(due, deliver);
     expect(delivered == 1, L"R3W-5: clock rollback repeated a delivered ID");
     const auto new_plan = array({object({{L"id", str(L"class-2")}, {L"title", str(L"新计划")},
         {L"body", str(L"教室")}, {L"at", str(L"2026-01-05T13:00:00")}})});
-    reminders.replace(new_plan);
-    rollback.replace(JsonArray());
+    reminders.replace(new_plan, {}, due - 1);
+    rollback.replace(JsonArray(), {}, due - 1);
     reminders.deliver(due, [&](const auto&) { ++delivered; return true; });
     expect(delivered == 1, L"S8: replaced reminders were delivered from stale memory");
     std::cout << "R3W-5 unavailable delivery, restart, and clock rollback\n";
@@ -623,7 +630,7 @@ void test_tray_state(const fs::path& dir) {
         object({{L"id", str(L"no-expiry")}, {L"title", str(L"无截止时间")},
             {L"body", str(L"教室")}, {L"at", str(L"2026-01-05T12:50")}}),
     });
-    reminders.replace(wake_plan);
+    reminders.replace(wake_plan, {}, notification_time(L"2026-01-05T11:00"));
     ReminderPlan resumed(cache);
     std::vector<std::wstring> shown;
     resumed.deliver(due, [&](const auto& item) {
@@ -636,8 +643,8 @@ void test_tray_state(const fs::path& dir) {
 
     const auto lesson = wake_plan.GetObjectAt(0);
     lesson.Insert(L"id", str(L"msix-class"));
-    reminders.replace(array({lesson}));
     const auto lesson_due = notification_time(lesson.GetNamedString(L"at"));
+    reminders.replace(array({lesson}), {}, lesson_due - 1);
     constexpr auto lead = 10'000'000ULL;
     expect(reminders.next(lesson_due - lead, lead) == lesson_due - lead,
            L"S15: MSIX timer did not arm before the native delivery time");
@@ -646,15 +653,29 @@ void test_tray_state(const fs::path& dir) {
         xml.LoadXml(L"<toast><visual><binding template=\"ToastGeneric\"><text>课程</text></binding></visual></toast>");
         const auto system_due = utc_now() + 60 * lead;
         const auto duration = notification_expiry(item).value() - lesson_due;
-        const auto toast = make_scheduled_toast(xml, system_due, system_due + duration);
+        const auto id = item.GetNamedString(L"id");
+        const auto toast = make_scheduled_toast(xml, system_due, system_due + duration, id);
         const auto expiry = toast.ExpirationTime();
         expect(toast.DeliveryTime() == toast_time(system_due) && expiry &&
                expiry.Value() == toast_time(system_due + 105 * 60 * lead),
                L"S15: native scheduled toast did not preserve the class end time");
+        expect(toast.Tag() == id, L"S16: native scheduled toast did not keep the NotificationSpec ID");
+        cache.remember_toast(0, L"{915B6DA8-C575-4303-B658-B641CB1542E0}", id);
         return true;
     }, {}, lead);
     expect(reminders.next(lesson_due, lead) == 0, L"S15: due reminder was not handed to the MSIX scheduler");
     std::cout << "S15 scheduled toast carries the class end time\n";
+    std::vector<std::wstring> removed;
+    const auto revoke = [&](const auto& active) {
+        cache.revoke_reminder_toasts(0, active, [&](auto tag) { removed.emplace_back(tag); });
+    };
+    reminders.replace(array({lesson}), {}, lesson_due);
+    reminders.reconcile(revoke);
+    expect(removed.empty(), L"S16: republishing an unexpired reminder retracted its Toast");
+    reminders.replace(JsonArray(), {}, lesson_due);
+    reminders.reconcile(revoke);
+    expect(removed == std::vector<std::wstring>{L"msix-class"}, L"S16: turning off reminders left a Toast scheduled");
+    std::cout << "S16 preserves the native Toast ID and retracts only the removed reminder\n";
 
     BalloonSlot balloon;
     balloon.submitted(L"superjlu://tab/schedule");
