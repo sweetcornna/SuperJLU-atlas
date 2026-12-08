@@ -39,9 +39,10 @@ const noticesOptions = { category: arg, keyword: arg, limit: arg, refresh: flag,
 const loginHint = '会话需要登录，请运行 superjlu login。';
 
 function localStatus(app: SuperJLU, code?: number) {
-  const { session } = app.state.get();
-  const data = { ...session, needs_login: needsLogin(session.jwxt) };
-  return out(data, `教务  ${sessionLabels[session.jwxt]}\nWebVPN  ${sessionLabels[session.vpn]}`, code);
+  const { session, legacyLoginNeedsConfirmation } = app.state.get();
+  const data = { ...session, needs_login: needsLogin(session.jwxt),
+    ...(legacyLoginNeedsConfirmation && { message: '已导入旧版离线资料，请重新登录以确认账号。' }) };
+  return out(data, `教务  ${sessionLabels[session.jwxt]}\nWebVPN  ${sessionLabels[session.vpn]}${data.message ? '\n' + data.message : ''}`, code);
 }
 
 async function checkedStatus(app: SuperJLU) {

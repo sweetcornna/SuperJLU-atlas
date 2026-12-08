@@ -123,7 +123,10 @@ export class Sessions {
       username: owner, cookies: cookies.filter(filter), state,
     });
     const cas = part(isCas, 'ok'), vpn = part(isVpn, 'ok');
-    return { ...previous, owner, route, [route]: part(isBusiness, ready ? 'ok' : 'none'),
+    const siteChecks = { ...previous.siteChecks };
+    if (cas.cookies.length) delete siteChecks.cas;
+    if (route === 'webvpn') delete siteChecks.vpn;
+    return { ...previous, owner, route, siteChecks, [route]: part(isBusiness, ready ? 'ok' : 'none'),
       cas: cas.cookies.length ? cas : previous.cas, vpn: route === 'webvpn' ? vpn : previous.vpn };
   }
 

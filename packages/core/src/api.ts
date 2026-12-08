@@ -133,6 +133,7 @@ export interface AppState {
   notices: NoticeItem[]; subscriptions: Subscription[];
   sync: Record<ModuleId, ModuleStatus>;
   update: { latest: string; url: string; notes: string } | null;
+  legacyLoginNeedsConfirmation?: boolean; // 旧版离线资料已导入，会话需要重新登录
   classReminderCoveredThrough?: string | null; // 宿主实际登记的最晚提醒日期 YYYY-MM-DD
   persistence?: { state: 'saved' | 'pending' | 'error'; message?: string }; // v1.1：本地写盘状态，error 时 UI 提示"未保存"，pause 会重试
 }

@@ -23,7 +23,7 @@ test('迁移加密原始数据、账户、课表编辑与成绩，二次执行�
   const persist = { get: async (key: string) => saved.get(key) ?? null, set: async (key: string, value: unknown) => { saved.set(key, value); }, delete: async (key: string) => { saved.delete(key); } };
   const now = '2026-10-01T09:00:00';
   const result = await migrateLegacy(legacy, persist, now);
-  assert.equal(result?.state.account?.username, '2026001');
+  assert.equal(result?.state.account, null);  assert.equal(saved.get('credentials').username, '2026001');
   assert.deepEqual(result?.state.schoolSlots[0]?.weeks, [1, 3]);
   assert.equal(result?.state.termStarts['2026-2027-1'], '2026-09-14');
   assert.equal(result?.state.prefs.applyAdjustments, false);
@@ -118,4 +118,29 @@ test('R3-20：迁移保留含多个关键词和单位条件的旧订阅', async 
   assert.deepEqual(app.state.get().subscriptions[0]?.keywords, ['讲座', '奖学金']);
   assert.deepEqual(app.state.get().subscriptions[0]?.depts, ['教务处']);
   assert.equal(app.state.get().subscriptions[0]?.channel, 'oa:12345');
+});
+
+test('R3C-1（P1-1）：旧会话没有归属时不能使用已记住的另一个账号', async () => {
+  for (const route of ['direct', 'webvpn']) {
+    const { host, record } = makeHost();
+    const files = {
+      'network-route.json': JSON.stringify({ mode: route }),
+      'credentials.enc': JSON.stringify({ username: 'owner-a', password: 'old-fixture' }),
+      'session.enc': JSON.stringify({ cookies: [{ domain: 'iedu.jlu.edu.cn', name: 'JSESSIONID', value: 'owner-b', path: '/' }] }),
+      'session-cas.enc': JSON.stringify({ cookies: [{ domain: 'cas.jlu.edu.cn', name: 'CASTGC', value: 'owner-b' }] }),
+      'session-vpn.enc': JSON.stringify({ cookies: [{ domain: 'vpn.jlu.edu.cn', name: 'VPN', value: 'owner-b' }] }),
+      'data/grades.csv': '课程,学分,成绩\n旧离线成绩,2,95',
+    };
+    host.legacy = { list: async () => Object.keys(files), read: async path => Buffer.from(files[path]).toString('base64') };
+    const app = createSuperJLU(host);
+    await app.init();
+    assert.deepEqual([app.state.get().account, app.state.get().session.jwxt, app.state.get().session.vpn], [null, 'none', 'none']);
+    assert.deepEqual(app.state.get().savedAccounts, ['owner-a']);
+    assert.equal(app.state.get().grades[0]?.name, '旧离线成绩');
+    assert.equal(record.network, 0);
+    const reopened = createSuperJLU(host);
+    await reopened.init();
+    assert.equal(reopened.state.get().session.jwxt, 'none');
+    assert.equal(reopened.state.get().account, null);
+  }
 });

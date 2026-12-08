@@ -25,9 +25,7 @@ export const defaultPeriods: Period[] = defaultStarts.map((start, index) => ({
   n: index + 1, start, end: minuteTime(minuteOf(start) + 45),
 }));
 export function mergePeriods(periods: Period[]): Period[] {
-  const all = new Map(defaultPeriods.map(period => [period.n, period]));
-  for (const period of periods) all.set(period.n, period);
-  return [...all.values()].sort((a, b) => a.n - b.n);
+  return periods.length ? periods.slice().sort((a, b) => a.n - b.n) : defaultPeriods;
 }
 
 export function bitmapWeeks(bitmap: string): number[] {

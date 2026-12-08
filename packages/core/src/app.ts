@@ -210,7 +210,8 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
     const record = source();
     patch({ ...scheduleState(record), ...gradesState(record), demo: !!demo, account: record.account, prefs: record.prefs,
       exams: refreshedExams(record), officialGpa: record.officialGpa, completion: renderCompletion(record.completion, record.plan, record.schoolGrades, record.schoolSlots),
-      notices: record.notices, subscriptions: record.subscriptions, sync: record.sync, ...changes });
+      notices: record.notices, subscriptions: record.subscriptions, sync: record.sync,
+      legacyLoginNeedsConfirmation: !record.account && record.migration?.requiresLogin || undefined, ...changes });
   }
 
   function commit(record: SavedState, changed: Partial<AppState>, deferWrite = false): Promise<void> {
@@ -400,6 +401,7 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
   let syncing: Promise<AppState['sync']> | undefined;
   let noticeSyncGeneration: number | undefined;
   function expiredSession(session: AppState['session'], error: unknown, at: string) {
+    if (error instanceof NetworkError && error.kind === 'need-vpn') return { ...session, vpn: 'expired' as const, checkedAt: at };
     return error instanceof SessionExpiredError && (error.site === 'jwxt' || error.site === 'vpn')
       ? { ...session, [error.site]: 'expired' as const, checkedAt: at } : session;
   }
@@ -445,13 +447,29 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
       const receivedTerm = 'value' in term && [slots, dates, adjustments, exams].some(response => response && 'value' in response)
         ? term.value : '';
       const currentTerm = slots && 'error' in slots && record.term ? record.term : receivedTerm || record.term;
+      if (receivedTerm && currentTerm !== receivedTerm) {
+        record.history = { ...record.history, [receivedTerm]: { ...record.history?.[receivedTerm],
+          ...(dates && 'value' in dates && { calendar: dates.value }),
+          ...(adjustments && 'value' in adjustments && { adjustments: adjustments.value }),
+          ...(exams && 'value' in exams && { exams: exams.value }),
+        } };
+      }
       if (record.term !== currentTerm) {
+        const archived = record.history?.[currentTerm];
+        if (record.term) record.history = { ...record.history, [record.term]: {
+          ...record.history?.[record.term],
+          ...(record.sync.schedule.at && { schedule: { term: record.term, slots: record.schoolSlots } }),
+          ...(record.schoolCalendar && { calendar: record.schoolCalendar }),
+          ...(record.adjustments.term === record.term && { adjustments: record.adjustments }),
+          ...(record.sync.exams.at && { exams: record.exams }),
+        } };
         setTerm(record, currentTerm);
-        record.schoolSlots = [];
-        record.schoolCalendar = null;
-        record.adjustments = { term: '', items: [] };
-        record.exams = [];
-        for (const key of termModules) record.sync[key] = { status: 'stale', at: record.sync[key].at };
+        record.schoolSlots = archived?.schedule?.slots ?? [];
+        record.schoolCalendar = archived?.calendar ?? null;
+        record.adjustments = archived?.adjustments ?? { term: '', items: [] };
+        record.exams = archived?.exams ?? [];
+        for (const key of termModules) record.sync[key] = { status: archived?.[key] !== undefined ? 'ok' : 'stale',
+          at: archived?.[key] !== undefined ? at : record.sync[key].at };
       }
       let session = store.get().session;
       for (const [key, response] of [['schedule', slots], ['calendar', dates], ['adjustments', adjustments], ['exams', exams]] as const) {
@@ -740,6 +758,14 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
           forgotten = prior.forgotten ?? [];
         }
       }
+      const unverifiedLegacySession = !legacySessionHandled && authRecords?.session.owner &&
+        saved.migration?.imported.some(path => /^session\.(?:enc|json)$/.test(path));
+      if (unverifiedLegacySession && authRecords && saved.migration) {
+        authRecords = { ...authRecords, session: emptySession(saved.prefs.route) };
+        saved = { ...saved, account: null, migration: { ...saved.migration, requiresLogin: true } };
+        migrationOwner = null;
+        legacySessionHandled = true;
+      }
       let migrated = false;
       if (host.legacy) {
         const active = saved.account?.username ?? null;
@@ -787,7 +813,7 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
       if (owner && !saved.account) saved = { ...saved, account: { username: owner, studentId: accountId(owner) } };
       authRecords = network?.records?.();
       const upgrading = authRecords && !(prior?.version === 2 && prior.auth) && (prior || authRecords.session.owner || authRecords.credentials);
-      if (migrated || upgrading) await writer.transaction(archive, () => true, () => {});
+      if (migrated || upgrading || unverifiedLegacySession) await writer.transaction(archive, () => true, () => {});
       if (upgrading) {
         const old = (await host.store.list()).filter(name => name === 'credentials' || legacySessionKeys.has(name));
         await Promise.all(old.map(name => persist.delete(name)));

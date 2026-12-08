@@ -192,8 +192,9 @@ export function createNoticesModule(ctx: Context) {
     let total = more ? previous?.total ?? null : null;
     try {
       for (let n = start; n < start + pages && next; n++) {
-        const params = new URLSearchParams(keyword ? { searchId: keyword } : { channelId: channel });
-        if (!keyword || n > 1) params.set('startPage', String(n));
+        const params = new URLSearchParams();
+        params.append(keyword ? 'searchId' : 'channelId', keyword || channel);
+        if (!keyword || n > 1) params.append('startPage', String(n));
         const data = parseOaList(await oaPage(OA_LIST + '?' + params), ctx.clock.now());
         Object.assign(names, data.channels);
         const before = items.size;

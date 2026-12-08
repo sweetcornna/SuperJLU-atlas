@@ -395,3 +395,54 @@ test('R3-25：失效的个人修改可以确认、转为自定义课和按 ID �
   await app.schedule.overlay({ op: 'remove', id: 'stale' });
   assert.deepEqual(app.schedule.overlayEdits(), []);
 });
+
+test('R3C-2（P3-1）：WebVPN 失效后立即更新会话状态', async () => {
+  const { NetworkError } = await import('../../src/internal.ts');
+  const { host } = makeHost();
+  const school = makeSchool();
+  school.client.emap = async () => { throw new NetworkError('need-vpn', '模拟 WebVPN 过期'); };
+  const fake = createSuperJLU(host, { client: school.client, dependencies: {
+    createNetwork: () => ({ auth: {}, vpn: {}, client: school.client, restore: async () => {},
+      session: () => ({ jwxt: 'ok', vpn: 'ok', checkedAt: null }), username: () => undefined,
+      savedAccounts: () => [], setRoute: async () => {} }),
+  } });
+  await fake.init();
+  assert.equal(fake.state.get().session.vpn, 'ok');
+  assert.equal((await fake.sync.module('grades')).error?.code, 'need-vpn');
+  assert.equal(fake.state.get().session.vpn, 'expired');
+});
+
+test('R3C-3（P3-2）：教务节次表确认关闭的深夜节次不会用默认值补回', async () => {
+  const { host } = makeHost();
+  const school = makeSchool();
+  school.responses.jc = [...Array.from({ length: 11 }, (_, i) => ({ DM: i + 1, KSSJ: '0800', JSSJ: '0845' })),
+    { DM: 12, KSSJ: '2115', JSSJ: '2200', SFSY: '0' }];
+  const app = createSuperJLU(host, { client: school.client });
+  await app.sync.module('periods');
+  assert.deepEqual(app.state.get().periods.map(period => period.n), Array.from({ length: 11 }, (_, i) => i + 1));
+});
+
+test('R3-6：全量同步时新课表暂缺，校历和考试仍入学期档案', async () => {
+  const { host } = makeHost();
+  const school = makeSchool();
+  let broken = false;
+  const emap = school.client.emap;
+  school.client.emap = async (id, path, form) => {
+    if (broken && path.endsWith('/cxxszhxqkb.do')) throw new Error('课表暂缺');
+    return emap(id, path, form);
+  };
+  const opts = { client: school.client };
+  const app = createSuperJLU(host, opts);
+  await app.sync.all();
+  broken = true;
+  school.responses.dqxnxq = [{ DM: '2026-2027-2' }];
+  school.responses.cxxljc = [{ XQKSRQ: '2027-03-01', ZZC: 20 }];
+  school.responses.cxxsksap = [{ KCM: '新学期考试' }];
+  await app.sync.all();
+  assert.equal(app.state.get().calendar?.termId, '2026-2027-1');
+  broken = false;
+  const restarted = createSuperJLU(host, opts);
+  await restarted.sync.module('schedule');
+  assert.equal(restarted.state.get().calendar?.termStart, '2027-03-01');
+  assert.equal(restarted.state.get().exams[0]?.name, '新学期考试');
+});

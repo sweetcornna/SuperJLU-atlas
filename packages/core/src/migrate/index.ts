@@ -22,6 +22,7 @@ export interface MigrationReport {
   complete: boolean;
   at: string;
   term?: string;
+  requiresLogin?: boolean;
   imported: string[];
   skipped: string[];
   notes?: string[];
@@ -72,7 +73,7 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
   const previous = current?.migration ?? await persist.get<MigrationReport>(MIGRATION_KEY);
   if (previous?.complete || current && !previous) return null;
   const state = current ? { ...current, prefs: { ...current.prefs } } : blankSaved();
-  const report: MigrationReport = { complete: true, at, imported: previous?.imported.slice() ?? [], skipped: [], notes: previous?.notes?.slice() ?? [], issues: [] };
+  const report: MigrationReport = { complete: true, at, requiresLogin: previous?.requiresLogin, imported: previous?.imported.slice() ?? [], skipped: [], notes: previous?.notes?.slice() ?? [], issues: [] };
   const all = await legacy.list().catch(() => {
     report.issues.push({ path: '.', message: '无法读取旧版数据目录' });
     return [];
@@ -99,7 +100,7 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
   const dataJson = <T>(name: string, fn: (value: Row) => T | Promise<T>) =>
     read([data(name + '.enc'), data(name + '.json')], (text) => fn(json(text)));
 
-  const [settings, theme, route, credentials, summary, schoolCalendar, cache, schedules, grades, periods, exams, imported, overlay, official, completion, plan, adjustment] = await Promise.all([
+  const [settings, theme, route, , summary, schoolCalendar, cache, schedules, grades, periods, exams, imported, overlay, official, completion, plan, adjustment] = await Promise.all([
     dataJson('settings', row => row),
     dataJson('ui_prefs', row => ({
       theme: s(row['jlu-theme']),
@@ -108,7 +109,6 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
     read(['network-route.json'], text => s(json(text).mode)),
     read(['credentials.enc', 'credentials.json'], async text => {
       const value = json(text);
-      const username = normalizeUsername(s(value.username) || s(arrayRows(value.accounts)[0]?.username));
       const allowed = (name: unknown) => !decisions.forgotten?.includes(normalizeUsername(s(name)));
       const previous = await persist.get<Row>('credentials');
       const existing = previous ? [previous, ...arrayRows(previous.accounts)] : [];
@@ -120,7 +120,6 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
       }
       const rows = [...unique.values()];
       if (rows.length) await persist.set('credentials', { ...rows[0], accounts: rows });
-      return username;
     }),
     dataJson('schedule_meta', row => s(row.term)),
     dataJson('calendar', row => {
@@ -162,7 +161,6 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
   if (!edited.has('applyAdjustments') && state.prefs.applyAdjustments === defaults.applyAdjustments && typeof settings?.apply_adjustments === 'boolean') {
     state.prefs.applyAdjustments = settings.apply_adjustments;
   }
-  if (credentials && !state.account && !decisions.sessionHandled && !decisions.forgotten?.includes(credentials)) state.account = { username: credentials };
   const legacyTerm = summary || schoolCalendar?.termId || state.migration?.term || state.term;
   state.term ||= legacyTerm;
   if (validDay(s(settings?.first_monday))) {
@@ -200,12 +198,15 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
   state.completion ??= completion ?? null;
   state.plan ??= plan ?? null;
   await Promise.all([
-    ...(decisions.sessionHandled || decisions.forgotten?.includes(state.account?.username ?? credentials ?? '') ? [] :
+    ...(decisions.sessionHandled || decisions.forgotten?.includes(state.account?.username ?? '') ? [] :
       ['session', 'session-cas', 'session-vpn', 'session-pay', 'session-ilearn', 'session-xsxk', 'session-lib']).map(key =>
       read([key + '.enc', key + '.json'], async raw => {
         const value = json(raw);
         if (!Array.isArray(value.cookies)) throw new Error('会话格式无效');
-        if (await persist.get(key) === null) await persist.set(key, key === 'session' && state.account ? { ...value, username: state.account.username } : value);
+        const owner = state.account?.username;
+        if (owner && normalizeUsername(s(value.username)) === owner) {
+          if (await persist.get(key) === null) await persist.set(key, value);
+        } else if (value.cookies.length) report.requiresLogin = true;
       })),
     read([data('gpa_endpoint.txt')], async raw => {
       const path = raw.trim();
@@ -261,6 +262,10 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
   report.skipped = all.filter(path => !checked.has(path));
   report.complete = !report.issues.length;
   report.term = legacyTerm;
+  if (report.requiresLogin) {
+    const note = '旧版会话的账号归属无法确认。已保留离线资料，请重新登录。';
+    report.notes = [...new Set([...report.notes ?? [], note])];
+  }
   state.migration = report;
   await (save ? save(state) : persist.set(STATE_KEY, state));
   return { state, report };
