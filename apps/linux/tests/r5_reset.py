@@ -11,7 +11,6 @@ import time
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from secretstorage import dbus_init, get_default_collection, search_items
 
-from acceptance import Atspi, click_named, find, wait_for
 from online import running
 
 
@@ -29,6 +28,8 @@ def atlas_key(config):
 
 
 def check_storage_reset(exe, output):
+    from acceptance import Atspi, click_named, find, nodes, wait_for
+
     config = Path(os.environ['XDG_CONFIG_HOME'])
     assert (config.parent / 'private-test-session').is_file()
     Atspi.init()
@@ -71,7 +72,13 @@ def check_storage_reset(exe, output):
         with reset_log.open('w') as stream, running(exe, env=env, stdout=stream, stderr=stream):
             wait_for(lambda: 'SuperJLU ui.ready' in reset_log.read_text(), f'{reason} startup')
             doc = wait_for(lambda: find(Atspi.get_desktop(0), role=Atspi.Role.DOCUMENT_WEB), 'WebKit document')
-            wait_for(lambda: find(doc, '本机数据无法解密，已重置，请重新登录'), f'{reason} recovery notice')
+
+            def notice_visible():
+                return any('本机数据无法解密，已重置，请重新登录' in Atspi.Text.get_text(node, 0, -1)
+                           for node in nodes(doc) if 'Text' in node.get_interfaces() and
+                           node.get_state_set().contains(Atspi.StateType.SHOWING))
+
+            wait_for(notice_visible, f'{reason} recovery notice')
 
             def archive():
                 if not state.exists():
