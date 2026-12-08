@@ -329,6 +329,7 @@ export function createPagesB(c: Ctx) {
         if (user === 'busy') return step(t, uerr('rate-limited', '发送太频繁，请稍后再试'));
         if (user === 'expired') { pending = false; return step(t, uerr('session-expired', '二次认证会话已失效，请重新输入账号密码')); }
         if (captcha !== undefined && captcha !== '1234') return step(t, { step: 'need-second-factor', retry: true, error: '图形验证码不正确，请查看新图片' });
+        if (captcha !== undefined && user.includes('busy')) return step(t, uerr('rate-limited', '发送太频繁，请稍后再试'));
         const auto = '暂时没能自动通过校验，请点「重新发送」再试一次或手动输入';
         if (captcha === undefined && (user.includes('manual') || (user.includes('captcha') && tries < 2))) return step(t, { step: 'need-second-factor', retry: true, error: auto });
         codeOk = true;

@@ -136,6 +136,24 @@ test('手动图形验证码（核心 v1.2 captcha?）：自动识别总失败 �
   await clean(diag, ctx);
 });
 
+test('手动图形码提交后被限流：旧图作废，之后「重新发送」再失败时不会拿旧图让用户填', async () => {
+  const { page, ctx, diag } = await open(browser, srv.url, { platform: 'macos', seed: 'empty' });
+  await openLoginFromEmpty(page);
+  await fill(page, 'manualbusy');
+  await page.getByRole('button', { name: '手动输入图形验证码' }).click();
+  await page.locator('.login-captcha img').waitFor();
+  await page.locator('#login-captcha').fill('1234');
+  await primary(page).click();
+  await page.waitForFunction(() => /太频繁/.test(document.querySelector('form.login .banner')?.textContent ?? ''));
+  assert.equal(await page.locator('.login-captcha').count(), 0, '出错后图形码区块消失');
+  assert.equal(await primary(page).innerText(), '重新发送');
+  await primary(page).click();
+  await page.waitForFunction(() => /没能自动通过/.test(document.querySelector('form.login .banner')?.textContent ?? ''));
+  assert.equal(await page.locator('.login-captcha').count(), 0, '回到 retry 后不重现旧图，要用户重新点「手动输入」取新图');
+  await page.getByRole('button', { name: '手动输入图形验证码' }).waitFor();
+  await clean(diag, ctx);
+});
+
 test('发码被限流：停在验证码阶段并提示稍后；流程失效：回到账号密码并可重新开始', async () => {
   const { page, ctx, diag } = await open(browser, srv.url, { platform: 'android', seed: 'empty' }, VIEW.pixel);
   await openLoginFromEmpty(page);

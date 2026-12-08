@@ -80,7 +80,8 @@ function LoginForm({ opts, close, onRoute }: { opts: LoginOptions; close(v?: 'su
     if (view.autoSend && autoSentFor.current !== attempt.current) { autoSentFor.current = attempt.current; void send(); }
   }, [view.autoSend]);
   useEffect(() => {
-    if (step.step === 'code-sent' || view.phase === 'form') { setCap(null); setCapCode(''); }
+    // 图形码只对取图后的下一次 sendCode 有效：发码成功、出错（如限流）或回到表单后旧图作废
+    if (step.step === 'code-sent' || step.step === 'error' || view.phase === 'form') { setCap(null); setCapCode(''); }
     if (step.step === 'success' && mine) finish();
     if (step.step === 'error' && step.error.code === 'wrong-password') pwRef.current?.querySelector('input')?.select();
   }, [step]);
@@ -112,7 +113,7 @@ function LoginForm({ opts, close, onRoute }: { opts: LoginOptions; close(v?: 'su
     void flowOf(r).start(u, password, remember).catch(e => toast(classify(e).text, { kind: 'error' }));
   }
   async function send() {
-    setFieldErr({});
+    setFieldErr({}); setCap(null); setCapCode('');
     const a = attempt.current;
     const s = await flowOf(route).sendCode().catch(e => { toast(classify(e).text, { kind: 'error' }); return null; });
     // 以 sendCode 的返回值开始 60 秒倒计时（不依赖渲染时是否看到过 sending-code 这一步：延迟为 0 时中间态可能被合并掉）
