@@ -1,0 +1,10 @@
+gradle.beforeProject { project ->
+    project.pluginManager.withPlugin('com.android.application') {
+        project.extensions.getByName('androidComponents').onVariants { variant ->
+            variant.outputs.each { output ->
+                output.versionName.set(System.getenv('RELEASE_VERSION'))
+                output.versionCode.set(System.getenv('GITHUB_RUN_NUMBER').toInteger())
+            }
+        }
+    }
+}

@@ -102,8 +102,6 @@ jobs:
       matrix:
         platform: [macOS, iOS]
     runs-on: macos-latest
-    env:
-      DERIVED_DATA: ${{ runner.temp }}/atlas-derived-data
     steps:
       - uses: actions/checkout@v6
       - name: Generate Xcode project
@@ -114,12 +112,13 @@ jobs:
           echo "version=$(xcodebuild -version | tr '\n' '-')" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v4
         with:
-          path: ${{ env.DERIVED_DATA }}
+          path: ${{ runner.temp }}/atlas-derived-data
           key: atlas-xcode-${{ runner.arch }}-${{ matrix.platform }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('apps/apple/**', 'packages/core/src/allowlist.ts') }}
           restore-keys: atlas-xcode-${{ runner.arch }}-${{ matrix.platform }}-${{ steps.xcode.outputs.version }}-
       - name: Build and run XCTest
         env:
           PLATFORM: ${{ matrix.platform }}
+          DERIVED_DATA: ${{ runner.temp }}/atlas-derived-data
         run: bash scripts/release/test-apple.sh "$PLATFORM"
 
   android:
