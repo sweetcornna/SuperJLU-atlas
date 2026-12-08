@@ -91,11 +91,21 @@ export function createJwxtBatch(client: SchoolClient, persist: Persist, clock: C
     const first = await load(owner, app, action, key, { ...args, pageSize, pageNumber: 1 });
     // v1 refuses unfiltered, campus-wide responses.
     if (!Number.isSafeInteger(first.total) || first.total < 0 || first.total > 2000) throw new ParseError(key, '教务返回的数据量超出个人查询范围');
-    const rows = first.rows.slice();
+    const rows: Row[] = [];
+    const gradeIds = new Set<string>();
+    function append(items: Row[]) {
+      for (const row of items) {
+        const id = owner === 'grades' ? s(row.WID) : '';
+        if (id && gradeIds.has(id)) throw new ParseError(key, '教务返回的成绩分页含有重复记录');
+        if (id) gradeIds.add(id);
+        rows.push(row);
+      }
+    }
+    append(first.rows);
     for (let pageNumber = 2; rows.length < first.total; pageNumber++) {
       const next = await load(owner, app, action, key, { ...args, pageSize, pageNumber });
       if (!next.rows.length) throw new ParseError(key, '教务返回的分页数据不完整');
-      rows.push(...next.rows);
+      append(next.rows);
     }
     return rows;
   }
@@ -165,7 +175,9 @@ export function createJwxtBatch(client: SchoolClient, persist: Persist, clock: C
         return basic.length ? basic : pages(owner, 'jwpubapp', 'modules/pyfa/kzkccx', 'kzkccx', { PYFADM: info.planCode }, 500);
       };
       const [rows, nodes] = await Promise.all([courses(), tree]);
-      return { courses: normalizePlan(rows), nodes: planNodes(nodes), fetchedAt: now() };
+      const plan = { courses: normalizePlan(rows), nodes: planNodes(nodes), fetchedAt: now() };
+      if (!plan.courses.length && !plan.nodes.length) throw new ParseError(owner, '教务未返回培养方案课程明细，已保留原缓存');
+      return plan;
     },
     async adjustments() {
       const value = await term('adjustments');

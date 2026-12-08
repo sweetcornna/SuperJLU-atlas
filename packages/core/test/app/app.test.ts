@@ -312,3 +312,39 @@ test('REV3-18：超过 iOS 待排上限的第 65 条可在应用恢复后登记'
   await continued.promise;
   assert.equal(record.notifications.at(-1)?.[0]?.title, '课程64');
 });
+
+test('R3-1：长教师名单的课程可隐藏、编辑和重新导入', async () => {
+  const { host } = makeHost();
+  const school = makeSchool();
+  const teacher = '张老师、'.repeat(12);
+  school.responses.cxxszhxqkb![0]!.SKJS = teacher;
+  const app = createSuperJLU(host, { client: school.client });
+  await app.sync.module('schedule');
+  const id = app.state.get().slots[0]!.id;
+  await app.schedule.overlay({ op: 'hide', id, weeks: [1] });
+  assert.ok(!app.state.get().slots[0]!.weeks.includes(1));
+  await app.schedule.overlay({ op: 'edit', id, patch: { place: '二教' } });
+  const exported = app.schedule.exportOverlay();
+  await app.schedule.importOverlay(exported);
+  const slot = app.state.get().slots[0]!;
+  assert.equal(slot.place, '二教');
+  assert.equal(slot.teacher, teacher);
+  const reopened = createSuperJLU(host, { client: school.client });
+  await reopened.init();
+  assert.equal(reopened.state.get().slots[0]?.place, '二教');
+});
+
+test('R3-2：空培养方案同步失败并保留上次课程和课组', async () => {
+  const { host } = makeHost();
+  const school = makeSchool();
+  school.responses.cxscfa = [{ XH: '123', PYFADM: 'P', BYNJDM: '2026' }];
+  school.responses.cxscfakzkc = [{ KCH: 'MA', KCM: '微积分', KZH: 'G', XF: 3 }];
+  school.responses.kzcx = [{ KZH: 'G', KZM: '基础课组', YQXF: 3 }];
+  const app = createSuperJLU(host, { client: school.client });
+  assert.equal((await app.sync.module('plan')).status, 'ok');
+  const groups = app.state.get().completion!.groups;
+  assert.equal(groups[0]?.courses[0]?.name, '微积分');
+  school.responses.cxscfakzkc = school.responses.kzcx = school.responses.kzkccx = [];
+  assert.equal((await app.sync.module('plan')).status, 'error');
+  assert.deepEqual(app.state.get().completion?.groups, groups);
+});

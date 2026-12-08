@@ -125,7 +125,7 @@ function decodeOp(input: unknown): LegacyOp {
   let base: Target['base'];
   if (input.base !== undefined) {
     const raw = fields(input.base, '教务课表原记录', ['weeks', 'location', 'teacher']);
-    base = { weeks: weekField(raw.weeks), location: stringField(raw.location, '原教室', 60), teacher: stringField(raw.teacher, '原教师', 40) };
+    base = { weeks: weekField(raw.weeks), location: stringField(raw.location, '原教室', Infinity), teacher: stringField(raw.teacher, '原教师', Infinity) };
   }
   const scope = { id, target, jxbid, quiet, weeks, base };
   if (op === 'hide') return { ...scope, op };
@@ -212,11 +212,11 @@ export function applyOverlay(base: TimetableSlot[], ops: LegacyOp[]) {
         if (operation.op === 'hide') return unchanged;
         const row = toLegacy(slot);
         const patch = operation.set;
-        const course = checked({
+        const course: LegacyCourse = {
           ...row, name: patch.name ?? row.name, teacher: patch.teacher ?? row.teacher, location: patch.location ?? row.location,
           weekday: Number(patch.weekday ?? row.weekday) as CourseSlot['weekday'], start: Number(patch.start ?? row.start),
           end: Number(patch.end ?? row.end), weeks: selected, color: patch.color ?? row.color, note: patch.note ?? row.note,
-        });
+        };
         const edited = fromLegacy(course, operation.id);
         return [...unchanged, { ...edited, classId: slot.classId, code: slot.code, adjusted: slot.adjusted, origins: carryOccurrences(slot, course.weeks) }];
       });
@@ -248,14 +248,17 @@ export function changeOverlay(ops: LegacyOp[], slots: TimetableSlot[], action: E
     if (weeks && !weeks.some(week => slot.weeks.includes(week))) throw new Error('所选周次没有这门课');
     return [...ops, { ...target, op: 'hide', weeks }];
   }
-  const course = checked(toLegacy({ ...slot, ...action.patch }));
+  const raw = toLegacy({ ...slot, ...action.patch });
+  const course = { ...checked(raw), name: action.patch.name === undefined ? raw.name : str(raw.name, 60),
+    teacher: action.patch.teacher === undefined ? raw.teacher : str(raw.teacher, 40),
+    location: action.patch.place === undefined ? raw.location : str(raw.location, 60) || '待定' };
   if (!datesEqual(slot.weeks, course.weeks)) {
     return [...ops, { ...target, op: 'hide' }, { id: `${id}a`, op: 'add', course, origins: carryOccurrences(slot, course.weeks) }];
   }
   const prior = toLegacy(slot);
   const set = Object.fromEntries(Object.entries(course).filter(([key, value]) => key !== 'weeks' && prior[key as keyof LegacyCourse] !== value));
   if (!Object.keys(set).length) throw new Error('没有要修改的内容');
-  return [...ops, { ...target, op: 'edit', set }];
+  return [...ops, decodeOp({ ...target, op: 'edit', set })];
 }
 
 export function termOverlay(doc: OverlayDoc, term: string): LegacyOp[] {
