@@ -92,14 +92,13 @@ test('大成绩表和通知正文分页后可以继续读取，通知只返回�
   assert.ok((await detail(part.nextTextOffset)).text.startsWith('🧪'));
 });
 
-test('auto 按入学年级选择规则，省略 rule 保留 App 偏好', async () => {
+test('R5-11：MCP 将 auto 和省略 rule 分别传给核心', async () => {
   const { app, calls, state } = fakeSuperJLU();
   state.prefs.gpaRule = 'reported';
-  app.grades.rules = () => [{ id: 'jlu-new', label: '新版', summary: '示例', verified: true, cohorts: { from: 2026 } }];
   const handle = createMcpHandler(app);
   await handle(request('tools/call', { name: 'compute_gpa', arguments: {} }));
   await handle(request('tools/call', { name: 'compute_gpa', arguments: { rule: 'auto' } }));
-  assert.deepEqual(calls.map(call => call.args[0].rule), [undefined, 'jlu-new']);
+  assert.deepEqual(calls.map(call => call.args[0].rule), [undefined, 'auto']);
 });
 
 test('向同一服务短时发送过多工具调用，返回工具错误并保留 ping', async () => {
