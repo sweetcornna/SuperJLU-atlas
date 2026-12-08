@@ -74,9 +74,10 @@ final class BridgeTests: XCTestCase {
         system.completeDelayedAdd()
         _ = try await schedule.value
         XCTAssertEqual(system.requests.map { $0.content.title }, ["new"])
+        XCTAssertEqual(system.requests.map(\.identifier), [late])
         XCTAssertTrue(system.removed.contains(late))
         let allowed = try await first.permitsNotification(late)
-        XCTAssertFalse(allowed)
+        XCTAssertTrue(allowed)
 
         let host = AppleHost(platform: "test", store: first, notificationCenter: system.delivery)
         let ui = TestUI()
@@ -99,6 +100,90 @@ final class BridgeTests: XCTestCase {
             XCTFail("A queued notification from before forgetting the account must not reach the system")
         }
         XCTAssertFalse(submitted)
+    }
+
+    @MainActor
+    func testRepublishingRemindersAfterWakeKeepsOnlyActiveRegisteredReminders() async throws {
+        let fixture = try IsolatedStorage()
+        defer { fixture.remove() }
+        let store = DiskStore(root: fixture.root, keys: fixture.keys)
+        let system = FixtureNotificationCenter()
+        var now = try XCTUnwrap(SchoolTime.parse("2027-03-01T09:30:00"))
+        let notices = Notifications(store: store, test: true, center: system.delivery, now: { now })
+        func reminder(_ id: String, at: String = "09:55:00", end: String = "10:45:00", room: String = "甲楼") -> [String: Any] {
+            ["id": id, "title": id, "body": room,
+             "at": "2027-03-01T" + at, "expiresAt": "2027-03-01T" + end]
+        }
+        let pending = reminder("pending")
+        let delivered = reminder("delivered")
+        let expired = reminder("expired", end: "10:05:00")
+        _ = try await notices.schedule([pending, delivered, expired, reminder("cancelled"),
+                                        reminder("future", at: "10:55:00", end: "11:45:00")], basis: nil)
+        let originalDelivery = try XCTUnwrap(system.requests.first { $0.content.title == "delivered" })
+        let originalCount = system.added.count
+        system.deliver(originalDelivery.identifier)
+
+        now = try XCTUnwrap(SchoolTime.parse("2027-03-01T10:05:00"))
+        let reopenedStore = DiskStore(root: fixture.root, keys: fixture.keys)
+        let reopened = Notifications(store: reopenedStore, test: true, center: system.delivery, now: { now })
+        let started = ContinuousClock.now
+        let result = try await reopened.schedule([pending, delivered, expired, reminder("never-registered", at: "10:05:00"),
+                                                  reminder("future", at: "10:50:00", end: "11:45:00", room: "乙楼")], basis: nil)
+        print("A9-1 S16 republish: \(started.duration(to: .now))")
+
+        XCTAssertEqual(Set(system.requests.map(\.content.title)), ["pending", "future"])
+        XCTAssertEqual(Set(system.requests.map(\.identifier)), ["pending", "future"])
+        XCTAssertEqual(system.deliveredRequests.map(\.identifier), [originalDelivery.identifier])
+        XCTAssertEqual(originalDelivery.identifier, "delivered")
+        XCTAssertEqual(system.requests.first { $0.identifier == "future" }?.content.body, "乙楼")
+        XCTAssertEqual(Array(system.added.dropFirst(originalCount)), ["future"])
+        XCTAssertEqual(result["scheduled"] as? Int, 1)
+        XCTAssertEqual(result["remaining"] as? Int, 0)
+        for id in ["pending", "delivered"] {
+            let permitted = try await reopenedStore.permitsNotification(id)
+            XCTAssertTrue(permitted)
+        }
+
+        system.deliver("pending")
+        try await reopened.resumeSchedule()
+        XCTAssertEqual(Set(system.deliveredRequests.map(\.identifier)), ["pending", "delivered"])
+        XCTAssertEqual(system.requests.map(\.identifier), ["future"])
+        _ = try await reopened.schedule([], basis: nil)
+        XCTAssertTrue(system.requests.isEmpty)
+        XCTAssertTrue(system.deliveredRequests.isEmpty)
+    }
+
+    @MainActor
+    func testRepublishingRetainsDueRemindersRegisteredByOlderAppleBuilds() async throws {
+        let fixture = try IsolatedStorage()
+        defer { fixture.remove() }
+        let store = DiskStore(root: fixture.root, keys: fixture.keys)
+        let system = FixtureNotificationCenter()
+        let plan = [["id": "class.1", "title": "课", "body": "甲楼",
+                     "at": "2027-03-01T09:55:00", "expiresAt": "2027-03-01T10:45:00"]]
+        try await store.publishNotificationPlan(plan, basis: nil)
+        let previous = try await store.notificationPlan()
+        let stamp = try XCTUnwrap(previous.stamp)
+        let initial = try XCTUnwrap(SchoolTime.parse("2027-03-01T09:30:00"))
+        let request = try XCTUnwrap(Notifications.scheduleRequests(plan, now: initial).first)
+        let oldID = "superjlu.test.schedule.\(previous.epoch.generation).\(stamp.inode).\(stamp.seconds).\(stamp.nanoseconds).class.1"
+        let oldRequest = UNNotificationRequest(identifier: oldID, content: request.content, trigger: request.trigger)
+        let registered = try await store.beginNotification(oldID, epoch: previous.epoch, plan: previous) {
+            system.delivery.add(oldRequest) { _ in }
+        }
+        XCTAssertTrue(registered)
+
+        let now = try XCTUnwrap(SchoolTime.parse("2027-03-01T10:05:00"))
+        let reopened = Notifications(store: DiskStore(root: fixture.root, keys: fixture.keys), test: true,
+                                     center: system.delivery, now: { now })
+        _ = try await reopened.schedule(plan, basis: nil)
+        XCTAssertEqual(system.requests.map(\.identifier), [oldID])
+        XCTAssertEqual(system.added, [oldID])
+        let permitted = try await store.permitsNotification(oldID)
+        XCTAssertTrue(permitted)
+
+        _ = try await reopened.schedule([], basis: nil)
+        XCTAssertTrue(system.requests.isEmpty)
     }
 
     #if os(macOS)
@@ -821,12 +906,12 @@ final class BridgeTests: XCTestCase {
         }
         let requests = try Notifications.scheduleRequests(entries, now: start)
         XCTAssertEqual(requests.count, 64)
-        XCTAssertTrue(requests.last?.identifier.hasSuffix(".64") == true)
+        XCTAssertEqual(requests.last?.identifier, "64")
         // REV3-18: after the first reminder fires, the next one can be registered.
         let resumed = try Notifications.scheduleRequests(entries, now: start.addingTimeInterval(3600))
         XCTAssertEqual(resumed.count, 64)
-        XCTAssertTrue(resumed.last?.identifier.hasSuffix(".65") == true)
-        XCTAssertTrue(requests.first?.identifier.hasSuffix(".1") == true)
+        XCTAssertEqual(resumed.last?.identifier, "65")
+        XCTAssertEqual(requests.first?.identifier, "1")
     }
 }
 
@@ -856,6 +941,7 @@ private final class FixtureNotificationCenter {
     private let lock = NSLock()
     private var recorded: [String: UNNotificationRequest] = [:]
     private var retired = Set<String>()
+    private var submissions: [String] = []
     private var onAdd: (() -> Void)?
     private var removal: (([String]) -> Void)?
     private var waiting: (UNNotificationRequest, (Error?) -> Void)?
@@ -864,6 +950,7 @@ private final class FixtureNotificationCenter {
     private var delivered: [String: UNNotificationRequest] = [:]
     var deliveredRequests: [UNNotificationRequest] { lock.withLock { Array(delivered.values) } }
     var removed: Set<String> { lock.withLock { retired } }
+    var added: [String] { lock.withLock { submissions } }
     var delayedIdentifier: String? { lock.withLock { waiting?.0.identifier } }
 
     func delayNextAdd(_ started: @escaping () -> Void) { lock.withLock { onAdd = started } }
@@ -887,6 +974,7 @@ private final class FixtureNotificationCenter {
         NotificationDeliveryCenter(pending: { self.requests }, delivered: { self.deliveredRequests }, granted: { true },
             add: { request, complete in
                 let started = self.lock.withLock {
+                    self.submissions.append(request.identifier)
                     let callback = self.onAdd
                     self.onAdd = nil
                     if callback != nil { self.waiting = (request, complete) }

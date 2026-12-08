@@ -160,12 +160,24 @@ actor DiskStore {
         let epoch: NotificationEpoch
         let stamp: Stamp?
         let list: [[String: Any]]
+        let registrations: [String: String]
     }
 
     private struct NotificationDelivery: Codable {
         let epoch: NotificationEpoch
         let plan: Stamp?
         var retired = false
+
+        func specID(for id: String) -> String {
+            guard let plan else { return id }
+            // Requests left by older builds retain their system IDs until they fire or are replaced.
+            let version = "\(epoch.generation).\(plan.inode).\(plan.seconds).\(plan.nanoseconds)."
+            for namespace in ["superjlu.schedule.", "superjlu.test.schedule."] {
+                let prefix = namespace + version
+                if id.hasPrefix(prefix) { return String(id.dropFirst(prefix.count)) }
+            }
+            return id
+        }
     }
 
     let root: URL
@@ -380,28 +392,32 @@ actor DiskStore {
             let epoch = try archiveState().notificationEpoch
             let url = try file("notification-plan", true)
             let version = try stamp(url)
-            let empty = NotificationPlan(epoch: epoch, stamp: version, list: [])
-            guard let data = try readIfPresent(url) else { return empty }
-            #if os(macOS)
-            let item = try storageKeychain(repair: true)
-            #else
-            let item = keys
-            #endif
-            guard let key = try readStorageKey(item, retryMissing: false) else { return empty }
-            do {
-                let record = try DiskRecord.open(data, name: "notification-plan", key: key)
-                if let stored = record.value as? [String: Any], stored["generation"] as? Int == epoch.generation,
-                   let list = stored["list"] as? [[String: Any]] {
-                    return NotificationPlan(epoch: epoch, stamp: version, list: list)
-                }
-                if let legacy = record.value as? [[String: Any]] {
-                    return NotificationPlan(epoch: epoch, stamp: version, list: legacy)
-                }
-                return empty
-            } catch {
-                logger.error("Could not read reminder plan: \(error.localizedDescription, privacy: .public)")
-                return empty
+            let registrations = notificationLedger().filter { _, delivery in
+                !delivery.retired && delivery.epoch == epoch && delivery.plan != nil
             }
+            return NotificationPlan(epoch: epoch, stamp: version, list: try notificationList(at: url, epoch: epoch),
+                                    registrations: Dictionary(uniqueKeysWithValues: registrations.map { ($0.key, $0.value.specID(for: $0.key)) }))
+        }
+    }
+
+    private func notificationList(at url: URL, epoch: NotificationEpoch) throws -> [[String: Any]] {
+        guard let data = try readIfPresent(url) else { return [] }
+        #if os(macOS)
+        let item = try storageKeychain(repair: true)
+        #else
+        let item = keys
+        #endif
+        guard let key = try readStorageKey(item, retryMissing: false) else { return [] }
+        do {
+            let record = try DiskRecord.open(data, name: "notification-plan", key: key)
+            if let stored = record.value as? [String: Any], stored["generation"] as? Int == epoch.generation,
+               let list = stored["list"] as? [[String: Any]] {
+                return list
+            }
+            return record.value as? [[String: Any]] ?? []
+        } catch {
+            logger.error("Could not read reminder plan: \(error.localizedDescription, privacy: .public)")
+            return []
         }
     }
 
@@ -426,11 +442,14 @@ actor DiskStore {
     }
 
     func permitsNotification(_ id: String) throws -> Bool {
-        try withWriteLock {
+        try withStorageLock {
             guard let delivery = notificationLedger()[id], !delivery.retired,
                   try archiveState().notificationEpoch == delivery.epoch else { return false }
-            if let plan = delivery.plan { return try stamp(file("notification-plan", true)) == plan }
-            return true
+            guard let plan = delivery.plan else { return true }
+            let url = try file("notification-plan", true)
+            if try stamp(url) == plan { return true }
+            let specID = delivery.specID(for: id)
+            return try notificationList(at: url, epoch: delivery.epoch).contains { $0["id"] as? String == specID }
         }
     }
 
