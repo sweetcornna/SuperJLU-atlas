@@ -1,5 +1,10 @@
 #include "host.h"
 #include <glib/gstdio.h>
+#include <glib-unix.h>
+#include <fcntl.h>
+#include <dlfcn.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -9,6 +14,48 @@ static void watch_event(JsonObject *object, gpointer data G_GNUC_UNUSED)
     g_autofree char *json = json_to_string(node, FALSE);
     puts(json);
     fflush(stdout);
+}
+
+// Test executable only: age the archive without altering the machine's clock.
+int lstat(const char *path, struct stat *st)
+{
+    int result = fstatat(AT_FDCWD, path, st, AT_SYMLINK_NOFOLLOW);
+    if (!result && g_getenv("SUPERJLU_TEST_EXPIRE_ARCHIVES") && strstr(path, "/store-reset-"))
+        st->st_ctime = 0;
+    return result;
+}
+
+// Pause between the old monitor and attachment to the newly created active directory.
+GFileMonitor *g_file_monitor_directory(GFile *file, GFileMonitorFlags flags,
+                                       GCancellable *cancel, GError **error)
+{
+    GFileMonitor *(*attach)(GFile *, GFileMonitorFlags, GCancellable *, GError **) =
+        dlsym(RTLD_NEXT, "g_file_monitor_directory");
+    const char *target = g_getenv("SUPERJLU_TEST_WATCH_ATTACH");
+    g_autofree char *path = g_file_get_path(file);
+    if (target && g_str_equal(path, target) && g_file_test(path, G_FILE_TEST_IS_DIR)) {
+        puts("reattaching");
+        fflush(stdout);
+        char byte;
+        g_assert_cmpint(read(STDIN_FILENO, &byte, 1), ==, 1);
+    }
+    return attach(file, flags, cancel, error);
+}
+
+static gboolean drained(gpointer data G_GNUC_UNUSED)
+{
+    puts("drained");
+    fflush(stdout);
+    return G_SOURCE_REMOVE;
+}
+
+static gboolean watch_command(int fd, GIOCondition condition, gpointer data G_GNUC_UNUSED)
+{
+    char buffer[32];
+    if (condition & G_IO_HUP || read(fd, buffer, sizeof buffer) <= 0)
+        return G_SOURCE_REMOVE;
+    g_timeout_add(300, drained, NULL);
+    return G_SOURCE_CONTINUE;
 }
 
 static void increment(void)
@@ -38,6 +85,7 @@ int main(int argc, char **argv)
     if (argc == 2 && g_str_equal(argv[1], "--watch")) {
         StorageWatch *watch = storage_watch(watch_event, NULL);
         g_autoptr(GMainLoop) loop = g_main_loop_new(NULL, FALSE);
+        g_unix_fd_add(STDIN_FILENO, G_IO_IN | G_IO_HUP, watch_command, NULL);
         puts("watching");
         fflush(stdout);
         g_main_loop_run(loop);

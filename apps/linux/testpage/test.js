@@ -72,13 +72,52 @@ if (portalCase === 'clear') {
     equal(decodeURIComponent(escape(atob((await request('/tray')).body))).includes('示例课表'), false);
     await pause(1100);
   });
+} else if (portalCase.startsWith('crash-clear')) {
+  await host.store.set('core_state', { fixture: true });
+  // Send the first notification using the real wall-clock timer.
+  const at = new Date(Date.now() + 400).toISOString();
+  await host.notify.schedule([{ id: 'crash-delivered', at, title: '已送达提醒' }]);
+  await pause(650);
+  await host.notify.show({ id: 'crash-delivered-now', title: '已送达通知' });
+  await host.store.clearAll();
+  throw new Error('expected a process crash inside clearAll');
+} else if (portalCase === 'resume-clear') {
+  await test('R7L-5 · resume interrupted clear and withdraw portal notifications', async () => {
+    const state = await host.store.getVersioned('core_state');
+    equal(state.value, null);
+    equal(state.rev > 1, true);
+  });
+} else if (portalCase === 'delivery-fence') {
+  await test('S13 · queue a reminder and tray change', async () => {
+    const start = new Date(Date.now() + 2000).toISOString();
+    const end = new Date(Date.now() + 60_000).toISOString();
+    await host.widget.publish({ ...snapshot, sessions: [{ ...snapshot.sessions[0], start, end }] });
+    await host.notify.schedule([{ id: 'stale-timer', at: start, title: '旧提醒' }]);
+  });
+} else if (portalCase === 'persist-plan') {
+  await test('S8 · schedule a plan then exit before delivery', async () => {
+    await host.store.set('core_state', { round: 1 });
+    const { rev } = await host.store.getVersioned('core_state');
+    const at = new Date(Date.now() + 5000).toISOString();
+    await host.notify.schedule([{ id: 'restarted-reminder', at, title: '重启之后仍提醒' }], rev);
+    await host.store.set('core_state', { round: 2 });
+  });
+} else if (portalCase === 'resume-plan') {
+  await test('S8 · reopen the saved plan', async () => {
+    equal((await host.store.get('core_state')).round, 2);
+  });
 } else if (portalCase) {
   await test('R6L-4 · portal delivery with unknown permission', async () => {
     equal(await host.notify.permission(true), 'default');
     if (portalCase === 'rejected') {
       const show = host.notify.show({ id: 'portal-test', title: '测试门户通知', body: '' });
       await rejects(show, 'denied');
-      equal(await host.notify.permission(false), 'default');
+      equal(await host.notify.permission(false), 'denied');
+    } else if (portalCase === 'scheduled-rejected') {
+      const at = new Date(Date.now() + 400).toISOString();
+      await host.notify.schedule([{ id: 'portal-scheduled-denied', at, title: '测试定时拒绝', body: '' }]);
+      await pause(650);
+      equal(await host.notify.permission(false), 'denied');
     } else {
       const at = new Date(Date.now() + 400).toISOString();
       equal(await host.notify.schedule([{ id: 'portal-scheduled', at, title: '测试定时通知', body: '' }]),
@@ -304,6 +343,20 @@ await test('L2/L3 · wall-clock schedule and coverage', async () => {
   await host.notify.schedule([{ id: 'cancelled', at, title: '替换通知', body: '' }]);
   equal(await host.notify.schedule([{ id: 'scheduled', at, title: '定时通知', body: '' }]),
     { coveredThrough: at, scheduled: 1, remaining: 0 });
+  await pause(450);
+});
+await test('S8 · stale publication loses to the committed core_state revision', async () => {
+  await host.store.set('core_state', { round: 1 });
+  const { rev } = await host.store.getVersioned('core_state');
+  await host.widget.publish(snapshot, rev);
+  await host.notify.schedule([], rev);
+  await host.store.set('core_state', { round: 2 });
+  await rejects(host.widget.publish({ ...snapshot, sessions: [] }, rev), 'conflict');
+  await rejects(host.notify.schedule([], rev), 'conflict');
+  const tray = decodeURIComponent(escape(atob((await request('/tray')).body)));
+  equal(tray.includes('示例课表'), true);
+  const future = new Date(Date.now() + 60_000).toISOString();
+  await rejects(host.notify.schedule([{ id: 'stale-plan', at: future, title: '旧计划' }], rev), 'conflict');
 });
 await test('widget.publish', async () => {
   await rejects(host.widget.publish({ ...snapshot, v: 1 }), 'denied');
