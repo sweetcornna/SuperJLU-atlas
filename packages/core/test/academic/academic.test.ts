@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createAcademicModule } from '../../src/academic/index.ts';
+import { createSuperJLU } from '../../src/app.ts';
+import { makeHost } from '../app/fake.ts';
 import { fakeClient, response } from '../network/fake.ts';
 
 test('ui-B17：只提交一次，返回进度，旧 100% 不提前完成', async t => {
@@ -89,4 +91,72 @@ test('确认后切换账号时，旧培养方案不会用新会话提交', async
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(writes, 0);
   assert.equal((await module.job(jobId)).state, 'error');
+});
+
+test('REV2-3 switching sessions during recalculation refresh never completes the old job', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  let epoch = 7;
+  let polled = false;
+  const refreshing = Promise.withResolvers<unknown>();
+  const unblock = Promise.withResolvers<void>();
+  const mod = createAcademicModule({
+    sessionEpoch: () => epoch, clock: { now: () => new Date() },
+    onCalculated: async (...args: unknown[]) => { refreshing.resolve(args[0]); await unblock.promise; },
+    client: fakeClient({
+      async emap<T>() {
+        return { rows: [{ XH: 's1', PYFADM: 'p1', CZSJ: polled ? 'T2' : 'T1' }] } as T;
+      },
+      async request(_, url) {
+        if (url.endsWith('/bysc.do')) return response('{"code":0}', url);
+        polled = true;
+        return response('{"rows":[{"ZS":"4","YWCS":"4"}]}', url);
+      },
+    }),
+  });
+  const { jobId } = await mod.recalculate(true);
+  await new Promise(resolve => setImmediate(resolve));
+  t.mock.timers.tick(2_000);
+  const context = await refreshing.promise;
+  epoch++;
+  unblock.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal((await mod.job(jobId)).state, 'error');
+  assert.deepEqual(context, { epoch: 7, studentId: 's1' });
+});
+
+test('REV2-3 assembled app discards recalculation refresh results after a route change', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const { host } = makeHost();
+  const refresh = Promise.withResolvers<void>();
+  const unblock = Promise.withResolvers<void>();
+  let summaries = 0;
+  const core = createSuperJLU(host, { client: fakeClient({
+    async emap<T>(_app: string, path: string) {
+      const key = path.split('/').pop()!.slice(0, -3);
+      if (key === 'cxxsscfa') {
+        if (++summaries === 3) {
+          refresh.resolve();
+          await unblock.promise;
+        }
+        return { datas: { [key]: { rows: [{ XH: 's1', PYFADM: 'p1', CZSJ: 'T' + summaries, YQXF: '100' }] } } } as T;
+      }
+      return { datas: { [key]: { rows: [], totalSize: 0 } } } as T;
+    },
+    async request(_, url) {
+      return url.endsWith('/bysc.do') ? response('{"code":0}', url) : response('{"rows":[{"ZS":"4","YWCS":"4"}]}', url);
+    },
+  }) });
+  const { jobId } = await core.academic.recalculate(true);
+  await new Promise(resolve => setImmediate(resolve));
+  t.mock.timers.tick(2_000);
+  await refresh.promise;
+  const switching = core.network.setRoute('webvpn');
+  await new Promise(resolve => setImmediate(resolve));
+  t.mock.timers.tick(16);
+  await switching;
+  unblock.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal((await core.academic.job(jobId)).state, 'error');
+  assert.notEqual(core.state.get().sync.completion.status, 'ok');
+  assert.notEqual(core.state.get().sync.plan.status, 'ok');
 });

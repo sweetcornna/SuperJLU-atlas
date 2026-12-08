@@ -6,7 +6,7 @@ export function asRow(value: unknown): Row | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Row : undefined;
 }
 
-export function readRows(value: unknown, key?: string): { rows: Row[]; total: number | null } | null {
+export function readRows(value: unknown, key?: string): { rows: Row[]; total: number | null; invalid: number } | null {
   const datas = asRow(value)?.datas;
   const named = asRow(datas);
   const blocks = [value, datas, ...Object.values(named ?? {})];
@@ -17,7 +17,8 @@ export function readRows(value: unknown, key?: string): { rows: Row[]; total: nu
     if (!Array.isArray(rows)) continue;
     const total = obj?.totalSize ?? obj?.total ?? obj?.totalCount;
     const n = typeof total === 'number' || typeof total === 'string' && /^\d+$/.test(total) ? Number(total) : NaN;
-    return { rows: rows.map(asRow).filter((row): row is Row => row !== undefined), total: Number.isSafeInteger(n) && n >= 0 ? n : null };
+    const records = rows.map(asRow).filter((row): row is Row => row !== undefined);
+    return { rows: records, invalid: rows.length - records.length, total: Number.isSafeInteger(n) && n >= 0 ? n : null };
   }
   return null;
 }

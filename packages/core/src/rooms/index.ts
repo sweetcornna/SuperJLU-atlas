@@ -11,6 +11,7 @@ const metaKey = 'rooms_meta';
 const favoritesKey = 'room_favorites';
 const campuses = ['前卫', '南岭', '新民', '朝阳', '南湖', '和平'].map((name, i) => ({ id: `0${i + 1}`, name }));
 const campusFields = ['XXXQDM', 'XQDM', 'XXXQ', 'SZXQ'];
+const buildingParentFields = ['XXXQDM', 'XQDM', 'pId', 'XXXQ'];
 const buildingFields = ['JXLDM', 'JZWDM', 'LH'];
 const typeFields = ['JASLXDM', 'JSLXDM', 'JASLX'];
 const seatFields = ['SKZWS', 'ZWS', 'RNRS'];
@@ -178,15 +179,15 @@ export function createRoomsModule(ctx: Context) {
       if (ids.has(b.campusId)) continue;
       b.campusId = knownCampuses.find(c => b.name.startsWith(c.name.replace(/(校区|校园)$/, '')))?.id ?? '';
     }
-    if ([...buildings.values()].some(b => !b.campusId)) {
-      const campusField = field(protocol, campusFields);
-      // Some dictionaries only identify the campus when filtered. Ignore a filter
-      // response that repeats the entire unscoped dictionary for multiple campuses.
-      const perCampus = await Promise.all(knownCampuses.map(async c => [c.id, await code(buildingFields, { [campusField]: c.id })] as const));
+    for (const parent of buildingParentFields) {
+      if (!buildingFields.some(key => protocol.dicts[key])) break;
+      if (buildings.size && [...buildings.values()].every(b => b.campusId)) break;
+      const perCampus = await Promise.all(knownCampuses.map(async c => [c.id, await code(buildingFields, { [parent]: c.id })] as const));
+      // A dictionary that ignored the filter returns the same buildings for several campuses.
       const owner = new Map<string, string>();
       for (const [campus, scoped] of perCampus) for (const b of scoped) {
         owner.set(b.id, owner.has(b.id) && owner.get(b.id) !== campus ? '' : campus);
-        if (!buildings.has(b.id)) buildings.set(b.id, b);
+        if (!buildings.has(b.id)) buildings.set(b.id, { ...b, campusId: ids.has(b.campusId) ? b.campusId : '' });
       }
       for (const b of buildings.values()) b.campusId ||= owner.get(b.id) ?? '';
     }
@@ -207,26 +208,29 @@ export function createRoomsModule(ctx: Context) {
     const result = new Map<string, Room>();
     const key = /\/([^/]+)\.do/.exec(info.protocol.action)?.[1] ?? 'cxkxjs';
     let total: number | null = null;
-    let fetched = 0;
-    const pages = new Set<string>();
+    const records = new Set<string>();
     for (let n = 1; ; n++) {
       const page = requireRows(await ctx.client.emap(APP, info.protocol.action, { ...form, pageNumber: n }), key);
       total ??= page.total;
-      const signature = JSON.stringify(page.rows);
-      if (pages.has(signature)) throw new ParseError('rooms.query', '教室记录分页重复，无法确认查询结果');
-      pages.add(signature);
+      const before = records.size;
+      if (page.invalid) throw new ParseError('rooms.query', '教室记录格式异常，无法确认查询结果');
       for (const row of page.rows) {
         const room = parseRoom(row, q.campusId);
+        if (!room) throw new ParseError('rooms.query', '教室记录格式异常，无法确认查询结果');
+        const recordId = fieldString(row, 'WID') || JSON.stringify([room.campusId, room.id]);
+        records.add(recordId);
         const buildingId = fieldString(row, ...buildingFields);
-        if (!room || room.campusId !== q.campusId) continue;
+        if (room.campusId !== q.campusId) continue;
         if (building && (buildingId ? buildingId !== building : target && !!room.building && room.building !== target.name)) continue;
         if (q.minSeats && room.seats !== null && room.seats < q.minSeats) continue;
         if (q.excludeSpecial && special.test(room.type + ' ' + room.name)) continue;
         result.set(room.id, room);
       }
-      fetched += page.rows.length;
-      if (total !== null ? fetched >= total : page.rows.length < pageSize) break;
-      if (!page.rows.length) throw new ParseError('rooms.query', '教室记录未获取完整');
+      if (total === null && records.size - before < page.rows.length) {
+        throw new ParseError('rooms.query', '教室记录分页重复，无法确认查询结果');
+      }
+      if (total !== null ? records.size >= total : page.rows.length < pageSize) break;
+      if (records.size === before) throw new ParseError('rooms.query', '教室记录未获取完整，无法确认查询结果');
     }
     return [...result.values()];
   }

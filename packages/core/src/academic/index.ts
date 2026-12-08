@@ -12,10 +12,11 @@ const timeoutMs = 120_000;
 const unconfirmed = '尚未确认教务计算完成。请稍后从教务更新，或到教务网站查看。';
 
 type Job = Awaited<ReturnType<SuperJLU['academic']['job']>>;
+export interface AcademicSession { epoch: number | undefined; studentId: string }
 interface Context {
   client: SchoolClient; clock: Clock;
   /** Integrator refreshes completion and plan for the active account. */
-  onCalculated?: () => Promise<void>;
+  onCalculated?: (session: AcademicSession) => Promise<void>;
   sessionEpoch?: () => number;
 }
 
@@ -101,7 +102,8 @@ export function createAcademicModule({ client, clock, onCalculated, sessionEpoch
         if (fieldString(latest, 'PYFADM') !== PYFADM || !stamp || stamp === fieldString(before, 'CZSJ')) continue;
         clearTimeout(deadlineTimer);
         jobs.set(id, { state: 'running', progress: 100, message: '教务已完成计算，正在更新学业数据。' });
-        await onCalculated?.();
+        await onCalculated?.({ epoch, studentId: XH });
+        requireSameSession();
         finish(id, { state: 'done', progress: 100, message: '教务已重新计算。' });
         return;
       }
