@@ -113,12 +113,14 @@ static void test_recovery(const fs::path& root, const std::wstring& service) {
     const auto blocked = read.wait_for(std::chrono::milliseconds(100)) == std::future_status::timeout;
     check_win(UnlockFileEx(file.get(), 0, 1, 0, &region), L"test", L"unlock storage fixture");
     expect(read.get() > 0 && blocked, L"R5W-2: storage read ignored the shared file lock");
-    cli.set_cache(L"snapshot", object({}), 2);
-    const auto partial = root / L"storage-quarantine/3";
+    const auto forgotten_generation = cli.reset_state().generation;
+    cli.set_cache(L"snapshot", object({}), forgotten_generation);
+    const auto partial = root / L"storage-quarantine" / std::to_wstring(forgotten_generation + 1);
     fs::create_directories(partial);
     fs::rename(root / L"store", partial / L"store");
-    atomic_write(root / L"storage-generation.json",
-                 R"({"generation":3,"phase":"isolate","reason":"corrupt","pending":true})");
+    atomic_write(root / L"storage-generation.json", utf8(object({
+        {L"generation", num(static_cast<double>(forgotten_generation + 1))}, {L"phase", str(L"isolate")},
+        {L"reason", str(L"corrupt")}, {L"pending", atlas::boolean(true)}})));
     cli.recover();
     expect(fs::exists(partial / L"tray/store/v-snapshot.enc") && !fs::exists(root / L"tray/store"),
            L"R5W-4: interrupted recovery skipped the remaining tray cache");
@@ -180,6 +182,207 @@ static void test_msix_upgrade(const fs::path& account, const std::wstring& servi
     std::cout << "R6W-6 verified private MSIX archive is readable from the shared portable profile\n";
 }
 
+static void interrupt_at(std::wstring_view step, const std::function<void()>& operation) {
+    set_storage_test_interrupt(step);
+    try {
+        operation();
+    } catch (const HostError& error) {
+        if (std::wstring_view(error.code) == L"test") return;
+        throw;
+    }
+    fail(L"test", L"没有进入清理中断点 " + std::wstring(step));
+}
+
+static void test_intent_replay(const fs::path& account, const std::wstring& service) {
+    constexpr auto family = L"Atlas_Fixture";
+    constexpr auto archive = L"store/v-core_state.enc";
+    constexpr auto cache = L"tray/store";
+    constexpr auto quarantine = L"storage-quarantine/fixture";
+    constexpr auto tag = L"{915B6DA8-C575-4303-B658-B641CB1542E0}";
+    unsigned fixture = 0;
+    for (const auto step : {L"clear-intent", L"clear-store", L"clear-staged", L"clear-notice",
+                            L"clear-cache", L"clear-quarantine", L"clear-private-store",
+                            L"clear-private-staged", L"clear-private-notice", L"clear-private-cache",
+                            L"clear-private-quarantine", L"msix-migrate", L"msix-store",
+                            L"msix-cache", L"msix-quarantine"}) {
+        const auto base = account / std::to_wstring(++fixture);
+        const auto shared = base / L"SuperJLU/Atlas";
+        const auto source = base / L"Packages" / family / L"LocalCache/Local/SuperJLU/Atlas";
+        Storage old_msix(source, {}, service), gui(shared, {}, service);
+        old_msix.clear_for_user();
+        const auto generation = old_msix.reset_state().generation;
+        const auto populate = [&] {
+            old_msix.set(L"core_state", str(L"private"), true);
+            old_msix.set_cache(L"snapshot", str(L"cache"), generation);
+            fs::create_directories(source / quarantine);
+        };
+        populate();
+        const auto original = old_msix.get_versioned(L"core_state").revision;
+        const auto migration = std::wstring_view(step).starts_with(L"msix-");
+        interrupt_at(migration ? step : L"msix-migrate", [&] { gui.recover(family); });
+        Storage restarted(shared, {}, service);
+        restarted.recover();
+        expect(restarted.get_versioned(L"core_state").revision == original &&
+               restarted.get_cache(L"snapshot").GetString() == L"cache" &&
+               fs::exists(shared / quarantine) && !fs::exists(source / archive),
+               L"S10: interrupted MSIX migration lost data");
+        if (migration) continue;
+
+        expect(restarted.while_current(generation, [&] { restarted.remember_toast(generation, tag); }),
+               L"S11: failed to persist synthetic toast ID");
+        populate();
+        atomic_write(shared / L"storage-generation.json", "{truncated");
+        interrupt_at(step, [&] { restarted.clear_for_user(); });
+        StoreChanges resident(shared);
+        set_storage_test_credential_error(ERROR_NO_SUCH_LOGON_SESSION);
+        Storage after_clear(shared, {}, service);
+        after_clear.recover();
+        const auto reset = after_clear.reset_state();
+        expect(reset.generation == generation + 1 && reset.complete &&
+               after_clear.get_versioned(L"core_state").revision > original && after_clear.list().Size() == 0 &&
+               !fs::exists(shared / archive) && !fs::exists(shared / cache) && !fs::exists(shared / quarantine) &&
+               !fs::exists(source / archive) && !fs::exists(source / cache) && !fs::exists(source / quarantine) &&
+               fs::exists(shared / L"storage-generation.invalid"),
+               L"S9/S10: clear replay lost a deletion or reused a generation");
+        expect(WaitForSingleObject(resident.event(), 5000) == WAIT_OBJECT_0 &&
+               resident.take().names.contains(L"core_state"), L"S11: clear replay did not notify the resident");
+        set_storage_test_credential_error(ERROR_SUCCESS);
+        std::vector<std::wstring> revoked;
+        const auto revoke = [&](std::wstring_view tag) { revoked.emplace_back(tag); };
+        interrupt_at(L"revoke-toast", [&] { after_clear.revoke_toasts(revoke); });
+        after_clear.revoke_toasts(revoke);
+        expect(revoked == std::vector<std::wstring>{tag, tag}, L"S11: toast ID was lost during clear replay");
+    }
+    for (const auto step : {L"isolate-store", L"isolate-cache", L"forget-commit", L"clear-cache", L"clear-quarantine"}) {
+        const auto root = account / L"archive" / step;
+        Storage gui(root, {}, service);
+        gui.set(L"core_state", str(L"old"), true);
+        gui.set(L"other", str(L"preserved on forget"), true);
+        gui.set_cache(L"snapshot", str(L"cache"), 0);
+        fs::create_directories(root / quarantine);
+        const bool isolation = std::wstring_view(step).starts_with(L"isolate-");
+        if (isolation) {
+            auto damaged = read_file(root / archive).value();
+            damaged.back() ^= 1;
+            atomic_write(root / archive, damaged);
+            interrupt_at(step, [&] { gui.recover(); });
+        } else {
+            const auto forget = object({{L"credentialRevisions", object({{L"account", str(L"forgotten")}})}});
+            interrupt_at(step, [&] { gui.set(L"core_state", forget, true); });
+        }
+        Storage restarted(root, {}, service);
+        restarted.recover();
+        expect(restarted.reset_state().generation == 1 && restarted.reset_state().complete &&
+               !fs::exists(root / cache), L"S10: isolation or forgetting did not resume");
+        if (isolation) {
+            expect(restarted.pending_reset() == L"corrupt" &&
+                   fs::exists(root / L"storage-quarantine/1/tray/store/v-snapshot.enc"),
+                   L"S10: isolation lost data or its pending notice");
+        } else {
+            expect(restarted.get_versioned(L"core_state").value.GetObject().HasKey(L"credentialRevisions") &&
+                   restarted.get_versioned(L"other").value.GetString() == L"preserved on forget" &&
+                   !fs::exists(root / quarantine), L"S10: forgetting lost unrelated data");
+        }
+    }
+    std::cout << "S9–S11 replayed interrupted clear, MSIX migration, isolation, account forgetting and toast revocation\n";
+}
+
+void test_r7_storage(std::wstring_view bug, const fs::path& directory) {
+    GUID id{};
+    winrt::check_hresult(CoCreateGuid(&id));
+    wchar_t guid[40]{};
+    StringFromGUID2(id, guid, static_cast<int>(std::size(guid)));
+    const auto service = std::wstring(L"SuperJLU.Atlas.Test.") + guid;
+    const auto remove_key = [](const wchar_t* name) { CredDeleteW(name, CRED_TYPE_GENERIC, 0); };
+    const std::unique_ptr<const wchar_t, decltype(remove_key)> credential(service.c_str(), remove_key);
+    write_credential(service, Key{});
+    const auto account = directory / guid;
+    if (bug == L"R7W-S10") {
+        test_intent_replay(account, service);
+        const auto root = account / L"water";
+        const auto watermark = root / L"storage-generation.watermark";
+        Storage profile(root, {}, service);
+        profile.clear_for_user();
+        const auto raw = read_file(watermark).value();
+        for (size_t offset = 0; offset < raw.size(); ++offset) {
+            const auto previous = profile.reset_state().generation;
+            auto damaged = raw;
+            damaged[offset] ^= 0x01;
+            atomic_write(watermark, damaged);
+            profile.clear_for_user();
+            expect(profile.reset_state().generation == previous + 1,
+                   L"S9: one-bit watermark corruption allocated the wrong generation");
+        }
+        return;
+    }
+    constexpr auto family = L"SuperJLU.Atlas_R7Fixture";
+    const auto shared = account / L"SuperJLU/Atlas";
+    const auto source = account / L"Packages" / family / L"LocalCache/Local/SuperJLU/Atlas";
+    Storage gui(shared, {}, service), old_msix(source, {}, service);
+    constexpr auto record = L"store/v-core_state.enc";
+    constexpr auto snapshot = L"tray/store/v-snapshot.enc";
+    constexpr auto quarantine = L"storage-quarantine/1";
+    if (bug == L"R7W-3") {
+        gui.set(L"core_state", str(L"档案"), true);
+        set_storage_test_credential_error(ERROR_NO_SUCH_LOGON_SESSION);
+        gui.clear_for_user();
+        Storage restarted(shared, {}, service);
+        restarted.recover();
+        expect(restarted.reset_state().complete && !fs::exists(shared / record),
+               L"R7W-3: clear did not finish with Credential Manager offline");
+        set_storage_test_credential_error(ERROR_SUCCESS);
+        expect(read_credential(service).has_value(), L"R7W-3: clear touched the wrapper key");
+        return;
+    }
+    old_msix.set(L"core_state", str(L"旧 MSIX 档案"), true);
+    old_msix.set_cache(L"snapshot", str(L"旧缓存"), 0);
+    fs::create_directories(source / quarantine);
+    if (bug == L"R7W-4") {
+        set_storage_test_interrupt(L"msix-migrate");
+        bool interrupted = false;
+        try {
+            gui.recover(family);
+        } catch (const HostError& error) {
+            interrupted = std::wstring_view(error.code) == L"test";
+        }
+        expect(interrupted && fs::exists(source / record), L"R7W-4: migration did not reach its intent");
+        Storage portable(shared, {}, service);
+        portable.clear_for_user();
+        expect(!fs::exists(source / record) && !fs::exists(source / snapshot) && !fs::exists(source / quarantine),
+               L"R7W-4: clear missed the private migration source");
+        return;
+    }
+    const auto temp = shared / (std::wstring(record) + L"{915B6DA8-C575-4303-B658-B641CB1542E0}");
+    winrt::file_handle held;
+    if (bug == L"R7W-1") {
+        atomic_write(temp, "partial");
+        held.attach(CreateFileW(temp.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                                FILE_ATTRIBUTE_NORMAL, nullptr));
+        expect(static_cast<bool>(held), L"R7W-1: could not lock the leftover temporary file");
+    } else {
+        auto damaged = read_file(source / snapshot).value();
+        damaged.back() ^= 1;
+        atomic_write(source / snapshot, damaged);
+    }
+    gui.recover(family);
+    Storage portable(shared, {}, service);
+    portable.recover();
+    expect(portable.get_versioned(L"core_state").value.GetString() == L"旧 MSIX 档案" &&
+           !fs::exists(source / record), L"R7W-1/R7W-5: private archive was unavailable to the portable CLI");
+    if (bug == L"R7W-1") {
+        expect(fs::exists(temp), L"S12: test did not keep the temporary file locked through migration");
+        held.close();
+        portable.expire_quarantine();
+        expect(!fs::exists(temp), L"S12: maintenance did not retry the temporary file");
+    }
+    if (bug == L"R7W-5") {
+        expect(!restore_tray_record(portable, L"snapshot", [](const auto&) {}),
+               L"R7W-5: damaged cache appeared usable");
+        portable.set_cache(L"snapshot", str(L"重建缓存"), 0);
+        expect(portable.get_cache(L"snapshot").GetString() == L"重建缓存", L"R7W-5: cache did not rebuild");
+    }
+}
+
 void test_tray_state(const fs::path& dir) {
     GUID id{};
     winrt::check_hresult(CoCreateGuid(&id));
@@ -231,6 +434,20 @@ void test_tray_state(const fs::path& dir) {
     const auto plan = array({object({{L"id", str(L"class-1")}, {L"title", str(L"课程")},
         {L"body", str(L"教室")}, {L"at", str(L"2026-01-05T13:00:00")}})});
 
+    const auto basis = gui.get_versioned(L"core_state").revision;
+    gui.set_cache(L"snapshot", snapshot, 0, basis);
+    gui.set(L"core_state", str(L"仅改变档案"), true);
+    expect(gui.get_cache(L"snapshot").GetObject().GetNamedNumber(L"basis") == static_cast<double>(basis),
+           L"S8: unrelated writes invalidated a published snapshot");
+    bool stale = false;
+    try {
+        gui.set_cache(L"snapshot", object({}), 0, basis);
+    } catch (const HostError& error) {
+        stale = std::wstring_view(error.code) == L"conflict";
+    }
+    expect(stale && gui.get_cache(L"snapshot").GetObject().GetNamedNumber(L"v") == 2,
+           L"S8: stale basis overwrote the snapshot");
+
     cache.set_cache(L"snapshot", snapshot, 0);
     cache.set_cache(L"reminders", plan, 0);
     const auto snapshot_file = dir / L"tray-test/tray/store/v-snapshot.enc";
@@ -257,6 +474,14 @@ void test_tray_state(const fs::path& dir) {
     }), L"R3W-2: good snapshot not restored");
     cache.set_cache(L"reminders", plan, 0);
     std::cout << "R3W-2 corrupt tray cache recovery is independent and read only\n";
+
+    StoreChanges tray_changes(dir / L"tray-test");
+    const auto timestamp = fs::last_write_time(reminders_file);
+    cache.set_cache(L"reminders", JsonArray(), 0);
+    fs::last_write_time(reminders_file, timestamp);
+    expect(WaitForSingleObject(tray_changes.event(), 5000) == WAIT_OBJECT_0 && tray_changes.take().tray,
+           L"S8: replacement with the same timestamp did not wake the reminder scheduler");
+    cache.set_cache(L"reminders", plan, 0);
 
     expect(tray_refresh_time(snapshot) == notification_time(L"2026-01-12T00:00"),
            L"R3W-4: did not schedule school term boundary");
@@ -296,6 +521,12 @@ void test_tray_state(const fs::path& dir) {
     rollback.deliver(due - 1, deliver);
     rollback.deliver(due, deliver);
     expect(delivered == 1, L"R3W-5: clock rollback repeated a delivered ID");
+    const auto new_plan = array({object({{L"id", str(L"class-2")}, {L"title", str(L"新计划")},
+        {L"body", str(L"教室")}, {L"at", str(L"2026-01-05T13:00:00")}})});
+    reminders.replace(new_plan);
+    rollback.replace(JsonArray());
+    reminders.deliver(due, [&](const auto&) { ++delivered; return true; });
+    expect(delivered == 1, L"S8: replaced reminders were delivered from stale memory");
     std::cout << "R3W-5 unavailable delivery, restart, and clock rollback\n";
 
     BalloonSlot balloon;

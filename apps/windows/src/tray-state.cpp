@@ -135,7 +135,9 @@ std::vector<ReminderPlan::Entry> ReminderPlan::parse_plan(const JsonArray& value
 }
 
 void ReminderPlan::restore(const IJsonValue& saved) {
+    basis_ = nil();
     if (saved.ValueType() == JsonValueType::Array) {
+        delivered_.clear();
         pending_ = parse_plan(saved.GetArray(), delivered_);
         return;
     }
@@ -144,44 +146,81 @@ void ReminderPlan::restore(const IJsonValue& saved) {
     for (const auto& id : data.GetNamedArray(L"delivered")) delivered.emplace(id.GetString());
     pending_ = parse_plan(data.GetNamedArray(L"pending"), delivered);
     delivered_ = std::move(delivered);
+    basis_ = data.GetNamedValue(L"basis", nil());
+}
+
+bool ReminderPlan::load(const IJsonValue& saved) {
+    try {
+        if (saved.ValueType() != JsonValueType::Null) {
+            restore(saved);
+            return true;
+        }
+    } catch (const HostError& error) {
+        OutputDebugStringW(error.message.c_str());
+    } catch (const winrt::hresult_error& error) {
+        OutputDebugStringW(error.message().c_str());
+    }
+    reset(generation_);
+    return false;
 }
 
 void ReminderPlan::reset(uint64_t generation) {
     pending_.clear();
     delivered_.clear();
+    basis_ = nil();
     retry_at_ = 0;
     generation_ = generation;
 }
 
-void ReminderPlan::save(const std::vector<Entry>& pending) {
+IJsonValue ReminderPlan::payload(const std::vector<Entry>& pending) const {
     JsonArray values, ids;
     for (const auto& entry : pending) values.Append(entry.item);
     for (const auto& id : delivered_) ids.Append(str(id));
-    cache_.set_cache(L"reminders", object({{L"pending", values}, {L"delivered", ids}}), generation_);
+    auto value = object({{L"pending", values}, {L"delivered", ids}});
+    if (basis_.ValueType() != JsonValueType::Null) value.Insert(L"basis", basis_);
+    return value;
 }
 
-void ReminderPlan::replace(const JsonArray& values) {
-    auto plan = parse_plan(values, delivered_);
-    save(plan);
-    pending_ = std::move(plan);
-    retry_at_ = 0;
+void ReminderPlan::replace(const JsonArray& values, std::optional<uint64_t> basis) {
+    const auto saved = cache_.use_cache(L"reminders", generation_, [&](const auto& current, const auto& save) {
+        load(current);
+        auto plan = parse_plan(values, delivered_);
+        basis_ = nil();
+        save(payload(plan));
+        pending_ = std::move(plan);
+        retry_at_ = 0;
+    }, basis);
+    require(saved, basis ? L"conflict" : L"io", L"本地存储已重置，旧托盘提醒未保存");
 }
 
-void ReminderPlan::deliver(uint64_t now, const std::function<bool(const JsonObject&)>& send) {
-    retry_at_ = 0;
-    while (!pending_.empty() && pending_.front().due <= now) {
-        const auto& entry = pending_.front();
-        if (now >= entry.due + delivery_window) {
+bool ReminderPlan::reconcile(const std::function<void()>& apply) {
+    bool present = false;
+    cache_.use_cache(L"reminders", generation_, [&](const auto& saved, const auto&) {
+        present = load(saved);
+        apply();
+    });
+    return present;
+}
+
+void ReminderPlan::deliver(uint64_t now, const std::function<bool(const JsonObject&)>& send,
+                           const std::function<void()>& rearm) {
+    cache_.use_cache(L"reminders", generation_, [&](const auto& saved, const auto& save) {
+        load(saved);
+        retry_at_ = 0;
+        while (!pending_.empty() && pending_.front().due <= now) {
+            const auto& entry = pending_.front();
+            if (now < entry.due + delivery_window) {
+                if (!send(entry.item)) {
+                    retry_at_ = std::min(now + retry_interval, entry.due + delivery_window);
+                    break;
+                }
+                delivered_.insert(entry.id);
+            }
             pending_.erase(pending_.begin());
-        } else if (delivered_.contains(entry.id) || send(entry.item)) {
-            delivered_.insert(entry.id);
-            pending_.erase(pending_.begin());
-        } else {
-            retry_at_ = std::min(now + retry_interval, entry.due + delivery_window);
-            break;
+            save(payload(pending_));
         }
-        save(pending_);
-    }
+        if (rearm) rearm();
+    });
 }
 
 uint64_t ReminderPlan::next(uint64_t now) const {

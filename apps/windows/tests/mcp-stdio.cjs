@@ -65,3 +65,48 @@ test('R4-4: MCP forwards requests to the core without starting the writable CLI'
   })));
   assert.deepEqual(calls.filter(op => !op.startsWith('stdio.')), ['store.get']);
 });
+
+test('S8: the Windows GUI and headless transports preserve basis and conflict', async () => {
+  const { createWebView2Host } = await import('../../../scripts/build-windows/webview2.ts');
+  const window = new EventTarget();
+  const webview = new EventTarget();
+  const calls = [];
+  const stale = { code: 'conflict', message: '存档已更新' };
+  const basis = 2 ** 32 + 7;
+  const snapshot = { v: 2 };
+  webview.postMessage = ({ id, op, args }) => {
+    calls.push([op, args]);
+    queueMicrotask(() => webview.dispatchEvent(new MessageEvent('message', {
+      data: { id, ok: false, error: stale },
+    })));
+  };
+  window.chrome = { webview };
+  await assert.rejects(createWebView2Host(window).widget.publish(snapshot, basis), stale);
+  assert.deepEqual(calls, [['widget.publish', [snapshot, basis]]]);
+
+  const { promise, resolve } = Promise.withResolvers();
+  let receive, outcome;
+  runInNewContext(readFileSync(path.join(__dirname, '../headless/stdio.js'), 'utf8'), {
+    chrome: { webview: {
+      addEventListener(_event, callback) { receive = callback; },
+      postMessage({ id, op, args }) {
+        if (op === 'notify.schedule') calls.push([op, args]);
+        if (op === 'stdio.exit') resolve(args[0]);
+        const data = op === 'notify.schedule'
+          ? { id, ok: false, error: stale }
+          : { id, ok: true, result: op === 'stdio.args' ? { argv: ['--help'] } : null };
+        queueMicrotask(() => receive({ data }));
+      },
+    } },
+    SuperJLUCore: { createSuperJLU: host => ({
+      cli: { async run() {
+        try { await host.notify.schedule([], basis); }
+        catch (error) { outcome = { code: error.code, message: error.message }; }
+        return 0;
+      } },
+    }) },
+  });
+  assert.equal(await promise, 0);
+  assert.deepEqual(outcome, stale);
+  assert.equal(JSON.stringify(calls.at(-1)), JSON.stringify(['notify.schedule', [[], basis]]));
+});

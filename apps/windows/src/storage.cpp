@@ -27,7 +27,20 @@ NTSTATUS test_crypto_status{};
 unsigned test_crypto_count{};
 DWORD test_completion_error{}, test_rearm_error{};
 bool test_zero_bytes{};
+DWORD test_credential_error{};
+std::wstring_view test_interrupt;
 #endif
+
+void recovery_checkpoint(std::wstring_view step) {
+#ifdef ATLAS_STORAGE_TESTS
+    if (test_interrupt == step) {
+        test_interrupt = {};
+        fail(L"test", L"中断存档恢复");
+    }
+#else
+    (void)step;
+#endif
+}
 
 void crypto(NTSTATUS status) {
     if (status < 0) throw CryptoUnavailable{{L"crypto",
@@ -57,8 +70,14 @@ using Credential = std::unique_ptr<CREDENTIALW, decltype(&CredFree)>;
 
 Credential credential_at(const std::wstring& target) {
     PCREDENTIALW raw = nullptr;
-    if (!CredReadW(target.c_str(), CRED_TYPE_GENERIC, 0, &raw)) {
-        const auto error = GetLastError();
+#ifdef ATLAS_STORAGE_TESTS
+    if (test_credential_error) SetLastError(test_credential_error);
+    const auto read = !test_credential_error && CredReadW(target.c_str(), CRED_TYPE_GENERIC, 0, &raw);
+#else
+    const auto read = CredReadW(target.c_str(), CRED_TYPE_GENERIC, 0, &raw);
+#endif
+    if (!read) {
+        const DWORD error = GetLastError();
         if (error != ERROR_NOT_FOUND)
             throw CryptoUnavailable{{L"crypto", L"读取 Windows 凭据失败（" + std::to_wstring(error) + L"）"}};
     }
@@ -283,8 +302,27 @@ std::string record_aad(std::wstring_view name, std::span<const BYTE> header) {
 
 constexpr wchar_t lock_file[] = L"storage.lock";
 constexpr wchar_t generation_file[] = L"storage-generation.json";
+constexpr wchar_t high_water_file[] = L"storage-generation.watermark";
+constexpr wchar_t migration_source_file[] = L"storage-msix-source";
+constexpr wchar_t forgotten_record[] = L"storage-forget.enc";
+constexpr wchar_t toast_history[] = L"storage-toast-history";
 constexpr unsigned sequence_bits = 32;
 constexpr uint64_t sequence_mask = (uint64_t{1} << sequence_bits) - 1;
+constexpr uint64_t max_generation = max_store_revision >> sequence_bits;
+
+std::optional<uint64_t> high_water(const fs::path& root) {
+    const auto data = read_file(root / high_water_file);
+    if (!data || data->size() != sizeof(uint64_t) * 2) return std::nullopt;
+    uint64_t stamp[2]{};
+    std::memcpy(stamp, data->data(), sizeof(stamp));
+    if (stamp[0] > max_generation || stamp[1] != ~stamp[0]) return std::nullopt;
+    return stamp[0];
+}
+
+void reserve_generation(const fs::path& root, uint64_t generation) {
+    const uint64_t stamp[]{generation, ~generation};
+    atomic_write(root / high_water_file, {reinterpret_cast<const BYTE*>(stamp), sizeof(stamp)});
+}
 
 class StorageLock {
 public:
@@ -332,26 +370,41 @@ struct Recovery {
     StorageReset notice;
     std::wstring phase = L"complete";
     std::wstring package_family;
+    bool rebase_records = false;
 
     uint64_t floor() const { return notice.generation << sequence_bits; }
     bool complete() const { return phase == L"complete"; }
 };
 
-Recovery read_recovery(const fs::path& root) {
-    if (const auto data = read_file(root / generation_file)) {
-        const auto fields = parse(std::string_view(reinterpret_cast<const char*>(data->data()), data->size())).GetObject();
+std::optional<Recovery> decode_recovery(const Bytes& data) {
+    JsonObject fields{nullptr};
+    try {
+        if (!JsonObject::TryParse(winrt::to_hstring(std::string_view(
+                reinterpret_cast<const char*>(data.data()), data.size())), fields)) return std::nullopt;
         const auto generation = fields.GetNamedNumber(L"generation");
-        require(generation >= 0 && generation <= static_cast<double>(max_store_revision >> sequence_bits) &&
-                generation == static_cast<uint64_t>(generation), L"crypto", L"存档代次无效");
+        if (!(generation >= 0 && generation <= static_cast<double>(max_generation)) ||
+                generation != static_cast<uint64_t>(generation)) return std::nullopt;
         Recovery recovery{{static_cast<uint64_t>(generation), std::wstring(fields.GetNamedString(L"reason")),
                           fields.GetNamedBoolean(L"pending")}, std::wstring(fields.GetNamedString(L"phase")),
-                          std::wstring(fields.GetNamedString(L"packageFamily", L""))};
-        require(recovery.phase == L"isolate" || recovery.phase == L"key" ||
-                recovery.phase == L"clear" || recovery.phase == L"msix-migrate" || recovery.complete(),
-                L"crypto", L"存档恢复阶段无效");
+                          std::wstring(fields.GetNamedString(L"packageFamily", L"")),
+                          fields.GetNamedBoolean(L"rebaseRecords", false)};
+        if (recovery.phase != L"isolate" && recovery.phase != L"key" &&
+                recovery.phase != L"clear" && recovery.phase != L"forget" &&
+                recovery.phase != L"msix-migrate" && !recovery.complete()) return std::nullopt;
         recovery.notice.complete = recovery.complete();
         return recovery;
+    } catch (const winrt::hresult_error&) {
+        return std::nullopt;
     }
+}
+
+Recovery read_recovery(const fs::path& root) {
+    if (const auto data = read_file(root / generation_file)) {
+        const auto recovery = decode_recovery(*data);
+        require(recovery.has_value(), L"crypto", L"存档状态无效");
+        return *recovery;
+    }
+    require(high_water(root).value_or(0) == 0, L"crypto", L"存档状态缺失");
     Recovery recovery;
     if (const auto data = read_file(root / reset_file)) {
         recovery.notice.reason.assign(data->begin(), data->end());
@@ -365,13 +418,18 @@ void save_recovery(const fs::path& root, const Recovery& recovery) {
                           {L"phase", str(recovery.phase)}, {L"reason", str(recovery.notice.reason)},
                           {L"pending", boolean(recovery.notice.pending)}});
     if (!recovery.package_family.empty()) fields.Insert(L"packageFamily", str(recovery.package_family));
+    if (recovery.rebase_records) fields.Insert(L"rebaseRecords", boolean(true));
     atomic_write(root / generation_file, utf8(fields));
 }
 
-fs::path msix_private_root(const fs::path& shared, std::wstring_view family) {
-    require(!family.empty() && family.find_first_not_of(
+bool valid_package_family(std::wstring_view family) {
+    return !family.empty() && family.find_first_not_of(
         L"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.") == family.npos &&
-        family != L"." && family != L"..", L"crypto", L"旧 MSIX 包标识无效");
+        family.back() != L'.';
+}
+
+fs::path msix_private_root(const fs::path& shared, std::wstring_view family) {
+    require(valid_package_family(family), L"crypto", L"旧 MSIX 包标识无效");
     return shared.parent_path().parent_path() / L"Packages" / family / L"LocalCache/Local/SuperJLU/Atlas";
 }
 
@@ -387,13 +445,18 @@ struct RevisionHeader {
     bool versioned;
 };
 
-std::optional<RevisionHeader> revision_header(const fs::path& path) {
+std::optional<RevisionHeader> revision_header(const fs::path& path, bool file_identity = false) {
     winrt::file_handle file(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
         nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
     if (!file) {
         const auto error = GetLastError();
         if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) return std::nullopt;
         fail(L"io", L"打开变更存档失败 (" + std::to_wstring(error) + L") " + path.native());
+    }
+    if (file_identity) {
+        BY_HANDLE_FILE_INFORMATION info{};
+        check_win(GetFileInformationByHandle(file.get(), &info), L"io", L"读取托盘缓存文件标识失败");
+        return RevisionHeader{(uint64_t{info.nFileIndexHigh} << 32) | info.nFileIndexLow, 0, false};
     }
     std::array<BYTE, header_size> header{};
     DWORD size = 0;
@@ -416,17 +479,38 @@ uint64_t next_generation(uint64_t generation, const std::vector<fs::path>& activ
         if (const auto header = revision_header(file); header && header->versioned && header->revision <= max_store_revision)
             generation = std::max(generation, header->revision >> sequence_bits);
     }
-    require(generation < (max_store_revision >> sequence_bits), L"io", L"存档代次已经用尽");
+    require(generation < max_generation, L"io", L"存档代次已经用尽");
     return generation + 1;
 }
 
 void prune_quarantine(const fs::path& root) {
     const auto quarantine = root / L"storage-quarantine";
-    if (!fs::exists(quarantine)) return;
     const auto cutoff = fs::file_time_type::clock::now() - std::chrono::hours(30 * 24);
-    for (const auto& batch : fs::directory_iterator(quarantine)) {
-        if (batch.last_write_time() <= cutoff) fs::remove_all(batch.path());
+    std::error_code error;
+    for (fs::directory_iterator it(quarantine, error), end; !error && it != end; it.increment(error)) {
+        std::error_code removal;
+        if (it->last_write_time(removal) <= cutoff && !removal) fs::remove_all(it->path(), removal);
+        if (removal) OutputDebugStringW(L"稍后重试清理过期存档隔离目录");
     }
+    if (error && error != std::errc::no_such_file_or_directory)
+        OutputDebugStringW(L"稍后重试扫描存档隔离目录");
+}
+
+void prune_write_temps(const fs::path& directory) {
+    std::error_code error;
+    for (fs::directory_iterator it(directory, error), end; !error && it != end; it.increment(error)) {
+        const auto name = it->path().filename().wstring();
+        const auto suffix = name.find(L'{');
+        if (suffix == name.npos || name.size() - suffix != 38 || name.back() != L'}' ||
+                !record_name(name.substr(0, suffix))) continue;
+        GUID guid{};
+        if (FAILED(CLSIDFromString(name.c_str() + suffix, &guid))) continue;
+        std::error_code removal;
+        fs::remove(it->path(), removal);
+        if (removal) OutputDebugStringW(L"稍后重试清理存档临时文件");
+    }
+    if (error && error != std::errc::no_such_file_or_directory)
+        OutputDebugStringW(L"稍后重试扫描存档临时文件");
 }
 }  // namespace
 
@@ -441,6 +525,9 @@ void set_storage_test_directory_status(DWORD completion, DWORD rearm, bool zero_
     test_rearm_error = rearm;
     test_zero_bytes = zero_bytes;
 }
+
+void set_storage_test_credential_error(DWORD error) { test_credential_error = error; }
+void set_storage_test_interrupt(std::wstring_view step) { test_interrupt = step; }
 #endif
 
 StoreChanges::StoreChanges(const fs::path& root)
@@ -511,7 +598,9 @@ StoreChange StoreChanges::take(bool notified) {
         const auto& change = *reinterpret_cast<const FILE_NOTIFY_INFORMATION*>(notices_.data() + at);
         const std::wstring_view path(change.FileName, change.FileNameLength / sizeof(wchar_t));
         if (path == generation_file || path == reset_file || path == L"store" ||
-                (path.starts_with(L"store\\") && record_name(path.substr(6)))) {
+                path == L"tray\\store" ||
+                (path.starts_with(L"store\\") && record_name(path.substr(6))) ||
+                (path.starts_with(L"tray\\store\\") && record_name(path.substr(11)))) {
             scan_pending_ = true;
             break;
         }
@@ -554,6 +643,18 @@ StoreChange StoreChanges::scan() {
         if (!current.contains(entry.first)) changed.names.insert(entry.first);
     }
     if (changed.reset) changed.names.insert(L"core_state");
+    std::map<std::wstring, Stamp> tray;
+    for (const auto* name : {L"snapshot", L"reminders"}) {
+        try {
+            if (const auto stamp = revision_header(
+                    directory_ / L"tray/store" / (std::wstring(L"v-") + name + L".enc"), true))
+                tray.emplace(name, Stamp{stamp->revision, stamp->writer});
+        } catch (const HostError& error) {
+            OutputDebugStringW(error.message.c_str());
+        }
+    }
+    changed.tray = tray != known_tray_ || changed.reset.has_value();
+    known_tray_ = std::move(tray);
     known_ = std::move(current);
     generation_ = recovery.notice.generation;
     complete_ = true;
@@ -561,9 +662,13 @@ StoreChange StoreChanges::scan() {
 }
 
 Key Storage::master_key() const {
-    if (auto key = read_credential(service_)) return *key;
-    require(encrypted_files(root_ / L"store").empty() && encrypted_files(root_ / L"tray/store").empty(),
-            L"crypto", L"找不到存档绑定的 Windows 主密钥，请重新启动 SuperJLU");
+    try {
+        if (auto key = read_credential(service_)) return *key;
+    } catch (const InvalidCredential&) {
+        if (!encrypted_files(root_ / L"store").empty()) throw;
+    }
+    require(encrypted_files(root_ / L"store").empty(), L"crypto",
+            L"找不到存档绑定的 Windows 主密钥，请重新启动 SuperJLU");
     Key key{};
     random_bytes(key);
     write_credential(service_, key);
@@ -578,7 +683,7 @@ fs::path Storage::record(std::wstring_view name, bool secret) const {
 }
 
 StoreRecord Storage::read_record(std::wstring_view name, const std::optional<Key>& key,
-                                 uint64_t floor, bool cache) const {
+                                 uint64_t floor, bool cache, bool rebase) const {
     const auto path = record(name, true);
     const auto data = read_file(cache ? root_ / L"tray/store" / path.filename() : path);
     if (!data) return {nil(), floor, 0, false};
@@ -596,6 +701,8 @@ StoreRecord Storage::read_record(std::wstring_view name, const std::optional<Key
         encrypted = bytes.subspan(header_size);
     }
     const auto plain = decrypt(*key, aad, encrypted);
+    if (rebase && result.revision && result.revision < floor)
+        result.revision = floor + std::max<uint64_t>(1, result.revision & sequence_mask);
     require(result.revision > floor && result.revision <= (floor ? floor + sequence_mask : max_store_revision) &&
             (encrypted.size() == bytes.size() || bytes[header_size - 1] <= 1),
             L"crypto", L"存档修订头无效");
@@ -607,11 +714,17 @@ StoreRecord Storage::read_record(std::wstring_view name, const std::optional<Key
     return result;
 }
 
+StoreRecord Storage::read_record(std::wstring_view name, uint64_t floor, bool cache, bool rebase) const {
+    const auto path = record(name, true);
+    if (!fs::exists(cache ? root_ / L"tray/store" / path.filename() : path)) return {nil(), floor};
+    return read_record(name, read_credential(service_), floor, cache, rebase);
+}
+
 StoreRecord Storage::get_versioned(std::wstring_view name, StorageReset* reset) const {
     return storage_read(root_, read_only_, [&] {
         const auto recovery = writable_archive(root_);
         if (reset) *reset = recovery.notice;
-        return read_record(name, read_credential(service_), recovery.floor());
+        return read_record(name, recovery.floor(), false, recovery.rebase_records);
     });
 }
 
@@ -625,12 +738,37 @@ std::optional<uint64_t> Storage::commit(std::wstring_view name, std::optional<ui
                                         const IJsonValue& value, bool present) {
     const StorageLock lock(root_);
     auto recovery = writable_archive(root_);
-    const auto current_key = read_credential(service_);
-    const auto current = read_record(name, current_key, recovery.floor());
+    const auto path = record(name, true);
+    const auto current_key = fs::exists(path) ? read_credential(service_) : std::nullopt;
+    const auto current = read_record(name, current_key, recovery.floor(), false, recovery.rebase_records);
     if (expected && *expected != current.revision) return std::nullopt;
     const auto limit = recovery.notice.generation ? recovery.floor() + sequence_mask : max_store_revision;
     require(current.revision < limit, L"io", L"存档修订号已经用尽");
-    const auto revision = current.revision + 1;
+    bool forget = false;
+    IJsonValue notice = nil();
+    if (name == L"core_state" && value.ValueType() == JsonValueType::Object) {
+        const auto archive = value.GetObject();
+        const auto credentials = archive.GetNamedValue(L"credentialRevisions", nil());
+        if (credentials.ValueType() == JsonValueType::Object) {
+            const auto before = current.value.ValueType() == JsonValueType::Object ?
+                current.value.GetObject().GetNamedObject(L"credentialRevisions", JsonObject{}) : JsonObject{};
+            for (const auto& entry : credentials.GetObject()) {
+                if (entry.Value().Stringify() != before.GetNamedValue(entry.Key(), nil()).Stringify()) {
+                    forget = true;
+                    break;
+                }
+            }
+        }
+        notice = archive.GetNamedValue(L"storageReset", nil());
+    }
+    if (forget) {
+        recovery.notice.generation = next_generation(
+            std::max(recovery.notice.generation, high_water(root_).value_or(0)), encrypted_files(root_ / L"store"));
+        recovery.rebase_records = true;
+        recovery.phase = L"forget";
+        if (!recovery.notice.pending) recovery.notice.reason.clear();
+    }
+    const auto revision = forget ? recovery.floor() + 1 : current.revision + 1;
     const auto writer = GetCurrentProcessId();
     Bytes data(version_magic.begin(), version_magic.end());
     const auto* rev_bytes = reinterpret_cast<const BYTE*>(&revision);
@@ -644,36 +782,20 @@ std::optional<uint64_t> Storage::commit(std::wstring_view name, std::optional<ui
         {reinterpret_cast<const BYTE*>(plain.data()), plain.size()});
     data.insert(data.end(), encrypted.begin(), encrypted.end());
 
-    IJsonValue notice = nil();
-    if (name == L"core_state") {
-        if (!present) {
-            fs::remove_all(root_ / L"storage-quarantine");
-        } else if (value.ValueType() == JsonValueType::Object) {
-            const auto archive = value.GetObject();
-            const auto prior = current.value.ValueType() == JsonValueType::Object ?
-                current.value.GetObject().GetNamedValue(L"credentialRevisions", nil()) : IJsonValue(nil());
-            // The core changes these revisions when it forgets a saved account.
-            const auto credentials = archive.GetNamedValue(L"credentialRevisions", nil());
-            if (credentials.ValueType() == JsonValueType::Object) {
-                const auto before = prior.ValueType() == JsonValueType::Object ? prior.GetObject() : JsonObject{};
-                for (const auto& entry : credentials.GetObject()) {
-                    if (entry.Value().Stringify() != before.GetNamedValue(entry.Key(), nil()).Stringify()) {
-                        fs::remove_all(root_ / L"storage-quarantine");
-                        break;
-                    }
-                }
-            }
-            notice = archive.GetNamedValue(L"storageReset", nil());
-        }
+    const bool acknowledge = recovery.notice.pending && notice.ValueType() == JsonValueType::Object &&
+        notice.GetObject().GetNamedString(L"reason", L"") == std::wstring_view(recovery.notice.reason);
+    if (acknowledge) {
+        recovery.notice.pending = false;
     }
-    atomic_write(record(name, true), data);
-    if (recovery.notice.pending && notice.ValueType() == JsonValueType::Object &&
-            notice.GetObject().GetNamedString(L"reason", L"") == std::wstring_view(recovery.notice.reason)) {
-        if (fs::exists(root_ / generation_file)) {
-            recovery.notice.pending = false;
-            save_recovery(root_, recovery);
-        } else {
-            fs::remove(root_ / reset_file);
+    if (forget) {
+        atomic_write(root_ / forgotten_record, data);
+        save_recovery(root_, recovery);
+        finish_recovery();
+    } else {
+        atomic_write(path, data);
+        if (acknowledge) {
+            if (fs::exists(root_ / generation_file)) save_recovery(root_, recovery);
+            else fs::remove(root_ / reset_file);
         }
     }
     return revision;
@@ -697,10 +819,11 @@ JsonArray Storage::list(StorageReset* reset) const {
         const auto recovery = writable_archive(root_);
         if (reset) *reset = recovery.notice;
         std::vector<std::wstring> names;
-        const auto key = read_credential(service_);
-        for (const auto& file : encrypted_files(root_ / L"store")) {
+        const auto files = encrypted_files(root_ / L"store");
+        const auto key = files.empty() ? std::nullopt : read_credential(service_);
+        for (const auto& file : files) {
             const auto name = record_name(file).value();
-            if (read_record(name, key, recovery.floor()).present) names.push_back(name);
+            if (read_record(name, key, recovery.floor(), false, recovery.rebase_records).present) names.push_back(name);
         }
         std::sort(names.begin(), names.end());
         JsonArray result;
@@ -712,17 +835,85 @@ JsonArray Storage::list(StorageReset* reset) const {
 IJsonValue Storage::get_cache(std::wstring_view name) const {
     const StorageLock lock(root_);
     writable_archive(root_);
-    return read_record(name, read_credential(service_), 0, true).value;
+    return read_record(name, 0, true).value;
 }
 
-void Storage::set_cache(std::wstring_view name, const IJsonValue& value, uint64_t generation) {
-    const StorageLock lock(root_);
-    const auto recovery = writable_archive(root_);
-    require(recovery.notice.generation == generation, L"io", L"本地存储已重置，旧托盘数据未保存");
-    const auto plain = utf8(value);
+void Storage::check_basis(std::optional<uint64_t> basis, uint64_t floor, bool rebase) const {
+    if (basis && read_record(L"core_state", floor, false, rebase).revision != *basis)
+        fail(L"conflict", L"存档已更新，请重新发布托盘数据");
+}
+
+void Storage::write_cache(std::wstring_view name, const IJsonValue& value, std::optional<uint64_t> basis) const {
+    IJsonValue payload = value;
+    if (basis) {
+        auto fields = JsonObject::Parse(value.Stringify());
+        fields.Insert(L"basis", num(static_cast<double>(*basis)));
+        payload = fields;
+    }
+    const auto plain = utf8(payload);
     atomic_write(root_ / L"tray/store" / record(name, true).filename(),
         encrypt(master_key(), random_nonce(), winrt::to_string(name),
             {reinterpret_cast<const BYTE*>(plain.data()), plain.size()}));
+}
+
+void Storage::set_cache(std::wstring_view name, const IJsonValue& value, uint64_t generation,
+                        std::optional<uint64_t> basis) {
+    const StorageLock lock(root_);
+    const auto recovery = read_recovery(root_);
+    require(recovery.complete() && (basis || recovery.notice.generation == generation), basis ? L"conflict" : L"io",
+            L"本地存储已重置，旧托盘数据未保存");
+    check_basis(basis, recovery.floor(), recovery.rebase_records);
+    write_cache(name, value, basis);
+}
+
+bool Storage::use_cache(std::wstring_view name, uint64_t generation,
+                        const std::function<void(const IJsonValue&, const CacheSave&)>& action,
+                        std::optional<uint64_t> basis) {
+    const StorageLock lock(root_);
+    const auto recovery = read_recovery(root_);
+    if (!recovery.complete() || (!basis && recovery.notice.generation != generation)) return false;
+    check_basis(basis, recovery.floor(), recovery.rebase_records);
+    IJsonValue saved = nil();
+    try {
+        saved = read_record(name, 0, true).value;
+    } catch (const HostError& error) {
+        OutputDebugStringW(error.message.c_str());
+    } catch (const winrt::hresult_error& error) {
+        OutputDebugStringW(error.message().c_str());
+    }
+    action(saved, [&](const auto& value) { write_cache(name, value, basis); });
+    return true;
+}
+
+bool Storage::while_current(uint64_t generation, const std::function<void()>& action) {
+    const StorageLock lock(root_);
+    const auto recovery = read_recovery(root_);
+    if (!recovery.complete() || recovery.notice.generation != generation) return false;
+    action();
+    return true;
+}
+
+void Storage::remember_toast(uint64_t generation, std::wstring_view tag) {
+    atomic_write(root_ / toast_history / std::to_wstring(generation) / tag, "");
+}
+
+void Storage::revoke_toasts(const std::function<void(std::wstring_view)>& remove) {
+    const StorageLock lock(root_);
+    const auto generation = std::to_wstring(read_recovery(root_).notice.generation);
+    const auto history = root_ / toast_history;
+    if (!fs::exists(history)) return;
+    for (const auto& batch : fs::directory_iterator(history)) {
+        if (batch.path().filename() == generation) continue;
+        for (const auto& tag : fs::directory_iterator(batch.path())) {
+            const auto name = tag.path().filename().wstring();
+            if (name.size() == 38) {
+                remove(name);
+                recovery_checkpoint(L"revoke-toast");
+            }
+            fs::remove(tag.path());
+        }
+        fs::remove(batch.path());
+    }
 }
 
 void Storage::begin_msix_migration(std::wstring_view family) {
@@ -734,27 +925,29 @@ void Storage::begin_msix_migration(std::wstring_view family) {
     const Storage private_store(source, {}, service_, legacy_key_service_, true);
     const auto key = read_credential(service_);
     for (const auto& file : active)
-        private_store.read_record(*record_name(file), key, recovery.floor());
-    for (const auto& file : encrypted_files(source / L"tray/store"))
-        private_store.read_record(*record_name(file), key, 0, true);
+        private_store.read_record(*record_name(file), key, recovery.floor(), false, recovery.rebase_records);
     recovery.phase = L"msix-migrate";
     recovery.package_family = family;
+    atomic_write(root_ / migration_source_file, winrt::to_string(family));
     save_recovery(root_, recovery);
 }
 
 void Storage::recover(std::wstring_view package_family) {
     const StorageLock lock(root_);
     auto recovery = read_recovery(root_);
+    prune_write_temps(root_ / L"store");
+    prune_write_temps(root_ / L"tray/store");
+    if (recovery.notice.generation > high_water(root_).value_or(0))
+        reserve_generation(root_, recovery.notice.generation);
     if (recovery.complete() && !package_family.empty() && !fs::exists(root_ / generation_file) &&
             !recovery.notice.pending && !fs::exists(root_ / L"storage-quarantine") &&
-            encrypted_files(root_ / L"store").empty() && encrypted_files(root_ / L"tray/store").empty()) {
+            encrypted_files(root_ / L"store").empty()) {
         begin_msix_migration(package_family);
         recovery = read_recovery(root_);
     }
     if (recovery.complete()) {
         const auto active = encrypted_files(root_ / L"store");
-        const auto cached = encrypted_files(root_ / L"tray/store");
-        if (active.empty() && cached.empty()) {
+        if (active.empty()) {
             prune_quarantine(root_);
             return;
         }
@@ -769,7 +962,8 @@ void Storage::recover(std::wstring_view package_family) {
             reason = L"key-missing";
         } else {
             try {
-                for (const auto& file : active) read_record(record_name(file).value(), key, recovery.floor());
+                for (const auto& file : active)
+                    read_record(record_name(file).value(), key, recovery.floor(), false, recovery.rebase_records);
             } catch (const AuthenticationFailed&) {
                 reason = L"corrupt";
             }
@@ -779,7 +973,8 @@ void Storage::recover(std::wstring_view package_family) {
             return;
         }
 
-        recovery = {{next_generation(recovery.notice.generation, active), std::move(reason), true}, L"isolate"};
+        recovery = {{next_generation(std::max(recovery.notice.generation, high_water(root_).value_or(0)), active),
+                     std::move(reason), true}, L"isolate", recovery.package_family};
         save_recovery(root_, recovery);
     }
     finish_recovery();
@@ -788,22 +983,40 @@ void Storage::recover(std::wstring_view package_family) {
 
 void Storage::finish_recovery() {
     auto recovery = read_recovery(root_);
+    if (recovery.notice.generation > high_water(root_).value_or(0))
+        reserve_generation(root_, recovery.notice.generation);
     if (recovery.phase == L"msix-migrate") {
+        recovery_checkpoint(L"msix-migrate");
         const auto source = msix_private_root(root_, recovery.package_family);
         const StorageLock source_lock(source, true);
-        const auto move = [&](const fs::path& relative) {
+        const auto migrate_records = [&](const fs::path& relative, DWORD flags = 0) {
+            const auto paths = encrypted_files(source / relative);
+            if (paths.empty()) return;
+            const auto to = root_ / relative;
+            fs::create_directories(to);
+            for (const auto& from : paths) move_file(from, to / from.filename(), flags);
+        };
+        const auto move_directory = [&](const fs::path& relative) {
             const auto from = source / relative;
             if (!fs::exists(from)) return;
             const auto to = root_ / relative;
             fs::create_directories(to.parent_path());
-            fs::remove(to); // If present, only an empty directory is replaced.
+            if (fs::exists(to)) return;
             move_file(from, to, 0);
         };
-        move(L"store");
-        move(L"tray/store");
-        move(L"storage-quarantine");
-        if (!fs::exists(root_ / L"prefs")) move(L"prefs");
-        recovery.package_family.clear();
+        migrate_records(L"store");
+        recovery_checkpoint(L"msix-store");
+        try {
+            migrate_records(L"tray/store", MOVEFILE_REPLACE_EXISTING);
+        } catch (const HostError& error) {
+            OutputDebugStringW(error.message.c_str());
+        } catch (const fs::filesystem_error& error) {
+            OutputDebugStringA(error.what());
+        }
+        recovery_checkpoint(L"msix-cache");
+        move_directory(L"storage-quarantine");
+        recovery_checkpoint(L"msix-quarantine");
+        move_directory(L"prefs");
     }
     if (recovery.phase == L"isolate") {
         const auto batch = root_ / L"storage-quarantine" / std::to_wstring(recovery.notice.generation);
@@ -815,39 +1028,87 @@ void Storage::finish_recovery() {
             move_file(source, target, 0);
         };
         move(L"store");
+        recovery_checkpoint(L"isolate-store");
         move(L"tray/store");
+        recovery_checkpoint(L"isolate-cache");
         recovery.phase = L"key";
         save_recovery(root_, recovery);
     }
     if (recovery.phase == L"key" && recovery.notice.reason == L"key-missing") master_key();
-    if (recovery.phase == L"clear") {
-        fs::remove_all(root_ / L"store");
-        fs::remove_all(root_ / L"tray/store");
-        fs::remove_all(root_ / L"storage-quarantine");
-        fs::remove(root_ / reset_file);
-        try {
-            read_credential(service_);
-        } catch (const InvalidCredential&) {
-            Key key{};
-            random_bytes(key);
-            write_credential(service_, key);
+    if (recovery.phase == L"clear" || recovery.phase == L"forget") {
+        const auto erase = [](const fs::path& base, std::wstring_view path, std::wstring_view step) {
+            fs::remove_all(base / path);
+            recovery_checkpoint(step);
+        };
+        if (recovery.phase == L"clear") {
+            erase(root_, L"store", L"clear-store");
+            erase(root_, forgotten_record, L"clear-staged");
+            erase(root_, reset_file, L"clear-notice");
+        } else if (fs::exists(root_ / forgotten_record)) {
+            move_file(root_ / forgotten_record, record(L"core_state", true), MOVEFILE_REPLACE_EXISTING);
+            recovery_checkpoint(L"forget-commit");
+        }
+        erase(root_, L"tray/store", L"clear-cache");
+        erase(root_, L"storage-quarantine", L"clear-quarantine");
+        if (!recovery.package_family.empty()) {
+            const auto source = msix_private_root(root_, recovery.package_family);
+            const StorageLock source_lock(source, true);
+            if (recovery.phase == L"clear") {
+                erase(source, L"store", L"clear-private-store");
+                erase(source, forgotten_record, L"clear-private-staged");
+                erase(source, reset_file, L"clear-private-notice");
+            }
+            erase(source, L"tray/store", L"clear-private-cache");
+            erase(source, L"storage-quarantine", L"clear-private-quarantine");
         }
     }
     recovery.phase = L"complete";
     save_recovery(root_, recovery);
 }
 
-void Storage::clear_for_user() {
+void Storage::clear_for_user(std::wstring_view package_family) {
     const StorageLock lock(root_);
-    const auto previous = read_recovery(root_);
-    const auto generation = next_generation(previous.notice.generation, encrypted_files(root_ / L"store"));
-    save_recovery(root_, {{generation, L"", false}, L"clear"});
+    const auto metadata = read_file(root_ / generation_file);
+    const auto previous = metadata ? decode_recovery(*metadata) : std::nullopt;
+    if (previous && previous->phase == L"clear") {
+        finish_recovery();
+        return;
+    }
+    std::wstring family(package_family);
+    if (previous && valid_package_family(previous->package_family)) family = previous->package_family;
+    if (family.empty()) {
+        if (const auto source = read_file(root_ / migration_source_file)) {
+            const std::wstring saved(source->begin(), source->end());
+            if (valid_package_family(saved)) family = saved;
+        }
+    }
+    const auto water = high_water(root_);
+    auto known = std::max(previous ? previous->notice.generation : 0, water.value_or(0));
+    if (!family.empty()) {
+        const auto source = msix_private_root(root_, family);
+        const StorageLock source_lock(source, true);
+        known = std::max(known, high_water(source).value_or(0));
+        if (const auto state = read_file(source / generation_file)) {
+            if (const auto private_state = decode_recovery(*state))
+                known = std::max(known, private_state->notice.generation);
+        }
+    }
+    // Upgrades without a watermark can still recover the generation from old record headers.
+    const auto generation = next_generation(known, water || previous ? std::vector<fs::path>{} :
+                                                                encrypted_files(root_ / L"store"));
+    if (metadata && !previous) atomic_write(root_ / L"storage-generation.invalid", *metadata);
+    save_recovery(root_, {{generation, L"", false}, L"clear", std::move(family)});
+    recovery_checkpoint(L"clear-intent");
     finish_recovery();
 }
 
 void Storage::expire_quarantine() {
     const StorageLock lock(root_);
-    if (read_recovery(root_).complete()) prune_quarantine(root_);
+    if (read_recovery(root_).complete()) {
+        prune_quarantine(root_);
+        prune_write_temps(root_ / L"store");
+        prune_write_temps(root_ / L"tray/store");
+    }
 }
 
 StorageReset Storage::reset_state() const {
