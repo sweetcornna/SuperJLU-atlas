@@ -39,6 +39,9 @@ export async function open(browser, base, opts = {}, ctxOpts = VIEW.desktop) {
   page.on('console', m => { if (m.type() === 'error') diag.errors.push(m.text()); });
   page.on('pageerror', e => diag.errors.push('pageerror: ' + e.message));
   page.on('request', r => { const u = r.url(); if (!u.startsWith(base) && !/^(data|blob|about):/.test(u)) diag.external.push(u); });
+  // fake：FakeApp 的场景开关（globalThis.__SJ_FAKE__，见 src/fake/index.ts）；clock：用 Playwright 假时钟从这个时刻起走（url 里不要再带 now）
+  if (opts.fake) await page.addInitScript(k => { globalThis.__SJ_FAKE__ = k; }, opts.fake);
+  if (opts.clock) await page.clock.install({ time: new Date(opts.clock) });
   await page.addInitScript(() => {
     window.__csp = [];
     document.addEventListener('securitypolicyviolation', e => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI), true);
