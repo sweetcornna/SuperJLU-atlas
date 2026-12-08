@@ -20,7 +20,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install test tools
-        run: python -m pip install cryptography keyring==25.7.0
+        run: python -m pip install cryptography keyring==25.7.0 psutil
       - name: Build smoke executable
         id: build
         run: |

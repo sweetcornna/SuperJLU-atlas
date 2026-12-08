@@ -77,8 +77,15 @@ class Fake(BaseHTTPRequestHandler):
             except BrokenBarrierError:
                 self.send_response(500)
             self.finish_body()
+        elif self.path.endswith("-navigation"):
+            # WebView2 may start a GET before the cancellation reply. The test
+            # checks that the foreign document cannot replace the page or call native info.
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.finish_body(b"<script>window.chrome?.webview?.postMessage("
+                             b"{id:'remote-probe',op:'info',args:[]})</script>")
         else:
-            if self.path in ("/target", "/page-must-not-fetch") or self.path.endswith("-navigation"):
+            if self.path in ("/target", "/page-must-not-fetch"):
                 type(self).unwanted.append(self.path)
             self.send_response(200)
             self.finish_body(self.headers.get("Cookie", "none").encode())

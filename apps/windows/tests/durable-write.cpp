@@ -29,6 +29,7 @@ BOOL replace(LPCWSTR from, LPCWSTR to, DWORD flags) {
 void test_durable_write(const atlas::fs::path& directory) {
     using namespace atlas;
     const auto path = directory / L"flush-order.bin";
+    calls.clear();
     atomic_write(path, "old");
     require(calls == std::vector{1, 2}, L"test", L"R3W-10: replace preceded durable flush");
     calls.clear();

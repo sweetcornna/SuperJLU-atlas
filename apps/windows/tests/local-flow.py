@@ -2,6 +2,8 @@
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import base64
+import ctypes
+from ctypes import wintypes
 import json
 import os
 from pathlib import Path
@@ -15,6 +17,7 @@ from uuid import uuid4
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from keyring import set_keyring
 from keyring.backends.Windows import WinVaultKeyring
+import psutil
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from jlu_toolkit import core, jwxt, oa_subscribe, secure_store, ui
@@ -93,8 +96,19 @@ def run(exe, base, backend):
     def gui(mode):
         return subprocess.Popen([exe, "--local-test", root, mode])
 
+    def wait_webview():
+        profile = "--user-data-dir=" + str(root / "webview2")
+        browsers = []
+        for item in psutil.process_iter(["name", "cmdline"]):
+            if item.info["name"] == "msedgewebview2.exe" and profile in (item.info["cmdline"] or ()):
+                browsers.append(item)
+        _, remaining = psutil.wait_procs(browsers, timeout=10)
+        assert not remaining, "Test WebView2 processes did not exit"
+
     def finish(app, timeout=40):
-        assert app.wait(timeout=timeout) == 0, (
+        exit_code = app.wait(timeout=timeout)
+        wait_webview()
+        assert exit_code == 0, (
             (root / "self-test.json").read_text(encoding="utf-8") if (root / "self-test.json").exists()
             else (root / "error.txt").read_text(encoding="utf-8") if (root / "error.txt").exists() else None
         )
@@ -141,6 +155,11 @@ def run(exe, base, backend):
     snapshots = root / "tray/store/v-snapshot.enc"
     reminders = root / "tray/store/v-reminders.enc"
     intact = read_record(snapshots, key, "snapshot")
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    user.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+    user.FindWindowW.restype = wintypes.HWND
+    user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
     for mode in ("term", "coverage", "damaged"):
         stale = dict(intact)
         now = datetime.now(timezone(timedelta(hours=8)))
@@ -164,8 +183,16 @@ def run(exe, base, backend):
             assert read_record(snapshots, key, "snapshot")["generatedAt"] >= str(now.date()), mode
             assert isinstance(read_record(reminders, key, "reminders")["pending"], list), mode
         finally:
-            app.kill()
-            app.wait()
+            window = user.FindWindowW("SuperJLU.Atlas.TestWindow", None)
+            pid = wintypes.DWORD()
+            user.GetWindowThreadProcessId(window, ctypes.byref(pid))
+            if pid.value == app.pid:
+                user.PostMessageW(window, 0x0010, 0, 1)  # WM_CLOSE, quit this fixture instance
+                app.wait(timeout=10)
+            elif app.poll() is None:
+                app.kill()
+                app.wait()
+            wait_webview()
     print("PASS R3W-2/4 hidden local core renewed both caches after term boundary, coverage expiry and tampering",
           flush=True)
 

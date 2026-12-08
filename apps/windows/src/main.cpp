@@ -447,13 +447,14 @@ private:
                     const std::wstring_view url(acquired);
                     const bool allowed = url.starts_with(origin) ||
                         (frame && (url == L"about:blank" || url == L"about:srcdoc"));
-                    if (!allowed) {
+                    const auto cancelled = args->put_Cancel(!allowed);
+                    if (SUCCEEDED(cancelled) && !allowed) {
                         BOOL redirected = FALSE;
                         if constexpr (debug_build) winrt::check_hresult(args->get_IsRedirected(&redirected));
                         external_navigation(url, redirected ? L"redirect" : frame ? L"frame" : L"main");
                     }
                     CoTaskMemFree(acquired);
-                    return args->put_Cancel(!allowed);
+                    return cancelled;
                 });
         };
         winrt::check_hresult(web_->add_NavigationStarting(navigation(false).Get(), &token));

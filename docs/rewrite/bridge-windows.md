@@ -84,7 +84,7 @@ apps/windows/packaging/package.ps1 -Exe build/windows-release/Release/superjlu.e
 Windows Actions 运行原生测试、WebView2 桥接自测、真实核心模拟器验收与内存启动对照，并上传截图和测试结果。浏览器参数对照以不同文件名启动同一 EXE，通过 runner 的机器策略给该文件配置实验参数，并从 WebView2 实际命令行记录生效项。
 
 ```powershell
-python -m pip install cryptography keyring==25.7.0
+python -m pip install cryptography keyring==25.7.0 psutil
 cmake -S apps/windows -B build/windows-debug-bridge -A x64 -DATLAS_DEBUG_BRIDGE=ON
 cmake --build build/windows-debug-bridge --config Release --parallel
 ctest --test-dir build/windows-debug-bridge -C Release --output-on-failure
