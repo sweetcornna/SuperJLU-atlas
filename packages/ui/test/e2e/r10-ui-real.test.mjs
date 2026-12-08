@@ -63,3 +63,26 @@ test('UI10-3（真实核心）导入旧版改教室的备份、教务已更新�
   assert.doesNotMatch(await b.innerText(), /暂未生效|没有导入/);
   assert.deepEqual(errors, []);
 });
+
+// core-B6：图形端导出日历时，缺节次时间的课（如第 15–16 节，超出作息表）被静默跳过。导出后要告诉用户哪些课没写进日历。
+test('core-B6（真实核心）导出日历：缺上课时间的课不写入，但提示用户课名', async t => {
+  const { page, errors } = await open(t);
+  await page.evaluate(async () => {
+    const { host, app } = window.__sj;
+    const cur = await host.store.get('core_state');
+    cur.active.schoolSlots.push({ id: 'late', name: '夜间研讨', weekday: 3, periods: [15, 16], weeks: [8], teacher: '', place: '', color: 'c1', source: 'school' });
+    await host.store.set('core_state', cur);
+    await app.init();
+    window.__saved = [];
+    host.file.save = async f => { window.__saved.push(f); return 'saved'; };
+  });
+  await page.locator('.side-item[data-tab="more"]').click();
+  await page.getByRole('button', { name: /导出到日历/ }).click();
+  await page.waitForFunction(() => window.__saved.length === 1);
+  const ics = Buffer.from(await page.evaluate(() => window.__saved[0].data), 'base64').toString('utf8');
+  assert.match(ics, /SUMMARY:原课名/);
+  assert.doesNotMatch(ics, /夜间研讨/);
+  await page.locator('.toast', { hasText: '夜间研讨' }).waitFor({ timeout: 3000 });
+  assert.match(await page.locator('.toast', { hasText: '夜间研讨' }).innerText(), /没有上课时间.*未写入日历/);
+  assert.deepEqual(errors, []);
+});

@@ -11,7 +11,7 @@ import { PageHeader, IconButton, Button, Card, EmptyState, Skeleton, Banner, Pro
 import { WeekGrid } from './WeekGrid.tsx';
 import type { FormInit } from './CourseSheets.tsx';
 import { clampWeek, maxPeriod, nowInfo, weekCount, weekDates, weekOfDate } from './logic.ts';
-import { safeFileName } from '../../app/files.ts';
+import { safeFileName, icsSkippedNote } from '../../app/files.ts';
 
 // 课程详情 / 添加修改表单只在点课块或「添加」时才需要：按需加载，不进首屏（UI4-P2-4，约 2.5 KB br）
 const sheets = () => import('./CourseSheets.tsx');
@@ -144,9 +144,11 @@ export default function SchedulePage({ active }: PageProps) {
     else if (v === 'adj') { const on = !st.prefs.applyAdjustments; await app.settings.set('applyAdjustments', on); toast(on ? '已开启，调课会显示在课表上' : '已关闭，课表按教务原始安排显示'); }
     else if (v === 'ics') {
       try {
-        const ics = app.schedule.exportIcs({ reminderMinutes: st.prefs.classReminderMinutes ?? 0 }); // 关 = 0（省略时核心默认 15 分钟，C8-6）
+        const skipped: string[] = [];
+        const ics = app.schedule.exportIcs({ reminderMinutes: st.prefs.classReminderMinutes ?? 0, onSkipped: s => skipped.push(s.name) }); // 关 = 0（省略时核心默认 15 分钟，C8-6）
         const r = await ctx.host.file.save({ name: safeFileName('SuperJLU-' + (cal?.termId ?? '课表'), 'ics'), mime: 'text/calendar', data: btoa(unescape(encodeURIComponent(ics))) });
-        if (r !== 'cancelled') toast(r === 'shared' ? '已打开分享' : '已导出日历文件', { kind: 'ok' });
+        const note = icsSkippedNote(skipped); // core-B6：缺上课时间的课不写入日历，要说出来
+        if (r !== 'cancelled') toast(note ?? (r === 'shared' ? '已打开分享' : '已导出日历文件'), note ? { ms: 8000 } : { kind: 'ok' });
       } catch (e) { toast(errorText(e), { kind: 'error' }); }
     }
   };

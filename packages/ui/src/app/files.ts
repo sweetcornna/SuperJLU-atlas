@@ -27,3 +27,10 @@ export function safeFileName(name: string, ext: string, max = 80): string {
   if (WIN_RESERVED.test(s)) s += '-';
   return s + '.' + ext.replace(/[^a-z0-9]/gi, '');
 }
+
+/** core-B6：导出日历时核心跳过的课（没有上课时间，如超出作息表的节次）→ 提示文案；没有跳过返回 null。 */
+export function icsSkippedNote(names: string[]): string | null {
+  if (!names.length) return null;
+  const u = [...new Set(names)];
+  return `已导出日历；${names.length} 节课没有上课时间，未写入日历：${u.slice(0, 3).join('、')}${u[3] ? ' 等' : ''}`;
+}

@@ -9,6 +9,7 @@ import { lookupRoute } from '../../app/router.ts';
 import { textSize, setTextSize } from '../../app/fontScale.ts';
 import { TEXT_SIZES } from '../../app/textScale.ts';
 import { toast } from '../../app/toast.ts';
+import { icsSkippedNote } from '../../app/files.ts';
 import type { PageProps } from '../../app/tabs.tsx';
 import { PageHeader, ListGroup, ListRow, Segmented, Switch, Card, BrandMark, Button, Banner, Badge, EmptyState, Skeleton, Spinner, Icon, openSheet, openMenu } from '../../components/index.ts';
 import { adoptCss } from '../login/css.ts';
@@ -169,11 +170,11 @@ async function saveText(name: string, mime: string, text: string) {
       const r = await ctx.host.file.save({ name, mime, data: utf8ToB64(text) });
       if (r === 'saved') toast('已保存 ' + name, { kind: 'ok' });
       else if (r === 'shared') toast('已分享 ' + name, { kind: 'ok' });
-    } else {
-      await ctx.host.clipboard.write(text);
-      toast('这个平台不能直接保存文件，内容已复制到剪贴板', { kind: 'ok' });
+      return r;
     }
-  } catch (e) { fail(e); }
+    await ctx.host.clipboard.write(text);
+    toast('这个平台不能直接保存文件，内容已复制到剪贴板', { kind: 'ok' });
+  } catch (e) { fail(e); return 'cancelled'; }
 }
 /** 课表修改备份：文件名沿用 v1 的 superjlu-schedule-edits 前缀，旧版用户一眼认得。 */
 function overlayDoc(): string | null {
@@ -195,8 +196,9 @@ function exportIcs() {
   const st = state.value;
   if (!st.slots.length) { toast('还没有课表：先登录同步，或手动添加课程'); return; }
   try {
-    const ics = ctx.app.schedule.exportIcs({ reminderMinutes: st.prefs.classReminderMinutes ?? 0 }); // 关 = 0：省略时核心默认带 15 分钟闹钟（C8-6）
-    void saveText(fileName('课表', today.value, 'ics'), 'text/calendar', ics);
+    const skipped: string[] = [];
+    const ics = ctx.app.schedule.exportIcs({ reminderMinutes: st.prefs.classReminderMinutes ?? 0, onSkipped: s => skipped.push(s.name) }); // 关 = 0：省略时核心默认带 15 分钟闹钟（C8-6）
+    void saveText(fileName('课表', today.value, 'ics'), 'text/calendar', ics).then(r => { const note = r !== 'cancelled' && icsSkippedNote(skipped); if (note) toast(note, { ms: 8000 }); });
   } catch (e) { fail(e); }
 }
 function openImport() { openSheet({ title: '导入课表修改', content: close => <ImportForm close={() => close()} /> }); }
