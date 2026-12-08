@@ -1,4 +1,4 @@
-import { isAllowed, isSchoolHost, upgradeSchoolUrl } from '../allowlist.ts';
+import { isAllowed, isSchoolHost, isSimulatorUrl, requireHttps, upgradeSchoolUrl } from '../allowlist.ts';
 import type { HostBridge, HostError, HttpRequest, HttpResponse } from '../host.ts';
 import { NetworkError, SessionExpiredError } from '../internal.ts';
 import type { RequestOptions, Response, Route, Site } from '../internal.ts';
@@ -129,9 +129,8 @@ export class Transport {
   async #simulatorBase(): Promise<string> {
     const info = await this.#host.info();
     const base = parseUrl(this.#config.simulatorBase!);
-    if (!info.debug || !base || !/^https?:$/.test(base.protocol) ||
-        base.username || base.password || base.search || base.hash) {
-      throw new NetworkError('http', '学校模拟器需要调试构建和有效的 HTTP 地址。');
+    if (!info.debug || !base || !isSimulatorUrl(base)) {
+      throw new NetworkError('http', '学校模拟器需要调试构建和有效的 HTTPS 或本机 HTTP 地址。');
     }
     return base.href.replace(/\/$/, '');
   }
@@ -187,6 +186,7 @@ export class Transport {
 
     let current = initial;
     for (let hops = 0; ; hops++) {
+      requireHttps(current);
       requireEmapPermission(method, current, opts.emapScope);
       const routed = routeUrl(current, route);
       if (!isAllowed(current) || !isAllowed(routed)) throw new NetworkError('http', '该地址不在网络白名单中。');

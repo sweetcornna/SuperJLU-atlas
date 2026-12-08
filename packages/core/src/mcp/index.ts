@@ -1,4 +1,5 @@
 import type { SuperJLU } from '../api.ts';
+import { releaseVersion } from '../version.ts';
 import { describeTool, object, ToolError } from './schema.ts';
 import type { Fields } from './schema.ts';
 import { executeTool, toolFailure, toolsFor } from './tools.ts';
@@ -8,7 +9,7 @@ const legacyVersions = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 const versions = [modernVersion, ...legacyVersions];
 const protocolKey = 'io.modelcontextprotocol/protocolVersion';
 const capabilitiesKey = 'io.modelcontextprotocol/clientCapabilities';
-const serverInfo = { name: 'SuperJLU Atlas', version: '2.0.0' };
+const serverInfo = { name: 'SuperJLU Atlas', version: releaseVersion };
 const capabilities = { tools: {}, resources: {} };
 const instructions = '查询 SuperJLU 本地课表、成绩等数据。需要登录或同步时，请使用 SuperJLU App 或命令行。';
 
@@ -57,7 +58,7 @@ function requestVersion(meta: Fields) {
   return version;
 }
 
-export function createMcpHandler(app: SuperJLU, prepare = async () => { if (!app.state.get().ready) await app.init(); }) {
+export function createMcpHandler(app: SuperJLU, load = async () => { if (!app.state.get().ready) await app.init(); }) {
   const tools = toolsFor(app);
   const descriptions = Array.from(tools.values(), describeTool);
   const legacyDescriptions = descriptions.map(({ outputSchema: _output, ...tool }) => tool);
@@ -72,6 +73,11 @@ export function createMcpHandler(app: SuperJLU, prepare = async () => { if (!app
   let legacy: { version: string; ready: boolean } | undefined;
   let rateWindow = 0;
   let callsInWindow = 0;
+
+  async function prepare() {
+    try { await load(); }
+    catch { throw new RpcError(-32603, '钥匙串或本地存储暂不可用，请稍后重试。'); }
+  }
 
   function takeToolCall() {
     const now = Date.now();

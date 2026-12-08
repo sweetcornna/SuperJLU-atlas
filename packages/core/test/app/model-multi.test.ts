@@ -134,6 +134,71 @@ regression('2', 'A init 补迁校历挂起 → B forget(student) → A 放行', 
   assert.equal(r.archive()?.auth?.credentials, null);
 });
 
+test('R5L-3：两个实例并发忘记账号后，重置丢失修订也不会补迁这两个账号', async () => {
+  const prefs = new Map<string, unknown>();
+  const disk = makeCasHost();
+  const accounts = ['first', 'second', 'keep'].map(username => ({ username, password: 'fixture-' + username }));
+  const legacy = {
+    async list() { return ['credentials.json', 'data/calendar.json']; },
+    async read(path: string) {
+      return path === 'credentials.json' ? Buffer.from(JSON.stringify({ accounts })).toString('base64') : null;
+    },
+  };
+  function instance(storage = disk.host.store) {
+    const shell = makeCasHost();
+    shell.host.store = storage;
+    shell.host.legacy = legacy;
+    shell.host.prefs = { async get(name) { return prefs.get(name) ?? null; }, async set(name, value) { prefs.set(name, value); } };
+    return createSuperJLU(shell.host, { now });
+  }
+  const a = instance(), b = instance();
+  await a.init();
+  await b.init();
+  assert.deepEqual(a.state.get().savedAccounts, ['first', 'second', 'keep']);
+  await Promise.all([a.auth.forgetAccount('first'), b.auth.forgetAccount('second')]);
+
+  const clearedDisk = makeCasHost(); // 整库隔离后，新进程只继承原宿主偏好
+  const reopened = instance(clearedDisk.host.store);
+  await reopened.init();
+  assert.deepEqual(reopened.state.get().savedAccounts, ['keep']);
+  assert.doesNotMatch(JSON.stringify(clearedDisk.values.get('core_state')), /fixture-(first|second)/);
+  assert.doesNotMatch(JSON.stringify([...prefs]), /fixture-/);
+});
+
+test('R5L-3：已完成迁移与首次读档排队的重置都能阻止再次读取旧凭据', async () => {
+  for (const completed of [false, true]) {
+    const prefs = new Map<string, unknown>();
+    let legacyReads = 0;
+    function instance() {
+      const shell = makeCasHost();
+      shell.host.prefs = { async get(name) { return prefs.get(name) ?? null; }, async set(name, value) { prefs.set(name, value); } };
+      shell.host.legacy = {
+        async list() { legacyReads++; return ['credentials.json']; },
+        async read() { return Buffer.from(JSON.stringify(credential)).toString('base64'); },
+      };
+      return { ...shell, app: createSuperJLU(shell.host, { now }) };
+    }
+    const first = instance();
+    if (!completed) {
+      const read = first.host.store.getVersioned!;
+      first.host.store.getVersioned = async name => {
+        first.host.store.getVersioned = read;
+        first.emit(resetEvent);
+        return read(name);
+      };
+    }
+    await first.app.init();
+    assert.deepEqual(first.app.state.get().savedAccounts, completed ? ['student'] : []);
+    if (!completed) assert.equal(first.app.state.get().storageReset?.reason, 'corrupt');
+
+    const startReads = legacyReads;
+    const reopened = instance();
+    await reopened.app.init();
+    assert.deepEqual(reopened.app.state.get().savedAccounts, []);
+    assert.equal(legacyReads, startReads);
+  }
+});
+
 regression('3', 'B check(vpn) 响应挂起 → A clear(vpn) → B 放行', async () => {
   const r = runtime(true);
   await Promise.all([r.a.app.init(), r.b.app.init()]);

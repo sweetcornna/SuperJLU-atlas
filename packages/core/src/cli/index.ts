@@ -1,4 +1,5 @@
 import { flatMap, fromEntries } from '../compat.ts';
+import { releaseVersion } from '../version.ts';
 import { SessionExpiredError } from '../internal.ts';
 import type { CsvKind, DiagnosticKind, ModuleId, ModuleStatus, NoticeItem, RoomSort, SuperJLU } from '../api.ts';
 import { CliError, int, oneOf, parseArgs, value } from './args.ts';
@@ -474,7 +475,7 @@ export async function runCli(app: SuperJLU, argv: string[], io: CliIo): Promise<
     const command = key ? commands.get(key) : undefined;
     const { options, words } = parseArgs(rest, { ...sharedOptions, ...command?.options }, { ...sharedShort, ...command?.short });
     if (options.version) {
-      emit(out({ version: '2.0.0' }, 'SuperJLU Atlas 2.0.0'));
+      emit(out({ version: releaseVersion }, 'SuperJLU Atlas ' + releaseVersion));
       return 0;
     }
     if (options.help || !key) {

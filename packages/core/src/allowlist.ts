@@ -1,4 +1,5 @@
 import { parseUrl } from './net/url.ts';
+import { NetworkError } from './internal.ts';
 
 // A wildcard matches subdomains only. Native generators also add their debug loopback rule.
 export const HOST_ALLOWLIST = [
@@ -13,6 +14,15 @@ export function isSchoolHost(host: string): boolean {
 
 export function upgradeSchoolUrl(url: URL): URL {
   return url.protocol === 'http:' && isSchoolHost(url.hostname) ? new URL('https:' + url.href.slice(5)) : url;
+}
+
+export function requireHttps(url: URL): void {
+  if (url.protocol === 'http:') throw new NetworkError('http', '该地址不允许使用明文 HTTP。');
+}
+
+export function isSimulatorUrl(url: URL): boolean {
+  return (url.protocol === 'https:' || url.protocol === 'http:' && url.hostname === '127.0.0.1') &&
+    !url.username && !url.password && !url.search && !url.hash;
 }
 
 export function isAllowed(url: string | URL): boolean {

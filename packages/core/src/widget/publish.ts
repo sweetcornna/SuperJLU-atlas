@@ -6,6 +6,7 @@ import { normalizeSaved } from '../state.ts';
 import type { createStateWriter, SavedState } from '../state.ts';
 import { applyAdjustments, mergePeriods, termSessions } from '../timetable/index.ts';
 import { applyOverlay, termOverlay } from '../timetable/overlay.ts';
+import { addDays, localISO } from '../timetable/time.ts';
 import { widgetSnapshot } from './index.ts';
 import type { WidgetStyle } from './index.ts';
 
@@ -41,7 +42,8 @@ export function createPublisher(host: HostBridge, context: {
         const dates = calendar(record);
         const confirmedWeeks = mode || record.termSyncedAt?.schedule ? dates?.weeks : undefined;
         const sessions = effectSessions(record, dates);
-        const snapshot = widgets ? widgetSnapshot(instant, dates, sessions, context.exams(record), confirmedWeeks, context.style) : undefined;
+        const snapshot = widgets ? widgetSnapshot(instant, dates, sessions, context.exams(record), confirmedWeeks,
+          holidayEnd(record, localISO(instant).slice(0, 10)), context.style) : undefined;
         const list = reminders && (!mode || refreshRealReminders) ?
           classNotifications(mode ? effectSessions(real, calendar(real)) : sessions, real.prefs.classReminderMinutes, instant) : undefined;
         const beforePublish = await writer.load();
@@ -91,4 +93,23 @@ export function createPublisher(host: HostBridge, context: {
     return termSessions(merged, dates, mergePeriods(record.periods, merged));
   }
   return publish;
+}
+
+function holidayEnd(record: SavedState, today: string): string | null {
+  let previous: Calendar | undefined, next: Calendar | undefined;
+  const calendars = Object.values(record.history ?? {}).map(term => term.calendar);
+  calendars.push(record.schoolCalendar ?? undefined);
+  for (const term of calendars) {
+    if (term?.source !== 'school' || !term.termStart) continue;
+    if (term.termStart <= today) {
+      if (!previous || term.termStart >= previous.termStart!) previous = term;
+    } else if (!next || term.termStart <= next.termStart!) next = term;
+  }
+  if (!previous || previous.weeks <= 0 || !next || today < addDays(previous.termStart!, previous.weeks * 7)) return null;
+  const [startYear, endYear, semester] = previous.termId.split('-');
+  const sameYear = (semester === '1' || semester === '2') &&
+    next.termId === `${startYear}-${endYear}-${Number(semester) + 1}`;
+  const followingYear = (semester === '2' || semester === '3') &&
+    next.termId === `${endYear}-${Number(endYear) + 1}-1`;
+  return sameYear || followingYear ? addDays(next.termStart!, -1) : null;
 }

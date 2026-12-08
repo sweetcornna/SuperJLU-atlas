@@ -7,6 +7,8 @@ import { NetworkError, SessionExpiredError } from '../../src/internal.ts';
 import { CookieJar, parseSetCookie } from '../../src/net/cookies.ts';
 import { Transport } from '../../src/net/transport.ts';
 import { encodeVpnUrl } from '../../src/vpn/route.ts';
+import { anonymousGet } from '../../src/network/public-http.ts';
+import { makeHost } from '../app/fake.ts';
 
 const iedu = 'https://iedu.jlu.edu.cn';
 const cas = 'https://cas.jlu.edu.cn/tpass/login';
@@ -35,6 +37,29 @@ test('allowlist covers all catalog hosts and rejects lookalike, credentialed, an
   for (const url of ['http://127.0.0.1/', 'https://jlu.edu.cn.example/', 'https://notjlu.edu.cn/', 'https://x@cas.jlu.edu.cn/', 'ftp://cas.jlu.edu.cn/', '/invalid']) {
     assert.ok(!isAllowed(url), url);
   }
+});
+
+test('R5A 范围外 #1：学校与更新端点拒绝明文首请求和明文 WebVPN 内层地址', async () => {
+  const { transport, jar, calls } = stub(() => ({ status: 204 }));
+  const denied = { kind: 'http', message: /明文 HTTP/ };
+  for (const url of ['HTTP://iedu.jlu.edu.cn/', 'http://api.github.com/', encodeVpnUrl('http://oa.jlu.edu.cn/defaultroot/')]) {
+    await assert.rejects(transport.request(jar, 'webvpn', 'GET', url), denied);
+  }
+  assert.deepEqual(calls, []);
+});
+
+test('R5A 范围外 #1：匿名请求拒绝明文首请求及非学校明文跳转', async () => {
+  const { host } = makeHost();
+  const calls: string[] = [];
+  host.http.request = async req => {
+    calls.push(req.url);
+    return { url: req.url, status: 302, headers: [['location', 'http://api.github.com/next']], body: '' };
+  };
+  const denied = { kind: 'http', message: /明文 HTTP/ };
+  await assert.rejects(anonymousGet(host, 'http://oa.jlu.edu.cn/defaultroot/', [], 1000), denied);
+  assert.deepEqual(calls, []);
+  await assert.rejects(anonymousGet(host, 'https://api.github.com/', [], 1000, isAllowed), denied);
+  assert.deepEqual(calls, ['https://api.github.com/']);
 });
 
 test('eight redirect hops, duplicate Set-Cookie, relative and routed CAS redirects', async () => {
@@ -84,6 +109,9 @@ test('expired sessions, raw and no-follow requests, and debug simulator isolatio
   const real = stub(() => ({ status: 200 }), false, 'http://127.0.0.1:7080');
   await assert.rejects(real.transport.request(real.jar, 'direct', 'GET', iedu + '/'), NetworkError);
   assert.equal(real.calls.length, 0);
+  const remote = stub(() => ({ status: 200 }), true, 'http://simulator.invalid:7080');
+  await assert.rejects(remote.transport.request(remote.jar, 'direct', 'GET', iedu + '/'), NetworkError);
+  assert.deepEqual(remote.calls, []);
   const debug = stub(() => ({ status: 200 }), true, 'http://127.0.0.1:7080');
   await debug.transport.request(debug.jar, 'direct', 'GET', 'https://api.github.com/');
   await debug.transport.request(debug.jar, 'direct', 'GET', iedu + '/a?b=c');

@@ -5,6 +5,28 @@ import { createSuperJLU } from '../../src/app.ts';
 import { requireRoomPath } from '../../src/net/emap-policy.ts';
 import { makeHost } from '../app/fake.ts';
 
+test('R5P-10 / R5L-5：读档故障恢复后，同一个 MCP 实例重新读档且零写入', async () => {
+  const { makeCasHost } = await import('../app/fake.ts');
+  const { request } = await import('./protocol-fixture.ts');
+  const { host, record, attempts } = makeCasHost();
+  const read = host.store.getVersioned!;
+  let reads = 0, prefsWrites = 0;
+  host.store.getVersioned = async name => {
+    if (name === 'core_state' && ++reads === 1) throw { code: 'crypto', message: 'fixture secret' };
+    return read(name);
+  };
+  host.prefs.set = async () => { prefsWrites++; };
+  const app = createSuperJLU(host);
+  const query = () => app.mcp.handle(request('tools/call', { name: 'courses_today', arguments: {} }));
+  const first = await query() as { error?: { code: number; message: string } };
+  assert.equal(first.error?.code, -32603);
+  assert.match(first.error?.message ?? '', /钥匙串或本地存储暂不可用，请稍后重试/);
+  const second = await query() as { result?: { structuredContent?: { items: unknown[] } } };
+  assert.deepEqual(second.result?.structuredContent?.items, []);
+  assert.ok(reads > 1);
+  assert.deepEqual([record.writes, prefsWrites, attempts.length, record.widgets.length, record.notifications.length], [0, 0, 0, 0, 0]);
+});
+
 test('R2-4：MCP 校区工具只访问已知的只读教室入口与字典', async () => {
   const { host } = makeHost();
   const paths: string[] = [];

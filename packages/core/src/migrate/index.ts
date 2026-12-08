@@ -71,7 +71,7 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
 }, at: string, current?: SavedState | null,
   importLegacyOa?: (value: LegacyOaFile) => Promise<void>,
   save?: (state: SavedState) => Promise<void>,
-  decisions: { sessionHandled?: boolean; forgotten?: string[] } = {}): Promise<{ state: SavedState; report: MigrationReport } | null> {
+  decisions: { sessionHandled?: boolean; wasForgotten?(username: string): Promise<boolean> } = {}): Promise<{ state: SavedState; report: MigrationReport } | null> {
   if (!save) current ??= await persist.get<SavedState>(STATE_KEY);
   const previous = current?.migration ?? await persist.get<MigrationReport>(MIGRATION_KEY);
   if (previous?.complete || current && !previous) return null;
@@ -112,10 +112,11 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
     read(['network-route.json'], text => s(json(text).mode)),
     read(['credentials.enc', 'credentials.json'], async text => {
       const value = json(text);
-      const allowed = (name: unknown) => !decisions.forgotten?.includes(normalizeUsername(s(name)));
       const previous = await persist.get<Row>('credentials');
       const existing = previous ? [previous, ...arrayRows(previous.accounts)] : [];
-      const candidates = (Array.isArray(value.accounts) ? arrayRows(value.accounts) : [value]).filter(entry => allowed(entry.username));
+      const legacyAccounts = Array.isArray(value.accounts) ? arrayRows(value.accounts) : [value];
+      const candidates = (await Promise.all(legacyAccounts.map(async entry =>
+        await decisions.wasForgotten?.(normalizeUsername(s(entry.username))) ? null : entry))).filter(entry => entry !== null);
       const unique = new Map<string, Row>();
       for (const entry of [...existing, ...candidates]) {
         const username = normalizeUsername(s(entry.username));
@@ -201,7 +202,7 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
   state.completion ??= completion ?? null;
   state.plan ??= plan ?? null;
   await Promise.all([
-    ...(decisions.sessionHandled || decisions.forgotten?.includes(state.account?.username ?? '') ? [] :
+    ...(decisions.sessionHandled || state.account && await decisions.wasForgotten?.(state.account.username) ? [] :
       ['session', 'session-cas', 'session-vpn', 'session-pay', 'session-ilearn', 'session-xsxk', 'session-lib']).map(key =>
       read([key + '.enc', key + '.json'], async raw => {
         const value = json(raw);
