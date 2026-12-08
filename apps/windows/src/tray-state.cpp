@@ -100,7 +100,7 @@ uint64_t tray_refresh_time(const JsonObject& snapshot) {
 }
 
 bool tray_coverage_expired(std::wstring_view through, std::wstring_view shanghai_now) {
-    return !through.empty() && shanghai_now.substr(0, 10) > through;
+    return through.empty() || shanghai_now.substr(0, 10) > through;
 }
 
 bool restore_tray_record(Storage& cache, std::wstring_view name,
@@ -146,11 +146,18 @@ void ReminderPlan::restore(const IJsonValue& saved) {
     delivered_ = std::move(delivered);
 }
 
+void ReminderPlan::reset(uint64_t generation) {
+    pending_.clear();
+    delivered_.clear();
+    retry_at_ = 0;
+    generation_ = generation;
+}
+
 void ReminderPlan::save(const std::vector<Entry>& pending) {
     JsonArray values, ids;
     for (const auto& entry : pending) values.Append(entry.item);
     for (const auto& id : delivered_) ids.Append(str(id));
-    cache_.set_cache(L"reminders", object({{L"pending", values}, {L"delivered", ids}}));
+    cache_.set_cache(L"reminders", object({{L"pending", values}, {L"delivered", ids}}), generation_);
 }
 
 void ReminderPlan::replace(const JsonArray& values) {

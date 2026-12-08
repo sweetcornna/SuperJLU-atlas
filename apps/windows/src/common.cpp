@@ -62,6 +62,18 @@ fs::path local_data() {
     return known_folder(FOLDERID_LocalAppData) / L"SuperJLU" / L"Atlas";
 }
 
+fs::path headless_profile(const fs::path& account, DWORD session, std::wstring_view station, std::wstring_view desktop) {
+    const auto component = [](std::wstring_view name) {
+        constexpr wchar_t hex[] = L"0123456789abcdef";
+        std::wstring encoded;
+        for (const auto ch : name) {
+            for (int shift : {12, 8, 4, 0}) encoded += hex[(ch >> shift) & 15];
+        }
+        return encoded;
+    };
+    return account / L"EBWebView-headless" / std::to_wstring(session) / component(station) / component(desktop);
+}
+
 fs::path legacy_root() {
     const auto config = get_env(L"XDG_CONFIG_HOME");
     return (config.empty() ? known_folder(FOLDERID_Profile) / L".config" : fs::path(config)) /

@@ -62,3 +62,42 @@ finally:
     if app.poll() is None:
         app.kill()
         app.wait()
+
+# Recreate the interval after the ready event is signaled and the old window is destroyed.
+kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+kernel.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+kernel.CreateMutexW.restype = wintypes.HANDLE
+kernel.CreateEventW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR]
+kernel.CreateEventW.restype = wintypes.HANDLE
+for name in ("SetEvent", "ResetEvent", "ReleaseMutex", "CloseHandle"):
+    getattr(kernel, name).argtypes = [wintypes.HANDLE]
+mutex = kernel.CreateMutexW(None, True, r"Local\SuperJLU.Atlas.Window.Instance")
+ready = kernel.CreateEventW(None, True, True, r"Local\SuperJLU.Atlas.Window.Created")
+assert mutex and ready and kernel.SetEvent(ready)
+try:
+    app = subprocess.Popen([exe, "superjlu://tab/notices"])
+    try:
+        app.wait(timeout=1)
+    except subprocess.TimeoutExpired:
+        pass
+    assert app.poll() is None, "R5W-11: link process exited after finding no recipient"
+finally:
+    kernel.ResetEvent(ready)
+    kernel.ReleaseMutex(mutex)
+    kernel.CloseHandle(ready)
+    kernel.CloseHandle(mutex)
+window = None
+try:
+    until(lambda: user.FindWindowW("SuperJLU.Atlas.Window", None), "R5W-11: link process did not take over")
+    window = user.FindWindowW("SuperJLU.Atlas.Window", None)
+    pid = wintypes.DWORD()
+    user.GetWindowThreadProcessId(window, ctypes.byref(pid))
+    assert pid.value == app.pid
+    print("R5W-11: deep-link process took over after the first window disappeared", flush=True)
+finally:
+    if window and app.poll() is None:
+        user.PostMessageW(window, 0x0010, 0, 1)
+        app.wait(timeout=10)
+    if app.poll() is None:
+        app.kill()
+        app.wait()

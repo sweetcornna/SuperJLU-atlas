@@ -32,8 +32,8 @@ UINT Tray::menu() {
         listed = true;
         remaining |= std::wstring_view(course.GetNamedString(L"end")) > now;
     }
-    if (tray_coverage_expired(covered_through_, now)) row(0, L"打开 SuperJLU 更新课表");
-    else if (!listed) row(0, has_schedule_ ? labels::noClassToday : labels::empty);
+    if (has_snapshot_ && tray_coverage_expired(covered_through_, now)) row(0, L"打开 SuperJLU 更新课表");
+    else if (!listed) row(0, has_snapshot_ ? labels::noClassToday : labels::empty);
     else if (!remaining) row(0, labels::doneToday);
     row(1, L"打开课表");
     row(2, L"同步");

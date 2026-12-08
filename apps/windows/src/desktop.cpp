@@ -365,7 +365,7 @@ void Tray::add() {
     }
 }
 
-void Tray::publish(const JsonObject& snapshot) {
+void Tray::publish(const JsonObject& snapshot, const std::function<void()>& save) {
     require(snapshot.GetNamedNumber(L"v", 0) == 2 &&
             snapshot.GetNamedString(L"timezone", L"") == L"Asia/Shanghai",
             L"unsupported", L"托盘不支持该版本的课表快照");
@@ -378,10 +378,26 @@ void Tray::publish(const JsonObject& snapshot) {
         course.GetNamedString(L"title");
         course.GetNamedString(L"place");
     }
-    has_schedule_ = snapshot.GetNamedValue(L"termStart", nil()).ValueType() == JsonValueType::String;
     const auto through = snapshot.GetNamedValue(L"coveredThrough", nil());
-    covered_through_ = through.ValueType() == JsonValueType::Null ? L"" : std::wstring(through.GetString());
+    auto covered = through.ValueType() == JsonValueType::Null ? L"" : std::wstring(through.GetString());
+    save();
+    covered_through_ = std::move(covered);
     sessions_ = sessions;
+    has_snapshot_ = true;
+    refresh();
+}
+
+void Tray::reset() {
+    has_snapshot_ = false;
+    covered_through_.clear();
+    sessions_.Clear();
+    balloons_.clear();
+    if (balloon_.busy()) {
+        auto data = tray_data(window_);
+        data.uFlags = NIF_INFO;
+        Shell_NotifyIconW(NIM_MODIFY, &data);
+        balloon_.closed();
+    }
     refresh();
 }
 
@@ -395,21 +411,20 @@ void Tray::tip(std::wstring_view text) const {
 void Tray::refresh() {
     if (!added_) return;
     const auto now = shanghai_now();
-    if (tray_coverage_expired(covered_through_, now)) {
-        tip(L"打开 SuperJLU 更新课表");
-        return;
-    }
+    const bool needs_update = has_snapshot_ && tray_coverage_expired(covered_through_, now);
+    constexpr std::wstring_view update = L"打开 SuperJLU 更新课表";
     for (const auto& item : sessions_) {
         const auto course = item.GetObject();
         const auto start = std::wstring(course.GetNamedString(L"start"));
         const auto end = std::wstring(course.GetNamedString(L"end"));
         if (end.substr(0, 19) <= now) continue;
         const auto label = start.substr(0, 19) <= now ? labels::now : labels::next;
-        tip(std::wstring(label) + L" " + start.substr(11, 5) + L" " +
-            std::wstring(course.GetNamedString(L"title")));
+        const auto lesson = std::wstring(label) + L" " + start.substr(11, 5) + L" " +
+                            std::wstring(course.GetNamedString(L"title"));
+        tip(needs_update ? std::wstring(update) + L"\n" + lesson : lesson);
         return;
     }
-    tip(has_schedule_ ? labels::noClassToday : labels::empty);
+    tip(needs_update ? update : has_snapshot_ ? labels::noClassToday : labels::empty);
 }
 
 bool Tray::notification_allowed() const {

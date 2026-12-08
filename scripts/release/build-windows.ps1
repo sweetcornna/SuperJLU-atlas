@@ -6,7 +6,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
-$semver = $Version.Split('-')[0]
+$msixVersion = node scripts/build-windows/msix-version.mjs $Version
 cmake -S apps/windows -B build/windows-release -A x64 -DBUILD_TESTING=OFF "-DATLAS_VERSION=$Version" "-DATLAS_BUILD=$Build"
 cmake --build build/windows-release --config Release --parallel
 $exe = 'build/windows-release/Release/superjlu.exe'
@@ -14,7 +14,7 @@ $package = @{
     Exe = $exe
     Output = $Output
     Identity = 'SuperJLU.Atlas'
-    Version = "$semver.0"
+    Version = $msixVersion
 }
 $signed = $env:WINDOWS_SIGN_PFX_BASE64 -and $env:WINDOWS_SIGN_PFX_PASSWORD -and $env:WINDOWS_SIGN_PUBLISHER
 $status = '未签名，请核对 sha256'

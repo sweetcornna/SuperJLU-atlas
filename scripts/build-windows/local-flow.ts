@@ -18,14 +18,17 @@ export function runLocalFlow(app: SuperJLU, mode: string) {
     try {
       const state = app.state.get();
       const subscriptions = state.subscriptions.map(sub => sub.keyword);
-      if (mode === 'key-missing' || mode === 'corrupt') {
+      if (mode === 'resident-reset' || mode === 'corrupt') {
+        const reason = mode === 'resident-reset' ? 'key-missing' : mode;
+        if (mode === 'resident-reset' && !state.slots.length) throw new Error('缺少重置前的课表');
         const unlisten = app.state.subscribe((current, previous) => {
-          if (current.storageReset?.reason === mode &&
+          if (current.storageReset?.reason === reason &&
               previous.persistence.state === 'pending' && current.persistence.state === 'saved') {
             unlisten();
             call('test.complete', { ok: !current.account && !current.slots.length, results: current.storageReset });
           }
         });
+        if (mode === 'resident-reset') call('test.checkpoint');
         return;
       }
       if (mode === 'storage') {

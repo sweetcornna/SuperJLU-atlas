@@ -40,10 +40,21 @@ constexpr ULONG_PTR app_link = 0x534a4c55;
 constexpr COLORREF light_background = SJ_COLORREF(SJ_LIGHT_BG);
 constexpr COLORREF dark_background = SJ_COLORREF(SJ_DARK_BG);
 constexpr auto millis100ns = 10'000ULL;
+constexpr auto day_ticks = 24 * 60 * 60 * 1000 * millis100ns;
 constexpr bool debug_build = ATLAS_DEBUG_BRIDGE != 0;
 
 std::wstring windows_error(const HostError& error) {
     return std::wstring(error.code) + L": " + error.message;
+}
+
+std::wstring user_object_name(HANDLE object) {
+    DWORD size = 0;
+    GetUserObjectInformationW(object, UOI_NAME, nullptr, 0, &size);
+    std::wstring name(size / sizeof(wchar_t), L'\0');
+    check_win(GetUserObjectInformationW(object, UOI_NAME, name.data(), size, &size),
+              L"io", L"读取 Windows 桌面名称失败");
+    name.pop_back();
+    return name;
 }
 
 JsonObject reply(const IJsonValue& id, const std::function<IJsonValue()>& run) {
@@ -239,10 +250,9 @@ public:
           storage_(root_, options_.test_dir.empty() || options_.local_cli || !options_.local_test.empty() ?
               legacy_root() : root_ / L"legacy",
               options_.test_dir.empty() ? std::wstring(app_service) : root_.filename().wstring(),
-              options_.test_dir.empty() ? std::wstring(legacy_service) : root_.filename().wstring() + L".Legacy"),
-          tray_storage_(root_ / L"tray", {}, options_.test_dir.empty() ? std::wstring(app_service) :
-              root_.filename().wstring()),
-          reminders_(tray_storage_), tray_only_(options_.start_in_tray),
+              options_.test_dir.empty() ? std::wstring(legacy_service) : root_.filename().wstring() + L".Legacy",
+              options_.mcp()),
+          reminders_(storage_), tray_only_(options_.start_in_tray),
           system_dark_(system_dark()), background_(system_dark_ ? dark_background : light_background),
           link_(options_.link), worker_replies_(std::make_shared<WorkerReplies>()) {
         FILETIME start{}, exit{}, kernel{}, user{};
@@ -263,8 +273,10 @@ public:
         const auto name = options_.test_dir.empty() ? class_name : test_class;
         if (!options_.headless && !claim_window(name)) return 0;
         if (!options_.mcp()) {
-            storage_.recover();
+            recover_storage();
             store_changes_.emplace(root_);
+            generation_ = storage_.reset_state().generation;
+            reminders_.reset(generation_);
         }
         emit_link();
         WNDCLASSEXW wc{sizeof(wc)};
@@ -306,15 +318,18 @@ public:
         if (!options_.headless) {
             tray_ = std::make_unique<Tray>(window_, packaged_app());
             tray_->add();
-            if (!restore_tray_record(tray_storage_, L"snapshot", [this](const auto& saved) {
+            const bool snapshot = !storage_error_ && restore_tray_record(storage_, L"snapshot", [this](const auto& saved) {
                 publish_snapshot(saved.GetObject(), false);
-            })) tray_refresh_due_ = utc_now();
-            restore_tray_record(tray_storage_, L"reminders", [this](const auto& saved) { reminders_.restore(saved); });
+            });
+            const bool reminders = !storage_error_ && restore_tray_record(storage_, L"reminders",
+                [this](const auto& saved) { reminders_.restore(saved); });
+            if (!snapshot || !reminders) tray_refresh_due_ = utc_now();
             arm_notification();
             if constexpr (debug_build) {
                 if (options_.local_test == L"tray-measure") tray_refresh_due_ = utc_now();
             }
             arm_tray_refresh();
+            quarantine_prune_due_ = utc_now() + day_ticks;
             SetTimer(window_, tray_timer, 15000, nullptr);
             network_token_ = NetworkInformation::NetworkStatusChanged(
                 NetworkStatusChangedEventHandler([target = window_](const auto&) {
@@ -341,6 +356,16 @@ public:
     }
 
 private:
+    void recover_storage() {
+        try {
+            storage_.recover();
+            storage_error_.reset();
+        } catch (const HostError& error) {
+            if (options_.headless || std::wstring_view(error.code) != L"crypto") throw;
+            storage_error_ = error;
+        }
+    }
+
     bool claim_window(const std::wstring& name) {
         const auto id = L"Local\\" + name;
         window_created_.attach(CreateEventW(nullptr, TRUE, FALSE, (id + L".Created").c_str()));
@@ -362,20 +387,32 @@ private:
             if (!link_.empty()) {
                 const COPYDATASTRUCT payload{app_link, static_cast<DWORD>((link_.size() + 1) * sizeof(wchar_t)),
                                              link_.data()};
-                SendMessageW(other, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&payload));
+                if (SendMessageW(other, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&payload))) {
+                    PostMessageW(other, activate_window, 0, 0);
+                    return false;
+                }
+            } else if (PostMessageW(other, activate_window, 0, 0)) {
+                return false;
             }
-            PostMessageW(other, activate_window, 0, 0);
         }
-        return false;
+        const auto takeover = WaitForSingleObject(instance_.get(), INFINITE);
+        check_win(takeover == WAIT_OBJECT_0 || takeover == WAIT_ABANDONED, L"io", L"接管应用实例失败");
+        ResetEvent(window_created_.get());
+        return true;
     }
 
     void start_webview() {
         webview_stage_ = L"Environment";
         webview_starting_ = true;
         webview_started_ = utc_now();
-        // Reuse the headless browser cache without writing into the app data directory.
-        const auto profile = options_.headless ? local_data().parent_path() / L"EBWebView-headless" :
-            root_ / L"webview2";
+        auto profile = root_ / L"webview2";
+        if (options_.headless) {
+            DWORD session = 0;
+            check_win(ProcessIdToSessionId(GetCurrentProcessId(), &session), L"io", L"读取 Windows 会话失败");
+            profile = headless_profile(local_data().parent_path(), session,
+                user_object_name(GetProcessWindowStation()), user_object_name(GetThreadDesktop(GetCurrentThreadId())));
+        }
+        view_generation_ = generation_;
         const auto callback = Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
             [this](HRESULT status, ICoreWebView2Environment* environment) {
                 if (FAILED(status) || !environment) {
@@ -474,6 +511,9 @@ private:
                     const auto cancelled = args->put_Cancel(!allowed);
                     if (SUCCEEDED(cancelled) && allowed && !frame) {
                         ready_ = false;
+                        delivered_reset_.reset();
+                        retry_storage_ = std::exchange(startup_page_failed_, false);
+                        user_cleared_storage_ = false;
                         mask_dismissed_ = false;
                         online_.reset();
                         resize();
@@ -724,6 +764,7 @@ private:
     void mark_ready() {
         if (ready_) return;
         ready_ = true;
+        startup_page_failed_ = false;
         dismiss_mask();
         const auto elapsed = (utc_now() - started_) / millis100ns;
         const auto line = first_ready_ ? "process_start_to_ui_ready_ms=" + std::to_string(elapsed) + "\n" :
@@ -740,8 +781,9 @@ private:
         sync_visibility();
         if (!options_.headless) {
             update_badge();
-            if (auto reason = storage_.pending_reset())
-                event(object({{L"type", str(L"storageReset")}, {L"reason", str(*reason)}}));
+            const auto reset = storage_.reset_state();
+            apply_storage_reset(reset);
+            deliver_storage_reset(reset);
         }
         auto pending = std::exchange(pending_events_, {});
         for (const auto& payload : pending) event(payload);
@@ -761,6 +803,7 @@ private:
         require(reason.size() <= 32 && (reason.empty() || (reason[0] >= L'a' && reason[0] <= L'z' &&
             std::wstring_view(reason).find_first_not_of(L"abcdefghijklmnopqrstuvwxyz0123456789-") ==
             std::wstring_view::npos)), L"denied", L"无效的启动错误代码");
+        startup_page_failed_ = true;
         dismiss_mask();
         const auto line = "ui_failed=" + winrt::to_string(phase) + " " + winrt::to_string(reason) + "\n";
         atomic_write(root_ / L"startup-failed.log", line);
@@ -773,8 +816,9 @@ private:
 
     void publish_snapshot(const JsonObject& snapshot, bool persist = true) {
         const auto next = tray_refresh_time(snapshot);
-        tray_->publish(snapshot);
-        if (persist) tray_storage_.set_cache(L"snapshot", snapshot);
+        tray_->publish(snapshot, [&] {
+            if (persist) storage_.set_cache(L"snapshot", snapshot, view_generation_);
+        });
         tray_refresh_due_ = next;
         arm_tray_refresh();
     }
@@ -820,7 +864,10 @@ private:
     }
 
     void send_due() {
-        reminders_.deliver(utc_now(), [this](const auto& item) {
+        const auto now = utc_now();
+        if (!reminders_.next(now)) return;
+        apply_storage_reset(storage_.reset_state());
+        reminders_.deliver(now, [this](const auto& item) {
             try {
                 return tray_->try_show(item);
             } catch (const HostError& error) {
@@ -849,7 +896,19 @@ private:
     }
 
     IJsonValue native_call(std::wstring_view op, const JsonArray& args) {
-        if (op == L"info") return app_info(options_.headless, debug_build);
+        if (op == L"info") {
+            if (std::exchange(retry_storage_, false) && storage_error_) recover_storage();
+            return app_info(options_.headless, debug_build);
+        }
+        if (startup_page_failed_ && op == L"store.list") return storage_.resettable_names();
+        if (startup_page_failed_ && op == L"store.delete") {
+            if (!user_cleared_storage_) {
+                storage_.clear_for_user();
+                user_cleared_storage_ = true;
+            }
+            return nil();
+        }
+        if (op.starts_with(L"store.") && storage_error_) throw *storage_error_;
         if (op == L"store.get" || op == L"prefs.get") return storage_.get(args.GetStringAt(0), op == L"store.get");
         if (op == L"store.set" || op == L"prefs.set") {
             storage_.set(args.GetStringAt(0), args.GetAt(1), op == L"store.set");
@@ -864,7 +923,10 @@ private:
             const auto next = storage_.compare_and_set(args.GetStringAt(0), static_cast<uint64_t>(expected), args.GetAt(2));
             return next ? num(static_cast<double>(*next)) : nil();
         } else if (op == L"store.list") return storage_.list();
-        else if (op == L"legacy.list") return storage_.pending_reset() ? JsonArray() : storage_.list_legacy();
+        else if (op == L"legacy.list") {
+            const auto reset = storage_.reset_state();
+            return reset.generation || reset.pending ? JsonArray() : storage_.list_legacy();
+        }
         else if (op == L"legacy.read") return storage_.read_legacy(args.GetStringAt(0));
         else if (op == L"image.decodeGray") {
             const auto opts = arg(args, 1);
@@ -910,8 +972,12 @@ private:
         else if (op == L"file.pick") return pick_file(window_, args.GetObjectAt(0));
         else if (op == L"widget.publish") publish_snapshot(args.GetObjectAt(0));
         else if (op == L"notify.permission") return str(tray_->notification_allowed() ? L"granted" : L"denied");
-        else if (op == L"notify.show") tray_->show(args.GetObjectAt(0));
+        else if (op == L"notify.show") {
+            require(view_generation_ == generation_, L"io", L"本地存储已重置，旧托盘通知未发送");
+            tray_->show(args.GetObjectAt(0));
+        }
         else if (op == L"notify.schedule") {
+            require(view_generation_ == generation_, L"io", L"本地存储已重置，旧托盘提醒未保存");
             reminders_.replace(args.GetArrayAt(0));
             arm_notification();
         } else if (tray_refreshing_ && op == L"stdio.args") return object({{L"tray", boolean(true)}});
@@ -941,7 +1007,8 @@ private:
             return boolean(IsWindowVisible(mask_) != FALSE);
         } else if (debug_build && (options_.test_page || options_.simulator_test) && op == L"test.navigation") {
             return object({{L"info", test_info_}, {L"external", test_external_}});
-        } else if (debug_build && options_.local_test == L"storage" && op == L"test.checkpoint") {
+        } else if (debug_build && (options_.local_test == L"storage" || options_.local_test == L"resident-reset") &&
+                   op == L"test.checkpoint") {
             atomic_write(root_ / L"storage-checkpoint.json", "{}");
         } else fail(L"unsupported", L"此 Windows 宿主不支持该操作");
         return nil();
@@ -1039,10 +1106,41 @@ private:
         else if (!options_.headless && !options_.test_page && !IsWindowVisible(window_)) suspend_webview();
     }
 
+    void deliver_storage_reset(const StorageReset& reset) {
+        if (!ready_ || tray_refreshing_ || reset.reason.empty() ||
+                (delivered_reset_ && *delivered_reset_ == reset.generation) ||
+                (!reset.pending && reset.generation == view_generation_)) return;
+        if (!webview_visible_)
+            winrt::check_hresult(web_.as<ICoreWebView2_3>()->Resume());
+        event(object({{L"type", str(L"storageReset")}, {L"reason", str(reset.reason)}}));
+        delivered_reset_ = view_generation_ = reset.generation;
+    }
+
+    void apply_storage_reset(const StorageReset& reset) {
+        if (reset.generation <= generation_) return;
+        generation_ = reset.generation;
+        if (tray_) {
+            tray_->reset();
+            reminders_.reset(generation_);
+            badge_ = 0;
+            update_badge();
+            arm_notification();
+            tray_refresh_due_ = utc_now();
+            arm_tray_refresh();
+            if (reset.reason.empty()) {
+                if (ready_ && !tray_refreshing_) {
+                    view_generation_ = generation_;
+                    winrt::check_hresult(web_->Reload());
+                }
+            } else deliver_storage_reset(reset);
+        }
+    }
+
     void emit_store_changes() {
+        auto changed = store_changes_->take();
+        if (changed.reset_changed) apply_storage_reset(storage_.reset_state());
         JsonArray names;
-        for (const auto& name : store_changes_->take()) {
-            if (!storage_.written_externally(name)) continue;
+        for (const auto& name : changed.names) {
             if (tray_only_ && name == L"core_state") {
                 tray_refresh_due_ = utc_now();
                 arm_tray_refresh();
@@ -1154,8 +1252,13 @@ private:
         }
         case WM_TIMER:
             if (wparam == tray_timer && tray_) {
+                const auto now = utc_now();
                 tray_->refresh();
-                if (tray_refresh_due_ && tray_refresh_due_ <= utc_now()) refresh_tray();
+                if (tray_refresh_due_ && tray_refresh_due_ <= now) refresh_tray();
+                if (!storage_error_ && quarantine_prune_due_ <= now) {
+                    storage_.expire_quarantine();
+                    quarantine_prune_due_ = now + day_ticks;
+                }
                 finish_hidden_work();
             }
             if (wparam == notification_timer) send_due();
@@ -1279,8 +1382,15 @@ private:
     fs::path root_;
     Storage storage_;
     std::optional<StoreChanges> store_changes_;
-    Storage tray_storage_;
     ReminderPlan reminders_;
+    std::optional<HostError> storage_error_;
+    uint64_t generation_ = 0;
+    uint64_t view_generation_ = 0;
+    std::optional<uint64_t> delivered_reset_;
+    bool startup_page_failed_ = false;
+    bool retry_storage_ = false;
+    bool user_cleared_storage_ = false;
+    uint64_t quarantine_prune_due_ = 0;
     bool tray_only_;
     bool tray_refreshing_ = false;
     bool tray_refresh_done_ = false;

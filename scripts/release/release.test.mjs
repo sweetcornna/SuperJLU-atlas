@@ -9,6 +9,29 @@ import { createAscClient } from './asc.mjs';
 import { configureBuild, findBuild } from './asc-build.mjs';
 import { writeRelease } from './release-notes.mjs';
 
+test('R5W-12: Windows packages can upgrade through successive betas to stable', async () => {
+  const { msixVersion } = await import('../build-windows/msix-version.mjs');
+  const tags = ['v2.0.0-beta.1', 'v2.0.0-beta.2', 'v2.0.0-beta.65534',
+    'v2.0.0', 'v2.0.1-beta.1', 'v2.0.1'];
+  const versions = tags.map(msixVersion);
+  deepStrictEqual(versions, ['2.0.0.1', '2.0.0.2', '2.0.0.65534', '2.0.0.65535',
+    '2.0.1.1', '2.0.1.65535']);
+  strictEqual(msixVersion('2.0.0-beta.2'), '2.0.0.2');
+  for (let beta = 1; beta < 65535; beta += 1) {
+    strictEqual(Number(msixVersion(`2.0.0-beta.${beta}`).split('.').at(-1)), beta);
+  }
+  const pack = await readFile(new URL('./build-windows.ps1', import.meta.url), 'utf8');
+  match(pack, /node scripts\/build-windows\/msix-version\.mjs \$Version/);
+  match(pack, /Version = \$msixVersion/);
+});
+
+test('R5W-10: the MSIX manifest shares LocalAppData with the portable executable', async () => {
+  const manifest = await readFile(new URL('../../apps/windows/packaging/AppxManifest.xml', import.meta.url), 'utf8');
+  match(manifest, /IgnorableNamespaces="[^"]*\bdesktop6\b/);
+  match(manifest, /<desktop6:FileSystemWriteVirtualization>disabled<\/desktop6:FileSystemWriteVirtualization>/);
+  match(manifest, /<rescap:Capability Name="unvirtualizedResources"\s*\/>/);
+});
+
 test('TestFlight selects the exact build and configures an external group without a review submission', async ({ mock }) => {
   const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
   const calls = [];

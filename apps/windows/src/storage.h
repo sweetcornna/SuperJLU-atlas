@@ -2,6 +2,7 @@
 #include "common.h"
 
 #include <array>
+#include <map>
 #include <set>
 
 namespace atlas {
@@ -24,16 +25,32 @@ struct StoreRecord {
     bool present = false;
 };
 
+struct StoreChange {
+    std::set<std::wstring> names;
+    bool reset_changed = false;
+};
+
+struct StorageReset {
+    uint64_t generation = 0;
+    std::wstring reason;
+    bool pending = false;
+};
+
 class StoreChanges {
 public:
     explicit StoreChanges(const fs::path& root);
     ~StoreChanges();
     HANDLE event() const { return signal_.get(); }
-    std::set<std::wstring> take();
+    StoreChange take();
 
 private:
-    void watch();
+    bool watch();
+    StoreChange scan();
+    using Stamp = std::pair<uint64_t, DWORD>;
     fs::path directory_;
+    std::map<std::wstring, Stamp> known_;
+    uint64_t generation_ = 0;
+    bool watching_ = false;
     winrt::file_handle directory_handle_;
     winrt::handle signal_;
     OVERLAPPED change_{};
@@ -43,17 +60,20 @@ private:
 class Storage {
 public:
     Storage(fs::path root, fs::path legacy, std::wstring service,
-            std::wstring legacy_key_service = std::wstring(legacy_service));
+            std::wstring legacy_key_service = std::wstring(legacy_service), bool read_only = false);
     IJsonValue get(std::wstring_view name, bool secret);
     void set(std::wstring_view name, const IJsonValue& value, bool secret);
     void remove(std::wstring_view name);
     StoreRecord get_versioned(std::wstring_view name) const;
     std::optional<uint64_t> compare_and_set(std::wstring_view name, uint64_t revision, const IJsonValue& value);
     JsonArray list() const;
-    bool written_externally(std::wstring_view name) const;
     IJsonValue get_cache(std::wstring_view name) const;
-    void set_cache(std::wstring_view name, const IJsonValue& value);
+    void set_cache(std::wstring_view name, const IJsonValue& value, uint64_t generation);
     void recover();
+    JsonArray resettable_names() const;
+    void clear_for_user();
+    void expire_quarantine();
+    StorageReset reset_state() const;
     std::optional<std::wstring> pending_reset() const;
     JsonArray list_legacy() const;
     IJsonValue read_legacy(std::wstring_view relative) const;
@@ -63,11 +83,18 @@ private:
     fs::path legacy_;
     std::wstring service_;
     std::wstring legacy_key_service_;
-    std::wstring lock_name() const;
+    bool read_only_;
     Key master_key() const;
-    StoreRecord read_record(std::wstring_view name, const std::optional<Key>& key) const;
+    void finish_recovery();
+    StoreRecord read_record(std::wstring_view name, const std::optional<Key>& key,
+                            uint64_t floor = 0, bool cache = false) const;
     std::optional<uint64_t> commit(std::wstring_view name, std::optional<uint64_t> expected,
                                   const IJsonValue& value, bool present);
     fs::path record(std::wstring_view name, bool secret) const;
 };
+
+#ifdef ATLAS_STORAGE_TESTS
+void set_storage_test_crypto_status(LONG status, unsigned count = 1);
+void set_storage_test_directory_status(DWORD completion, DWORD rearm, bool zero_bytes = false);
+#endif
 }  // namespace atlas

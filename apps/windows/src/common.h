@@ -36,6 +36,7 @@ IJsonValue arg(const JsonArray& args, uint32_t index);
 IJsonValue parse(std::string_view utf8);
 std::wstring get_env(const wchar_t* name);
 fs::path local_data();
+fs::path headless_profile(const fs::path& account, DWORD session, std::wstring_view station, std::wstring_view desktop);
 fs::path legacy_root();
 Bytes unbase64(std::wstring_view text);
 std::wstring base64(std::span<const BYTE> bytes);
