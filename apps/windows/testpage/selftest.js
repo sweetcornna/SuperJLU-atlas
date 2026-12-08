@@ -173,6 +173,12 @@ async function run() {
     check(await call('clipboard.read') === '新值', '旧计时器清除了新内容');
     await call('clipboard.clear');
   });
+  await test('R3W-13 剪贴板在到期时暂被占用', async () => {
+    await call('clipboard.write', '合成的短期剪贴板内容', { sensitive: true, expireSeconds: 0.4 });
+    check((await http('/occupy-clipboard')).status === 200, '替身未能占用剪贴板');
+    await wait(1000);
+    check(await call('clipboard.read') === '', '占用解除后未清除到期内容');
+  });
   await test('widget.publish', async () => {
     const time = Date.now();
     const snapshot = {

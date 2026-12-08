@@ -20,7 +20,7 @@ IJsonValue save_file(HWND owner, const JsonObject& spec);
 IJsonValue pick_file(HWND owner, const JsonObject& options);
 std::wstring clipboard_read(HWND owner);
 DWORD clipboard_write(HWND owner, std::wstring_view text, bool sensitive);
-void clipboard_clear(HWND owner, std::optional<DWORD> unchanged = {});
+bool clipboard_clear(HWND owner, std::optional<DWORD> unchanged = {});
 void set_badge(HWND owner, int count);
 uint64_t utc_now();
 uint64_t notification_time(std::wstring_view value);

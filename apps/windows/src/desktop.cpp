@@ -32,11 +32,15 @@ bool portable_startup_enabled() {
 
 class Clipboard {
 public:
-    explicit Clipboard(HWND owner) {
-        check_win(OpenClipboard(owner), L"io", L"打开剪贴板失败");
+    explicit Clipboard(HWND owner, bool allow_busy = false) : opened_(OpenClipboard(owner)) {
+        if (!opened_ && !(allow_busy && GetLastError() == ERROR_ACCESS_DENIED))
+            check_win(false, L"io", L"打开剪贴板失败");
     }
-    ~Clipboard() { CloseClipboard(); }
+    ~Clipboard() { if (opened_) CloseClipboard(); }
+    explicit operator bool() const { return opened_; }
     Clipboard(const Clipboard&) = delete;
+private:
+    bool opened_;
 };
 
 void clipboard_data(UINT format, const void* data, size_t size) {
@@ -299,14 +303,16 @@ DWORD clipboard_write(HWND owner, std::wstring_view text, bool sensitive) {
     return GetClipboardSequenceNumber();
 }
 
-void clipboard_clear(HWND owner, std::optional<DWORD> unchanged) {
+bool clipboard_clear(HWND owner, std::optional<DWORD> unchanged) {
     const auto same_write = [&] {
         return GetClipboardOwner() == owner && GetClipboardSequenceNumber() == *unchanged;
     };
-    if (unchanged && !same_write()) return;
-    Clipboard access(owner);
+    if (unchanged && !same_write()) return true;
+    Clipboard access(owner, unchanged.has_value());
+    if (!access) return false;
     if (!unchanged || same_write())
         check_win(EmptyClipboard(), L"io", L"清空剪贴板失败");
+    return true;
 }
 
 void set_badge(HWND owner, int count) {

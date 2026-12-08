@@ -734,18 +734,18 @@ private:
     }
 
     void expire_clipboard() {
+        if (!clipboard_expiry_) return;
         const auto now = utc_now();
-        if (clipboard_expiry_ && now >= clipboard_expiry_->first) {
+        const auto [deadline, sequence] = *clipboard_expiry_;
+        if (now >= deadline && clipboard_clear(window_, sequence)) {
             KillTimer(window_, clipboard_timer);
-            const auto sequence = clipboard_expiry_->second;
             clipboard_expiry_.reset();
-            clipboard_clear(window_, sequence);
-        } else if (clipboard_expiry_) {
-            const auto delay = (clipboard_expiry_->first - now + millis100ns - 1) / millis100ns;
-            check_win(SetTimer(window_, clipboard_timer, static_cast<UINT>(
-                        std::clamp<uint64_t>(delay, USER_TIMER_MINIMUM, USER_TIMER_MAXIMUM)), nullptr) != 0,
-                      L"io", L"登记剪贴板清除失败");
+            return;
         }
+        const auto delay = now < deadline ? (deadline - now + millis100ns - 1) / millis100ns : 100;
+        check_win(SetTimer(window_, clipboard_timer, static_cast<UINT>(
+                    std::clamp<uint64_t>(delay, USER_TIMER_MINIMUM, USER_TIMER_MAXIMUM)), nullptr) != 0,
+                  L"io", L"登记剪贴板清除失败");
     }
 
     IJsonValue native_call(std::wstring_view op, const JsonArray& args) {
