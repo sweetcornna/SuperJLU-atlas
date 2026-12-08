@@ -275,6 +275,42 @@ extension Round3Tests {
         XCTAssertEqual(result["remaining"] as? Int, 6)
         XCTAssertEqual(result["coveredThrough"] as? String, "2027-03-02T08:00:00")
     }
+
+    @MainActor
+    func testRefillRepairsTimeAndContentOfExistingReminderIDs() throws {
+        let now = try XCTUnwrap(SchoolTime.parse("2027-03-01T00:00:00"))
+        let previous: [[String: Any]] = [
+            ["id": "time", "at": "2027-03-01T07:50:00", "title": "微积分", "body": "甲楼"],
+            ["id": "content", "at": "2027-03-01T09:55:00", "title": "实验", "body": "甲楼"],
+            ["id": "unchanged", "at": "2027-03-01T11:55:00", "title": "物理", "body": "乙楼"],
+        ]
+        var current = previous
+        current[0]["at"] = "2027-03-01T07:55:00"
+        current[1]["body"] = "丙楼"
+        let pending = try Notifications.scheduleRequests(previous, now: now)
+        let desired = try Notifications.scheduleRequests(current, now: now)
+        XCTAssertEqual(Notifications.missingRequests(desired, pending: pending).map(\.identifier),
+                       desired.prefix(2).map(\.identifier))
+    }
+
+    #if os(iOS)
+    @MainActor
+    func testBackgroundRefreshSchedulesSuccessorEvenWhenCancelled() async throws {
+        let file = try IsolatedStorage()
+        defer { file.remove() }
+        let notices = Notifications(store: DiskStore(root: file.root, keys: file.keys), test: true)
+        var scheduled = false
+        let wake = Task { @MainActor in
+            try await notices.refreshFromBackground { scheduled = true }
+        }
+        wake.cancel()
+        do {
+            try await wake.value
+            XCTFail("The cancelled wake completed")
+        } catch is CancellationError {}
+        XCTAssertTrue(scheduled)
+    }
+    #endif
 }
 
 #if os(macOS)
