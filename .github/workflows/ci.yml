@@ -153,6 +153,10 @@ jobs:
       - name: Build Atlas Android and run JVM tests
         working-directory: apps/android
         run: ./gradlew --no-daemon assembleDebug assembleRelease testDebugUnitTest
+      - name: Check the release APK and widget manifest
+        run: |
+          python3 apps/android/tests/widget_manifest.py apps/android/app/src/main/AndroidManifest.xml
+          python3 apps/android/tests/release_apk.py apps/android/app/build/outputs/apk/release/app-release-unsigned.apk
 
   windows:
     uses: ./.github/workflows/ci-windows-shell.yml
