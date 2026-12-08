@@ -25,13 +25,19 @@ public:
     JsonArray list() const;
     JsonArray list_legacy() const;
     IJsonValue read_legacy(std::wstring_view relative) const;
+    bool core_changed() const;
+    void forget_core_revision() { core_revision_.reset(); }
 
 private:
+    using Revision = std::array<uint64_t, 3>;
+    static Revision revision(HANDLE file);
+    winrt::file_handle open_core() const;
     fs::path root_;
     fs::path legacy_;
     std::wstring service_;
     std::wstring legacy_key_service_;
     std::optional<Key> key_;
+    std::optional<Revision> core_revision_;
     const Key& master_key(bool create);
     fs::path record(std::wstring_view name, bool secret) const;
 };

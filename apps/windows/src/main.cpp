@@ -189,6 +189,8 @@ struct Options {
     bool test_page = false;
     bool simulator_test = false;
     bool start_in_tray = false;
+    bool local_cli = false;
+    std::wstring local_test;
     JsonArray argv;
     std::wstring link;
 };
@@ -223,7 +225,8 @@ class App {
 public:
     explicit App(Options options)
         : options_(std::move(options)), root_(options_.test_dir.empty() ? local_data() : options_.test_dir),
-          storage_(root_, options_.test_dir.empty() ? legacy_root() : root_ / L"legacy",
+          storage_(root_, options_.test_dir.empty() || options_.local_cli || !options_.local_test.empty() ?
+              legacy_root() : root_ / L"legacy",
               options_.test_dir.empty() ? std::wstring(app_service) : root_.filename().wstring(),
               options_.test_dir.empty() ? std::wstring(legacy_service) : root_.filename().wstring() + L".Legacy"),
           tray_storage_(root_ / L"tray", {}, options_.test_dir.empty() ? std::wstring(app_service) :
@@ -473,8 +476,11 @@ private:
                     if (!source.starts_with(origin)) return S_OK;
                     auto path = std::wstring_view(source).substr(origin.size());
                     path = path.substr(0, path.find_first_of(L"?#"));
-                    const auto allowed = options_.headless || tray_refreshing_ ? path == L"__atlas/headless/index.html" :
-                        options_.test_page ? path == L"__atlas/test/index.html" : path.empty() || path == L"index.html";
+                    auto allowed = options_.headless || tray_refreshing_ ? path == L"__atlas/headless/index.html" :
+                        path.empty() || path == L"index.html";
+                    if constexpr (debug_build) {
+                        if (options_.test_page) allowed = path == L"__atlas/test/index.html";
+                    }
                     if (!allowed) return S_OK;
                     LPWSTR raw = nullptr;
                     const auto hr = args->get_WebMessageAsJson(&raw);
@@ -502,6 +508,7 @@ private:
                 url += L"?atlas-simulator=" + std::to_wstring(*options_.simulator_port);
                 if (options_.simulator_test) url += L"&atlas-e2e=1";
             }
+            else if (!options_.local_test.empty()) url += L"?atlas-local-test=" + options_.local_test;
         }
         webview_stage_ = L"Navigation";
         winrt::check_hresult(web_->Navigate(url.c_str()));
@@ -647,6 +654,8 @@ private:
         controller_ = nullptr;
         environment_ = nullptr;
         ready_ = false;
+        reload_requested_ = false;
+        storage_.forget_core_revision();
         webview_visible_ = false;
         online_.reset();
     }
@@ -675,6 +684,7 @@ private:
         SetForegroundWindow(window_);
         if (!controller_ && !webview_starting_) start_webview();
         sync_visibility();
+        finish_hidden_work();
     }
 
     void mark_ready() {
@@ -840,8 +850,14 @@ private:
             arm_notification();
         } else if (tray_refreshing_ && op == L"stdio.args") return object({{L"tray", boolean(true)}});
         else if (tray_refreshing_ && op == L"tray.refresh.complete") {
-            if (arg(args, 0).ValueType() == JsonValueType::String)
+            const auto ok = arg(args, 0).ValueType() == JsonValueType::Null;
+            if (!ok)
                 OutputDebugStringW(args.GetStringAt(0).c_str());
+            if constexpr (debug_build) {
+                if (options_.local_test == L"tray")
+                    atomic_write(root_ / L"tray-test-complete.json",
+                        utf8(object({{L"ok", boolean(ok)}, {L"error", arg(args, 0)}})));
+            }
             tray_refresh_done_ = true;
         }
         else if (op == L"ui.setBadge") {
@@ -849,10 +865,13 @@ private:
             require(count >= 0 && count <= INT_MAX && std::trunc(count) == count, L"denied", L"无效的角标数量");
             badge_ = static_cast<int>(count);
             update_badge();
-        } else if (debug_build && (options_.test_page || options_.simulator_test) && op == L"test.complete") {
+        } else if (debug_build && (options_.test_page || options_.simulator_test || !options_.local_test.empty()) &&
+                   op == L"test.complete") {
             complete_test(args.GetObjectAt(0));
         } else if (debug_build && options_.test_page && op == L"test.navigation") {
             return object({{L"info", test_info_}, {L"external", test_external_}});
+        } else if (debug_build && options_.local_test == L"storage" && op == L"test.checkpoint") {
+            atomic_write(root_ / L"storage-checkpoint.json", "{}");
         } else fail(L"unsupported", L"此 Windows 宿主不支持该操作");
         return nil();
     }
@@ -882,6 +901,7 @@ private:
 
     void drain_requests() {
         if (dispatching_) return;
+        watch_shared_state();
         dispatching_ = true;
         while (!requests_.empty()) {
             const auto envelope = std::move(requests_.front());
@@ -892,6 +912,7 @@ private:
             if (id.ValueType() != JsonValueType::String && id.ValueType() != JsonValueType::Number) continue;
             bool asynchronous = false;
             const auto response = reply(id, [&]() -> IJsonValue {
+                require(!reload_requested_, L"io", L"存档已被另一进程修改，正在重新加载");
                 const auto op = message.GetNamedString(L"op");
                 const auto args = message.GetNamedArray(L"args");
                 if constexpr (debug_build) {
@@ -899,7 +920,8 @@ private:
                         test_info_.Append(id);
                 }
                 if (op == L"http.request") {
-                    require(!tray_refreshing_, L"denied", L"托盘续排只读取本地数据");
+                    require(!tray_refreshing_ && options_.local_test.empty() && !options_.local_cli,
+                            L"denied", L"此模式只读取本地数据");
                     const auto start = SteadyClock::now();
                     const auto request = std::wstring(args.GetObjectAt(0).Stringify());
                     const auto port = debug_build ? options_.simulator_port : std::nullopt;
@@ -937,7 +959,18 @@ private:
         if (dispatching_ || pending_workers_ || !requests_.empty()) return;
         if (tray_refresh_done_) finish_tray_refresh();
         else if (release_requested_) release_to_tray();
-        else if (!options_.headless && !options_.test_page && !IsWindowVisible(window_)) suspend_webview();
+        else {
+            watch_shared_state();
+            if (reload_requested_ && !webview_starting_ && IsWindowVisible(window_)) {
+                close_webview();
+                start_webview();
+            } else if (!options_.headless && !options_.test_page && !IsWindowVisible(window_)) suspend_webview();
+        }
+    }
+
+    void watch_shared_state() {
+        if (!options_.headless && !tray_refreshing_ && web_ && !reload_requested_)
+            reload_requested_ = storage_.core_changed();
     }
 
     void complete_test(const JsonObject& result) {
@@ -1040,7 +1073,10 @@ private:
             return TRUE;
         }
         case WM_TIMER:
-            if (wparam == tray_timer && tray_) tray_->refresh();
+            if (wparam == tray_timer && tray_) {
+                tray_->refresh();
+                finish_hidden_work();
+            }
             if (wparam == notification_timer) send_due();
             if (wparam == clipboard_timer) expire_clipboard();
             if (wparam == tray_refresh_timer) refresh_tray();
@@ -1179,6 +1215,7 @@ private:
     bool webview_starting_ = false;
     bool webview_visible_ = false;
     bool release_requested_ = false;
+    bool reload_requested_ = false;
     bool dispatching_ = false;
     bool taskbar_ready_ = false;
     UINT taskbar_created_ = 0;
@@ -1237,6 +1274,18 @@ Options options() {
     if (count == 1) return result;
     const std::wstring_view first(values[1]);
     if constexpr (debug_build) {
+        if (first == L"--local-test" || first == L"--local-cli") {
+            require(count >= 4, L"denied", L"本地测试需要输出目录和测试项目");
+            result.test_dir = fs::absolute(values[2]);
+            if (first == L"--local-cli") {
+                result.local_cli = result.headless = true;
+                for (int index = 3; index < count; ++index) result.argv.Append(str(values[index]));
+            } else {
+                result.local_test = values[3];
+                result.start_in_tray = result.local_test == L"tray";
+            }
+            return result;
+        }
         if (first == L"--self-test" || first == L"--simulator" || first == L"--simulator-test") {
             require(count == 4, L"denied", L"测试模式需要输出目录和模拟器端口");
             result.test_dir = fs::absolute(values[2]);

@@ -1,6 +1,7 @@
 #include "tray-state.h"
 
 #include <wincred.h>
+#include <objbase.h>
 #include <iostream>
 
 using namespace atlas;
@@ -20,6 +21,25 @@ void test_tray_state(const fs::path& dir) {
     const auto cleanup = [&](const wchar_t* name) { CredDeleteW(name, CRED_TYPE_GENERIC, 0); };
     const std::unique_ptr<const wchar_t, decltype(cleanup)> credential(service.c_str(), cleanup);
     Storage cache(dir / L"tray-test", {}, service);
+    Storage gui(dir / L"shared-revisions", {}, service);
+    Storage cli(dir / L"shared-revisions", {}, service);
+    gui.remove(L"core_state");
+    gui.get(L"core_state", true);
+    cli.get(L"core_state", true);
+    cli.set(L"core_state", str(L"离线订阅"), true);
+    bool conflict = false;
+    try {
+        gui.set(L"core_state", str(L"旧存档"), true);
+    } catch (const HostError& error) {
+        conflict = std::wstring_view(error.code) == L"io";
+    }
+    expect(conflict && gui.core_changed(), L"R3W-1: stale writer accepted");
+    expect(gui.get(L"core_state", true).GetString() == L"离线订阅" && !gui.core_changed(),
+           L"R3W-1: external write overwritten or fresh revision not loaded");
+    gui.set(L"core_state", str(L"最新存档"), true);
+    expect(cli.core_changed(), L"R3W-1: second writer did not see external commit");
+    std::cout << "R3W-1 cross-process storage revision detects and rejects stale writes\n";
+
     auto snapshot = object({{L"v", num(2)}, {L"timezone", str(L"Asia/Shanghai")},
         {L"generatedAt", str(L"2026-01-05T12:30:00")},
         {L"termBoundary", str(L"2026-01-12")}});

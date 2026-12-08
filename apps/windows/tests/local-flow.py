@@ -1,0 +1,185 @@
+"""R3W-1/2/4/11: isolated v1 Credential Manager, real Atlas core, restart and CLI."""
+from datetime import datetime, timedelta, timezone
+from hashlib import sha256
+import base64
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from threading import Event
+from time import monotonic
+from uuid import uuid4
+
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from keyring import set_keyring
+from keyring.backends.Windows import WinVaultKeyring
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from jlu_toolkit import core, jwxt, oa_subscribe, secure_store, ui
+
+
+class LegacyVault(WinVaultKeyring):
+    def __init__(self, target):
+        self.target = target
+        self.persist = "session"
+
+    def get_password(self, service, username):
+        assert service == secure_store.SERVICE
+        return super().get_password(self.target, username)
+
+    def set_password(self, service, username, password):
+        assert service == secure_store.SERVICE
+        super().set_password(self.target, username, password)
+
+
+def hashes(directory):
+    return {file.relative_to(directory).as_posix(): sha256(file.read_bytes()).hexdigest()
+            for file in directory.rglob("*") if file.is_file()}
+
+
+def wait_for(process, predicate, detail):
+    deadline = monotonic() + 30
+    while not predicate():
+        if process.poll() is not None or monotonic() >= deadline:
+            raise AssertionError(detail)
+        Event().wait(.05)
+
+
+def generate_legacy():
+    legacy = jwxt.config_dir()
+    data = ui.data_dir()
+    now = datetime.now(timezone(timedelta(hours=8)))
+    monday = now.date() - timedelta(days=now.weekday())
+    term = "2026-2027-1"
+    jwxt.export_courses_csv([core.Course("迁移教务课程", "示例教师", "合成教室", 1, 1, 2, [1, 2, 3])],
+                            str(data / "schedule.csv"))
+    jwxt.export_grades_csv([core.Grade("迁移成绩", 3, "88", term, 3.8, "必修")],
+                           str(data / "grades.csv"))
+    store = ui.Store(data)
+    store._write_json("schedule_meta.json", {"term": term})
+    store._write_json("calendar.json", {"term": term, "first_monday": str(monday), "total_weeks": 20})
+    store.overlay_action({"action": "add", "course": {
+        "name": "迁移个人修改", "weekday": 2, "start": 3, "end": 4, "weeks": [1, 2], "location": "合成教室",
+    }})
+    oa_subscribe.add_rule("迁移离线订阅", root=data)
+    account = jwxt.save_credentials("2026123456", "synthetic-migration-value")
+    assert account == legacy / "credentials.enc" and account.read_bytes().startswith(b"JLUT1")
+    return legacy
+
+
+def read_record(file, key, name):
+    data = file.read_bytes()
+    assert data.startswith(b"JLUT1"), file
+    return json.loads(AESGCM(key).decrypt(data[5:17], data[17:], f"jlu-toolkit:{name}".encode()))
+
+
+def write_record(file, key, name, value):
+    nonce = os.urandom(12)
+    payload = json.dumps(value, ensure_ascii=False).encode()
+    file.write_bytes(b"JLUT1" + nonce + AESGCM(key).encrypt(nonce, payload, f"jlu-toolkit:{name}".encode()))
+
+
+def run(exe, base, backend):
+    config = base / "xdg"
+    root = base / ("SuperJLU.Atlas.Local." + uuid4().hex)
+    root.mkdir()
+    os.environ["XDG_CONFIG_HOME"] = str(config)
+    set_keyring(LegacyVault(root.name + ".Legacy"))
+    legacy = generate_legacy()
+    original = hashes(legacy)
+
+    def gui(mode):
+        return subprocess.Popen([exe, "--local-test", root, mode])
+
+    def finish(app):
+        assert app.wait(timeout=40) == 0, (
+            (root / "self-test.json").read_text(encoding="utf-8") if (root / "self-test.json").exists()
+            else (root / "error.txt").read_text(encoding="utf-8") if (root / "error.txt").exists() else None
+        )
+        return json.loads((root / "self-test.json").read_text(encoding="utf-8"))["results"]
+
+    first = finish(gui("migration"))
+    key = base64.b64decode(backend.get_password(root.name, "storage-key"))
+    archive_path = root / "store/v-core_state.enc"
+    initial_archive = read_record(archive_path, key, "core_state")
+    assert initial_archive["auth"]["credentials"]
+    report = initial_archive["active"]["migration"]
+    assert report["complete"] and not report["issues"]
+    assert {
+        "credentials.enc", "data/schedule.csv", "data/grades.csv",
+        "data/schedule_overlay.json", "data/oa_subscriptions.json",
+    } <= set(report["imported"]), report
+    assert hashes(legacy) == original
+    restarted = finish(gui("migration-restart"))
+    assert first == restarted and hashes(legacy) == original, (first, restarted)
+    assert read_record(archive_path, key, "core_state") == initial_archive
+    print("PASS R3W-11 v1 Python files, encrypted account, schedule, edits, grades and subscriptions, "
+          f"migration report, GUI restart and {len(original)} identical v1 SHA-256 hashes", flush=True)
+
+    # A real CLI writer runs while the GUI holds its previously loaded archive.
+    process = gui("storage")
+    try:
+        wait_for(process, (root / "storage-checkpoint.json").exists, "GUI did not load its initial archive")
+        result = subprocess.run(
+            [exe, "--local-cli", root, "oa", "subscribe", "add", "-k", "CLI 外部写入", "--json"],
+            text=True, encoding="utf-8", capture_output=True, timeout=30,
+        )
+        assert result.returncode == 0 and json.loads(result.stdout)["keyword"] == "CLI 外部写入", result
+        report = finish(process)
+        assert report["theme"] == "dark" and "CLI 外部写入" in report["subscriptions"], report
+        active = read_record(archive_path, key, "core_state")["active"]
+        assert active["prefs"]["theme"] == "dark"
+        assert "CLI 外部写入" in [sub["keyword"] for sub in active["subscriptions"]]
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+    print("PASS R3W-1 resident GUI observed real CLI commit before updating its theme", flush=True)
+
+    snapshots = root / "tray/store/v-snapshot.enc"
+    reminders = root / "tray/store/v-reminders.enc"
+    intact = read_record(snapshots, key, "snapshot")
+    for mode in ("term", "coverage", "damaged"):
+        stale = dict(intact)
+        now = datetime.now(timezone(timedelta(hours=8)))
+        stale["generatedAt"] = (now - timedelta(days=2 if mode == "term" else 15)).isoformat()
+        stale["termBoundary"] = str(now.date()) if mode == "term" else None
+        write_record(snapshots, key, "snapshot", stale)
+        if mode == "damaged":
+            data = bytearray(snapshots.read_bytes())
+            data[-1] ^= 1
+            snapshots.write_bytes(data)
+        before = snapshots.read_bytes(), reminders.read_bytes()
+        app = gui("tray")
+        try:
+            wait_for(app, (root / "tray-test-complete.json").exists,
+                     f"Tray did not finish local core renewal: {mode}")
+            marker = root / "tray-test-complete.json"
+            result = json.loads(marker.read_text(encoding="utf-8"))
+            assert result["ok"], result
+            marker.unlink()
+            assert snapshots.read_bytes() != before[0] and reminders.read_bytes() != before[1], mode
+            assert read_record(snapshots, key, "snapshot")["generatedAt"] >= str(now.date()), mode
+            assert isinstance(read_record(reminders, key, "reminders")["pending"], list), mode
+        finally:
+            app.kill()
+            app.wait()
+    print("PASS R3W-2/4 hidden local core renewed both caches after term boundary, coverage expiry and tampering",
+          flush=True)
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    executable = Path(sys.argv[1]).resolve()
+    backend = WinVaultKeyring()
+    backend.persist = "session"
+    with TemporaryDirectory(prefix="atlas-local-flow-") as directory:
+        try:
+            run(executable, Path(directory), backend)
+        finally:
+            for root in Path(directory).glob("SuperJLU.Atlas.Local.*"):
+                for service in (root.name, root.name + ".Legacy"):
+                    if backend.get_password(service, "storage-key") is not None:
+                        backend.delete_password(service, "storage-key")
