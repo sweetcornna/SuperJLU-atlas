@@ -117,6 +117,23 @@ def desktop(exe, env, output):
             assert result['next'] in tooltip, (result, tooltip[-300:])
             print('WebKit ' + json.dumps(result, ensure_ascii=False), flush=True)
 
+        with (output / 'background.log').open('w') as background, \
+             running(exe, '--background', env=env, stdout=background, stderr=background):
+            def background_tooltip():
+                current_owner, current_item = (output / 'tray.txt').read_text().split()
+                if current_owner == owner:
+                    return None
+                value = subprocess.check_output(['gdbus', 'call', '--session', '--dest', current_owner,
+                    '--object-path', current_item, '--method', 'org.freedesktop.DBus.Properties.Get',
+                    'org.kde.StatusNotifierItem', 'ToolTip'], text=True)
+                return result['next'] in value
+
+            until(background_tooltip, 'background restart restores the cached timetable')
+            visible = subprocess.run(['xdotool', 'search', '--onlyvisible', '--name', '^SuperJLU$'],
+                                     capture_output=True, check=False)
+            assert not visible.stdout
+            print('L3 · background restart restored the cached timetable without showing a window', flush=True)
+
 
 exe, output = (Path(arg).resolve() for arg in sys.argv[1:])
 sim_src = Path(__file__).resolve().parents[3] / 'packages/sim/src/cli.ts'

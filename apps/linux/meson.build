@@ -34,12 +34,14 @@ json = dependency('json-glib-1.0')
 secret = dependency('libsecret-1')
 crypto = dependency('gnutls')
 soup = dependency('libsoup-3.0')
+pixbuf = dependency('gdk-pixbuf-2.0')
 executable('superjlu', 'src/main.c', 'src/host.c', 'src/desktop.c', 'src/tray.c', 'src/storage.c',
-  'src/crypto.c', 'src/http.c', 'src/http-policy.c', 'src/json.c', 'src/headless.c', assets, allowlist,
+  'src/crypto.c', 'src/http.c', 'src/http-policy.c', 'src/json.c',
+  'src/headless.c', 'src/wall-clock.c', 'src/autostart.c', assets, allowlist,
   include_directories: include_directories('../../packages/design/generated/c'),
   dependencies: [gio, dependency('gio-unix-2.0'), json, secret, crypto, dependency('gtk4', version: '>=4.12'),
     dependency('webkitgtk-6.0', version: '>=2.42'), dependency('javascriptcoregtk-6.0'),
-    soup, dependency('gdk-pixbuf-2.0')], install: true)
+    soup, pixbuf], install: true)
 install_data('data/io.github.sweetcornna.SuperJLU.desktop', install_dir: get_option('datadir') / 'applications')
 install_data('data/io.github.sweetcornna.SuperJLU.metainfo.xml', install_dir: get_option('datadir') / 'metainfo')
 install_data(icon, install_dir: get_option('datadir') / 'icons/hicolor/256x256/apps')
@@ -48,6 +50,12 @@ if get_option('debug_bridge')
   crypto_test = executable('crypto-test', 'tests/crypto-test.c', 'src/crypto.c',
     include_directories: include_directories('src'), dependencies: [gio, crypto, json])
   test('JLUT1', crypto_test, args: [files('tests/vectors/jlut1.json')])
+  clock_test = executable('wall-clock-test', 'tests/wall-clock-test.c', 'src/wall-clock.c',
+    include_directories: include_directories('src'), dependencies: [gio])
+  test('L2/L3 wall clock and Shanghai renewal', clock_test)
+  autostart_test = executable('autostart-test', 'tests/autostart-test.c', 'src/autostart.c',
+    include_directories: include_directories('src'), dependencies: [gio])
+  test('L3 autostart is opt-in', autostart_test)
   http_policy_test = executable('http-policy-test', 'tests/http-policy-test.c', 'src/http-policy.c',
     allowlist, include_directories: include_directories('src'),
     dependencies: [gio, json, soup])

@@ -42,7 +42,7 @@ with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
     headless = (source / 'src/headless.js').read_text().replace('/*SIMULATOR_OPTIONS*/{}',
         '{ simulatorBase: globalThis.__sjSimulatorBase }' if mode == 'debug' else '{}')
     (work / 'headless.js').write_text(headless)
-    for script in ('transport.js', 'timers.js'):
+    for script in ('transport.js', 'timers.js', 'bridge.js'):
         shutil.copyfile(source / 'src' / script, work / script)
     resource = ET.Element('gresources')
     group = ET.SubElement(resource, 'gresource', prefix='/superjlu')
@@ -57,7 +57,7 @@ with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         output.write_bytes(generated)
 
 inputs = [lockfile, root / 'package.json', ui_builder, root / 'scripts/build-common/guard.mjs', icon]
-inputs += [source / 'src' / script for script in ('headless.js', 'transport.js', 'timers.js')]
+inputs += [source / 'src' / script for script in ('headless.js', 'transport.js', 'timers.js', 'bridge.js')]
 for path in [source / 'data/ui', root / 'packages/core/src', root / 'packages/core/scripts',
              root / 'packages/ui/src', root / 'packages/ui/scripts', root / 'packages/design',
              *([source / 'testpage'] if mode == 'debug' else [])]:

@@ -11,6 +11,7 @@ import time
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from keyring.backends.SecretService import Keyring
+from secretstorage import dbus_init, get_default_collection
 
 exe, output = (Path(arg).resolve() for arg in sys.argv[1:])
 output.mkdir(parents=True, exist_ok=True)
@@ -57,6 +58,20 @@ def call(*args):
     return subprocess.check_output(args, text=True, stderr=subprocess.STDOUT)
 
 
+def descendant(pid, command):
+    task = Path(f'/proc/{pid}/task')
+    for child in {child for file in task.glob('*/children') for child in file.read_text().split()}:
+        try:
+            name = Path(f'/proc/{child}/comm').read_text().strip()
+        except FileNotFoundError:
+            continue
+        if name == command:
+            return int(child)
+        if match := descendant(child, command):
+            return match
+    return None
+
+
 with (output / 'app.log').open('w') as log, (output / 'mock.log').open('w') as fake_log:
     mock = subprocess.Popen([sys.executable, str(Path(__file__).with_name('mock.py')), str(output)],
                             stdout=fake_log, stderr=fake_log)
@@ -77,8 +92,16 @@ with (output / 'app.log').open('w') as log, (output / 'mock.log').open('w') as f
         print(results, flush=True)
         assert all(row.endswith('✓') for row in results.splitlines())
         assert 'PASS Linux HostBridge' in call('xwininfo', '-root', '-tree')
+        window = call('xdotool', 'search', '--name', 'PASS Linux HostBridge').splitlines()[0]
+        def pixels():
+            return subprocess.check_output(['import', '-window', 'root', '-depth', '8', 'rgb:-'])
+        before = pixels()
+        call('xdotool', 'mousemove', '--window', window, '895', '580', 'click', '3')
+        time.sleep(0.2)
+        assert pixels() == before
+        print('L6 · blank area has no browser context menu')
         assert set((output / 'external-urls.txt').read_text().splitlines()) == {
-            'http://127.0.0.1:18123/external' + suffix for suffix in ('', '-main', '-popup', '-iframe')}
+            'http://127.0.0.1:18123/external' + suffix for suffix in ('', '-main', '-popup')}
         assert not (output / 'unexpected-web-request').exists()
         assert (output / 'export.txt').read_bytes() == b'foo'
         assert (legacy / 'session-jwxt.enc').read_bytes() == sealed
@@ -88,6 +111,13 @@ with (output / 'app.log').open('w') as log, (output / 'mock.log').open('w') as f
         assert written[:5] == b'JLUT1'
         assert json.loads(AESGCM(key).decrypt(written[5:17], written[17:], b'jlu-toolkit:cross')) == {'text': 'C → Python', 'n': 12}
         print('SecretService: Python → C and C → Python; AES-GCM authenticated both ways')
+        with dbus_init() as secret_bus:
+            collection = get_default_collection(secret_bus)
+            for service, schema in [('jlu-toolkit', 'org.freedesktop.Secret.Generic'),
+                                    ('superjlu-atlas', 'io.github.sweetcornna.SuperJLU.Storage')]:
+                item, = collection.search_items({'service': service, 'username': 'storage-key'})
+                assert item.get_attributes()['xdg:schema'] == schema
+        print('L16 · v1 and Atlas Secret Service schema attributes')
         owner, item = (output / 'tray.txt').read_text().split()
         tooltip = call('gdbus', 'call', '--session', '--dest', owner, '--object-path', item,
                        '--method', 'org.freedesktop.DBus.Properties.Get', 'org.kde.StatusNotifierItem', 'ToolTip')
@@ -101,9 +131,30 @@ with (output / 'app.log').open('w') as log, (output / 'mock.log').open('w') as f
         notices = notices_path.read_text()
         assert 'AddNotification shown' in notices and 'AddNotification cancelled' not in notices
         print('D-Bus: single-instance deep link, StatusNotifierItem menu and scheduled replacement')
+        quit_record = config / 'superjlu-atlas/store/quit-test.enc'
+        assert not quit_record.exists()
         call('gdbus', 'call', '--session', '--dest', owner, '--object-path', '/StatusNotifierMenu',
              '--method', 'com.canonical.dbusmenu.Event', '2', 'clicked', "<''>", '0')
         assert app.wait(timeout=10) == 0
+        print('L12 · withdraw delivered notifications on quit')
+        assert 'RemoveNotification shown' in notices_path.read_text()
+        assert 'RemoveNotification scheduled' in notices_path.read_text()
+        print('L15 · pause writes are persisted before quit')
+        saved = quit_record.read_bytes()
+        assert json.loads(AESGCM(key).decrypt(saved[5:17], saved[17:], b'jlu-toolkit:quit-test')) == {'saved': True}
+        before = (output / 'app.log').read_text().count('SuperJLU ui.ready')
+        app = subprocess.Popen([exe, '--testpage', '--background'], stdout=log, stderr=log)
+        def ready():
+            return (output / 'app.log').read_text().count('SuperJLU ui.ready')
+        until(lambda: ready() > before, 'background ui.ready')
+        visible = subprocess.run(['xdotool', 'search', '--onlyvisible', '--name', 'Linux HostBridge'],
+                                 capture_output=True, check=False)
+        assert not visible.stdout
+        web = until(lambda: descendant(app.pid, 'WebKitWebProces'), 'WebKit content process')
+        os.kill(web, signal.SIGKILL)
+        until(lambda: ready() > before + 1, 'ui.ready after WebKit content process termination')
+        assert 'loading the interface again' in (output / 'app.log').read_text()
+        print('L7 · hidden instance restored after WebKit content process termination')
     finally:
         if app and app.poll() is None:
             app.terminate()

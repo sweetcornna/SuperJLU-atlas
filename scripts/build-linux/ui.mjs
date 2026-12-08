@@ -27,7 +27,8 @@ config.plugins.unshift(guard({
           // A Linux tray consumes the same snapshot as a native widget.
           const info = async () => {
             const value = await host.info();
-            return { ...value, capabilities: [...value.capabilities, 'widgets'] };
+            // The native queue can be populated even before a notification daemon starts.
+            return { ...value, capabilities: [...new Set([...value.capabilities, 'widgets', 'schedule-notifications'])] };
           };
           return create({ ...host, info }, {
             ...opts, widgetStyle: { theme: widgetTheme, strings: widgetStrings },

@@ -30,7 +30,8 @@ int main(int argc, char **argv)
         return desktop_run(&host, argc - 1, argv + 1);
     }
 #endif
-    if (argc > 1 && !g_str_has_prefix(argv[1], "superjlu://"))
+    if (argc > 1 && !g_str_has_prefix(argv[1], "superjlu://") &&
+        !g_str_equal(argv[1], "--background") && !g_str_equal(argv[1], "--settings"))
         return headless_run(&host, argc - 1, argv + 1);
     return desktop_run(&host, argc, argv);
 }
