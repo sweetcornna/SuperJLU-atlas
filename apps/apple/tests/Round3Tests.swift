@@ -5,6 +5,34 @@ import Security
 #endif
 
 final class Round3Tests: XCTestCase {
+    func testSnapshotKeepsSyncedNewTermCoursesBeyondHolidayGap() throws {
+        let data = Data("""
+            {"v":2,"timezone":"Asia/Shanghai","generatedAt":"2027-01-22T12:00:00",
+             "termStart":"2026-09-07","termBoundary":"2027-07-05","coveredThrough":"2027-01-24",
+             "sessions":[
+                {"start":"2027-01-22T13:30:00","end":"2027-01-22T14:15:00","title":"旧学期课程","place":"甲楼"},
+                {"start":"2027-03-01T08:00:00","end":"2027-03-01T08:45:00","title":"新学期课程","place":"乙楼"}
+             ],"strings":{},"theme":{}}
+            """.utf8)
+        let snapshot = try ScheduleSnapshot.decode(data)
+        let holiday = try XCTUnwrap(SchoolTime.parse("2027-02-01T12:00:00"))
+        let firstDay = try XCTUnwrap(SchoolTime.parse("2027-03-01T00:00:00"))
+        let start = firstDay.addingTimeInterval(8 * 3600)
+        let end = start.addingTimeInterval(45 * 60)
+        let started = ContinuousClock.now
+        let timeline = snapshot.timelineDates(from: holiday)
+        print("A9-2 timeline: \(timeline.count) entries in \(started.duration(to: .now))")
+
+        XCTAssertTrue(snapshot.isExpired(at: holiday))
+        XCTAssertTrue(snapshot.today(at: holiday).isEmpty)
+        XCTAssertEqual(snapshot.currentOrNext(at: holiday)?.title, "新学期课程")
+        XCTAssertEqual(snapshot.today(at: start.addingTimeInterval(300)).map(\.title), ["新学期课程"])
+        XCTAssertEqual(snapshot.currentOrNext(at: start.addingTimeInterval(300))?.title, "新学期课程")
+        XCTAssertNil(snapshot.currentOrNext(at: end))
+        XCTAssertEqual(Array(snapshot.nodes(after: holiday).prefix(2)), [start, end])
+        for node in [firstDay, start, end] { XCTAssertTrue(timeline.contains(node)) }
+    }
+
     func testSnapshotDoesNotClaimNoClassesPastCoverage() throws {
         let day = try XCTUnwrap(SchoolTime.parse("2027-03-15T00:00:00"))
         var json: [String: Any] = ["v": 2, "timezone": "Asia/Shanghai", "termStart": "2027-02-22",
