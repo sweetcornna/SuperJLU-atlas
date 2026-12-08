@@ -285,7 +285,7 @@ function matchingTargets(slots: TimetableSlot[], item: Target) {
   const [weekday, start, end] = match.slice(1).map(Number);
   let matches = slots.filter(slot => {
     if (slot.source !== 'school') return false;
-    if (!item.jxbid || !slot.classId) return keyFor(slot) === item.target;
+    if (!item.jxbid || !slot.classId) return !item.slotId && keyFor(slot) === item.target;
     return item.jxbid === slot.classId && weekday === slot.weekday && start === slot.periods[0] && end === slot.periods[1];
   });
   // v1 edits cover all official rows at that position, subject to the selected weeks.
