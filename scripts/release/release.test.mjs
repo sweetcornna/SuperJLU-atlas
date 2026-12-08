@@ -56,7 +56,7 @@ test('TestFlight selects the exact build and configures an external group withou
 test('release assets have a checksum and a download row for each file', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'atlas-release-test-'));
   try {
-    const files = ['mac.dmg', 'win.exe', 'win.msix', 'linux.deb', 'linux.rpm', 'linux.AppImage', 'android.apk'];
+    const files = ['mac.dmg', 'win.exe', 'win.msix', 'linux.deb', 'linux.rpm', 'linux.AppImage', 'linux.flatpak', 'android.apk', 'SuperJLU-iOS.ipa'];
     await Promise.all(files.map((name) => writeFile(join(directory, name), name)));
     const notes = join(directory, 'notes.md');
     await writeRelease(directory, notes, {
@@ -68,10 +68,14 @@ test('release assets have a checksum and a download row for each file', async ()
     for (const file of files) {
       const hash = createHash('sha256').update(file).digest('hex');
       ok(checksums.includes(`${hash}  ${file}\n`));
-      ok(markdown.includes(`https://github.com/atlas/repo/releases/download/v2.0.0/${file}`));
+      if (!file.endsWith('.ipa')) {
+        ok(markdown.includes(`https://github.com/atlas/repo/releases/download/v2.0.0/${file}`));
+      }
     }
     match(markdown, /未签名，请核对 sha256/);
     match(markdown, /TestFlight · Public Beta/);
+    match(markdown, /SmartScreen/);
+    match(markdown, /https:\/\/github\.com\/Runa-Asahi\/SuperJLU/);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

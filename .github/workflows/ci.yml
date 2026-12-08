@@ -37,11 +37,6 @@ jobs:
           cache: npm
       - name: Build and test the UI
         run: |
-          if [[ ! -d packages/ui ]]; then
-            # TODO: Remove the temporary skip when the Atlas UI is integrated.
-            echo "::notice::packages/ui 尚未合入"
-            exit 0
-          fi
           npm ci
           npm run build --workspace packages/core
           npm run build --workspace packages/ui
@@ -110,6 +105,10 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26'
+          cache: npm
       - name: Generate Xcode project
         id: xcode
         run: |
@@ -119,7 +118,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/atlas-derived-data
-          key: atlas-xcode-${{ runner.arch }}-${{ matrix.platform }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('apps/apple/**', 'packages/core/src/allowlist.ts') }}
+          key: atlas-xcode-${{ runner.arch }}-${{ matrix.platform }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('apps/apple/**', 'scripts/build-apple/**', 'packages/core/src/**', 'packages/ui/**', 'packages/design/**', 'package-lock.json') }}
           restore-keys: atlas-xcode-${{ runner.arch }}-${{ matrix.platform }}-${{ steps.xcode.outputs.version }}-
       - name: Build and run XCTest
         env:
@@ -131,6 +130,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26'
+          cache: npm
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
