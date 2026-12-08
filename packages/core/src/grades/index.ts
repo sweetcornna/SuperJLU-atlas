@@ -1,7 +1,30 @@
 import type { BuiltinSchemeId, GpaRuleId, GpaRuleInfo, Grade, GradeTotals, Prefs, Scheme } from '../api.ts';
 
 const levelScores: Record<string, number> = { 优: 95, 优秀: 95, 良: 85, 良好: 85, 中: 75, 中等: 75, 及格: 65, 不及格: 55 };
-const levelPoints: Record<string, number> = { 优: 4, 优秀: 4, 良: 3.7, 良好: 3.7, 中: 2.7, 中等: 2.7, 及格: 1.3, 不及格: 0 };
+const legacyScores: Record<string, number> = { 优秀: 95, 良好: 85, 中等: 75, 及格: 65, 不及格: 55, 不通过: 0 };
+const decimalDigit = /\p{Nd}/u;
+function roundEven(value: number, digits: number): number {
+  // A binary float can be exactly halfway at these precisions only at a multiple of 1/8 or 1/16.
+  const binaryScale = 2 ** (digits + 1);
+  const scaled = value * binaryScale;
+  if (Number.isInteger(scaled) && scaled % 2) {
+    const scale = 10 ** digits, floor = Math.floor(value * scale);
+    return (floor + floor % 2) / scale;
+  }
+  return Number(value.toFixed(digits));
+}
+function legacyPoint(label: string): number | null {
+  let score = Object.prototype.hasOwnProperty.call(legacyScores, label) ? legacyScores[label]! : null;
+  if (score === null && /^(?:\p{Nd}+(?:\.\p{Nd}*)?|\.\p{Nd}+)$/u.test(label)) {
+    score = Number(label.replace(/[^0-9.]/gu, char => {
+      const code = char.codePointAt(0)!;
+      let first = code;
+      while (decimalDigit.test(String.fromCodePoint(first - 1))) first--;
+      return String((code - first) % 10);
+    }));
+  }
+  return score === null ? null : score < 60 ? 0 : score >= 90 ? 4 : roundEven(1 + (score - 60) * 0.1, 2);
+}
 const passFail = /^(?:通过|不通过|未通过|合格|不合格|pass|fail)$/i;
 export const finite = (value: unknown): number | null => {
   if ((typeof value !== 'string' && typeof value !== 'number') || String(value).trim() === '') return null;
@@ -66,7 +89,7 @@ export function createGradeRules(config?: NewGpaRule) {
   const table = config?.scores.slice().sort((a, b) => b[0] - a[0]);
   const enabled = !!table?.length;
   const info: GpaRuleInfo[] = [
-    { id: 'jlu-2016', label: '吉大旧版', summary: '百分制 60 分为 1.0，90 分及以上为 4.0。等级制单独换算，重修扣减待核实。', verified: false, cohorts: null },
+    { id: 'jlu-2016', label: '吉大旧版', summary: '百分制 60 分为 1.0，90 分及以上为 4.0。等级制和重修沿用 SuperJLU v1 算法。', verified: false, cohorts: null },
     { id: 'jlu-new', label: '吉大新版', summary: enabled ? '按配置的等级与分数表换算。' : '待官方细则，暂未启用。', verified: enabled && config?.verified === true, cohorts: config?.cohorts ?? null, source: config?.source },
     { id: 'reported', label: '教务单科绩点', summary: '优先使用教务单科绩点，缺失时按届别规则估算。', verified: true, cohorts: null },
   ];
@@ -78,24 +101,44 @@ export function createGradeRules(config?: NewGpaRule) {
     return preference === 'auto' || (preference === 'jlu-new' && !enabled) ? cohortRule(cohort) : preference;
   }
   function pointOf(grade: Grade, rule: GpaRuleId, cohort: number | null = null): number | null {
+    if (rule === 'jlu-2016') return legacyPoint(grade.scoreText.trim());
     if (grade.passFail) return null;
     if (rule === 'reported') return grade.reportedPoint ?? pointOf(grade, cohortRule(cohort), cohort);
-    if (rule === 'jlu-new' && !enabled) return null;
+    if (!enabled) return null;
     const label = scoreLabel(grade.scoreText);
-    if (rule === 'jlu-new') {
-      if (Object.hasOwnProperty.call(config?.levels ?? {}, label)) return config!.levels![label]!;
-      return grade.score === null ? null : table?.find(([minimum]) => grade.score! >= minimum)?.[1] ?? null;
-    }
-    const point = Object.hasOwnProperty.call(levelPoints, label) ? levelPoints[label] :
-      grade.score === null ? null : grade.score < 60 ? 0 : Math.min(4, Math.round((1 + (grade.score - 60) * 0.1) * 100) / 100);
-    return point && grade.retake === 'failed-retake' ? Math.max(0.5, Math.round((point - 0.5) * 100) / 100) : point ?? null;
+    if (Object.hasOwnProperty.call(config?.levels ?? {}, label)) return config!.levels![label]!;
+    return grade.score === null ? null : table?.find(([minimum]) => grade.score! >= minimum)?.[1] ?? null;
   }
   return { info, effective, pointOf };
+}
+
+const previousKeys = new WeakMap<Grade, string>();
+export function fillGradeNatures(grades: Grade[], courses: readonly Pick<Grade, 'name' | 'term' | 'nature' | 'category'>[]): Grade[] {
+  if (!courses.length || !grades.some(grade => grade.nature === '未标注')) return grades;
+  const byName = new Map<string, typeof courses[number][]>();
+  for (const course of courses) {
+    const matches = byName.get(course.name);
+    if (matches) matches.push(course);
+    else byName.set(course.name, [course]);
+  }
+  const revised = makeGrades(grades.map(grade => {
+    if (grade.nature !== '未标注') return grade;
+    const matches = byName.get(grade.name)?.filter(course => !course.term || course.term === grade.term) ?? [];
+    const labels = new Set(matches.map(course => course.nature || course.category));
+    const nature = labels.size === 1 ? labels.values().next().value : undefined;
+    return nature ? { ...grade, nature, category: grade.category === '未标注' ? undefined : grade.category } : grade;
+  }));
+  for (const [i, grade] of revised.entries()) {
+    if (grade.key !== grades[i]!.key) previousKeys.set(grade, grades[i]!.key);
+  }
+  return revised;
 }
 
 export function selectedBy(scheme: Scheme, grade: Grade): boolean {
   const { overrides, base } = scheme;
   if (Object.hasOwnProperty.call(overrides, grade.key)) return overrides[grade.key]!;
+  const previous = previousKeys.get(grade);
+  if (previous && Object.hasOwnProperty.call(overrides, previous)) return overrides[previous]!;
   if (Object.hasOwnProperty.call(overrides, grade.legacyKey)) return overrides[grade.legacyKey]!;
   return !!base && grade.builtin[base];
 }
@@ -116,14 +159,16 @@ export function saveScheme(previous: Scheme | undefined, source: Grade[], name: 
   const selected = new Set(keys);
   const overrides = new Map<string, boolean>();
   if (previous && previous.base === base) {
-    const currentKeys = new Set(source.flatMap(grade => [grade.key, grade.legacyKey]));
+    const currentKeys = new Set(source.map(grade => grade.key));
     for (const [key, value] of Object.entries(previous.overrides)) {
       if (!currentKeys.has(key)) overrides.set(key, value);
     }
   }
   for (const grade of source) {
     const include = selected.has(grade.key) || selected.has(grade.legacyKey);
-    if (include !== (!!base && grade.builtin[base])) overrides.set(grade.key, include);
+    const prior = previousKeys.get(grade);
+    const fallback = (prior ? overrides.get(prior) : undefined) ?? overrides.get(grade.legacyKey) ?? (!!base && grade.builtin[base]);
+    if (include !== fallback) overrides.set(grade.key, include);
   }
   return { id: name, name, base, overrides: Object.fromEntries(overrides), builtin: false };
 }
@@ -134,7 +179,7 @@ export function computeGrades(grades: Grade[], scheme: Scheme, rule: GpaRuleId, 
   let credits = 0, courses = 0, scoreCredits = 0, pointsCredits = 0, weighted = 0, points = 0, estimatedPoints = 0;
   for (const grade of grades) {
     if (termSet && !termSet.has(grade.term)) continue;
-    const reason = grade.credit <= 0 ? 'zero-credit' : !selectedBy(scheme, grade) ? 'not-selected' : grade.passFail ? 'pass-fail' : null;
+    const reason = grade.credit <= 0 ? 'zero-credit' : !selectedBy(scheme, grade) ? 'not-selected' : grade.passFail && !(rule === 'jlu-2016' && grade.scoreText.trim() === '不通过') ? 'pass-fail' : null;
     if (reason) {
       excluded.push({ key: grade.key, reason });
       continue;
@@ -162,6 +207,6 @@ export function computeGrades(grades: Grade[], scheme: Scheme, rule: GpaRuleId, 
   return {
     rule, scheme: scheme.id, terms: terms ?? 'all', credits, courses,
     weightedScore: scoreCredits ? Math.round(100 * weighted / scoreCredits) / 100 : null,
-    gpa: pointsCredits ? Math.round(1000 * points / pointsCredits) / 1000 : null, excluded, estimatedPoints, warnings,
+    gpa: pointsCredits ? roundEven(points / pointsCredits, 3) : null, excluded, estimatedPoints, warnings,
   };
 }

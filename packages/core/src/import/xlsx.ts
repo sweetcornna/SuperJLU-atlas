@@ -39,25 +39,26 @@ function textNodes(source: string): string {
   for (const [, text] of parts(plain, 't')) values.push(unescapeXml(text));
   return values.join('');
 }
-function worksheet(xml: string, strings: string[]): unknown[][] {
-  const rows: unknown[][] = [];
+function* worksheet(xml: string, strings: string[], charge: () => void): Generator<unknown[]> {
   for (const [, contents] of parts(xml, 'row')) {
+    charge();
     const row: unknown[] = [];
     let next = 0;
     for (const [attributes, body] of parts(contents, 'c')) {
+      charge();
       const label = /^([A-Z]{1,3})[1-9]\d*$/.exec(attr(attributes, 'r'))?.[1];
       const column = label ? [...label].reduce((index, char) => index * 26 + char.charCodeAt(0) - 64, 0) - 1 : next;
       if (column < 0 || column >= 16384) throw badFile('XLSX 单元格列号无效');
       next = column + 1;
+      if (!body) continue;
       const type = attr(attributes, 't');
       const raw = parts(body, 'v').next().value?.[1] ?? '';
       const value = type === 'inlineStr' ? textNodes(body) : type === 's' ?
         (/^\d+$/.test(raw) ? strings[Number(raw)] ?? '' : '') : type === 'e' ? '' : unescapeXml(raw);
       if (value !== '') row[column] = value;
     }
-    rows.push(row);
+    yield row;
   }
-  return rows;
 }
 
 function resolve(from: string, target: string): string {
@@ -68,7 +69,7 @@ function resolve(from: string, target: string): string {
   }
   return base.join('/');
 }
-export function* readXlsx(data: Uint8Array): Generator<{ name: string; rows: unknown[][] }> {
+export function* readXlsx(data: Uint8Array): Generator<{ name: string; rows: Iterable<unknown[]> }> {
   const zip = openZip(data);
   const xml = (name: string) => {
     const bytes = zip.read(name);
@@ -86,7 +87,11 @@ export function* readXlsx(data: Uint8Array): Generator<{ name: string; rows: unk
     if (type.endsWith('/sharedStrings')) shared = target;
     if (type.endsWith('/worksheet')) relations.set(attr(attributes, 'Id'), target);
   }
-  const strings = [...parts(xml(shared), 'si')].map(match => textNodes(match[1]));
+  const strings: string[] = [];
+  for (const [, content] of parts(xml(shared), 'si')) {
+    zip.chargeRecords();
+    strings.push(textNodes(content));
+  }
   const sheets = [...parts(xml(workbook), 'sheet')];
   if (!sheets.length) throw badFile('XLSX 未找到工作表');
   const read = new Set<string>();
@@ -94,6 +99,7 @@ export function* readXlsx(data: Uint8Array): Generator<{ name: string; rows: unk
     const target = relations.get(attr(attributes, '[\\w.-]+:id'));
     if (!target || read.has(target)) continue;
     read.add(target);
-    yield { name: attr(attributes, 'name'), rows: worksheet(xml(target), strings) };
+    const source = xml(target);
+    yield { name: attr(attributes, 'name'), rows: { [Symbol.iterator]: () => worksheet(source, strings, zip.chargeRecords) } };
   }
 }

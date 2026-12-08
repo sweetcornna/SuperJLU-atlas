@@ -12,10 +12,11 @@ export const defaultWidgetStyle: WidgetStyle = {
 };
 export function widgetSnapshot(now: Date, calendar: Calendar | null, sessions: Session[], exams: Exam[], style = defaultWidgetStyle): WidgetSnapshot {
   const start = localISO(now);
+  const today = start.slice(0, 10) + 'T00:00:00';
   const end = addDays(start.slice(0, 10), 14) + 'T00:00:00';
   return {
     v: 2, generatedAt: start, timezone: 'Asia/Shanghai', termStart: calendar?.termStart ?? null,
-    sessions: sessions.filter(session => session.start && session.end > start && session.start < end &&
+    sessions: sessions.filter(session => session.start && session.end > today && session.start < end &&
       session.adjusted?.kind !== 'cancelled').map(session => ({
       start: session.start, end: session.end, title: session.name, place: session.place, teacher: session.teacher || undefined,
       periods: session.periods, color: session.color, week: session.week,

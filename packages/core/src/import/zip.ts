@@ -41,12 +41,13 @@ export function openZip(data: Uint8Array) {
     pos = next;
   }
   let expanded = 0;
-  const loaded = new Map<string, Uint8Array>();
+  function chargeRecords() {
+    // Charge each materialized XML record to the same budget as the expanded bytes.
+    if ((expanded += 32) > maxExpanded) throw badFile('XLSX 解析内容过大');
+  }
   return {
-    names: [...entries.keys()],
+    chargeRecords,
     read(name: string): Uint8Array | null {
-      const prior = loaded.get(name);
-      if (prior) return prior;
       const entry = entries.get(name);
       if (!entry) return null;
       const { offset, packed, size, method, crc } = entry;
@@ -57,7 +58,6 @@ export function openZip(data: Uint8Array) {
       const raw = data.subarray(start, start + packed);
       const bytes = method === 0 ? raw : method === 8 ? inflateBounded(raw, size) : null;
       if (!bytes || bytes.length !== size || crc32(bytes) !== crc) throw invalid();
-      loaded.set(name, bytes);
       return bytes;
     },
   };

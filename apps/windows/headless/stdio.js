@@ -45,9 +45,10 @@
 
   async function run() {
     const { argv } = await call('stdio.args');
-    const factory = globalThis.SuperJLU?.createSuperJLU ?? globalThis.createSuperJLU;
+    const factory = globalThis.SuperJLUCore?.createSuperJLU ?? globalThis.SuperJLU?.createSuperJLU;
     if (!factory) throw new Error('Atlas 核心尚未打包（core.iife.js）');
     const core = await factory(host);
+    await core.init?.();
     await host.ui.ready();
     if (argv[0] !== 'mcp') {
       let writes = Promise.resolve();

@@ -25,7 +25,8 @@ export interface SavedState {
   explicitCohort: boolean;
   migration?: MigrationReport;
   term: string;
-  termStart: string | null;
+  termStart?: string | null; // Old single-account snapshots.
+  termStarts: Record<string, string | null>;
   schoolCalendar: Calendar | null;
   periods: Period[];
   schoolSlots: TimetableSlot[];
@@ -45,7 +46,7 @@ export interface SavedState {
   sync: AppState['sync'];
 }
 export function blankSaved(prefs = defaultPrefs()): SavedState {
-  return { version: 1, account: null, prefs, explicitCohort: false, term: '', termStart: null, schoolCalendar: null,
+  return { version: 1, account: null, prefs, explicitCohort: false, term: '', termStarts: {}, schoolCalendar: null,
     periods: [], schoolSlots: [], adjustments: { term: '', items: [] }, overlay: { version: 2, terms: {} }, schoolGrades: [],
     gradeSource: 'school', schemes: [], exams: [], officialGpa: null, completion: null, plan: null,
     notices: [], subscriptions: [], sync: initialStatuses() };
@@ -85,27 +86,55 @@ export function restoreStatuses(statuses: AppState['sync'], at: string): AppStat
   })) as AppState['sync'];
 }
 
-export function createStateWriter(persist: Persist, read: () => SavedState) {
-  let queued: Promise<void> | undefined;
+export interface StateArchive {
+  version: 2;
+  active: SavedState;
+  inactive: [string | null, SavedState][];
+  migrationOwner?: string | null;
+}
+
+export function normalizeSaved(record: SavedState, at: string): SavedState {
+  const { termStart, ...rest } = record;
+  return { ...blankSaved(), ...rest, term: record.term || record.schoolCalendar?.termId || '', prefs: { ...defaultPrefs(), ...record.prefs },
+    termStarts: { ...(termStart ? { [record.term || record.schoolCalendar?.termId || '']: termStart } : {}), ...record.termStarts },
+    sync: restoreStatuses(record.sync, at) };
+}
+
+export function createStateWriter(persist: Persist, read: () => StateArchive) {
+  let pending: { promise: Promise<void>; resolve: () => void; reject: (error: unknown) => void } | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let complete: (() => void) | undefined;
-  let failed: ((error: unknown) => void) | undefined;
+  let revision = 0, persisted = 0;
   let backlog: Promise<void> = Promise.resolve();
+
   function flush(): Promise<void> {
-    if (!queued) return backlog;
-    clearTimeout(timer);
-    const resolve = complete!, reject = failed!, snapshot = read();
-    queued = undefined;
-    const write = backlog.then(() => persist.set(STATE_KEY, snapshot));
-    backlog = write.then(resolve, reject);
+    if (timer !== undefined) clearTimeout(timer);
+    timer = undefined;
+    const waiting = pending;
+    pending = undefined;
+    const sequence = revision;
+    if (sequence <= persisted) return backlog;
+    const snapshot = read();
+    const write = backlog.then(async () => {
+      if (sequence <= persisted) return;
+      await persist.set(STATE_KEY, snapshot);
+      persisted = sequence;
+    });
+    backlog = write.catch(() => {});
+    if (waiting) void write.then(waiting.resolve, waiting.reject);
     return write;
   }
+
   function save(): Promise<void> {
-    if (!queued) {
-      queued = new Promise((resolve, reject) => { complete = resolve; failed = reject; });
-      timer = setTimeout(() => { void flush().catch(() => {}); }, 16);
+    revision++;
+    if (!pending) {
+      let resolve!: () => void, reject!: (error: unknown) => void;
+      const promise = new Promise<void>((done, fail) => { resolve = done; reject = fail; });
+      pending = { promise, resolve, reject };
+      const writePending = () => { if (pending?.promise === promise) void flush().catch(() => {}); };
+      if (typeof setTimeout === 'function') timer = setTimeout(writePending, 16);
+      else void Promise.resolve().then(writePending);
     }
-    return queued;
+    return pending.promise;
   }
   return { save, flush };
 }

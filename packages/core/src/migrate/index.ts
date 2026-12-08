@@ -3,22 +3,24 @@ import type { HostBridge } from '../host.ts';
 import type { Persist } from '../internal.ts';
 import { finite, makeGrades, restoreSchemes } from '../grades/index.ts';
 import { base64Bytes, utf8 } from '../import/bytes.ts';
-import { parseCsv } from '../import/csv.ts';
+import { parseCsv } from '../import/csv-rows.ts';
 import { GPA_ENDPOINT, gpaPaths } from '../jwxt/official.ts';
 import { isRow, normTime, s } from '../jwxt/rows.ts';
 import type { Row } from '../jwxt/rows.ts';
 import type { PlanCourse, PlanNode } from '../jwxt/plan.ts';
-import { blankSaved, STATE_KEY } from '../state.ts';
+import { blankSaved, defaultPrefs, STATE_KEY } from '../state.ts';
 import type { SavedState } from '../state.ts';
 import { hashText, parseWeeks, slotFrom } from '../timetable/index.ts';
 import type { Pattern, TimetableAdjustment, TimetableSlot } from '../timetable/index.ts';
-import { readOverlay } from '../timetable/overlay.ts';
+import { readOverlay, termOverlay } from '../timetable/overlay.ts';
+import type { OverlayDoc } from '../timetable/overlay.ts';
 import { mondayOf, validDay } from '../timetable/time.ts';
 
 export const MIGRATION_KEY = 'core_migration';
 export interface MigrationReport {
   complete: boolean;
   at: string;
+  term?: string;
   imported: string[];
   skipped: string[];
   notes?: string[];
@@ -72,8 +74,10 @@ function legacyPattern(value: unknown): Pattern | null {
 const noticeSource = (channel: string): NoticeSource => /^\d+$/.test(channel) || !channel ? 'oa' : `college:${channel}`;
 
 export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, persist: Persist, at: string, current?: SavedState | null,
-  importLegacyOa?: (value: LegacyOaFile) => Promise<void>): Promise<{ state: SavedState; report: MigrationReport } | null> {
-  const previous = await persist.get<MigrationReport>(MIGRATION_KEY) ?? current?.migration;
+  importLegacyOa?: (value: LegacyOaFile) => Promise<void>,
+  save?: (state: SavedState) => Promise<void>): Promise<{ state: SavedState; report: MigrationReport } | null> {
+  if (!save) current ??= await persist.get<SavedState>(STATE_KEY);
+  const previous = current?.migration ?? await persist.get<MigrationReport>(MIGRATION_KEY);
   if (previous?.complete || current && !previous) return null;
   const state = current ? { ...current, prefs: { ...current.prefs } } : blankSaved();
   const report: MigrationReport = { complete: true, at, imported: previous?.imported.slice() ?? [], skipped: [], notes: previous?.notes?.slice() ?? [], issues: [] };
@@ -163,28 +167,50 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
   ]);
   const selectedRoute = route === 'webvpn' || route === 'direct' ? route :
     route === 'auto' && files.has('session-vpn.enc') ? 'webvpn' : state.prefs.route;
-  state.prefs.route = selectedRoute;
-  if (theme?.theme === 'light' || theme?.theme === 'dark') state.prefs.theme = theme.theme;
-  if (theme?.favorites) state.prefs.roomFavorites = theme.favorites;
-  if (typeof settings?.apply_adjustments === 'boolean') state.prefs.applyAdjustments = settings.apply_adjustments;
-  if (validDay(s(settings?.first_monday))) state.termStart = mondayOf(s(settings?.first_monday));
+  const defaults = defaultPrefs();
+  if (!current || state.prefs.route === defaults.route) state.prefs.route = selectedRoute;
+  if (state.prefs.theme === defaults.theme && (theme?.theme === 'light' || theme?.theme === 'dark')) state.prefs.theme = theme.theme;
+  if (theme?.favorites && !state.prefs.roomFavorites.length) state.prefs.roomFavorites = theme.favorites;
+  if (state.prefs.applyAdjustments === defaults.applyAdjustments && typeof settings?.apply_adjustments === 'boolean') {
+    state.prefs.applyAdjustments = settings.apply_adjustments;
+  }
   if (credentials && !state.account) state.account = { username: credentials };
-  if (schoolCalendar) state.schoolCalendar = schoolCalendar;
-  state.term = summary || schoolCalendar?.termId || state.term;
-  if (schedules) state.schoolSlots = schedules;
-  if (grades) state.schoolGrades = grades;
-  if (periods) state.periods = periods;
-  if (exams) state.exams = exams;
-  if (imported) state.imported = imported;
-  if (overlay) state.overlay = state.term ? readOverlay(JSON.stringify(overlay), state.term) : overlay;
-  if (official?.items.length) {
+  const legacyTerm = summary || schoolCalendar?.termId || state.migration?.term || state.term;
+  state.term ||= legacyTerm;
+  if (validDay(s(settings?.first_monday))) {
+    state.termStarts = { [legacyTerm]: mondayOf(s(settings?.first_monday)), ...state.termStarts };
+  }
+  const synced = (key: keyof SavedState['sync']) => Boolean(state.sync[key]?.at && state.sync[key].status !== 'error');
+  if (state.term === legacyTerm) {
+    if (schoolCalendar && !state.schoolCalendar) state.schoolCalendar = schoolCalendar;
+    if (schedules && !state.schoolSlots.length && !synced('schedule')) state.schoolSlots = schedules;
+    if (adjustment && !state.adjustments.term && !synced('adjustments')) state.adjustments = adjustment;
+  }
+  if (grades && !state.schoolGrades.length && !synced('grades')) state.schoolGrades = grades;
+  if (periods && !state.periods.length && !synced('periods')) state.periods = periods;
+  if (exams && !state.exams.length && !synced('exams')) state.exams = exams;
+  if (imported && !state.imported) state.imported = imported;
+  const oldOverlay = overlay && readOverlay(JSON.stringify(overlay), legacyTerm);
+  function mergeOverlay(before: OverlayDoc): OverlayDoc {
+    if (!oldOverlay) return before;
+    const terms = { ...before.terms };
+    for (const [term, ops] of Object.entries(oldOverlay.terms)) {
+      const existing = termOverlay(before, term);
+      if (Object.hasOwnProperty.call(before.terms, term) && !existing.length) continue;
+      const ids = new Set(existing.map(op => op.id));
+      terms[term] = [...ops.filter(op => !ids.has(op.id)), ...existing];
+    }
+    return { version: 2, terms };
+  }
+  state.overlay = mergeOverlay(state.overlay);
+  if (state.overlayUndo) state.overlayUndo = { ...state.overlayUndo, before: mergeOverlay(state.overlayUndo.before) };
+  if (official?.items.length && !state.officialGpa) {
     const timestamp = cache?.['official_gpa.json'];
     const fetchedAt = isRow(timestamp) ? s(timestamp.updated_at) : '';
     state.officialGpa = { ...official, fetchedAt: fetchedAt || at } satisfies OfficialGpa;
   }
-  if (completion) state.completion = completion;
-  if (plan) state.plan = plan;
-  if (adjustment) state.adjustments = adjustment;
+  state.completion ??= completion ?? null;
+  state.plan ??= plan ?? null;
   await Promise.all([
     ...['session', 'session-cas', 'session-vpn', 'session-pay', 'session-ilearn', 'session-xsxk', 'session-lib'].map(key =>
       read([key + '.enc', key + '.json'], async raw => {
@@ -198,7 +224,8 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
       if (await persist.get(GPA_ENDPOINT) === null) await persist.set(GPA_ENDPOINT, path);
     }),
     dataJson('schedule_overlay.undo', row => {
-      const term = s(row.term) || state.term;
+      if (state.overlayUndo) return;
+      const term = s(row.term) || legacyTerm;
       state.overlayUndo = { term, before: { version: 2, terms: { ...state.overlay.terms,
         [term]: [...(readOverlay(JSON.stringify({ ops: row.ops }), term).terms[term] ?? []), ...(state.overlay.terms[term] ?? [])] } } };
     }),
@@ -207,7 +234,7 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
       if (channels.length) state.prefs.noticeChannels = [...new Set(channels)];
     }),
     dataJson('oa_subscriptions', row => {
-      state.subscriptions = arrayRows(row.rules).flatMap(rule => {
+      const introduced = arrayRows(row.rules).flatMap(rule => {
         if (stringList(rule.depts).length) {
           report.notes?.push(`带单位筛选的旧通知订阅 ${s(rule.id)} 保留在旧文件中。`);
           return [];
@@ -217,6 +244,9 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
           createdAt: s(rule.created) || at,
         }));
       });
+      const subscriptions = new Map(introduced.map(item => [item.id, item]));
+      for (const item of state.subscriptions) subscriptions.set(item.id, item);
+      state.subscriptions = [...subscriptions.values()];
     }),
     ...['oa_notices', 'college_news'].map(key => dataJson(key, async row => {
       if (key === 'oa_notices' && importLegacyOa) await importLegacyOa(row as LegacyOaFile);
@@ -237,13 +267,13 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
   if (schemeKeys || schemeRules) {
     const imported = restoreSchemes(schemeKeys as Parameters<typeof restoreSchemes>[0], schemeRules as Parameters<typeof restoreSchemes>[1]);
     const schemes = new Map(state.schemes.map(scheme => [scheme.id, scheme]));
-    for (const scheme of imported) if (!schemes.has(scheme.id) || schemeRules?.[scheme.id]) schemes.set(scheme.id, scheme);
+    for (const scheme of imported) if (!schemes.has(scheme.id)) schemes.set(scheme.id, scheme);
     state.schemes = [...schemes.values()];
   }
   report.skipped = all.filter(path => !checked.has(path));
   report.complete = !report.issues.length;
+  report.term = legacyTerm;
   state.migration = report;
-  if (all.length || report.issues.length) await persist.set(STATE_KEY, state);
-  await persist.set(MIGRATION_KEY, report);
+  await (save ? save(state) : persist.set(STATE_KEY, state));
   return { state, report };
 }
