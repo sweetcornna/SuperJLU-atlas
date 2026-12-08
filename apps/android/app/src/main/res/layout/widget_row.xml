@@ -1,4 +1,5 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_course_row"
     android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
     <TextView android:id="@+id/widget_row_text" android:layout_width="match_parent"
         android:layout_height="wrap_content" android:maxLines="1" android:ellipsize="end"

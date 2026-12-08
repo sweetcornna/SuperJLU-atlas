@@ -53,6 +53,7 @@ final class Reminders {
             if (!ids.add(reminder.getString("id"))) throw new IllegalArgumentException("通知 ID 重复");
             reminder.getString("title");
             reminder.getString("body");
+            if (!reminder.isNull("expiresAt")) SchoolTime.parse(reminder.getString("expiresAt"));
             if (SchoolTime.parse(reminder.getString("at")) > now) future.put(reminder);
         }
         app.store.withLock(() -> {
@@ -96,7 +97,9 @@ final class Reminders {
             long start = classStart(reminder, at);
             boolean isClass = "class-reminders".equals(reminder.optString("threadId"));
             long last = start + GRACE_MS;
-            if (!exact && isClass) {
+            if (!reminder.isNull("expiresAt")) {
+                last = SchoolTime.parse(reminder.getString("expiresAt")) - 1;
+            } else if (!exact && isClass) {
                 if (snapshot == null) snapshot = Widgets.loadLocked(app);
                 // Old plans may have no matching snapshot (for example, while showing demo data).
                 long end = snapshot.classEnd(start, reminder.getString("title"), reminder.getString("body"));

@@ -4,6 +4,10 @@ import android.app.Activity;
 import android.app.Instrumentation;
 import android.app.Notification;
 import android.app.NotificationManager;
+import android.appwidget.AppWidgetHost;
+import android.appwidget.AppWidgetHostView;
+import android.appwidget.AppWidgetManager;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.os.Bundle;
 import android.os.Debug;
@@ -12,6 +16,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
+import android.widget.ListView;
 import android.widget.TextView;
 import io.github.sweetcornna.superjlu.ui.WidgetRenderer;
 import org.json.JSONArray;
@@ -73,12 +78,14 @@ public final class HostRegression extends Instrumentation {
                 case "R6A-4-idle" -> inexactAlarmDeliversInDoze();
                 case "R7A-1" -> inexactReminderSurvivesWindow();
                 case "R7A-2" -> archiveCleanupDoesNotBlockStore();
+                case "R8-P3-2" -> widgetCourseRowsOpenSchedule();
                 case "S8" -> publicationUsesStoreRevision();
                 case "S9" -> resetSurvivesDamagedGeneration();
                 case "S10-crash" -> crashDuringClearAll();
                 case "S10-replay" -> replayInterruptedClearAll();
                 case "S11" -> archiveCleanupCompletionIsObservable();
                 case "S14", "S14-key-missing" -> resetFromProductionErrorPage();
+                case "S15" -> remindersUseExplicitExpiry();
                 case "text-scale" -> textScaleFollowsSystem();
                 case "R6A-5" -> commitForgottenAccount();
                 case "R6A-5-restart" -> finishForgottenAccountCleanup();
@@ -859,6 +866,27 @@ public final class HostRegression extends Instrumentation {
                 "termStart", "2026-01-01", "sessions", new JSONArray(), "strings", new JSONObject(), "theme", new JSONObject());
     }
 
+    private void remindersUseExplicitExpiry() throws Exception {
+        var app = app();
+        app.store = new HostStore(storeFixture());
+        var manager = app.getSystemService(NotificationManager.class);
+        manager.cancel("S15-ongoing", 1);
+        manager.cancel("S15-ended", 1);
+        Reminders.replace(app, new JSONArray()
+                .put(reminder("S15-ongoing", 0).put("at", "2030-01-02T07:50:00")
+                        .put("threadId", "class-reminders").put("body", "08:00 · 教室")
+                        .put("expiresAt", "2030-01-02T08:45:00"))
+                .put(reminder("S15-ended", 0).put("at", "2030-01-02T08:28:00")
+                        .put("threadId", "class-reminders").put("body", "08:30 · 教室")
+                        .put("expiresAt", "2030-01-02T08:35:00")));
+        Reminders.deliver(app, SchoolTime.parse("2030-01-02T08:35:00"));
+        check(((JSONArray) app.store.internal(Reminders.PLAN)).length() == 0, "due reminders were not consumed");
+        check(notification("S15-ended") == null, "posted a reminder at its expiresAt");
+        check(notification("S15-ongoing") != null, "expiry was still in the future");
+        var body = notification("S15-ongoing").extras.getCharSequence(Notification.EXTRA_TEXT);
+        check(body.toString().startsWith("已开课 35 分钟"), "late reminder text: " + body);
+    }
+
     private void publicationUsesStoreRevision() throws Exception {
         var fixture = storeFixture();
         var store = new HostStore(fixture);
@@ -1260,6 +1288,78 @@ public final class HostRegression extends Instrumentation {
     private void launchCore() {
         activity = (MainActivity) startActivitySync(new Intent(getTargetContext(), MainActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("superjlu.simulatorPort", 18779));
+    }
+
+    private void widgetCourseRowsOpenSchedule() throws Exception {
+        var app = app();
+        app.store = new HostStore(storeFixture());
+        launchCore();
+        waitFor(() -> pageVisible() && "true".equals(webValue("window.__androidE2E?.app.state.get().ready")));
+
+        long now = System.currentTimeMillis();
+        String title = "R8 课程行";
+        var session = WireJson.object("start", Instant.ofEpochMilli(SchoolTime.today(now)).toString(),
+                "end", Instant.ofEpochMilli(SchoolTime.nextMidnight(now)).toString(),
+                "title", title, "place", "教室", "color", "#b06045");
+        var snapshot = testSnapshot().put("sessions", new JSONArray().put(session))
+                .put("coveredThrough", SchoolTime.format(SchoolTime.nextMonday(now) - 1, "yyyy-MM-dd"));
+        app.state.submit(() -> { Widgets.publish(app, snapshot); return null; }).get();
+
+        var manager = AppWidgetManager.getInstance(app);
+        var host = new AppWidgetHost(activity, 808);
+        host.startListening();
+        try {
+            for (Class<?> provider : new Class<?>[]{TodayWidget.class, WeekWidget.class}) {
+                webValue("document.querySelector('nav[aria-label=\"主导航\"] button[data-tab=\"grades\"]').click(); true");
+                waitFor(() -> activeTab("grades"));
+
+                int id = host.allocateAppWidgetId();
+                var automation = getUiAutomation();
+                automation.adoptShellPermissionIdentity("android.permission.BIND_APPWIDGET");
+                try {
+                    check(manager.bindAppWidgetIdIfAllowed(id, new ComponentName(app, provider)), "bind " + provider);
+                } finally {
+                    automation.dropShellPermissionIdentity();
+                }
+
+                var widget = new AppWidgetHostView[1];
+                runOnMainSync(() -> {
+                    widget[0] = host.createView(activity, id, manager.getAppWidgetInfo(id));
+                    activity.addContentView(widget[0], new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 400));
+                });
+                app.state.submit(() -> { Widgets.refresh(app); return null; }).get();
+                var point = new int[2];
+                waitFor(() -> {
+                    runOnMainSync(() -> findCourseRow(widget[0], title, point));
+                    return point[0] != 0;
+                });
+                long started = SystemClock.elapsedRealtime();
+                shell("input tap " + point[0] + " " + point[1]);
+                waitFor(() -> activeTab("schedule"));
+                check("superjlu://tab/schedule".equals(activity.getIntent().getDataString()), provider + " sent the wrong link");
+                android.util.Log.i("SuperJLUWidgetMeasure", "provider=" + provider.getSimpleName() + " tap_to_schedule_ms="
+                        + (SystemClock.elapsedRealtime() - started));
+                runOnMainSync(() -> ((ViewGroup) widget[0].getParent()).removeView(widget[0]));
+                host.deleteAppWidgetId(id);
+            }
+        } finally {
+            host.deleteHost();
+        }
+    }
+
+    private boolean activeTab(String tab) throws Exception {
+        return "true".equals(webValue("!!document.querySelector('section.tabview[data-tab=\"" + tab
+                + "\"]:not([hidden]):not([aria-busy]) .stack-page[data-depth=\"0\"]:not([hidden])')"));
+    }
+
+    private static void findCourseRow(AppWidgetHostView widget, String title, int[] point) {
+        ListView list = widget.findViewById(R.id.widget_rows);
+        View row = list == null ? null : list.getChildAt(0);
+        TextView text = row == null ? null : row.findViewById(R.id.widget_row_text);
+        if (text == null || !title.contentEquals(text.getText())) return;
+        row.getLocationOnScreen(point);
+        point[0] += row.getWidth() / 2;
+        point[1] += row.getHeight() / 2;
     }
 
     private void widgetRefreshMeasurements() throws Exception {
