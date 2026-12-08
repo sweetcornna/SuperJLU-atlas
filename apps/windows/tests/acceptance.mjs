@@ -132,6 +132,7 @@ async function trial(index) {
       JSON.stringify(syncStatus));
     const syncRequests = { ...sim.stats.byPath };
     assert((syncRequests['GET cas.jlu.edu.cn/tpass/code'] ?? 0) >= 1, syncRequests);
+    if (index === 1) await page.getByText('同步完成', { exact: true }).waitFor({ state: 'hidden' });
 
     for (const [theme, title] of [['light', '浅色'], ['dark', '深色']]) {
       await page.getByRole('button', { name: /^外观：/ }).click();
@@ -153,14 +154,19 @@ async function trial(index) {
         }
       }
     }
+    await openTab(page, 'schedule');
+    await frame(page);
     const navigationStarted = performance.now();
-    for (const id of [...tabs, ...tabs.slice(0, -1).reverse()]) {
+    for (const id of [...tabs.slice(1), ...tabs.slice(0, -1).reverse()]) {
       await checkContent(await openTab(page, id), id);
       await frame(page);
     }
     const switchMs = performance.now() - navigationStarted;
 
     const { stdout } = await exec('python', [evidence, 'memory', String(child.pid)]);
+    const snapshot = await readFile(join(root, 'tray', 'store', 'v-snapshot.enc'));
+    assert.equal(snapshot.subarray(0, 5).toString(), 'JLUT1');
+    assert(snapshot.length > 35);
     const nativeNavigation = await page.evaluate(() => new Promise((resolve, reject) => {
       const channel = chrome.webview;
       const id = 'acceptance-navigation';
@@ -178,7 +184,7 @@ async function trial(index) {
       loginMs: Math.round(syncedAt - loginStarted),
       syncMs: Math.round(syncMs),
       switchMs: Math.round(switchMs),
-      memory: JSON.parse(stdout), requests: sim.stats.requests, browser: browser.version(),
+      memory: JSON.parse(stdout), requests: sim.stats.requests, snapshotBytes: snapshot.length, browser: browser.version(),
       consoleErrors, external, externalNavigations: nativeNavigation, syncStatus,
     };
     assert(Number.isFinite(report.startupMs), startup);
@@ -219,7 +225,7 @@ try {
     await writeFile(join(output, 'simulator-samples.json'), JSON.stringify(rows, null, 2));
   }
   const median = values => values.toSorted((a, b) => a - b)[2];
-  const result = Object.fromEntries(['startupMs', 'loginMs', 'syncMs', 'switchMs', 'trayMs', 'requests']
+  const result = Object.fromEntries(['startupMs', 'loginMs', 'syncMs', 'switchMs', 'trayMs', 'requests', 'snapshotBytes']
     .map(key => [key, median(rows.map(row => row[key]))]));
   result.memory = Object.fromEntries(Object.keys(rows[0].memory).map(key => [key, median(rows.map(row => row.memory[key]))]));
   result.runs = rows.length;
