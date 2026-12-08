@@ -297,6 +297,189 @@ regression('10', 'A 刷栏目 179577 落盘挂起 → B 刷栏目 179578 → A �
   assert.deepEqual(r.archive()?.active.noticeMeta?.oaMembership?.['2000']?.sort(), ['179577', '179578']);
 });
 
+const csv = (score: number) => Buffer.from(`课程,成绩,学分\n数学,${score},2`).toString('base64');
+function audit(id: string, sequence: string, run: () => Promise<void>) {
+  test('R6 ' + id, async t => {
+    t.diagnostic('seed=' + REPORT_SEED + ' · ' + sequence);
+    await run();
+  });
+}
+
+audit('Codex #2 / Claude #1', 'A route(webvpn) 挂写 → B clear(vpn) → A 放行', async () => {
+  const r = runtime(true);
+  await r.a.app.init();
+  await r.b.app.init();
+  const held = holdWrite(r.a, true, 'core_state');
+  const route = r.a.app.network.setRoute('webvpn');
+  await held.entered;
+  await r.b.app.sessions!.clear('vpn');
+  held.release();
+  await route;
+  assert.equal(r.archive()?.active.prefs.route, 'webvpn');
+  assert.equal(r.archive()?.auth?.session.vpn, undefined);
+  assert.equal(r.a.app.state.get().session.vpn, 'none');
+});
+
+audit('Codex #3', '导入 old(94) → A 导入 renamed(94) 挂写 → B 导入 old(60) → A 放行', async () => {
+  const r = runtime(true);
+  await r.a.app.grades.importFile('old.csv', csv(94));
+  const held = holdWrite(r.a, true, 'core_state');
+  const pending = r.a.app.grades.importFile('renamed.csv', csv(94));
+  await held.entered;
+  await r.b.app.grades.importFile('old.csv', csv(60));
+  held.release();
+  await pending;
+  assert.equal(r.archive()?.active.imported?.name, 'renamed.csv');
+  assert.equal(r.archive()?.active.imported?.grades[0]?.score, 94);
+});
+
+audit('Codex #4', '同步旧校历 → A 指定新学期课表挂写 → B 同步新校历 → A 放行', async () => {
+  const r = runtime(true, false, true);
+  const term = '2026-2027-1';
+  r.a.school.responses.dqxnxq = [{ DM: '2025-2026-2' }];
+  await r.a.app.sync.module('calendar');
+  const held = holdWrite(r.a, true, 'core_state');
+  const pending = r.a.app.sync.module('schedule', { term });
+  await held.entered;
+  assert.equal((await r.b.app.sync.module('calendar')).status, 'ok');
+  held.release();
+  assert.equal((await pending).status, 'ok');
+  assert.match(await r.a.app.data!.exportCsv('schedule', term), /数学/);
+});
+
+for (const failed of ['widget', 'reminders'] as const) {
+  audit('Codex #5 ' + failed, '同步课表 → A 发布挂起且另一宿主调用失败 → B 发布新档案 → A 放行', async () => {
+    const r = runtime(true, false, true);
+    await r.a.app.sync.all();
+    await r.a.app.widgets.publish();
+    const held = gate();
+    const { publish } = r.a.host.widget, { schedule } = r.a.host.notify;
+    let widgetCalls = 0, reminderCalls = 0;
+    r.a.host.widget.publish = async snapshot => {
+      if (++widgetCalls === 1) {
+        if (failed === 'widget') throw Error('模拟小组件失败');
+        await held.hold();
+      }
+      await publish(snapshot);
+    };
+    r.a.host.notify.schedule = async notifications => {
+      if (++reminderCalls === 1) {
+        if (failed === 'reminders') throw Error('模拟提醒失败');
+        await held.hold();
+      }
+      return schedule(notifications);
+    };
+    await r.a.app.settings.set('classReminderMinutes', 15);
+    await held.entered;
+    await r.b.app.settings.set('classReminderMinutes', 25);
+    await r.b.app.schedule.setTermStart('2026-09-14');
+    await r.b.app.widgets.publish();
+    const [widget, reminders] = [r.disk.record.widgets.at(-1), r.disk.record.notifications.at(-1)];
+    assert.ok(widget?.sessions.length && reminders?.length);
+    held.release();
+    for (let i = 0; i < 4; i++) await turn();
+    assert.deepEqual(r.disk.record.widgets.at(-1), widget);
+    assert.deepEqual(r.disk.record.notifications.at(-1), reminders);
+  });
+}
+
+audit('Codex #9', 'A 保存 auto 挂写 → B 保存 reported → A 放行', async () => {
+  const r = runtime(true);
+  await r.a.app.init();
+  const held = holdWrite(r.a, true, 'core_state');
+  const pending = r.a.app.settings.set('gpaRule', 'auto');
+  await held.entered;
+  await r.b.app.settings.set('gpaRule', 'reported');
+  held.release();
+  await pending;
+  assert.equal(r.archive()?.active.prefs.gpaRule, 'auto');
+});
+
+audit('Codex #10', 'A 收藏楼宇 A 挂写 → B 收藏楼宇 B → A 放行', async () => {
+  const r = runtime(true);
+  await r.a.app.init();
+  const add = (app: CoreApp, id: string) => (app.rooms as CoreApp['rooms'] & { setFavorite?(id: string, favorite: boolean): Promise<void> }).setFavorite
+    ? (app.rooms as CoreApp['rooms'] & { setFavorite(id: string, favorite: boolean): Promise<void> }).setFavorite(id, true) : app.settings.set('roomFavorites', [id]);
+  const held = holdWrite(r.a, true, 'core_state');
+  const pending = add(r.a.app, 'A');
+  await held.entered;
+  await add(r.b.app, 'B');
+  held.release();
+  await pending;
+  assert.deepEqual(r.archive()?.active.prefs.roomFavorites.slice().sort(), ['A', 'B']);
+});
+
+audit('Codex #11', 'A 刷 OA → B 改主题 → A 加载更多', async () => {
+  const r = runtime(true);
+  const pages: string[] = [];
+  const fetch = r.a.school.client.request;
+  r.a.school.client.request = async (...args) => { pages.push(new URL(args[1]).searchParams.get('startPage')!); return fetch(...args); };
+  await r.a.app.notices.list!({ channel: 'oa', refresh: true, pages: 1 });
+  await r.b.app.settings.set('theme', 'dark');
+  await r.a.app.notices.list!({ channel: channels[0], more: true, pages: 1 });
+  assert.deepEqual(pages, ['1', '2']);
+});
+
+audit('Codex #12', '订阅 oa 与 oa:179577 → 建立基线 → 发现新通知', async () => {
+  const r = runtime(true);
+  const first = await r.a.app.notices.subscribe('奖学金', 'all', { channel: 'oa' });
+  const second = await r.a.app.notices.subscribe('奖学金', 'all', { channel: channels[0] });
+  await r.a.app.notices.watch!();
+  r.nextArticle();
+  const hits = await r.a.app.notices.watch!();
+  assert.deepEqual([r.archive()?.active.subscriptions.length, hits.length, r.popups.length, second.id], [1, 1, 1, first.id]);
+});
+
+audit('Codex #13', 'A 刷 OA → A 标为已读 → 磁盘确认 → A 读取列表', async () => {
+  const r = runtime(true);
+  await r.a.app.notices.list!({ channel: 'oa', refresh: true });
+  r.a.app.notices.markRead('2000');
+  while (!r.archive()?.active.notices[0]?.read) await turn();
+  assert.equal((await r.a.app.notices.list!({ channel: 'oa' }))[0]?.read, true);
+});
+
+audit('Codex #15', 'A 查更新挂起 → B 关闭更新检查 → A 读盘 → A 收到响应', async () => {
+  const r = runtime(true);
+  const held = gate();
+  r.a.host.http.request = async req => {
+    await held.hold();
+    return { status: 200, headers: [], url: req.url, body: Buffer.from('{"tag_name":"v9.0.0"}').toString('base64') };
+  };
+  const pending = r.a.app.update.check();
+  await held.entered;
+  await r.b.app.settings.set('updateChannel', 'off');
+  await r.a.app.init();
+  held.release();
+  assert.equal(await pending, null);
+  assert.equal(r.a.app.state.get().update, null);
+});
+
+audit('Claude #2', 'A 全同步挂起首个 OA 请求 → A 刷另一栏目并已读 → B clear(jwxt) → A 放行', async () => {
+  const r = runtime(true, false, true);
+  await r.a.app.init();
+  const held = gate(), fetch = r.a.school.client.request;
+  let first = true;
+  r.a.school.client.request = async (...args) => {
+    if (first) { first = false; await held.hold(); }
+    return fetch(...args);
+  };
+  const syncing = r.a.app.sync.all();
+  await held.entered;
+  let membership: string[] | undefined;
+  try {
+    assert.equal((await r.a.app.notices.list!({ channel: channels[1], refresh: true }))[0]?.id, '2000');
+    membership = r.archive()?.active.noticeMeta?.oaMembership?.['2000'];
+    await r.b.app.sessions!.clear('jwxt');
+    r.a.app.notices.markRead('2000');
+  } finally {
+    held.release();
+    await syncing;
+  }
+  assert.ok(membership?.includes('179578'), 'I4 刷新返回成功时栏目已落盘');
+  await r.a.app.notices.list!({ channel: channels[1] });
+  assert.equal(r.archive()?.active.notices[0]?.read, true);
+});
+
 const actions = ['init', 'sync.all', 'sync.schedule', 'sync.officialGpa', 'check.vpn', 'check.jwxt',
   'clear.vpn', 'clear.jwxt', 'forget', 'login', 'verify', 'theme', 'subscribe', 'unsubscribe',
   'oa', 'watch', 'rooms', 'publish', 'reset', 'deliver', 'drop', 'release'] as const;
@@ -483,3 +666,20 @@ for (const atomic of [true, false]) {
     t.diagnostic('seed=' + seed + ' · ' + numRuns + ' 序列 · ' + Math.round(performance.now() - start) + ' ms');
   });
 }
+
+audit('Codex #7', 'MCP 握手 → 首次读 CSV 失败 → 再次调用成功', async () => {
+  const { host } = makeHost();
+  let reads = 0;
+  const app = createSuperJLU(host, { now, mcpFiles: {
+    getEnv: name => name === 'JLU_GRADES_CSV' ? 'fixture.csv' : undefined,
+    async readFile() { if (++reads === 1) throw Error('模拟读取失败'); return csv(94); },
+  } });
+  const message = (id: number, method: string, params?: object) => app.mcp.handle({ jsonrpc: '2.0', id, method, params });
+  assert.ok((await message(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'fixture', version: '1' } }) as { result?: unknown }).result);
+  await app.mcp.handle({ jsonrpc: '2.0', method: 'notifications/initialized' });
+  assert.equal(reads, 0);
+  const params = { name: 'compute_gpa', arguments: {} };
+  assert.ok((await message(2, 'tools/call', params) as { error?: unknown }).error);
+  assert.ok((await message(3, 'tools/call', params) as { result?: unknown }).result);
+  assert.equal(reads, 2);
+});
