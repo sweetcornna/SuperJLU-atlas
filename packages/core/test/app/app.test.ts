@@ -240,6 +240,30 @@ test('C8-2 / C9-2：新学期单刷考试保留旧学期待考、课表和按学
   ]);
 });
 
+test('C10-2：同教学班周一和周三各一次，周一教务改教室并延长周数后个人修改留在周一', async () => {
+  const { host } = makeHost();
+  const school = makeSchool();
+  const monday = { ...school.responses.cxxszhxqkb![0], SKZC: '1100' };
+  const wednesday = { ...monday, SKXQ: 3, JASMC: '周三教室' };
+  school.responses.cxxszhxqkb = [monday, wednesday];
+  const open = () => createSuperJLU(host, { client: school.client, now: () => new Date('2026-09-07T00:00:00Z') });
+  const app = open();
+  await app.sync.all();
+  const slot = app.state.get().slots.find(slot => slot.weekday === 1)!;
+  await app.schedule.overlay({ op: 'edit', id: slot.id, patch: { place: '周一个人教室' } });
+  const places = (core: typeof app) => core.state.get().slots.map(slot => [slot.weekday, slot.place, slot.weeks]);
+  assert.deepEqual(places(app), [[1, '周一个人教室', [1, 2]], [3, '周三教室', [1, 2]]]);
+
+  school.responses.cxxszhxqkb = [{ ...monday, SKZC: '1110', JASMC: '周一教务新教室' }, wednesday];
+  assert.equal((await app.sync.module('schedule')).status, 'ok');
+  const expected = [[1, '周一个人教室', [1, 2, 3]], [3, '周三教室', [1, 2]]];
+  assert.deepEqual(places(app), expected);
+  assert.match(app.schedule.overlayEdits()[0]?.issues[0] ?? '', /教务更新/);
+  const reopened = open();
+  await reopened.init();
+  assert.deepEqual(places(reopened), expected);
+});
+
 test('C9-3：修改同教学班同一时段的第 1–2 周，教务换教室后仍只匹配原周次', async () => {
   const { host, record } = makeHost();
   const school = makeSchool();
@@ -267,6 +291,10 @@ test('C9-3：修改同教学班同一时段的第 1–2 周，教务换教室后
   await app.sync.module('schedule');
   assert.deepEqual(app.schedule.week(1).map(course => course.place).sort(), ['五教', '四教']);
   assert.match(app.schedule.overlayEdits()[0]!.issues[0]!, /暂未生效/);
+
+  school.responses.cxxszhxqkb = [second, { ...first, JASMC: '四教' }, { ...first, JASMC: '教务新教室', SKJS: '李/02' }];
+  await app.sync.module('schedule');
+  assert.deepEqual(app.schedule.week(1).map(course => [course.teacher, course.place]), [['张', '四教'], ['李', '三教']]);
 });
 
 test('importOverlay v1.4：只导入上学期返回 written，撤销还原整份多学期备份', async () => {

@@ -78,7 +78,7 @@ test('REV3-2：补迁合并旧课表修改，并保留 Atlas 已写入的成绩�
   assert.ok(values.has(STATE_KEY));
 });
 
-test('R3-5：v1 生成的自定义课备份可以手动导入与首启迁移', async () => {
+test('R3-5 / C10-2：v1 生成的自定义课与每周两次的教学班修改可导入与首启迁移', async () => {
   const { spawnSync } = await import('node:child_process');
   const { mkdtempSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
@@ -86,10 +86,14 @@ test('R3-5：v1 生成的自定义课备份可以手动导入与首启迁移', a
   const home = mkdtempSync(join(tmpdir(), 'superjlu-v1-overlay-'));
   const command = spawnSync(process.platform === 'win32' ? 'python' : 'python3', ['-B', '-c', `
 import json
-from jlu_toolkit import overlay
+from jlu_toolkit import core, overlay
 item = overlay.make_op("add", {"course":{"name":"旧版自定义课","weekday":1,"start":1,"end":2,"weeks":[1]}}, [])
 assert item["course"]["istk"] is False
-print(json.dumps(overlay.with_ops({"terms":{}}, "", [item])))
+courses = [core.Course("数学", "张", "一教", weekday, 1, 2, [1, 2], "class01") for weekday in (1, 3)]
+edit = overlay.make_op("edit", {"target": "数学|1|1-2", "jxbid": "class01", "set": {"location": "旧版周一教室"}}, courses)
+rows, _ = overlay.apply_overlay(courses, [edit])
+assert {row["weekday"]: row["location"] for row in rows} == {1: "旧版周一教室", 3: "一教"}
+print(json.dumps(overlay.with_ops({"terms":{}}, "", [item, edit])))
 `], { cwd: new URL('../../../../', import.meta.url), encoding: 'utf8',
     env: { ...process.env, HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: home, JLU_TOOLKIT_NO_KEYRING: '1' } });
   assert.equal(command.status, 0, command.stderr);
@@ -100,9 +104,15 @@ print(json.dumps(overlay.with_ops({"terms":{}}, "", [item])))
     list: async () => ['data/schedule_overlay.json'],
     read: async () => Buffer.from(command.stdout).toString('base64'),
   };
-  const migrated = createSuperJLU(host);
+  const school = makeSchool();
+  const monday = { ...school.responses.cxxszhxqkb![0], SKZC: '1100' };
+  school.responses.cxxszhxqkb = [monday, { ...monday, SKXQ: 3 }];
+  const migrated = createSuperJLU(host, { client: school.client });
   await migrated.init();
   assert.equal(migrated.state.get().slots[0]?.name, '旧版自定义课');
+  assert.equal((await migrated.sync.module('schedule')).status, 'ok');
+  assert.deepEqual(migrated.state.get().slots.filter(slot => slot.name === '数学').map(slot => [slot.weekday, slot.place]),
+    [[1, '旧版周一教室'], [3, '一教']]);
 });
 
 test('R3-20：迁移保留含多个关键词和单位条件的旧订阅', async () => {
