@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: '只构建，不签名、不上传、不发布'
+        description: '构建和校验五端产物，不签名、不发布'
         type: boolean
         default: true
 
@@ -20,7 +20,7 @@ env:
   DRY_RUN: ${{ inputs.dry_run == true }}
 
 jobs:
-  web:
+  version:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -44,106 +44,84 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "apple_version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
-      - uses: ./scripts/release/web
-        with:
-          require-ui: ${{ !inputs.dry_run }}
-      - uses: actions/upload-artifact@v6
-        if: ${{ !inputs.dry_run }}
-        with:
-          name: atlas-web
-          path: |
-            packages/core/dist/
-            packages/ui/dist/
-          if-no-files-found: error
 
   macos:
-    needs: web
+    needs: version
     runs-on: macos-latest
     outputs:
       status: ${{ steps.package.outputs.status }}
     steps:
       - uses: actions/checkout@v6
-      - uses: ./scripts/release/web
-        if: inputs.dry_run
-      - uses: actions/download-artifact@v7
-        if: ${{ !inputs.dry_run }}
+      - uses: actions/setup-node@v6
         with:
-          name: atlas-web
-          path: packages
-      - run: brew install xcodegen && xcodegen generate --spec apps/apple/project.yml
+          node-version: '26'
+          cache: npm
+      - run: brew install xcodegen
       - name: Build and package the universal macOS app and CLI
         id: package
         env:
-          RELEASE_VERSION: ${{ needs.web.outputs.version }}
-          APPLE_VERSION: ${{ needs.web.outputs.apple_version }}
-          MACOS_DEVELOPER_ID_P12_BASE64: ${{ !inputs.dry_run && secrets.MACOS_DEVELOPER_ID_P12_BASE64 || '' }}
-          MACOS_DEVELOPER_ID_P12_PASSWORD: ${{ !inputs.dry_run && secrets.MACOS_DEVELOPER_ID_P12_PASSWORD || '' }}
+          RELEASE_VERSION: ${{ needs.version.outputs.version }}
+          APPLE_VERSION: ${{ needs.version.outputs.apple_version }}
+          APPLE_TEAM_ID: ${{ !inputs.dry_run && secrets.APPLE_TEAM_ID || '' }}
+          APPLE_SIGNING_P12_BASE64: ${{ !inputs.dry_run && secrets.MACOS_DEVELOPER_ID_P12_BASE64 || '' }}
+          APPLE_SIGNING_P12_PASSWORD: ${{ !inputs.dry_run && secrets.MACOS_DEVELOPER_ID_P12_PASSWORD || '' }}
           ASC_KEY_ID: ${{ !inputs.dry_run && secrets.ASC_KEY_ID || '' }}
           ASC_ISSUER_ID: ${{ !inputs.dry_run && secrets.ASC_ISSUER_ID || '' }}
           ASC_KEY_P8_BASE64: ${{ !inputs.dry_run && secrets.ASC_KEY_P8_BASE64 || '' }}
-        run: |
-          bash scripts/release/build-macos.sh dist/macos
-          wc -c dist/macos/*.dmg
+        run: bash scripts/release/apple.sh macos dist/macos
       - uses: actions/upload-artifact@v6
-        if: ${{ !inputs.dry_run }}
         with:
-          name: atlas-macos
+          name: atlas-package-macos
           path: dist/macos/*
           if-no-files-found: error
 
   ios:
-    needs: web
+    needs: version
     runs-on: macos-latest
     outputs:
       status: ${{ steps.archive.outputs.status }}
-      upload: ${{ steps.archive.outputs.upload }}
+      signed: ${{ steps.archive.outputs.signed }}
     steps:
       - uses: actions/checkout@v6
-      - uses: ./scripts/release/web
-        if: inputs.dry_run
-      - uses: actions/download-artifact@v7
-        if: ${{ !inputs.dry_run }}
+      - uses: actions/setup-node@v6
         with:
-          name: atlas-web
-          path: packages
-      - run: brew install xcodegen && xcodegen generate --spec apps/apple/project.yml
+          node-version: '26'
+          cache: npm
+      - run: brew install xcodegen
       - name: Archive the iOS app and Widget
         id: archive
         env:
-          APPLE_VERSION: ${{ needs.web.outputs.apple_version }}
+          RELEASE_VERSION: ${{ needs.version.outputs.version }}
+          APPLE_VERSION: ${{ needs.version.outputs.apple_version }}
           APPLE_TEAM_ID: ${{ !inputs.dry_run && secrets.APPLE_TEAM_ID || '' }}
           ASC_KEY_ID: ${{ !inputs.dry_run && secrets.ASC_KEY_ID || '' }}
           ASC_ISSUER_ID: ${{ !inputs.dry_run && secrets.ASC_ISSUER_ID || '' }}
           ASC_KEY_P8_BASE64: ${{ !inputs.dry_run && secrets.ASC_KEY_P8_BASE64 || '' }}
-          IOS_APPLE_DISTRIBUTION_P12_BASE64: ${{ !inputs.dry_run && secrets.IOS_APPLE_DISTRIBUTION_P12_BASE64 || '' }}
-          IOS_APPLE_DISTRIBUTION_P12_PASSWORD: ${{ !inputs.dry_run && secrets.IOS_APPLE_DISTRIBUTION_P12_PASSWORD || '' }}
-        run: bash scripts/release/build-ios.sh
+          APPLE_SIGNING_P12_BASE64: ${{ !inputs.dry_run && secrets.IOS_APPLE_DISTRIBUTION_P12_BASE64 || '' }}
+          APPLE_SIGNING_P12_PASSWORD: ${{ !inputs.dry_run && secrets.IOS_APPLE_DISTRIBUTION_P12_PASSWORD || '' }}
+        run: bash scripts/release/apple.sh ios dist/ios
       - uses: actions/upload-artifact@v6
-        if: ${{ !inputs.dry_run && steps.archive.outputs.upload == 'true' }}
         with:
-          name: atlas-ios-archive
-          path: ${{ runner.temp }}/SuperJLU-iOS-archive.tar.gz
+          name: atlas-package-ios
+          path: dist/ios/*
           if-no-files-found: error
 
   android:
-    needs: web
+    needs: version
     runs-on: ubuntu-latest
     outputs:
       status: ${{ steps.package.outputs.status }}
     steps:
       - uses: actions/checkout@v6
-      - uses: ./scripts/release/web
-        if: inputs.dry_run
-      - uses: actions/download-artifact@v7
-        if: ${{ !inputs.dry_run }}
+      - uses: actions/setup-node@v6
         with:
-          name: atlas-web
-          path: packages
+          node-version: '26'
+          cache: npm
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
-          cache: ${{ !inputs.dry_run && 'gradle' || '' }}
+          cache: gradle
           cache-dependency-path: apps/android/**/*.gradle*
       - uses: android-actions/setup-android@v3
         with:
@@ -151,12 +129,12 @@ jobs:
       - name: Build release APK
         working-directory: apps/android
         env:
-          RELEASE_VERSION: ${{ needs.web.outputs.version }}
+          RELEASE_VERSION: ${{ needs.version.outputs.version }}
         run: time ./gradlew --no-daemon -I ../../scripts/release/android-version.gradle assembleRelease
       - name: Package and optionally sign the APK
         id: package
         env:
-          RELEASE_VERSION: ${{ needs.web.outputs.version }}
+          RELEASE_VERSION: ${{ needs.version.outputs.version }}
           ANDROID_KEYSTORE_BASE64: ${{ !inputs.dry_run && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
           ANDROID_KEYSTORE_PASSWORD: ${{ !inputs.dry_run && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
           ANDROID_KEY_ALIAS: ${{ !inputs.dry_run && secrets.ANDROID_KEY_ALIAS || '' }}
@@ -166,71 +144,59 @@ jobs:
           bash scripts/release/sign-android.sh "dist/android/SuperJLU-$RELEASE_VERSION.apk"
           wc -c dist/android/*.apk
       - uses: actions/upload-artifact@v6
-        if: ${{ !inputs.dry_run }}
         with:
-          name: atlas-android
+          name: atlas-package-android
           path: dist/android/*.apk
           if-no-files-found: error
 
   windows:
-    needs: web
+    needs: version
     runs-on: windows-latest
     outputs:
       status: ${{ steps.package.outputs.status }}
     steps:
       - uses: actions/checkout@v6
-      - uses: ./scripts/release/web
-        if: inputs.dry_run
-      - uses: actions/download-artifact@v7
-        if: ${{ !inputs.dry_run }}
+      - uses: actions/setup-node@v6
         with:
-          name: atlas-web
-          path: packages
+          node-version: '26'
+          cache: npm
       - name: Build the portable executable and MSIX
         id: package
         shell: pwsh
         env:
-          RELEASE_VERSION: ${{ needs.web.outputs.version }}
+          RELEASE_VERSION: ${{ needs.version.outputs.version }}
           WINDOWS_SIGN_PFX_BASE64: ${{ !inputs.dry_run && secrets.WINDOWS_SIGN_PFX_BASE64 || '' }}
           WINDOWS_SIGN_PFX_PASSWORD: ${{ !inputs.dry_run && secrets.WINDOWS_SIGN_PFX_PASSWORD || '' }}
           WINDOWS_SIGN_PUBLISHER: ${{ !inputs.dry_run && secrets.WINDOWS_SIGN_PUBLISHER || '' }}
         run: scripts/release/build-windows.ps1 -Version $env:RELEASE_VERSION -Build $env:GITHUB_SHA -Output dist/windows
       - uses: actions/upload-artifact@v6
-        if: ${{ !inputs.dry_run }}
         with:
-          name: atlas-windows
+          name: atlas-package-windows
           path: dist/windows/*
           if-no-files-found: error
 
   linux:
-    needs: web
+    needs: version
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
-      - uses: ./scripts/release/web
-        if: inputs.dry_run
-      - uses: actions/download-artifact@v7
-        if: ${{ !inputs.dry_run }}
+      - uses: actions/setup-node@v6
         with:
-          name: atlas-web
-          path: packages
-      - name: Build deb, rpm and AppImage
+          node-version: '26'
+          cache: npm
+      - name: Build deb, rpm, AppImage and Flatpak
         run: |
           time bash scripts/release/build-linux.sh dist/linux
           wc -c dist/linux/*
       - uses: actions/upload-artifact@v6
-        if: ${{ !inputs.dry_run }}
         with:
-          name: atlas-linux
+          name: atlas-package-linux
           path: dist/linux/*
           if-no-files-found: error
 
-  publish:
-    if: ${{ !inputs.dry_run }}
-    needs: [web, macos, ios, android, windows, linux]
+  assemble:
+    needs: [macos, ios, android, windows, linux]
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
@@ -238,28 +204,67 @@ jobs:
           node-version: '26'
       - uses: actions/download-artifact@v7
         with:
-          pattern: atlas-{macos,android,windows,linux}
+          pattern: atlas-package-*
           path: dist/release
           merge-multiple: true
-      - name: Assemble checksums and publish the GitHub Release
+      - name: Generate download notes and verify every package
         env:
-          GH_TOKEN: ${{ github.token }}
           MACOS_STATUS: ${{ needs.macos.outputs.status }}
           IOS_STATUS: ${{ needs.ios.outputs.status }}
           ANDROID_STATUS: ${{ needs.android.outputs.status }}
           WINDOWS_STATUS: ${{ needs.windows.outputs.status }}
-          RELEASE_VERSION: ${{ needs.web.outputs.version }}
         run: |
-          node scripts/release/release-notes.mjs dist/release "$RUNNER_TEMP/release-notes.md"
+          node scripts/release/release-notes.mjs dist/release dist/release/release-notes.md
           (cd dist/release && sha256sum --check SHA256SUMS)
+          cat dist/release/release-notes.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v6
+        if: inputs.dry_run
+        with:
+          name: atlas-release-dry-run
+          path: dist/release/
+          if-no-files-found: error
+      - name: Prepare public release assets
+        if: ${{ !inputs.dry_run }}
+        working-directory: dist/release
+        run: |
+          mv ./*-iOS.* "$RUNNER_TEMP/"
+          sed -i '/-iOS\./d' SHA256SUMS
+          sha256sum --check SHA256SUMS
+      - uses: actions/upload-artifact@v6
+        if: ${{ !inputs.dry_run }}
+        with:
+          name: atlas-github-release
+          path: dist/release/
+          if-no-files-found: error
+
+  publish:
+    if: ${{ !inputs.dry_run }}
+    needs: [version, assemble]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: atlas-github-release
+          path: dist/release
+      - name: Publish the GitHub Release
+        working-directory: dist/release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          sha256sum --check SHA256SUMS
           prerelease=()
           if [[ "$RELEASE_VERSION" == *-* ]]; then prerelease=(--prerelease); fi
           gh release create "$GITHUB_REF_NAME" --verify-tag --title "SuperJLU Atlas $GITHUB_REF_NAME" \
-            --notes-file "$RUNNER_TEMP/release-notes.md" "${prerelease[@]}" dist/release/*
+            --notes-file release-notes.md "${prerelease[@]}" SHA256SUMS ./*.apk ./*.exe ./*.msix ./*.dmg \
+            ./*.deb ./*.rpm ./*.AppImage ./*.flatpak
 
   testflight:
-    if: ${{ !inputs.dry_run && needs.ios.outputs.upload == 'true' }}
-    needs: [web, ios, publish]
+    if: ${{ !inputs.dry_run && needs.ios.outputs.signed == 'true' }}
+    needs: [version, ios, publish]
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v6
@@ -268,17 +273,14 @@ jobs:
           node-version: '26'
       - uses: actions/download-artifact@v7
         with:
-          name: atlas-ios-archive
-          path: ${{ runner.temp }}
-      - name: Upload to TestFlight and configure Public Beta
+          name: atlas-package-ios
+          path: dist/ios
+      - name: Upload the verified IPA and configure Public Beta
         env:
-          APPLE_VERSION: ${{ needs.web.outputs.apple_version }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_VERSION: ${{ needs.version.outputs.apple_version }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
-          IOS_APPLE_DISTRIBUTION_P12_BASE64: ${{ secrets.IOS_APPLE_DISTRIBUTION_P12_BASE64 }}
-          IOS_APPLE_DISTRIBUTION_P12_PASSWORD: ${{ secrets.IOS_APPLE_DISTRIBUTION_P12_PASSWORD }}
           ASC_USES_NON_EXEMPT_ENCRYPTION: ${{ vars.ASC_USES_NON_EXEMPT_ENCRYPTION }}
           ASC_ENCRYPTION_DECLARATION_ID: ${{ vars.ASC_ENCRYPTION_DECLARATION_ID }}
-        run: bash scripts/release/upload-ios.sh
+        run: bash scripts/release/testflight.sh dist/ios/*.ipa

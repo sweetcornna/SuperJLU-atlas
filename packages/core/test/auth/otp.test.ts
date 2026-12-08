@@ -94,3 +94,38 @@ test('REV1-11 a programming error in image decoding ends this send immediately',
   assert.equal(fake.captchaFetches, 1);
   assert.equal(fake.sends, 0);
 });
+
+test('R3-7：自动识别失败后可在原会话手填图形码', async () => {
+  const fake = createFixtureServer();
+  fake.sendResult = 'success';
+  fake.host.image = { async decodeGray() { return { width: 40, height: 20, pixels: Buffer.alloc(800, 255).toString('base64') }; } };
+  const net = createNetwork(fake.host, fake.persist);
+  await net.auth.start('student', 'good', false);
+  assert.equal((await net.auth.sendCode()).retry, true);
+  assert.equal(fake.sends, 0);
+  assert.equal((await net.auth.captcha()).mime, 'image/jpeg');
+  assert.equal((await net.auth.sendCode('7875')).step, 'code-sent');
+  assert.equal((await net.auth.verify('123456')).step, 'success');
+  assert.equal(fake.captchaFetches, 7);
+  assert.equal(fake.sends, 1);
+});
+
+test('R3-7：CLI --no-auto-captcha 显示挑战并仅提交手填值', async () => {
+  const { makeHost } = await import('../app/fake.ts');
+  const { createSuperJLU } = await import('../../src/index.ts');
+  const fake = createFixtureServer();
+  fake.sendResult = 'success';
+  const { host } = makeHost();
+  host.http = fake.host.http;
+  host.image = fake.host.image;
+  const app = createSuperJLU(host);
+  const answers = ['good', '7875', '123456'];
+  const errors: string[] = [];
+  const status = await app.cli.run(['login', '--user', 'student', '--no-auto-captcha'], {
+    out() {}, err: value => errors.push(value), prompt: async () => answers.shift(),
+  });
+  assert.equal(status, 0);
+  assert.equal(fake.captchaFetches, 1);
+  assert.equal(fake.sends, 1);
+  assert.ok(errors.some(line => line.includes('█') || line.includes('▄')));
+});

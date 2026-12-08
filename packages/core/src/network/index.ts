@@ -10,6 +10,9 @@ const targets = [
   ['WebVPN 门户', 'https://vpn.jlu.edu.cn/'],
 ] as const;
 
+export const campusReachable = (items: { name: string; ok: boolean }[]) =>
+  items.some(item => item.ok && (item.name === targets[1][0] || item.name === targets[2][0]));
+
 interface Context {
   host: HostBridge; clock: Clock;
   setRoute: (r: Route) => Promise<void>;

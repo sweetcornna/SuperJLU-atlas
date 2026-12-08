@@ -58,3 +58,13 @@ test('REV2-16 wall clock rollback does not affect elapsed time or redirect budge
   assert.ok(items.every(item => Number(item.ms) >= 0 && item.ok));
   assert.ok(budgets.at(-1)! < budgets[0]!);
 });
+
+test('R3-26：只有统一认证和 VPN 可达时，校园网直连状态为否', async () => {
+  const { createSuperJLU } = await import('../../src/index.ts');
+  const { makeHost } = await import('../app/fake.ts');
+  const { host } = makeHost();
+  host.http.request = async req => ({ status: /cas\.jlu|vpn\.jlu/.test(req.url) ? 200 : 503, url: req.url, headers: [], body: '' });
+  const app = createSuperJLU(host);
+  await app.network.check();
+  assert.equal(app.state.get().network.campus, false);
+});

@@ -36,3 +36,12 @@ test('F-5：ICS 文本去除控制字符，保留制表、转义换行和 UTF-8 
     fc.constant('🙂'), fc.constant('\r\nBEGIN:VEVENT')), { maxLength: 120 }), parts => { check(parts.join('')); }),
   { seed: 9398, numRuns: 150 });
 });
+
+test('R3-14：缺节次时间只跳过该课次', () => {
+  const session = { slotId: 'a', date: '2026-09-07', start: '2026-09-07T21:15', end: '2026-09-07T22:50',
+    week: 1, name: '正常课程', place: '', teacher: '', periods: [12, 13] as [number, number], color: 'c0' };
+  const skipped: string[] = [];
+  const result = exportIcs([session, { ...session, name: '缺时刻课程', end: '' }], new Date('2026-09-01'), 0, '', item => skipped.push(item.name));
+  assert.match(result, /SUMMARY:正常课程/);
+  assert.deepEqual(skipped, ['缺时刻课程']);
+});

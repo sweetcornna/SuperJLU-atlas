@@ -1,4 +1,4 @@
-import type { SessionState } from '../api.ts';
+import type { SessionSite, SessionState, SiteSession } from '../api.ts';
 import type { Persist, Route } from '../internal.ts';
 import { isVpnHost } from '../vpn/route.ts';
 import type { Cookie } from '../net/cookies.ts';
@@ -23,6 +23,7 @@ export interface SessionRecord {
   webvpn?: RouteRecord;
   cas?: RouteRecord;
   vpn?: RouteRecord;
+  siteChecks?: Partial<Record<SessionSite, Pick<SiteSession, 'state' | 'checkedAt'>>>;
 }
 
 export type SessionWrite = (record: SessionRecord, valid: () => boolean, activate: () => void) => Promise<boolean>;
@@ -83,8 +84,8 @@ export class Sessions {
     if (saved && 'owner' in saved) {
       const valid = (owner === undefined || owner === saved.owner) &&
         [saved.direct, saved.webvpn, saved.cas, saved.vpn].every(part => !part || saved.owner !== null && part.username === saved.owner);
-      const { owner: username, direct, webvpn, cas, vpn } = saved;
-      this.install(valid ? { version: 3, owner: username, route: selected, direct, webvpn, cas, vpn } : emptySession(selected));
+      const { owner: username, direct, webvpn, cas, vpn, siteChecks } = saved;
+      this.install(valid ? { version: 3, owner: username, route: selected, direct, webvpn, cas, vpn, siteChecks } : emptySession(selected));
       return;
     }
     const split = version === 2 ? saved as SplitRecord : undefined;
@@ -122,7 +123,10 @@ export class Sessions {
       username: owner, cookies: cookies.filter(filter), state,
     });
     const cas = part(isCas, 'ok'), vpn = part(isVpn, 'ok');
-    return { ...previous, owner, route, [route]: part(isBusiness, ready ? 'ok' : 'none'),
+    const siteChecks = { ...previous.siteChecks };
+    if (cas.cookies.length) delete siteChecks.cas;
+    if (route === 'webvpn') delete siteChecks.vpn;
+    return { ...previous, owner, route, siteChecks, [route]: part(isBusiness, ready ? 'ok' : 'none'),
       cas: cas.cookies.length ? cas : previous.cas, vpn: route === 'webvpn' ? vpn : previous.vpn };
   }
 

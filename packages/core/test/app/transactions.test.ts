@@ -415,7 +415,8 @@ test('R2-3 / R2-14：补迁保留登出及默认设置选择，仍导入延迟�
   };
   const app = open();
   await app.init();
-  assert.equal(account(app), 'A');
+  assert.equal(account(app), '');
+  assert.deepEqual(app.state.get().savedAccounts, ['A']);
   await app.settings.set('route', 'webvpn');
   await app.settings.set('route', 'direct');
   await app.auth.logout({ forgetPassword: true });
@@ -427,7 +428,7 @@ test('R2-3 / R2-14：补迁保留登出及默认设置选择，仍导入延迟�
   assert.equal(restarted.state.get().session.jwxt, 'none');
   assert.deepEqual(restarted.state.get().savedAccounts, []);
   const archive = values.get('core_state') as StateArchive;
-  assert.deepEqual(archive.inactive.find(([owner]) => owner === 'A')?.[1].schoolGrades.map(row => row.name), ['A:school']);
+  assert.deepEqual(archive.active.schoolGrades.map(row => row.name), ['A:school']);
 });
 
 test('R2-8：登出后迟到的会话检查过期，断网检查没有成功时间', async () => {

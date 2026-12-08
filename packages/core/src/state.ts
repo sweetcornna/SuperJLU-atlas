@@ -1,6 +1,7 @@
 import type { AppState, Calendar, Exam, Grade, ModuleId, ModuleStatus, OfficialGpa, Period, Prefs, Scheme, Store } from './api.ts';
 import type { HostBridge } from './host.ts';
 import type { Persist } from './internal.ts';
+import type { JwxtResult } from './jwxt/index.ts';
 import type { CompletionData, PlanData } from './jwxt/plan.ts';
 import type { CredentialRecord } from './auth/credentials.ts';
 import type { SessionRecord } from './auth/sessions.ts';
@@ -22,6 +23,7 @@ export const defaultPrefs = (): Prefs => ({
   noticeChannels: ['oa'], updateChannel: 'stable',
 });
 
+export type ArchivedTerm = Partial<Pick<JwxtResult, 'schedule' | 'calendar' | 'exams' | 'adjustments'>>;
 export interface SavedState {
   version: 1;
   account: AppState['account'];
@@ -34,6 +36,7 @@ export interface SavedState {
   termStart?: string | null; // Old single-account snapshots.
   termStarts: Record<string, string | null>;
   schoolCalendar: Calendar | null;
+  history?: Record<string, ArchivedTerm>;
   periods: Period[];
   schoolSlots: TimetableSlot[];
   adjustments: { term: string; items: TimetableAdjustment[] };
