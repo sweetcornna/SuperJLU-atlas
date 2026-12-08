@@ -24,14 +24,11 @@ adoptCss('notices', css as string);
 const query = signal('');
 const filter = signal<Filter>('all');
 const busy = signal<'refresh' | 'more' | null>(null);
-// 手动刷新的结果（f 为 null = 成功）。R12-UI3：它和全量同步的结果（state.sync.notices）谁后完成横幅就显示谁——
-// 手动刷新成功也记下，盖住之前的同步失败；全量同步的通知部分跑完（running → 结束）就清掉它，改看同步结果。
-// 按完成先后而不比时间戳：同步时间来自核心时钟、只到秒。
-const outcome = signal<{ f: Friendly | null; partial: boolean; more: boolean } | null>(null);
-// R11：手动刷新遇到「登录已过期」后重新登录成功，过期横幅随之收起（登录后的自动同步会更新通知），与空教室 UI9-4/UI10-2 一致
-effect(() => { if (loginDone.value && outcome.peek()?.f?.kind === 'session-expired') outcome.value = null; });
-let syncing = false;
-effect(() => { const run = state.value.sync.notices.status === 'running'; if (syncing && !run) outcome.value = null; syncing = run; });
+// R13-UI3：刷新（手动刷新与全量同步）的结果由核心按档案记在 state.sync.notices（重开 App 后也在），横幅直接看它；
+// 「加载更多」的失败单独记在这里，不覆盖刷新结果
+const moreErr = signal<{ f: Friendly; partial: boolean } | null>(null);
+// R11：加载更多遇到「登录已过期」后重新登录成功，过期横幅随之收起，与空教室 UI9-4/UI10-2 一致
+effect(() => { if (loginDone.value && moreErr.peek()?.f.kind === 'session-expired') moreErr.value = null; });
 const exhausted = signal(false);
 
 const fail = (e: unknown) => { toast(classify(e).text, { kind: 'error' }); };
@@ -41,7 +38,7 @@ const openNotice = (id: string) => push({ name: 'detail', params: { id } });
 let channelCache: Channel[] | null = null;
 const channels = (): Channel[] => (channelCache ??= ctx.app.notices.channels());
 
-/** 刷新 / 加载更多。出错时若列表已变（取到一部分）标为部分成功；与核心一致，演示模式与未登录不发请求。 */
+/** 刷新 / 加载更多；与核心一致，演示模式与未登录不发请求。刷新的成功 / 失败由核心写进 sync.notices；加载更多出错时若列表已变（取到一部分）标为部分成功。 */
 export async function refreshNotices(more = false) {
   const st = state.value;
   if (busy.value || st.demo || !st.account) return;
@@ -49,13 +46,11 @@ export async function refreshNotices(more = false) {
   busy.value = more ? 'more' : 'refresh';
   try {
     const r = await ctx.app.notices.refresh(more ? { more: true } : undefined);
-    // 加载更多只取后面的页、没刷新列表顶部：只收起「加载更多」自己的失败，不盖住刷新 / 同步的失败
-    if (!more) outcome.value = { f: null, partial: false, more };
-    else if (outcome.peek()?.more) outcome.value = null;
+    moreErr.value = null; // 刷新后翻页从头接着来，之前加载更多的失败也一并收起
     // R12-UI1：按核心给的「来源还有下一页」决定，不按条数有没有增加猜（重开 App 后可能先翻到已缓存的页）
     exhausted.value = more && !r.hasMore;
   } catch (e) {
-    outcome.value = { f: classify(e), partial: isPartial(before, state.value.notices), more };
+    if (more) moreErr.value = { f: classify(e), partial: isPartial(before, state.value.notices) };
   } finally { busy.value = null; }
 }
 
@@ -132,22 +127,20 @@ function ListSkeleton() {
   );
 }
 
+/** 一条失败横幅：more = 「加载更多」的失败（重试接着翻页），否则是刷新 / 同步的失败。 */
+function FailBanner({ f, more = false, partial = false }: { f: Friendly; more?: boolean; partial?: boolean }) {
+  const retry = { label: '重试', run: () => void refreshNotices(more) };
+  if (f.kind === 'session-expired') return <Banner kind="warn" title="登录已过期" action={{ label: '重新登录', run: () => void openLogin({ reason: 'expired' }) }}>重新登录后才能读取最新通知；下面是之前取到的通知。</Banner>;
+  if (f.kind === 'need-vpn') return <Banner kind="warn" title="校外需要 WebVPN" action={{ label: '去切换', run: () => { goTab('more'); push({ name: 'network' }, 'more'); } }}>{f.text}</Banner>;
+  if (partial) return <Banner kind="warn" title="只取到了一部分通知" action={retry}>{f.text} 已显示取到的部分，可以稍后重试。</Banner>;
+  return more ? <Banner kind={f.kind === 'offline' ? 'offline' : 'error'} title={f.title} action={retry}>{f.text}</Banner>
+    : <Banner kind="warn" title="通知同步失败" action={retry}>{f.text}</Banner>;
+}
+
 function OutcomeBanner() {
-  const o = outcome.value, st = state.value;
-  if (o) {
-    if (!o.f) return null;
-    const retry = { label: '重试', run: () => void refreshNotices(o.more) };
-    if (o.f.kind === 'session-expired') return <Banner kind="warn" title="登录已过期" action={{ label: '重新登录', run: () => void openLogin({ reason: 'expired' }) }}>重新登录后才能读取最新通知；下面是之前取到的通知。</Banner>;
-    if (o.f.kind === 'need-vpn') return <Banner kind="warn" title="校外需要 WebVPN" action={{ label: '去切换', run: () => { goTab('more'); push({ name: 'network' }, 'more'); } }}>{o.f.text}</Banner>;
-    if (o.partial) return <Banner kind="warn" title="只取到了一部分通知" action={retry}>{o.f.text} 已显示取到的部分，可以稍后重试。</Banner>;
-    return <Banner kind={o.f.kind === 'offline' ? 'offline' : 'error'} title={o.f.title} action={retry}>{o.f.text}</Banner>;
-  }
-  const s = st.sync.notices;
-  if (s.status === 'error' && s.error && st.account && !st.demo) {
-    const f = classify(s.error);
-    return <Banner kind="warn" title="通知同步失败" action={f.kind === 'session-expired' ? { label: '重新登录', run: () => void openLogin({ reason: 'expired' }) } : { label: '重试', run: () => void refreshNotices() }}>{f.text}</Banner>;
-  }
-  return null;
+  const st = state.value, s = st.sync.notices, m = moreErr.value;
+  if (!st.account || st.demo) return null;
+  return <>{s.status === 'error' && s.error && <FailBanner f={classify(s.error)} />}{m && <FailBanner f={m.f} more partial={m.partial} />}</>;
 }
 
 // ---------- 根页 ----------
@@ -200,8 +193,9 @@ function NoticesPage({ active }: PageProps) {
 
   const canNet = !!st.account && !st.demo;
   const b = busy.value;
-  const at = st.sync.notices.at;
-  const subtitle = st.demo ? '演示数据 · 不会联网更新' : b === 'refresh' ? '正在刷新…' : at ? '更新于 ' + timeText(at, day) : st.account ? '还没有刷新过' : undefined;
+  const s = st.sync.notices, at = s.at;
+  // 失败时 at 是失败时刻，不是更新时间（手动刷新失败也记在这里，R13-UI3）：页头不说「更新于」，看横幅
+  const subtitle = st.demo ? '演示数据 · 不会联网更新' : b === 'refresh' ? '正在刷新…' : s.status === 'error' ? undefined : at ? '更新于 ' + timeText(at, day) : st.account ? '还没有刷新过' : undefined;
   const chosen = st.prefs.noticeChannels;
   const chip = (v: Filter, label: string, n?: number) => (
     <button key={v} type="button" class="chip" aria-pressed={f === v ? 'true' : 'false'} onClick={() => { filter.value = f === v && v !== 'all' ? 'all' : v; }}>

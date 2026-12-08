@@ -777,6 +777,20 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
       if (revision === epoch && !demo && customNotices) patch(noticeSnapshot(saved));
     }
   }
+  /**
+   * R13-UI3：手动刷新通知的成功 / 失败写进当前档案的 sync.notices（与全量同步同一份、同一个重试键），重开 App 后横幅按它显示；
+   * 错误照常抛给调用方。「加载更多」不经这里（翻页失败不改刷新结果）；刷新途中换了档案或进了演示就不写。
+   */
+  async function recordNoticeRefresh<T>(task: Promise<T>): Promise<T> {
+    const revision = epoch;
+    const settled = await task.then(value => ({ value }), (error: unknown) => ({ error }));
+    const status: ModuleStatus = 'error' in settled ? { status: 'error', at: now(), error: errorFor(settled.error) } : { status: 'ok', at: now() };
+    if (revision === epoch && !demo) {
+      await editProfile(record => ({ ...record, sync: { ...record.sync, notices: status } }), undefined, 'notices').catch(staleSyncWrite);
+    }
+    if ('error' in settled) throw settled.error;
+    return settled.value;
+  }
   function networkState() {
     return { session: demo ? initialSession() : network?.session() ?? initialSession(), savedAccounts: network?.savedAccounts() ?? [] };
   }
@@ -1385,7 +1399,11 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
         await writer.commit(latest => generation === latest.storageGeneration && sameReset(notice, latest.storageReset)
           ? { ...latest, storageReset: undefined, storageResetAcknowledged: true } : abort);
       },
-      refresh: opts => noticeAction(async () => demo ? { hasMore: false } : (await noticesModule()).refresh(opts)),
+      refresh: opts => noticeAction(async () => {
+        if (demo) return { hasMore: false };
+        const module = await noticesModule();
+        return opts?.more ? module.refresh(opts) : recordNoticeRefresh(module.refresh(opts));
+      }),
       search(q) {
         const keyword = q.trim().toLowerCase();
         return store.get().notices.filter(item => (item.title + '\n' + item.dept).toLowerCase().includes(keyword));

@@ -117,7 +117,7 @@ test('R12-UI3 登录后的通知同步失败 → 横幅「重试」手动刷新�
   await failed.getByRole('button', { name: '重试' }).click();
   await page.waitForFunction(() => !document.querySelector('.notices .page-head .spin'));
   await page.waitForTimeout(300);
-  assert.equal(await page.evaluate(() => window.__sj.app.state.get().sync.notices.status), 'error', '前提：全量同步的记录仍是失败（手动刷新不改它）');
+  assert.equal(await page.evaluate(() => window.__sj.app.state.get().sync.notices.status), 'ok', '手动刷新成功改写通知同步记录（R13-UI3：与全量同步同一份）');
   assert.equal(await banner(page).count(), 0, '最近一次（手动刷新）成功，不显示旧的同步失败');
   // 之后全量同步再失败：按最近完成的一次显示
   await faults(page, { sync: { notices: 'school-down' } });

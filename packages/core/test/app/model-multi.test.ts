@@ -1031,7 +1031,8 @@ const effects = {
     assert.deepEqual(after.active.notices, before?.active.notices.map(item => item.id === '2000' ? { ...item, read: true } : item));
   } },
   oa: only(...noticeKeys),
-  refresh: only(...noticeKeys),
+  // R13-UI3：手动刷新把结果写进当前档案的通知同步状态
+  refresh: only(...noticeKeys, 'active.sync.notices'),
   detail: only('active.notices', 'active.noticeMeta.details'),
   watch: only(...noticeKeys, 'active.noticeMeta.seen', 'active.noticeMeta.claimed', 'active.noticeMeta.matches'),
   rooms: only('auxiliary.rooms_meta'),

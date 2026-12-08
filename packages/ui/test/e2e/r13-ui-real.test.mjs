@@ -2,6 +2,7 @@
 //   R13-UI2 学校通知列表变动（新增、撤下）后「加载更多」不能漏通知、不能提前显示「没有更多了」。矩阵：
 //           OA 列表变化（无变化 / 顶部新增 3 条 / 新增 80 条 / 撤下靠前 1 条 / 撤下已读范围末尾 1 条）
 //           × 操作（同一次使用里变化后刷新、加载更多到底 / 关 App 期间变化、重开后刷新、加载更多到底）。
+//   R13-UI3 手动刷新成功后旧的「通知同步失败」横幅在重开 App、或「加载更多」失败再重试成功后不能回来。
 // 宿主 http.request 换成 OA 列表模拟（window.__oa 为当前列表，越新越靠前；每页 15 条；记下请求的页码）。
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -131,3 +132,53 @@ for (const [name, kind] of changes) {
     });
   }
 }
+
+// ---------------- R13-UI3 ----------------
+test('R13-UI3（真实核心）通知同步失败 → 横幅「重试」手动刷新成功 → 重开 App：不再显示旧的「通知同步失败」，也不联网', async t => {
+  const a = await open(t, base());
+  await toNotices(a.page);
+  await a.page.evaluate(() => { window.__oaDown = true; });
+  assert.equal(await a.page.evaluate(async () => { await window.__sj.app.sync.module('notices'); return window.__sj.app.state.get().sync.notices.status; }), 'error');
+  const failed = a.page.locator('.notices .banner', { hasText: '通知同步失败' });
+  await failed.waitFor();
+  await a.page.evaluate(() => { window.__oaDown = false; });
+  await failed.getByRole('button', { name: '重试' }).click();
+  await waitCount(a.page, 75);
+  await a.page.waitForTimeout(200);
+  assert.equal(await a.page.locator('.notices .banner').count(), 0, '手动刷新成功，横幅收起');
+  await a.page.waitForFunction(async () => (await window.__sj.host.store.get('core_state'))?.active?.sync?.notices?.status === 'ok');
+  const state = await saved(a.page);
+  assert.deepEqual(a.errors, []);
+
+  const b = await open(t, state);
+  await toNotices(b.page);
+  assert.equal(await count(b.page), 75, '重开后显示缓存的 75 条');
+  await b.page.waitForTimeout(300);
+  assert.equal(await b.page.locator('.notices .banner').count(), 0, '重开后不再显示旧的「通知同步失败」');
+  assert.deepEqual(await b.page.evaluate(() => window.__pages), [], '重开期间没有发出 OA 请求');
+  assert.deepEqual(b.errors, []);
+});
+
+test('R13-UI3（真实核心）通知同步失败 →「重试」成功 →「加载更多」失败后重试成功：旧的「通知同步失败」不会回来', async t => {
+  const { page, errors } = await open(t, base());
+  await toNotices(page);
+  await page.evaluate(() => { window.__oaDown = true; });
+  await page.evaluate(() => window.__sj.app.sync.module('notices'));
+  const failed = page.locator('.notices .banner', { hasText: '通知同步失败' });
+  await failed.waitFor();
+  await page.evaluate(() => { window.__oaDown = false; });
+  await failed.getByRole('button', { name: '重试' }).click();
+  await waitCount(page, 75);
+  await page.evaluate(() => { window.__oaDown = true; });
+  await loadMore(page);
+  const banner = page.locator('.notices .banner');
+  await banner.first().waitFor();
+  assert.equal(await failed.count(), 0, '加载更多失败不显示成「通知同步失败」');
+  await page.evaluate(() => { window.__oaDown = false; });
+  await banner.getByRole('button', { name: '重试' }).click();
+  await waitCount(page, 150);
+  await page.waitForTimeout(300);
+  assert.equal(await banner.count(), 0, '加载更多重试成功：没有横幅，旧的「通知同步失败」不会回来');
+  assert.equal(await page.evaluate(() => window.__sj.app.state.get().sync.notices.status), 'ok');
+  assert.deepEqual(errors, []);
+});

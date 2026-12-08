@@ -2,6 +2,7 @@
 // 原则：只产生真实核心（packages/core/src）会产生的步骤、错误形状与数据形状——
 //   错误：UserError（LoginStep）、NetworkError 形 {kind,status}、SessionExpiredError 形 {site}、ParseError 形 {where}（真实核心对 rooms/notices/campus 抛的是这些原始错误）；
 //   演示模式：rooms / campus.jump 抛"请退出演示模式后使用这项服务"、network.check 返回空、update.check 返回 null、notices.refresh 什么都不做、订阅抛"本版本尚未装配此模块"（与 app.ts 一致）。
+//   notices.refresh（非加载更多）把成功 / 失败写进 sync.notices（与核心 R13-UI3 一致）。
 // 故障注入：测试在运行时 window.__mockHost.prefs.set('fake_faults', {...})（见 Faults），无需改启动参数。
 import type { AppState, CampusLink, CaptchaChallenge, HostBridge, LoginStep, ModuleId, NoticeDetail, NoticeItem, NoticeSource, Prefs, Room, RoomDay, RoomMeta, Subscription, SuperJLU, UserError } from '../types.ts';
 import type { WritableStore } from './store.ts';
@@ -131,8 +132,10 @@ export function createPagesB(c: Ctx) {
       if (demo()) return end;
       const f = await faults();
       await wait();
-      if (f.noticesRefresh === 'fail') throw netErr('offline', '连不上学校 OA，请检查网络；校外请用 WebVPN');
-      if (f.noticesRefresh === 'session') throw sessionErr('oa');
+      const done = (s: AppState['sync']['notices']) => o?.more ? {} : { sync: { ...state.get().sync, notices: s } };
+      const fail = (e: Error, code: UserError['code']) => { set(done({ status: 'error', at: c.nowIso(), error: { code, message: e.message } })); return e; };
+      if (f.noticesRefresh === 'fail') throw fail(netErr('offline', '连不上学校 OA，请检查网络；校外请用 WebVPN'), 'offline');
+      if (f.noticesRefresh === 'session') throw fail(sessionErr('oa'), 'session-expired');
       if (o?.more) {
         if (bulk || extraPages >= MAX_PAGES) return end; // 没有更多：与核心一致，静默返回
         extraPages++;
@@ -142,7 +145,7 @@ export function createPagesB(c: Ctx) {
           throw netErr('timeout', '第 ' + (extraPages + 1) + ' 页读取超时，已显示取到的部分');
         }
       } else { extraPages = 0; bulk = f.notices ?? 0; }
-      set({ notices: baseNotices() });
+      set({ notices: baseNotices(), ...done({ status: 'ok', at: c.nowIso() }) });
       return { hasMore: !bulk && extraPages < MAX_PAGES };
     },
     search(q) { const k = q.trim().toLowerCase(); return state.get().notices.filter(n => (n.title + '\n' + n.dept).toLowerCase().includes(k)); },
