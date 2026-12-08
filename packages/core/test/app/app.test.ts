@@ -1,6 +1,9 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { createSuperJLU } from '../../src/index.ts';
+import { makeGrades, restoreSchemes } from '../../src/grades/index.ts';
+import { normalizePlan } from '../../src/jwxt/plan.ts';
+import { blankSaved } from '../../src/state.ts';
 import { makeHost, makeSchool } from './fake.ts';
 
 test('ui-B5/B7/B8/B20：离线启动、同步合并、独立偏好更新与加密存储恢复', async () => {
@@ -75,4 +78,16 @@ test('14 天 Widget 快照和上课提醒都按北京时间应用停课与个人
   await core.settings.set('classReminderMinutes', null);
   await core.widgets.publish();
   assert.deepEqual(record.notifications.at(-1), []);
+});
+
+test('REV3-8：培养方案补全旧成绩性质，兼容两种完整课程键', async () => {
+  const { host, values } = makeHost();
+  const grades = makeGrades([{ name: '一门课', term: 'T', scoreText: '85', credit: 2 }]);
+  values.set('core_state', { ...blankSaved(), schoolGrades: grades,
+    plan: { courses: normalizePlan([{ KCM: '一门课', XNXQDM: 'T', KCXZDM_DISPLAY: '必修' }]), nodes: [], fetchedAt: '' },
+    schemes: restoreSchemes({ v1: ['["T","一门课","必修",1]'], atlas: [grades[0]!.key] }) });
+  const app = createSuperJLU(host);
+  await app.init();
+  assert.equal(app.state.get().grades[0]?.nature, '必修');
+  for (const scheme of ['v1', 'atlas', 'scholarship']) assert.equal(app.grades.compute({ scheme }).courses, 1);
 });

@@ -115,9 +115,33 @@ export function createGradeRules(config?: NewGpaRule) {
   return { info, effective, pointOf };
 }
 
+const previousKeys = new WeakMap<Grade, string>();
+export function fillGradeNatures(grades: Grade[], courses: readonly Pick<Grade, 'name' | 'term' | 'nature' | 'category'>[]): Grade[] {
+  if (!courses.length || !grades.some(grade => grade.nature === '未标注')) return grades;
+  const byName = new Map<string, typeof courses[number][]>();
+  for (const course of courses) {
+    const matches = byName.get(course.name);
+    if (matches) matches.push(course);
+    else byName.set(course.name, [course]);
+  }
+  const revised = makeGrades(grades.map(grade => {
+    if (grade.nature !== '未标注') return grade;
+    const matches = byName.get(grade.name)?.filter(course => !course.term || course.term === grade.term) ?? [];
+    const labels = new Set(matches.map(course => course.nature || course.category));
+    const nature = labels.size === 1 ? labels.values().next().value : undefined;
+    return nature ? { ...grade, nature, category: grade.category === '未标注' ? undefined : grade.category } : grade;
+  }));
+  for (const [i, grade] of revised.entries()) {
+    if (grade.key !== grades[i]!.key) previousKeys.set(grade, grades[i]!.key);
+  }
+  return revised;
+}
+
 export function selectedBy(scheme: Scheme, grade: Grade): boolean {
   const { overrides, base } = scheme;
   if (Object.hasOwnProperty.call(overrides, grade.key)) return overrides[grade.key]!;
+  const previous = previousKeys.get(grade);
+  if (previous && Object.hasOwnProperty.call(overrides, previous)) return overrides[previous]!;
   if (Object.hasOwnProperty.call(overrides, grade.legacyKey)) return overrides[grade.legacyKey]!;
   return !!base && grade.builtin[base];
 }
@@ -145,7 +169,8 @@ export function saveScheme(previous: Scheme | undefined, source: Grade[], name: 
   }
   for (const grade of source) {
     const include = selected.has(grade.key) || selected.has(grade.legacyKey);
-    const fallback = overrides.get(grade.legacyKey) ?? (!!base && grade.builtin[base]);
+    const prior = previousKeys.get(grade);
+    const fallback = (prior ? overrides.get(prior) : undefined) ?? overrides.get(grade.legacyKey) ?? (!!base && grade.builtin[base]);
     if (include !== fallback) overrides.set(grade.key, include);
   }
   return { id: name, name, base, overrides: Object.fromEntries(overrides), builtin: false };

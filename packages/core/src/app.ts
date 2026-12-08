@@ -3,7 +3,7 @@ import type { HostBridge } from './host.ts';
 import type { Clock, Persist, Route, SchoolClient } from './internal.ts';
 import { NetworkError, ParseError, SessionExpiredError } from './internal.ts';
 import { createDemo } from './demo/index.ts';
-import { builtinSchemes, computeGrades, createGradeRules, saveScheme } from './grades/index.ts';
+import { builtinSchemes, computeGrades, createGradeRules, fillGradeNatures, saveScheme } from './grades/index.ts';
 import type { NewGpaRule } from './grades/index.ts';
 import { exportIcs } from './ics/index.ts';
 import { importBase64Grades } from './import/index.ts';
@@ -153,7 +153,7 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
   }
   function gradesState(record: SavedState): Partial<AppState> {
     return {
-      grades: record.gradeSource === 'import' ? record.imported?.grades ?? [] : record.schoolGrades,
+      grades: record.gradeSource === 'import' ? record.imported?.grades ?? [] : fillGradeNatures(record.schoolGrades, record.plan?.courses ?? []),
       gradeSource: record.gradeSource, importedFile: record.imported?.name, schemes: [...builtinSchemes, ...record.schemes],
     };
   }
@@ -264,7 +264,7 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
       case 'calendar': record.schoolCalendar = value as JwxtResult['calendar']; if (!record.term) record.term = record.schoolCalendar.termId; break;
       case 'periods': record.periods = value as JwxtResult['periods']; break;
       case 'officialGpa': record.officialGpa = value as JwxtResult['officialGpa']; return { officialGpa: record.officialGpa };
-      case 'plan': record.plan = value as JwxtResult['plan']; return {};
+      case 'plan': record.plan = value as JwxtResult['plan']; return gradesState(record);
       case 'completion': record.completion = value as JwxtResult['completion']; return {};
       case 'adjustments': record.adjustments = value as JwxtResult['adjustments']; break;
     }
