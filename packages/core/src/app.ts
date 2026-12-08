@@ -535,9 +535,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
 
   function applyResult(record: SavedState, module: Exclude<JwxtModule, TermModule>, value: JwxtResult[Exclude<JwxtModule, TermModule>]) {
     switch (module) {
-      case 'grades': record.schoolGrades = value as JwxtResult['grades']; break;
       case 'periods': record.periods = value as JwxtResult['periods']; break;
-      case 'officialGpa': record.officialGpa = value as JwxtResult['officialGpa']; break;
       case 'plan': record.plan = value as JwxtResult['plan']; break;
       case 'completion': record.completion = value as JwxtResult['completion']; break;
     }
@@ -736,21 +734,27 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
       }
       if (revision !== epoch) return staleStatus();
       const student = batch.student();
+      const commitGrades = module === 'grades' || module === 'officialGpa' ? (await import('./jwxt/official.ts')).commitGradeSync : undefined;
+      let committedStatus = status;
       const writing = editProfile(record => {
-        if (module !== 'notices' && result !== undefined) applyResult(record, module, result);
+        committedStatus = status;
+        if (module !== 'notices' && result !== undefined) {
+          if (commitGrades) committedStatus = commitGrades(record, result as JwxtResult['grades' | 'officialGpa'], status);
+          else applyResult(record, module, result);
+        }
         const { studentId, name } = student, account = record.account;
         if (module !== 'notices' && status.status === 'ok' && account &&
             (studentId && account.studentId !== studentId || name && account.name !== name)) {
           record.account = { ...account, studentId: studentId ?? account.studentId, name: name ?? account.name };
           if (!record.explicitCohort) record.prefs = { ...record.prefs, cohort: inferredCohort(record.account.studentId ?? account.username) };
         }
-        record.sync = { ...record.sync, [module]: status };
+        record.sync = { ...record.sync, [module]: committedStatus };
         return record;
       }, guard, module);
       try { await (!syncing && module === 'periods' ? publishAfter(writing) : writing); }
       catch (error) { staleSyncWrite(error); return staleStatus(); }
       if (failure) patch({ session: expiredSession(store.get().session, failure, status.at!) });
-      return status;
+      return committedStatus;
     })().finally(() => { if (running.get(module) === operation) running.delete(module); finish(); });
     running.set(module, operation);
     return operation;

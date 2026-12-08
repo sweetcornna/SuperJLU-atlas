@@ -1,9 +1,10 @@
 import { flatMap, fromEntries } from '../compat.ts';
-import type { Grade, OfficialGpa } from '../api.ts';
+import type { Grade, ModuleStatus, OfficialGpa } from '../api.ts';
 import type { Persist } from '../internal.ts';
 import { NetworkError, ParseError, SessionExpiredError } from '../internal.ts';
 import { isRow, s } from './rows.ts';
 import type { Row } from './rows.ts';
+import type { SavedState } from '../state.ts';
 
 const abbreviations = [
   ['ZGCJGPA', '官方GPA（最高成绩）'], ['CJDPM', '成绩排名'], ['XZNJ', '年级'], ['YXDM', '学院'], ['ZYDM', '专业'], ['BJDM', '班级'],
@@ -107,12 +108,32 @@ export async function fetchOfficial(call: EmapCall, persist: Persist, now: () =>
       }
     }
   }
-  const grades = (await getGrades()).filter(grade => grade.credit > 0 && grade.reportedPoint !== null);
+  const fallback = fallbackOfficialGpa(await getGrades(), now());
+  if (!fallback) throw new ParseError('officialGpa', '未找到可用的官方绩点');
+  return fallback;
+}
+
+export function fallbackOfficialGpa(records: Grade[], fetchedAt: string): OfficialGpa | null {
+  const grades = records.filter(grade => grade.credit > 0 && grade.reportedPoint !== null);
   const credits = grades.reduce((total, grade) => total + grade.credit, 0);
-  if (!credits) throw new ParseError('officialGpa', '未找到可用的官方绩点');
-  return { source: 'grades_jw_point', fetchedAt: now(), items: [
+  if (!credits) return null;
+  return { source: 'grades_jw_point', fetchedAt, items: [
     { key: 'JW_WEIGHTED', label: '教务单科绩点学分加权（全部课程）',
       value: (grades.reduce((total, grade) => total + grade.credit * grade.reportedPoint!, 0) / credits).toFixed(3) },
     { key: 'JW_COUNT', label: '含教务绩点的课程数', value: String(grades.length) },
   ] };
+}
+
+export function commitGradeSync(record: SavedState, result: Grade[] | OfficialGpa, status: ModuleStatus): ModuleStatus {
+  if (Array.isArray(result)) {
+    record.schoolGrades = result;
+    if (record.officialGpa?.source === 'grades_jw_point') {
+      record.officialGpa = fallbackOfficialGpa(result, record.officialGpa.fetchedAt);
+    }
+  } else if (result.source === 'official') record.officialGpa = result;
+  else if (record.officialGpa?.source !== 'official') {
+    record.officialGpa = fallbackOfficialGpa(record.schoolGrades, result.fetchedAt);
+    if (!record.officialGpa) return { ...status, status: 'error', error: { code: 'parse', message: '未找到可用的官方绩点' } };
+  }
+  return status;
 }
