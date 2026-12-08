@@ -187,15 +187,18 @@ test('C8-1：已迁入的历史档案补认领时保留原账号已有的修改'
   const { open, values } = legacySchedule(true);
   const app = open();
   await app.init();
+  const offline = (values.get('core_state') as StateArchive).active;
+  const term = offline.term;
+  assert.equal((await app.auth.start('A', 'good', false)).step, 'success');
   const saved = values.get('core_state') as StateArchive;
-  const term = saved.active.term;
-  delete saved.active.migration!.scheduleOwner;
+  delete offline.migration!.scheduleOwner;
   const existing = { id: 'atlas-add', op: 'add',
     course: { name: '新版已有课', location: '新教室', weekday: 1, start: 6, end: 6, weeks: [1] } };
-  saved.inactive = [['A', { ...blankSaved(), account: { username: 'A' }, term,
-    overlay: readOverlay(JSON.stringify({ version: 2, terms: { [term]: [existing] } }), term) }]];
+  saved.inactive = [[null, offline]];
+  saved.active.overlay = readOverlay(JSON.stringify({ version: 2, terms: { [term]: [existing] } }), term);
   const reopened = open();
-  assert.equal((await reopened.auth.start('A', 'good', false)).step, 'success');
+  await reopened.init();
+  assert.equal(reopened.state.get().account?.username, 'A');
   await reopened.sync.module('schedule');
   assert.deepEqual(reopened.state.get().slots.map(slot => slot.name), ['数学', '旧版自习', '新版已有课']);
 });

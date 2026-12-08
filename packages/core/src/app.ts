@@ -1021,18 +1021,9 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     const offline = saved.account ? profiles.get(null) : saved;
     let resolveLegacyOwner: ((latest: StateArchive) => StateArchive) | undefined;
     if (host.legacy && !legacyMigrationBlocked && hasLegacySchedule(offline) && offline.migration.scheduleOwner === undefined) {
-      const { readLegacyScheduleOwner } = await import('./migrate/index.ts');
-      const scheduleOwner = await readLegacyScheduleOwner(host.legacy, offline.migration);
+      const { recoverLegacySchedule } = await import('./migrate/index.ts');
+      resolveLegacyOwner = await recoverLegacySchedule(host.legacy, offline.migration, now());
       requireStartup();
-      resolveLegacyOwner = latest => {
-        const inactive = new Map(latest.inactive);
-        const record = latest.active.account ? inactive.get(null) : latest.active;
-        if (!hasLegacySchedule(record) || record.migration.scheduleOwner !== undefined) return latest;
-        const resolved = { ...record, migration: { ...record.migration, scheduleOwner } };
-        if (!latest.active.account) return { ...latest, active: resolved };
-        inactive.set(null, resolved);
-        return { ...latest, inactive: [...inactive] };
-      };
     }
     const replaced = migrated || upgrading || unverifiedLegacySession || resolveLegacyOwner;
     if (replaced) {

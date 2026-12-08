@@ -3,6 +3,7 @@ import type { NoticeSource, OfficialGpa, Period } from '../api.ts';
 import type { HostBridge } from '../host.ts';
 import type { Persist } from '../internal.ts';
 import { normalizeUsername } from '../auth/credentials.ts';
+import { selectAccount } from '../auth/login-commit.ts';
 import { finite, restoreSchemes } from '../grades/index.ts';
 import { base64Bytes, utf8 } from '../import/bytes.ts';
 import { examsCsv, gradeRows, gradesCsv, scheduleCsv } from '../import/legacy-csv.ts';
@@ -10,8 +11,8 @@ import { GPA_ENDPOINT, gpaPaths } from '../jwxt/official.ts';
 import { isRow, normTime, s } from '../jwxt/rows.ts';
 import type { Row } from '../jwxt/rows.ts';
 import type { PlanCourse, PlanNode } from '../jwxt/plan.ts';
-import { blankSaved, defaultPrefs, STATE_KEY } from '../state.ts';
-import type { SavedState } from '../state.ts';
+import { blankSaved, defaultPrefs, hasLegacySchedule, STATE_KEY } from '../state.ts';
+import type { SavedState, StateArchive } from '../state.ts';
 import { hashText } from '../timetable/index.ts';
 import type { Pattern, TimetableAdjustment } from '../timetable/index.ts';
 import { readOverlay, termOverlay } from '../timetable/overlay.ts';
@@ -73,13 +74,30 @@ function legacyAccount(value: Row) {
   return normalizeUsername(s([value, ...arrayRows(value.accounts)].find(entry => entry.username && entry.password)?.username)) || null;
 }
 
-export async function readLegacyScheduleOwner(legacy: NonNullable<HostBridge['legacy']>, report: MigrationReport) {
+async function readLegacyScheduleOwner(legacy: NonNullable<HostBridge['legacy']>, report: MigrationReport) {
   const path = report.imported.find(name => name === 'credentials.enc' || name === 'credentials.json');
   if (!path) return null;
   const value = await legacy.read(path).catch(() => null);
   if (!value) return null;
   try { return legacyAccount(json(utf8(base64Bytes(value)))); }
   catch { return null; }
+}
+
+export async function recoverLegacySchedule(legacy: NonNullable<HostBridge['legacy']>, report: MigrationReport, at: string) {
+  const scheduleOwner = await readLegacyScheduleOwner(legacy, report);
+  return (latest: StateArchive): StateArchive => {
+    const inactive = new Map(latest.inactive);
+    const { account, prefs } = latest.active;
+    const record = account ? inactive.get(null) : latest.active;
+    if (!hasLegacySchedule(record) || record.migration.scheduleOwner !== undefined) return latest;
+    const resolved = { ...record, migration: { ...record.migration, scheduleOwner } };
+    if (!account) return { ...latest, active: resolved };
+    inactive.set(null, resolved);
+    const archive = { ...latest, inactive: [...inactive] };
+    if (account.username !== scheduleOwner || latest.auth?.session.owner !== scheduleOwner) return archive;
+    const selected = selectAccount(archive, scheduleOwner, prefs.route, at);
+    return { ...archive, active: selected.record, inactive: [...selected.profiles] };
+  };
 }
 
 export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, persist: Persist & {
