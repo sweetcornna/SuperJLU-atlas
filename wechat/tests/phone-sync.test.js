@@ -73,3 +73,38 @@ test('R5: iOS refusal to write empty text leaves an actionable message', async (
  await p.cancel();
  assert.match(p.data.clipboardStatus,/iOS.*复制一段无敏感信息/);
 });
+test('R5: leaving a pending preview clears it and leaves a later copied school URL intact', async () => {
+ const {calls}=await boot('real');
+ wx.getClipboardData=o=>o.success({data:encode(fixture())});
+ const first=page('browser-sync');
+ first.paste();
+ first.onUnload();
+ assert.equal(calls.findLast(c=>c[0]==='clipboard')[1].data,'');
+ const second=page('browser-sync');
+ second.paste();
+ second.copySchool();
+ second.onUnload();
+ assert.match(calls.findLast(c=>c[0]==='clipboard')[1].data,/^https:/);
+});
+test('phone import rejects failed modules that contain records or claim to have been read', () => {
+ const p=fixture();
+ p.data.calendar={term:'合成学期',first_monday:'2026-09-07',total_weeks:20,teaching_weeks:16};
+ p.data.failures=['calendar'];
+ assert.throws(()=>parse(encode(p)),/未标明读取时间/);
+ p.data.module_updated.calendar=p.capturedAt;
+ assert.throws(()=>parse(encode(p)),/同时标记/);
+});
+test('phone packet variations produce canonical grade identities and ignore unrecognized fields', () => {
+ const {makeGrades}=require('../miniprogram/vendor/core');
+ for(let i=0;i<64;i++){
+  const p=fixture(),grade={name:'课程'+i+'📚',credit:1+i/4,term:'2026-2027-1',score:String(40+i%61),nature:'必修',jw_point:i%2?3:null,student:'private'};
+  p.data.grades=[grade,{...grade,score:'良好'}];
+  p.data.module_updated.grades=p.capturedAt;
+  p.data.cohort=2000+i;
+  const {snapshot}=parse(encode(p));
+  const expected=makeGrades(p.data.grades.map(g=>({name:g.name,credit:g.credit,term:g.term,scoreText:g.score,nature:g.nature,reportedPoint:g.jw_point})));
+  assert.deepEqual(snapshot.grades.map(g=>g.key),expected.map(g=>g.key));
+  assert.equal(snapshot.cohort,2000+i);
+  assert.equal(JSON.stringify(snapshot).includes('private'),false);
+ }
+});

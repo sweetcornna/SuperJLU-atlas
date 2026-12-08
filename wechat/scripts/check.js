@@ -1,5 +1,6 @@
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
 const {root,page}=require('../tests/helpers');
+const {fingerprint,fingerprintPath}=require('./core-fingerprint');
 const mini=path.join(root,'miniprogram');
 const app=JSON.parse(fs.readFileSync(path.join(mini,'app.json'),'utf8'));
 const allowed=new Set(['view','text','block','scroll-view','button','input','picker','image','checkbox-group','checkbox','label','progress']);
@@ -41,4 +42,9 @@ for(const route of app.pages){
 for(const item of app.tabBar.list)for(const key of ['iconPath','selectedIconPath'])assert.ok(fs.existsSync(path.join(mini,item[key])));
 const upstream=JSON.parse(fs.readFileSync(path.join(root,'server/vendor/UPSTREAM.json'),'utf8'));
 assert.match(upstream.commit,/^[0-9a-f]{40}$/);
+const bundled=JSON.parse(fs.readFileSync(fingerprintPath,'utf8'));
+const current=fingerprint();
+assert.deepEqual(current.output,bundled.output,'微信核心产物有变化，请运行 node wechat/scripts/sync-core.js');
+if(current.source)assert.equal(current.source,bundled.source,'核心源码有变化，请运行 node wechat/scripts/sync-core.js');
 console.log(app.pages.length+' pages: JS/JSON, WXML tags and expressions, event bindings, tab assets and upstream pin validated.');
+console.log('微信核心产物校验通过'+(current.source?'，核心源码指纹一致。':'。'));

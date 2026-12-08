@@ -1,22 +1,31 @@
 const a=require('../../utils/academic'),ui=require('../../utils/ui'),api=require('../../services/api'),store=require('../../services/store'),config=require('../../config');
 const storage = require('../../services/storage');
+function endpoint(){
+  if(config.transport==='browser')return '手机浏览器导入';
+  if(config.transport==='direct')return '校园网直连';
+  if(config.transport==='cloudrun'||config.transport==='hybrid'){
+    if(!config.cloudEnv||!config.cloudService)return '';
+    return config.transport==='hybrid'?'云端认证 + 校园网查询':'微信云托管';
+  }
+  return config.apiBase;
+}
 Page({
  data:{mode:'demo',busy:false},
  async onShow(){
   const app=getApp();await app.ready;if(app.startupError)return;
   const s=app.globalData,d=s.snapshot||{};
   this.setData({browserOnly:config.transport==='browser',browserSync:d.connectionSource==='phone-browser'});
-  this.setData({mode:s.mode,bound:s.schoolLoggedIn,syncError:s.lastSyncError||'',wxConnected:api.hasSession(),hybrid:config.transport==='hybrid',direct:['direct','hybrid'].includes(config.transport),monday:a.firstMonday(d,await storage.get('monday.'+s.mode)),ready:['browser','direct','hybrid'].includes(config.transport)||!!config.apiBase,endpoint:config.transport==='browser'?'手机浏览器导入':config.transport==='hybrid'?'云端认证 + 校园网查询':['direct','hybrid'].includes(config.transport)?'校园网直连':config.apiBase||'尚未配置',updated:ui.timestamp(d.updated)});
+  this.setData({mode:s.mode,bound:s.schoolLoggedIn,syncError:s.lastSyncError||'',wxConnected:api.hasSession(),hybrid:config.transport==='hybrid',direct:['direct','hybrid'].includes(config.transport),monday:a.firstMonday(d,await storage.get('monday.'+s.mode)),ready:!!endpoint(),endpoint:endpoint()||'尚未配置',updated:ui.timestamp(d.updated)});
  },
  go:ui.go,
  connect(){
   if(config.transport==='browser')return wx.navigateTo({url:'/pages/browser-sync/index'});
-  if(!['direct','hybrid'].includes(config.transport)&&!config.apiBase)return ui.error(new Error('请按接入指南填写 miniprogram/config.js 的 apiBase'));
+  if(!endpoint())return ui.error(new Error('请按接入指南填写 miniprogram/config.js 的连接配置'));
   wx.navigateTo({url:'/pages/login/index'});
  },
  async monday(e){
-   const value=e.detail.value,d=a.date(value);
-   if(!d || d.getDay()!==1)return ui.error(new Error('第一周起始日必须是周一'));
+   const value=e.detail.value;
+   if(!a.validDay(value) || a.weekdayOf(value)!==1)return ui.error(new Error('第一周起始日必须是周一'));
    try{await storage.set('monday.'+this.data.mode,value);await this.onShow();}catch(error){ui.error(error);}
  },
  async resetMonday(){try{await storage.set('monday.'+this.data.mode,undefined);await this.onShow();}catch(error){ui.error(error);}},

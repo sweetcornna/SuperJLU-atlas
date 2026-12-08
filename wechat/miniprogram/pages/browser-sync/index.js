@@ -3,14 +3,17 @@ const clipboardHelp = '若设备不允许写入空内容，请复制一段无敏
 Page({
  data:{agreed:false,error:'',preview:null,imported:false,busy:false,clipboardStatus:''},
  agree(e){this.setData({agreed:e.detail.value.includes('local')});},
- copySchool(){wx.setClipboardData({data:'https://iedu.jlu.edu.cn/jwapp/sys/wdkb/*default/index.do'});},
- copyScript(){wx.setClipboardData({data:require('../../data/phone-bookmark')});},
+ copySchool(){this.copy('https://iedu.jlu.edu.cn/jwapp/sys/wdkb/*default/index.do');},
+ copyScript(){this.copy(require('../../data/phone-bookmark'));},
+ copy(data){
+  wx.setClipboardData({data,success:()=>{this.clipboardPending=false;this.setData({clipboardStatus:''});}});
+ },
  paste(){
   if(this.data.busy)return;
   this.packet=null;this.setData({error:'',preview:null,imported:false,busy:true,clipboardStatus:''});
   wx.getClipboardData({
    success:r=>{
-    this.clipboardPending=String(r.data).startsWith('SUPERJLU-PHONE-1\n');
+    this.clipboardPending=String(r.data).startsWith(sync.prefix);
     if(this.closed){this.clearClipboard();return;}
     try{const parsed=sync.parse(r.data);this.packet=parsed.snapshot;this.setData({preview:parsed.preview});}
     catch(e){this.setData({error:e.message});}
@@ -23,12 +26,15 @@ Page({
   if(this.data.busy)return;
   if(!this.data.agreed)return this.setData({error:'请先同意仅在本机保存本人教务数据'});
   if(!this.packet)return this.setData({error:'请先粘贴并预览本次结果'});
-  if(Date.now()-Date.parse(this.packet.updated)>30*60000)return this.setData({error:'这份结果已超过 30 分钟，请在 Safari 重新读取'});
   const packet=this.packet,p=this.data.preview;
+  try{sync.captureTime(packet.updated);}catch(e){return this.setData({error:e.message});}
   this.setData({busy:true});
   wx.showModal({title:'导入本次学校数据',content:'课程 '+p.courses+' 条，成绩 '+p.grades+' 条，考试 '+p.exams+' 条。将替换本机原有教务缓存及计算选择；本次失败的模块保持空白。请确认这些数据属于本人。',confirmText:'确认导入',success:async r=>{
     if(this.closed)return;
     if(!r.confirm)return this.cancel();
+    try{
+      sync.captureTime(packet.updated);
+    }catch(e){this.setData({busy:false,error:e.message});return;}
     try{
       await getApp().importSnapshot(packet);
       this.packet=null;

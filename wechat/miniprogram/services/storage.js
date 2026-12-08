@@ -74,8 +74,8 @@ async function commit(changes) {
   }
   // Publish only after every shard has been stored. The old index survives a failed write.
   for (const { key, data } of pending) {
-    shards.add(key);
     await write(key, data);
+    shards.add(key);
   }
   await write(indexKey, next);
   index = next;
@@ -129,4 +129,5 @@ function change(changes, deleting = false) {
   });
 }
 
-module.exports = { init, get, change, set: (name, value) => change({ [name]: value }) };
+const has = name => queue(() => Object.prototype.hasOwnProperty.call(index.entries, prefix + name));
+module.exports = { init, get, has, change, set: (name, value) => change({ [name]: value }, value === undefined) };

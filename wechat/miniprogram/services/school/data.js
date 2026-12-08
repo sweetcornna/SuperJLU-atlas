@@ -1,9 +1,10 @@
 // Field mappings and read-only endpoints ported from the pinned SuperJLU modules (MIT).
-const academic=require('../../utils/academic'),{failure,resolveUrl,parseUrl}=require('./http'),{decode,attr}=require('./cas');
+const {parseScore,parseGrades,validDay,addDays,weekdayOf}=require('../../vendor/offline');
+const {failure,resolveUrl,parseUrl}=require('./http'),{decode,attr}=require('./cas');
 const s=v=>v===null||v===undefined?'':String(v).trim().replace(/^(-?\d+)\.0$/,'$1');
 const number=v=>s(v)!==''&&Number.isFinite(Number(v))?Number(v):null;
 const pick=(r,keys)=>{for(const k of keys)if(s(r[k]))return s(r[k]);return '';};
-const passed=v=>/^(通过|合格|已修|已完成|是|true|1)$/.test(s(v))||academic.score(v)!==null&&academic.score(v)>=60;
+const passed=v=>/^(通过|合格|已修|已完成|是|true|1)$/.test(s(v))||parseScore(v)>=60;
 function course(r){
   const name=s(r.KCM),weekday=Number(r.SKXQ),start=Number(r.KSJC),end=Number(r.JSJC),weeks=[];
   [...s(r.SKZC)].forEach((x,i)=>{if(x==='1')weeks.push(i+1);});
@@ -11,19 +12,16 @@ function course(r){
   return {name,teacher:[...new Set(s(r.SKJS).split(',').map(x=>x.split('/')[0].trim()).filter(Boolean))].join(','),location:s(r.JASMC)||'待定',weekday,start,end,weeks};
 }
 function grades(rows) {
-  const count={};return rows.map(r=>{
-    const name=s(r.KCM),credit=number(r.XF),score=pick(r,['ZCJ','XSZCJMC','DJCJMC']);if(!name||credit===null||credit<=0||!score)return null;
-    const term=s(r.XNXQDM),nature=pick(r,['KCXZDM_DISPLAY','KCXZMC','KCXZ_DISPLAY','KCXZ'])||'未标注',signature=JSON.stringify([term,name,nature]);
-    count[signature]=(count[signature]||0)+1;
-    const raw=pick(r,['XFJD','JD','CJJD','KCJD']),jp=number(raw),point=jp===null?academic.point(score):jp;
-    return {name,credit,score,term,nature,jw_point:jp,point,point_source:jp===null?'estimated':'reported',numeric_score:academic.score(score),key:JSON.stringify([term,name,nature,count[signature]])};
-  }).filter(Boolean);
+  return parseGrades(rows).map(g=>({
+    name:g.name,credit:g.credit,score:g.scoreText,term:g.term,nature:g.nature,jw_point:g.reportedPoint,
+    code:g.code,category:g.category,retake:g.retake
+  }));
 }
-function date(v) {let m=/(\d{4})[-/.年]?(\d{2})[-/.月]?(\d{2})/.exec(s(v));if(!m)return '';const d=m[1]+'-'+m[2]+'-'+m[3];return academic.date(d)?d:'';}
+function date(v) {let m=/(\d{4})[-/.年]?(\d{2})[-/.月]?(\d{2})/.exec(s(v));if(!m)return '';const d=m[1]+'-'+m[2]+'-'+m[3];return validDay(d)?d:'';}
 function time(v) {const m=/^(\d{1,2}):?(\d{2})(?::\d{2})?$/.exec(s(v));return m&&+m[1]<24&&+m[2]<60?m[1].padStart(2,'0')+':'+m[2]:'';}
 function calendar(r,term) {
-  const start=date(r.XQKSRQ),d=academic.date(start);if(!d)throw failure('学校校历缺少有效开始日期','SCHOOL_FORMAT_CHANGED');
-  d.setDate(d.getDate()-((d.getDay()+6)%7));return {term,start_date:start,first_monday:academic.iso(d),total_weeks:Number(r.ZZC)||0,teaching_weeks:Number(r.ZJXZC)||0};
+  const start=date(r.XQKSRQ);if(!start)throw failure('学校校历缺少有效开始日期','SCHOOL_FORMAT_CHANGED');
+  return {term,start_date:start,first_monday:addDays(start,1-weekdayOf(start)),total_weeks:Number(r.ZZC)||0,teaching_weeks:Number(r.ZJXZC)||0};
 }
 function periods(rows) {
   const useful=rows.filter(r=>!['0','否','false'].includes(s(r.SFSY))),counts={};useful.forEach(r=>{const c=s(r.XXXQ);counts[c]=(counts[c]||0)+1;});
@@ -56,7 +54,7 @@ function planCourses(rows,gs,cs) {
 class SchoolData {
   constructor(client){this.client=client;this.context={};this.roomMeta=null;}
   async refresh(previous) {
-    const c=this.client;c.requireLogin();const data=JSON.parse(JSON.stringify(previous)),failures=[],updated={...data.module_updated};let successes=0;
+    const c=this.client;c.requireLogin();const data=JSON.parse(JSON.stringify(previous)),failures=[],updated={...data.module_updated};let successes=0,studentId='';
     const step=async(key,fn)=>{try{data[key]=await fn();updated[key]=new Date().toISOString();successes++;}catch(e){if(['SCHOOL_SESSION_EXPIRED','LOGIN_CANCELLED','SCHOOL_DATA_LIMIT','UNTRUSTED_REDIRECT'].includes(e.code))throw e;failures.push(key);}};
     await c.enter('wdkb');
     const terms=await c.query('wdkb','modules/jshkcb/dqxnxq.do',{},'dqxnxq');
@@ -65,7 +63,8 @@ class SchoolData {
     await step('grades',async()=>{
       await c.enter('cjcx');const querySetting=JSON.stringify([{name:'SFYX',caption:'是否有效',linkOpt:'AND',builderList:'cbl_m_List',builder:'m_value_equal',value:'1',value_display:'是'},{name:'SHOWMAXCJ',caption:'显示最高成绩',linkOpt:'AND',builderList:'cbl_m_List',builder:'m_value_equal',value:'0',value_display:'否'}]);
       let rows=await c.query('cjcx','modules/cjcx/xscjcx.do',{querySetting,'*order':'-XNXQDM,-KCH,-KXH'},'xscjcx',true);
-      if(!rows.length)rows=await c.query('cjcx','modules/cjcx/xscjcx.do',{querySetting:'[]','*order':'-XNXQDM,-KCH,-KXH'},'xscjcx',true);return grades(rows);
+      if(!rows.length)rows=await c.query('cjcx','modules/cjcx/xscjcx.do',{querySetting:'[]','*order':'-XNXQDM,-KCH,-KXH'},'xscjcx',true);
+      studentId=rows.length?s(rows[0].XH):'';return grades(rows);
     });
     await step('exams',async()=>{
       await c.enter('studentWdksapApp');let rows;
@@ -93,6 +92,8 @@ class SchoolData {
       await c.enter('xywccx');const rows=await c.query('xywccx','modules/xywccx/cxscfakzkc.do',this.context,'cxscfakzkc',true);return {courses:planCourses(rows,data.grades||[],data.courses||[])};
     });
     if(!successes)throw failure('本次未能同步任何模块，请稍后重试');
+    const year=/^(19\d{2}|20\d{2})\d+$/.exec(this.context.XH||studentId);
+    if(year)data.cohort=Number(year[1]);
     return {...data,updated:new Date().toISOString(),failures,module_updated:updated,first_monday:(data.calendar||{}).first_monday||''};
   }
   async notices(body) {
@@ -126,7 +127,7 @@ class SchoolData {
     const rows=Array.isArray(obj)?obj:obj&&Array.isArray(obj.rows)?obj.rows:[];return {buildings:rows.slice(0,300).map(r=>({code:s(r.id||r.DM),name:s(r.name||r.MC)})).filter(r=>r.code&&r.name)};
   }
   async rooms(body) {
-    if(!/^(01|02|03|04|05|06)$/.test(s(body.campus))||!academic.date(body.date)||!/^\d{1,2}(?:-\d{1,2})?$/.test(body.periods))throw failure('请选择有效的校区、日期和节次','INVALID_INPUT');
+    if(!/^(01|02|03|04|05|06)$/.test(s(body.campus))||!validDay(body.date)||!/^\d{1,2}(?:-\d{1,2})?$/.test(body.periods))throw failure('请选择有效的校区、日期和节次','INVALID_INPUT');
     const [a,b]=body.periods.split('-').map(Number),end=b||a;if(a<1||a>end||end>14)throw failure('节次必须在 1–14 之间','INVALID_INPUT');
     const minimum=Number(body.seat_min)||0;if(!Number.isInteger(minimum)||minimum<0||minimum>2000)throw failure('座位数应为 0–2000 的整数','INVALID_INPUT');
     const meta=await this.roomMetadata(),names=new Set(meta.map(x=>x.name)),choose=(keys)=>keys.find(k=>names.has(k));

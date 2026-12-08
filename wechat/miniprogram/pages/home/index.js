@@ -2,7 +2,7 @@ const a = require('../../utils/academic');
 const ui = require('../../utils/ui');
 const storage = require('../../services/storage');
 Page({
-  data: { loading: true, mode: 'demo', courses: [], nextExam: null },
+  data: { loading: true, mode: 'demo', courses: [], nextCourse: null, nextExam: null },
   async onShow() {
     const app = getApp();
     await app.ready;
@@ -15,12 +15,12 @@ Page({
       const data = await app.load();
       const mode = app.globalData.mode;
       const monday = a.firstMonday(data, await storage.get('monday.' + mode)), now = new Date();
-      const week = a.currentWeek(monday), weekday = now.getDay() || 7;
-      const courses = a.coursesOn(data, week, weekday).map((c,i) => ({ ...c, id:i, time:a.periodLabel(c,data.periods || {}) }));
+      const day = a.iso(now), timetable = a.schedule(data, monday), week = timetable.currentWeek(day);
+      const courses = timetable.day(day), nextCourse = timetable.next(now);
       const nextExam = a.examList(data.exams).find(e => !e.past) || null;
-      this.setData({ mode, browserOnly:require('../../config').transport==='browser',browserSync:data.connectionSource==='phone-browser',direct:['direct','hybrid'].includes(require('../../config').transport),offline: app.globalData.offline, week, inTerm: !!monday && week >= 1 && week <= ((data.calendar || {}).total_weeks || 20),
-        date: a.iso(now).replace(/-/g,'.'), weekday: ['','星期一','星期二','星期三','星期四','星期五','星期六','星期日'][weekday],
-        courses, nextExam, bound:app.globalData.schoolLoggedIn, updated:ui.timestamp(data.updated),loading:false });
+      this.setData({ mode, browserOnly:require('../../config').transport==='browser',browserSync:data.connectionSource==='phone-browser',direct:['direct','hybrid'].includes(require('../../config').transport),offline: app.globalData.offline, week, inTerm: week!==null,
+        date: day.replace(/-/g,'.'), weekday: '星期'+a.weekdays[a.weekdayOf(day)-1],
+        courses, nextCourse, nextExam, bound:app.globalData.schoolLoggedIn, updated:ui.timestamp(data.updated),loading:false });
     } catch(e) { this.setData({ loading:false }); ui.error(e); }
   },
   go: ui.go,

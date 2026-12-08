@@ -30,11 +30,13 @@ Page({
   if(this.data.sms){if(!/^0?1\d{10}$/.test(this.data.phone.trim()))return this.setData({error:'请填写学校已绑定的手机号'});}
   else if(!this.data.username.trim() || !this.data.password)return this.setData({error:'请填写邮箱前缀和密码'});
   return this.run(async()=>{
-   this.started=true;
-   await storage.change(this.data.hybrid ? {consent:true,hybridConsent:true} : {consent:true});
-   if(getApp().globalData.mode!=='real')await getApp().setMode('real');
    let result;
-   try{result=await api.request(this.data.sms?'/api/login/sms/start':'/api/login/start','POST',this.data.sms?{phone:this.data.phone.trim()}:{username:this.data.username,password:this.data.password});}
+   try{
+    await storage.change(this.data.hybrid ? {consent:true,hybridConsent:true} : {consent:true});
+    if(getApp().globalData.mode!=='real')await getApp().setMode('real');
+    this.started=true;
+    result=await api.request(this.data.sms?'/api/login/sms/start':'/api/login/start','POST',this.data.sms?{phone:this.data.phone.trim()}:{username:this.data.username,password:this.data.password});
+   }
    finally{this.setData({password:''});}
    this.setData({step:result.step,captcha:result.captcha||''});
    if(result.step==='success')await this.finish();
