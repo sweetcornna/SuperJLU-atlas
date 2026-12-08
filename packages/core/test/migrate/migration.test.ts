@@ -144,3 +144,19 @@ test('R3C-1（P1-1）：旧会话没有归属时不能使用已记住的另一�
     assert.equal(reopened.state.get().account, null);
   }
 });
+
+test('R3C-1（P1-1）：已写入 Atlas 的未确认旧会话升级后仍保持离线', async () => {
+  const { blankSaved } = await import('../../src/state.ts');
+  const { values, host } = makeHost();
+  values.set(STATE_KEY, { version: 2, active: { ...blankSaved(), account: { username: 'owner-a' },
+    migration: { complete: true, at: '2026-09-07T08:00:00', imported: ['session.enc'], skipped: [], issues: [] } },
+    inactive: [], migrationOwner: 'owner-a',
+    auth: { session: { version: 3, owner: 'owner-a', route: 'direct', direct: { username: 'owner-a', state: 'ok', cookies: [] } },
+      credentials: null } });
+  const app = createSuperJLU(host);
+  await app.init();
+  assert.equal(app.state.get().account, null);
+  assert.equal(app.state.get().legacyLoginNeedsConfirmation, true);
+  assert.equal(app.state.get().session.jwxt, 'none');
+  assert.equal(values.get(STATE_KEY).auth.session.owner, null);
+});

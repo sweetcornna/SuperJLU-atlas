@@ -301,11 +301,11 @@ test('R3-19、R3-20：订阅首轮建立基线，新命中通知并按命中时�
   const { toolsFor, executeTool } = await import('../../src/mcp/tools.ts');
   const { host } = makeHost();
   const school = makeSchool();
-  let version = 1;
+  let version = 1, department = '教务处';
   const shown: string[] = [];
   host.notify.show = async n => { shown.push(n.body); };
   school.client.request = async (_, url) => response(
-    `<div><a class=font14 href="getInformation.action?id=${version}">图书馆讲座 ${version}</a><a>教务处</a></div>`, url);
+    `<div><a class=font14 href="getInformation.action?id=${version}">图书馆讲座 ${version}</a><a>${department}</a></div>`, url);
   const opts = { client: school.client, now: () => new Date('2026-09-09T04:00:00Z') };
   const app = createSuperJLU(host, opts);
   const rule = await json(app, ['oa', 'subscribe', 'add', '-k', '讲座,奖学金', '--dept', '教务处']);
@@ -321,6 +321,10 @@ test('R3-19、R3-20：订阅首轮建立基线，新命中通知并按命中时�
   const result = await executeTool(toolsFor(restored).get('oa_new_matches'), { since: '2026-09-09T11:59:59' });
   assert.equal(result.structuredContent.items[0]?.matchedAt, '2026-09-09T12:00:00');
   assert.deepEqual(await json(restored, ['oa', 'watch', '--once']), []);
+  version++;
+  department = '其他单位';
+  assert.deepEqual(await json(restored, ['oa', 'watch', '--once']), []);
+  assert.equal(shown.length, 1);
 });
 
 test('R3-23：按站点列出、检查和清理会话，MCP 只读展示', async () => {
@@ -386,6 +390,13 @@ test('R3-21：历史学期显式拉取，CSV 读写和 MCP 覆盖共用核心', 
   assert.match(output.get('history.csv'), /数学/);
   assert.match(await run(['ics', 'schedule.csv', '--first-monday', '2026-09-07']), /SUMMARY:文件课/);
   assert.match(await run(['today', 'schedule.csv', '--week', '1', '--weekday', '1']), /文件课/);
+  const lines = Buffer.from(csv.schedule, 'base64').toString('utf8').split('\n');
+  const standardInput = await cli(app, ['today', '-', '--week', '1', '--weekday', '1'], async () => {
+    if (!lines.length) throw new Error('EOF');
+    return lines.shift();
+  });
+  assert.equal(standardInput.code, 0);
+  assert.match(standardInput.stdout, /文件课/);
   assert.match(await run(['gpa', 'grades.csv', '--json']), /"credits":2/);
   assert.match(await run(['exams', 'exams.csv']), /文件考试/);
   const send = (method, params) => app.mcp.handle({ jsonrpc: '2.0', id: 1, method, params });

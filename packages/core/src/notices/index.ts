@@ -316,23 +316,30 @@ export function createNoticesModule(ctx: Context) {
       ctx.noticeChannels?.() ?? ['oa'] as const : rule.sources);
     const targets = [...new Set(channel ? [channel] : subscribed.length ? subscribed : ['oa' as const])];
     const hits: NoticeMatch[] = [];
-    for (const target of targets) {
-      const items = await refreshChannel(target, false, 1);
-      const earlier = cache.seen?.[target];
-      const known = new Set(earlier);
-      const fresh = items.filter(item => !known.has(item.id));
-      cache = { ...cache, seen: { ...cache.seen, [target]: [...fresh.map(item => item.id), ...known].slice(0, 2000) } };
-      if (!earlier) continue;
-      for (const item of fresh) for (const rule of cache.subscriptions) {
-        const words = ruleHits(rule, item, target);
-        if (words.length) hits.push({ ...item, ruleId: rule.id, keywordsHit: words, matchedAt: shanghaiTime(ctx.clock.now()) });
+    let observed = false;
+    try {
+      for (const target of targets) {
+        const items = await refreshChannel(target, false, 1);
+        observed = true;
+        const earlier = cache.seen?.[target];
+        const known = new Set(earlier);
+        const fresh = items.filter(item => !known.has(item.id));
+        cache = { ...cache, seen: { ...cache.seen, [target]: [...fresh.map(item => item.id), ...known].slice(0, 2000) } };
+        if (!earlier) continue;
+        for (const item of fresh) for (const rule of cache.subscriptions) {
+          const words = ruleHits(rule, item, target);
+          if (words.length) hits.push({ ...item, ruleId: rule.id, keywordsHit: words, matchedAt: shanghaiTime(ctx.clock.now()) });
+        }
+      }
+    } finally {
+      if (observed) {
+        cache = { ...cache, matches: [...hits, ...cache.matches ?? []].slice(0, 300) };
+        await save();
+        ctx.requireCurrent?.();
+        await Promise.allSettled(hits.map(item => ctx.host.notify.show({ id: 'notice:' + item.ruleId + ':' + item.id,
+          title: '新通知：' + item.keywordsHit.join(' / '), body: item.title, threadId: 'notices', deepLink: 'superjlu://tab/notices' })));
       }
     }
-    cache = { ...cache, matches: [...hits, ...cache.matches ?? []].slice(0, 300) };
-    await save(true);
-    ctx.requireCurrent?.();
-    await Promise.allSettled(hits.map(item => ctx.host.notify.show({ id: 'notice:' + item.ruleId + ':' + item.id,
-      title: '新通知：' + item.keywordsHit.join(' / '), body: item.title, threadId: 'notices', deepLink: 'superjlu://tab/notices' })));
     return hits;
   }
 

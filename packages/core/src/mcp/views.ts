@@ -66,12 +66,6 @@ export function dateValue(value: string): number {
   return ms;
 }
 
-export function dateForWeek(app: SuperJLU, week: number, weekday: number) {
-  const start = app.state.get().calendar?.termStart;
-  if (!start) throw new ToolError('缺少开学周一，请先同步或设置校历。');
-  return new Date(dateValue(start) + ((week - 1) * 7 + weekday - 1) * 86_400_000).toISOString().slice(0, 10);
-}
-
 export function periodRange(value: string): [number, number] {
   const match = /^(\d{1,2})(?:-(\d{1,2}))?$/.exec(value);
   const first = Number(match?.[1]), last = Number(match?.[2] ?? match?.[1]);

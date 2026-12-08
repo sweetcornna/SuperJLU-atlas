@@ -14,12 +14,6 @@ export function dateMs(date: string) {
   return ms;
 }
 
-export function dayOf(app: SuperJLU, week: number, weekday: number) {
-  const first = app.state.get().calendar?.termStart;
-  if (!first) throw new CliError('缺少开学周一，请先同步或设置校历。');
-  return new Date(dateMs(first) + ((week - 1) * 7 + weekday - 1) * 86_400_000).toISOString().slice(0, 10);
-}
-
 export function range(raw: string, label: string, min: number, max?: number, open = false): [number | undefined, number | undefined] {
   const match = /^(\d+)?(?:-(\d+)?)?$/.exec(raw);
   if (!match || !match[1] && !match[2] || !open && (!match[1] || raw.includes('-') && !match[2])) {
