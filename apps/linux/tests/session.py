@@ -75,7 +75,9 @@ with (output / 'app.log').open('w') as log, (output / 'mock.log').open('w') as f
         print(results, flush=True)
         assert all(row.endswith('✓') for row in results.splitlines())
         assert 'PASS Linux HostBridge' in call('xwininfo', '-root', '-tree')
-        assert (output / 'external.txt').read_text().strip() == 'http://127.0.0.1:18123/external'
+        assert set((output / 'external-urls.txt').read_text().splitlines()) == {
+            'http://127.0.0.1:18123/external' + suffix for suffix in ('', '-main', '-popup', '-iframe')}
+        assert not (output / 'unexpected-web-request').exists()
         assert (output / 'export.txt').read_bytes() == b'foo'
         assert (legacy / 'session-jwxt.enc').read_bytes() == sealed
         key = base64.b64decode(keyring.get_password('superjlu-atlas', 'storage-key'))
@@ -87,7 +89,7 @@ with (output / 'app.log').open('w') as log, (output / 'mock.log').open('w') as f
         owner, item = (output / 'tray.txt').read_text().split()
         tooltip = call('gdbus', 'call', '--session', '--dest', owner, '--object-path', item,
                        '--method', 'org.freedesktop.DBus.Properties.Get', 'org.kde.StatusNotifierItem', 'ToolTip')
-        assert '示例课表 · 教室' in tooltip
+        assert '(24, 24,' in tooltip and '下一节 · 示例课表 · 教室' in tooltip
         menu = call('gdbus', 'call', '--session', '--dest', owner, '--object-path', '/StatusNotifierMenu',
                     '--method', 'com.canonical.dbusmenu.GetLayout', '0', '1', '[]')
         assert '打开 SuperJLU' in menu and '退出' in menu

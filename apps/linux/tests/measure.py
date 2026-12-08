@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure startup and /proc RSS at the ui.ready marker on a software-rendered display."""
+"""Measure process start to ui.ready, then read steady-state Linux process memory."""
 from pathlib import Path
 import re
 import select
@@ -9,28 +9,27 @@ import sys
 import time
 
 
-def rss(pid):
-    total = 0
-    processes = 0
+def memory_tree(pid):
+    tree = {}
     stack = [pid]
     while stack:
-        process = Path('/proc') / str(stack.pop())
+        current = stack.pop()
+        if current in tree:
+            continue
+        process = Path('/proc') / str(current)
         try:
-            status = (process / 'status').read_text()
-            size = re.search(r'^VmRSS:\s*(\d+) kB', status, re.M)
-            if size:
-                total += int(size[1])
-                processes += 1
-            children = {int(pid) for file in process.glob('task/*/children') for pid in file.read_text().split()}
+            rollup = (process / 'smaps_rollup').read_text()
+            values = {key: int(kib) for key, kib in re.findall(r'^([\w_]+):\s*(\d+) kB', rollup, re.M)}
+            private = values['Private_Clean'] + values['Private_Dirty'] + values.get('Private_Hugetlb', 0)
+            tree[current] = (values['Rss'], private)
+            children = {int(child) for file in process.glob('task/*/children') for child in file.read_text().split()}
             stack.extend(children)
-        except ProcessLookupError:
+        except (ProcessLookupError, FileNotFoundError):
             continue
-        except FileNotFoundError:
-            continue
-    return total, processes
+    return tree
 
-ready_values = []
-rss_values = []
+
+trials = []
 for trial in range(int(sys.argv[2])):
     with subprocess.Popen([sys.argv[1]], stdout=subprocess.PIPE, text=True) as app:
         try:
@@ -40,11 +39,14 @@ for trial in range(int(sys.argv[2])):
             match = re.fullmatch(r'SuperJLU ui.ready (\d+\.\d+) ms\n', line)
             if not match:
                 raise RuntimeError(f'Missing ui.ready: {line!r}')
-            total, count = rss(app.pid)
-            main = int(re.search(r'^VmRSS:\s*(\d+) kB', Path(f'/proc/{app.pid}/status').read_text(), re.M)[1])
-            ready_values.append(float(match[1]))
-            rss_values.append(total)
-            print(f'run={trial + 1} ready_ms={match[1]} main_rss_kib={main} tree_rss_kib={total} processes={count}')
+            time.sleep(2)
+            tree = memory_tree(app.pid)
+            main_rss, main_private = tree[app.pid]
+            data = {'ready_ms': float(match[1]), 'main_rss_kib': main_rss, 'main_private_kib': main_private,
+                    'tree_rss_kib': sum(row[0] for row in tree.values()),
+                    'tree_private_kib': sum(row[1] for row in tree.values()), 'processes': len(tree)}
+            trials.append(data)
+            print(f'run={trial + 1}', *(f'{key}={value}' for key, value in data.items()), flush=True)
         finally:
             app.terminate()
-print(f'median_ready_ms={statistics.median(ready_values):.3f} median_tree_rss_kib={statistics.median(rss_values):.0f}')
+print(*(f'median_{key}={statistics.median(run[key] for run in trials)}' for key in trials[0]))

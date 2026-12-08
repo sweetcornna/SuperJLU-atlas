@@ -19,8 +19,8 @@
       "name": "superjlu",
       "buildsystem": "meson",
       "subdir": "apps/linux",
-      "config-opts": ["-Ddebug_bridge=false", "-Db_lto=true", "-Dstrip=true"],
-      "sources": [{"type": "dir", "path": "../../..", "skip": [".git", ".claude", ".Codex", "node_modules"]}]
+      "config-opts": ["-Dprepared_assets=true", "-Ddebug_bridge=false", "-Db_lto=true", "-Dstrip=true"],
+      "sources": [{"type": "dir", "path": "../../.."}]
     }
   ]
 }

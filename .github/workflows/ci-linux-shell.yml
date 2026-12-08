@@ -11,6 +11,10 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26'
+          cache: npm
       - name: Install Linux SDK and test tools
         run: |
           sudo apt-get update
@@ -18,7 +22,7 @@ jobs:
             meson ninja-build libgtk-4-dev libwebkitgtk-6.0-dev libsoup-3.0-dev libsecret-1-dev \
             libjson-glib-dev libgnutls28-dev glib-networking gnome-keyring python3-keyring \
             python3-cryptography python3-gi xvfb xauth x11-utils imagemagick fonts-noto-cjk \
-            desktop-file-utils appstream rpm squashfs-tools
+            desktop-file-utils appstream rpm squashfs-tools librsvg2-common flatpak flatpak-builder
       - name: Build and verify native bridge
         run: |
           meson setup build-linux-test apps/linux -Ddebug_bridge=true
@@ -27,10 +31,8 @@ jobs:
           # Ubuntu's AppArmor policy blocks bubblewrap on the hosted test runner.
           # Only this synthetic test instance receives the WebKit override.
           WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 apps/linux/tests/run.sh build-linux-test/superjlu linux-test-results
-          env -u DISPLAY -u WAYLAND_DISPLAY build-linux-test/superjlu --version
-          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"ping"}' \
-            | env -u DISPLAY -u WAYLAND_DISPLAY build-linux-test/superjlu mcp \
-            | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["id"]==1 and "result" in r'
+          WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 apps/linux/tests/run.sh \
+            build-linux-test/superjlu linux-test-results/online online
       - name: Build Linux packages and measure the release shell
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
@@ -40,6 +42,7 @@ jobs:
         run: |
           meson setup build-linux-release apps/linux --prefix=/usr
           meson compile -C build-linux-release
+          sh apps/linux/tests/release.sh build-linux-release/superjlu
           desktop-file-validate apps/linux/data/*.desktop
           appstreamcli validate --no-net apps/linux/data/*.metainfo.xml
           apps/linux/packaging/appimage-tools.sh "$RUNNER_TEMP/superjlu-appimage"
@@ -47,10 +50,18 @@ jobs:
             APPIMAGE_RUNTIME="$RUNNER_TEMP/superjlu-appimage/runtime" \
             apps/linux/packaging/build.sh build-linux-release linux-packages
           env APPIMAGE_EXTRACT_AND_RUN=1 linux-packages/SuperJLU-*.AppImage --version
-          WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 dbus-run-session -- xvfb-run -a \
-            python3 apps/linux/tests/measure.py build-linux-release/superjlu 5 \
-            | tee linux-test-results/startup.txt
+          WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 apps/linux/tests/run.sh \
+            build-linux-release/superjlu linux-test-results measure
           wc -c linux-packages/*
+      - name: Build and install Flatpak in the runner session
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          sh scripts/build-linux/flatpak.sh build-linux-release linux-packages
+          flatpak install --user --noninteractive -y linux-packages/SuperJLU-*.flatpak
+          dbus-run-session -- flatpak run --user io.github.sweetcornna.SuperJLU --version
+          wc -c linux-packages/*.flatpak
+          (cd linux-packages && sha256sum *.AppImage *.deb *.rpm *.flatpak > SHA256SUMS && sha256sum -c SHA256SUMS)
       - uses: actions/upload-artifact@v6
         if: always()
         with:
@@ -59,6 +70,9 @@ jobs:
             linux-test-results/hostbridge.png
             linux-test-results/*.txt
             linux-test-results/*.log
+            linux-test-results/online/*.png
+            linux-test-results/online/*.log
+            linux-test-results/online/*.json
             build-linux-test/meson-logs/testlog.txt
       - uses: actions/upload-artifact@v6
         with:
