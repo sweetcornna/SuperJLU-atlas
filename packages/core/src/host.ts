@@ -1,0 +1,99 @@
+// HostBridge —— 核心与各端原生外壳之间唯一的接口（v1，冻结；改动须主 Agent 批准并同步五端）。
+// 传输：WebView 内为异步消息 {id, op, args} -> {id, ok, result | error}；无界面宿主（JavaScriptCore / 隐藏 WebView2）
+// 直接注入同名全局。二进制一律 base64。所有方法可能抛 HostError。
+// 安全约束（原生侧强制，不信任 JS）：
+//  - http.request 只放行 HOST_ALLOWLIST（见 allowlist.ts，由核心生成、构建时写入原生代码）；禁用原生 Cookie 存储、缓存与自动重定向。
+//  - store.* 的数据由原生用 AES-256-GCM 加密落盘，主密钥只在系统钥匙串/Keystore，永不进入 JS。
+//  - 远端 HTML（通知正文）只在沙箱 iframe 中渲染（UI 负责），主文档 CSP: default-src 'self'; script-src 'self'; 无 eval。
+
+export type Platform = 'ios' | 'android' | 'macos' | 'windows' | 'linux' | 'wechat' | 'web-dev' | 'headless';
+
+export interface HostError { code: 'denied' | 'not_found' | 'timeout' | 'network' | 'tls' | 'cancelled' | 'unsupported' | 'io' | 'crypto' | 'internal'; message: string; }
+
+export interface HttpRequest {
+  method: 'GET' | 'POST' | 'HEAD';
+  url: string;                       // 绝对 URL；原生校验 host 在白名单
+  headers: [string, string][];       // 原样发送；原生不得追加 Cookie
+  body?: string | null;              // base64
+  timeoutMs: number;                 // 整体超时
+  tlsFallback?: boolean;             // 允许原生走系统 TLS 栈的兼容路径（如 WinHTTP/HttpsURLConnection），默认 true
+}
+export interface HttpResponse {
+  status: number;
+  headers: [string, string][];       // 保留重复头（多个 Set-Cookie）与原始顺序；名字小写
+  body: string;                      // base64
+  url: string;                       // 实际请求的 URL（不跟随重定向，等于请求 URL）
+  timing?: { dnsMs?: number; connectMs?: number; tlsMs?: number; ttfbMs?: number; totalMs: number; reused?: boolean };
+}
+
+export interface AppInfo {
+  platform: Platform; osVersion: string; appVersion: string; build: string;
+  locale: string; colorScheme: 'light' | 'dark'; reduceMotion: boolean;
+  safeArea: { top: number; right: number; bottom: number; left: number };
+  capabilities: Capability[];        // 该宿主实际支持的能力，UI 据此显隐功能
+  debug: boolean;
+}
+export type Capability = 'widgets' | 'tray' | 'notifications' | 'schedule-notifications' | 'file-save' | 'file-pick'
+  | 'share' | 'haptics' | 'background-sync' | 'legacy-import' | 'menu-bar' | 'browser-picker' | 'biometric';
+
+export interface NotificationSpec { id: string; at: string /* ISO 本地时间 */; title: string; body: string; threadId?: string; deepLink?: string; }
+
+export interface WidgetSnapshot {
+  v: 2;                              // 版本；原生侧必须校验
+  generatedAt: string;               // ISO
+  timezone: 'Asia/Shanghai';
+  termStart: string | null;          // 第 1 周周一 YYYY-MM-DD
+  // 未来 14 天的课程实例（已合并调课与个人修改），按开始时间排序；原生只做筛选与排版，不做业务计算
+  sessions: { start: string; end: string; title: string; place: string; teacher?: string; periods: [number, number]; color: string; week: number }[];
+  exams: { start: string; end: string; title: string; place: string }[];
+  theme: { light: Record<string, string>; dark: Record<string, string> };   // 来自 design tokens
+  strings: Record<string, string>;   // 小组件文案（UI 提供）
+}
+
+export type HostEvent =
+  | { type: 'resume' } | { type: 'pause' }
+  | { type: 'network'; online: boolean; kind?: 'wifi' | 'cellular' | 'ethernet' | 'other' }
+  | { type: 'colorScheme'; value: 'light' | 'dark' }
+  | { type: 'deepLink'; url: string }          // superjlu://tab/schedule 等
+  | { type: 'command'; name: string }          // 菜单栏/托盘/快捷键命令：sync, open-tab:<id>, quit-confirm …
+  | { type: 'back' };                          // Android 返回键；UI 返回 true 表示已处理（host.back.handled）
+
+export interface HostBridge {
+  info(): Promise<AppInfo>;
+  http: { request(req: HttpRequest): Promise<HttpResponse> };
+  store: {                                     // 加密 KV；name 仅 [a-z0-9_-]{1,64}
+    get(name: string): Promise<unknown | null>;
+    set(name: string, value: unknown): Promise<void>;
+    delete(name: string): Promise<void>;
+    list(): Promise<string[]>;
+  };
+  prefs: {                                     // 非敏感、同步读取需求低的偏好（明文），如主题；name 同上
+    get(name: string): Promise<unknown | null>;
+    set(name: string, value: unknown): Promise<void>;
+  };
+  legacy?: {                                   // 仅桌面：读取 v1 数据目录 ~/.config/jlu-toolkit（或 XDG_CONFIG_HOME）只读
+    list(): Promise<string[]>;                 // 相对路径
+    read(path: string): Promise<string | null>;// base64；.enc 文件由原生用旧主密钥(jlu-toolkit/storage-key)按 JLUT1 解密后返回明文
+  };
+  image: { decodeGray(jpegOrPng: string): Promise<{ width: number; height: number; pixels: string /* base64 8-bit gray, row-major */ }> };
+  open: { url(url: string, opts?: { preferInApp?: boolean }): Promise<void> };
+  file: {
+    save(f: { name: string; mime: string; data: string }): Promise<'saved' | 'shared' | 'cancelled'>;
+    pick?(opts: { accept: string[]; maxBytes: number }): Promise<{ name: string; data: string } | null>;
+  };
+  clipboard: { write(text: string, opts?: { sensitive?: boolean; expireSeconds?: number }): Promise<void>; read?(): Promise<string>; clear(): Promise<void> };
+  notify: {
+    permission(request?: boolean): Promise<'granted' | 'denied' | 'default'>;
+    schedule(list: NotificationSpec[]): Promise<void>;   // 整体替换语义：取消旧的、登记新的（iOS 上限 64 条，原生截断最早的）
+    show(n: Omit<NotificationSpec, 'at'>): Promise<void>;
+  };
+  widget: { publish(s: WidgetSnapshot): Promise<void> };  // 也供托盘/菜单栏/锁屏常驻通知使用
+  ui: {
+    setChrome(c: { colorScheme: 'light' | 'dark'; background: string; statusBar?: 'light' | 'dark' }): Promise<void>;
+    haptic?(kind: 'light' | 'medium' | 'success' | 'warning' | 'error' | 'selection'): Promise<void>;
+    setBadge?(n: number): Promise<void>;
+    ready(): Promise<void>;                    // 首屏内容可见时调用：原生据此撤掉启动遮罩并打启动耗时点
+  };
+  on(listener: (e: HostEvent) => void): () => void;
+  back?: { handled(v: boolean): void };
+}
