@@ -29,6 +29,7 @@ export function siteFor(url: URL): Site | undefined {
     case 'jwcidentity.jlu.edu.cn': return 'ilearn';
     case 'lib.jlu.edu.cn': return 'lib';
     case 'ip.jlu.edu.cn': return 'pay';
+    case 'icourses.jlu.edu.cn':
     case 'xsxk.jlu.edu.cn': return 'xsxk';
     default: return isVpnHost(url.hostname) ? 'vpn' : undefined;
   }

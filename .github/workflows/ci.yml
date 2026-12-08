@@ -25,7 +25,7 @@ jobs:
       - run: npm run typecheck --workspace packages/core
       - run: npm test --workspace packages/core
       - run: npm run build --workspace packages/core
-      - run: node --test scripts/release/release.test.mjs
+      - run: node --test scripts/release/release.test.mjs scripts/build-common/guard.test.mjs
 
   ui:
     runs-on: ubuntu-latest
@@ -37,11 +37,6 @@ jobs:
           cache: npm
       - name: Build and test the UI
         run: |
-          if [[ ! -d packages/ui ]]; then
-            # TODO: Remove the temporary skip when the Atlas UI is integrated.
-            echo "::notice::packages/ui 尚未合入"
-            exit 0
-          fi
           npm ci
           npm run build --workspace packages/core
           npm run build --workspace packages/ui
@@ -90,9 +85,16 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '26'
+          cache: npm
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - name: Compare the checked-in mini program bundles with a fresh build
+        working-directory: .
+        run: |
+          npm ci
+          node wechat/scripts/sync-core.js
+          git diff --exit-code -- wechat/miniprogram/vendor/core.js wechat/miniprogram/vendor/offline.js
       - run: npm run check
       - run: npm test
       - name: Check generated bookmark is current
@@ -110,6 +112,10 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26'
+          cache: npm
       - name: Generate Xcode project
         id: xcode
         run: |
@@ -119,7 +125,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/atlas-derived-data
-          key: atlas-xcode-${{ runner.arch }}-${{ matrix.platform }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('apps/apple/**', 'packages/core/src/allowlist.ts') }}
+          key: atlas-xcode-${{ runner.arch }}-${{ matrix.platform }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('apps/apple/**', 'scripts/build-apple/**', 'packages/core/src/**', 'packages/ui/**', 'packages/design/**', 'package-lock.json') }}
           restore-keys: atlas-xcode-${{ runner.arch }}-${{ matrix.platform }}-${{ steps.xcode.outputs.version }}-
       - name: Build and run XCTest
         env:
@@ -131,6 +137,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26'
+          cache: npm
       - uses: actions/setup-java@v5
         with:
           distribution: temurin

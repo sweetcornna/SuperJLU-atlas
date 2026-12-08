@@ -1,6 +1,5 @@
 import type { HostBridge } from '../host.ts';
 import { decodeBase64, encodeBase64 } from '../net/response.ts';
-import { solveGray } from './solver.ts';
 
 function dimensions(bytes: Uint8Array): [number, number] | undefined {
   const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -31,5 +30,25 @@ export function captchaDimensions(bytes: Uint8Array): [number, number] | undefin
 export async function solveImage(image: HostBridge['image'], bytes: Uint8Array): Promise<string | null> {
   if (!captchaDimensions(bytes)) return null;
   const { width, height, pixels } = await image.decodeGray(encodeBase64(bytes));
+  const { solveGray } = await import('./solver.ts');
   return solveGray(decodeBase64(pixels), width, height);
+}
+
+export async function terminalCaptcha(image: HostBridge['image'], data: string): Promise<string> {
+  const { width, height, pixels } = await image.decodeGray(data, { mask: 'rgb-lt-50' });
+  const gray = decodeBase64(pixels);
+  const scale = Math.max(1, Math.ceil(width / 72));
+  const rows = [];
+  const ink = (x: number, y: number) => {
+    for (let dy = y; dy < Math.min(y + scale, height); dy++) {
+      for (let dx = x; dx < Math.min(x + scale, width); dx++) if (gray[dy * width + dx]! < 100) return 1;
+    }
+    return 0;
+  };
+  for (let y = 0; y < height; y += scale * 2) {
+    let row = '';
+    for (let x = 0; x < width; x += scale) row += ' ▀▄█'[ink(x, y) + ink(x, y + scale) * 2];
+    rows.push(row);
+  }
+  return rows.join('\n');
 }

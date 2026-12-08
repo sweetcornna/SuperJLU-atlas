@@ -17,11 +17,13 @@ export interface Session {                 // 具体某一天的一次课（已�
   slotId: string; date: string; start: string; end: string; week: number; name: string; place: string; teacher: string;
   periods: [number, number]; color: string; adjusted?: { kind: 'moved' | 'cancelled' | 'added'; detail: string };
 }
+export type AttendanceSession = Omit<Session, 'date'> & { date: string | null };
 export interface Adjustment { id: string; kind: 'moved' | 'cancelled' | 'added' | 'teacher' | 'place'; course: string; detail: string; from?: { date: string; periods: [number, number] }; to?: { date: string; periods: [number, number]; place?: string }; }
 export type OverlayOp =
   | { op: 'add'; slot: Omit<CourseSlot, 'id' | 'source' | 'color'> & { color?: string } }
   | { op: 'edit'; id: string; patch: Partial<Omit<CourseSlot, 'id' | 'source'>> }
   | { op: 'hide'; id: string; weeks?: number[] }
+  | { op: 'ack'; id: string } | { op: 'detach'; id: string } | { op: 'remove'; id: string }
   | { op: 'undo' } | { op: 'reset' };
 
 export interface Grade {
@@ -52,28 +54,44 @@ export interface GradeTotals {
   warnings: string[];
 }
 
-export interface Exam { id: string; name: string; date: string | null; start: string | null; end: string | null; place: string; seat?: string; kind?: string; status: 'upcoming' | 'ongoing' | 'finished' | 'unscheduled'; }
+export interface Exam { id: string; name: string; date: string | null; start: string | null; end: string | null; place: string; seat?: string; kind?: string; term?: string; status: 'upcoming' | 'ongoing' | 'finished' | 'unscheduled'; }
 export interface OfficialGpa { source: string; items: { key: string; label: string; value: string }[]; fetchedAt: string; }
-export interface CompletionGroup { code: string; name: string; required: number; earned: number; inProgress: number; courses: { code: string; name: string; credit: number; status: string; term?: string; score?: string }[]; children: CompletionGroup[]; }
+export interface PlanCourseDetails {
+  nature?: string; category?: string; hours?: string; examType?: string; dept?: string; substituteFrom?: string; substituteTo?: string;
+}
+export interface PlanCourseView extends PlanCourseDetails {
+  code: string; name: string; credit: number; status: string; term?: string; score?: string; group: string; groupCode: string;
+}
+export interface PlanCourseQuery { status?: string; term?: string; nature?: string; group?: string; }
+export interface CompletionGroup { code: string; name: string; required: number; earned: number; inProgress: number; courses: Omit<PlanCourseView, 'group' | 'groupCode'>[]; children: CompletionGroup[]; }
 export interface Completion { plan: string; totalRequired: number; totalEarned: number; groups: CompletionGroup[]; fetchedAt: string; }
 
-export interface RoomMeta { campuses: { id: string; name: string }[]; buildings: { id: string; name: string; campusId: string }[]; types: { id: string; name: string }[]; }
-export interface RoomQuery { date: string; periods: [number, number]; campusId: string; buildingIds?: string[]; minSeats?: number; excludeSpecial?: boolean; }
-export interface Room { id: string; name: string; building: string; campusId: string; seats: number | null; type: string; freeUntilPeriod?: number | null; }
+export interface RoomMeta { campuses: { id: string; name: string }[]; buildings: { id: string; name: string; campusId: string }[]; types: { id: string; name: string }[]; fields?: { name: string; label: string }[]; }
+export interface RoomQuery { date: string; periods: [number, number]; campusId: string; buildingIds?: string[]; minSeats?: number; excludeSpecial?: boolean; maxSeats?: number; minExamSeats?: number; maxExamSeats?: number; roomType?: string; extra?: Record<string, string>; }
+export type RoomSort = 'name' | 'building' | 'seats' | 'exam_seats' | '-name' | '-building' | '-seats' | '-exam_seats';
+export type RoomSearch = Omit<RoomQuery, 'date'> & { date?: string; weeks?: string; weekday?: number; sort?: RoomSort };
+export interface RoomSearchResult { periods: [number, number]; items: Room[]; results: { date: string; items: Room[] }[]; }
+export interface Room { id: string; name: string; building: string; campusId: string; seats: number | null; examSeats?: number | null; type: string; freeUntilPeriod?: number | null; }
 export interface RoomDay { roomId: string; busy: number[]; }
 
 export type NoticeSource = 'oa' | `college:${string}`;
+export type NoticeChannel = NoticeSource | `oa:${string}`;
+export interface NoticeQuery { channel: NoticeChannel; keyword?: string; refresh?: boolean; more?: boolean; pages?: number; }
 export interface NoticeItem { id: string; source: NoticeSource; title: string; dept: string; publishedAt: string | null; pinned: boolean; url: string; read: boolean; matched: string[]; }
 export interface NoticeDetail extends NoticeItem { html: string /* 已白名单清洗 */; text: string; attachments: { name: string; url: string }[]; images: { id: string; url: string }[]; }
-export interface Subscription { id: string; keyword: string; sources: NoticeSource[] | 'all'; createdAt: string; }
+export interface Subscription { id: string; keyword: string; sources: NoticeSource[] | 'all'; createdAt: string; keywords?: string[]; depts?: string[]; channel?: NoticeChannel; }
+export type NoticeMatch = NoticeItem & { ruleId: string; keywordsHit: string[]; matchedAt: string };
 
 export interface CampusLink { id: string; name: string; desc: string; url: string; needsVpnOffCampus: boolean; sso: boolean; }
 
 export type SessionState = 'none' | 'ok' | 'expired' | 'checking';
+export type SessionSite = 'jwxt' | 'vpn' | 'cas' | 'pay' | 'xsxk' | 'ilearn' | 'lib' | 'oa';
+export interface SiteSession { id: SessionSite; name: string; state: SessionState | 'unknown'; checkedAt: string | null; }
 export type ModuleId = 'schedule' | 'grades' | 'exams' | 'calendar' | 'periods' | 'officialGpa' | 'completion' | 'plan' | 'adjustments' | 'notices';
 export interface ModuleStatus { status: 'idle' | 'running' | 'ok' | 'error' | 'stale'; at: string | null; error?: UserError; }
 export interface UserError { code: 'offline' | 'session-expired' | 'need-vpn' | 'school-down' | 'parse' | 'denied' | 'rate-limited' | 'wrong-password' | 'need-second-factor' | 'internal'; message: string; detail?: string; }
 
+export interface CaptchaChallenge { mime: 'image/jpeg' | 'image/png'; data: string; terminal?: string; }
 export type LoginStep =
   | { step: 'idle' }
   | { step: 'submitting' }
@@ -115,27 +133,55 @@ export interface AppState {
   notices: NoticeItem[]; subscriptions: Subscription[];
   sync: Record<ModuleId, ModuleStatus>;
   update: { latest: string; url: string; notes: string } | null;
+  legacyLoginNeedsConfirmation?: boolean; // 旧版离线资料已导入，会话需要重新登录
+  classReminderCoveredThrough?: string | null; // 宿主实际登记的最晚提醒日期 YYYY-MM-DD
   persistence?: { state: 'saved' | 'pending' | 'error'; message?: string }; // v1.1：本地写盘状态，error 时 UI 提示"未保存"，pause 会重试
 }
 
 // ---------- API ----------
+export type DiagnosticKind = 'explore' | 'gpa' | 'plan' | 'rooms' | 'oa';
+export interface DiagnosticReport {
+  probe: DiagnosticKind; at: string; requests: number; ms: number;
+  checks: { name: string; state: 'ok' | 'session-expired' | 'parse' | 'network' | 'error'; rows?: number; httpStatus?: number }[];
+}
+export type CsvKind = 'schedule' | 'grades' | 'exams';
+export type CsvInputs = Partial<Record<CsvKind, string>>; // 文件内容以 base64 传给核心
+export interface CliFileIo {
+  readFile?(path: string): Promise<string>;   // base64
+  writeFile?(path: string, text: string): Promise<void>; // UTF-8
+}
+
 export interface SuperJLU {
   readonly state: Store<AppState>;
   init(): Promise<void>;                                  // 读加密存储 → state；首次运行做 v1 数据迁移；不联网
   auth: {
     start(username: string, password: string, remember: boolean): Promise<LoginStep>;
-    sendCode(): Promise<LoginStep>; verify(code: string): Promise<LoginStep>; cancel(): void | Promise<void> /* v1.1：可 await 等待取消落盘 */;
+    captcha?(terminal?: boolean): Promise<CaptchaChallenge>;
+    sendCode(captcha?: string): Promise<LoginStep>; verify(code: string): Promise<LoginStep>; cancel(): void | Promise<void> /* v1.1：可 await 等待取消落盘 */;
     logout(opts?: { forgetPassword?: boolean }): Promise<void>; forgetAccount(username: string): Promise<void>;
     check(): Promise<SessionState>;                       // 访问一次教务确认会话
   };
-  vpn: { start(username: string, password: string, remember: boolean): Promise<LoginStep>; sendCode(): Promise<LoginStep>; verify(code: string): Promise<LoginStep>; cancel(): void | Promise<void> /* v1.1：可 await 等待取消落盘 */; };
-  sync: { all(opts?: { force?: boolean }): Promise<Record<ModuleId, ModuleStatus>>; module(m: ModuleId): Promise<ModuleStatus>; };
+  vpn: {
+    start(username: string, password: string, remember: boolean): Promise<LoginStep>;
+    captcha?(terminal?: boolean): Promise<CaptchaChallenge>;
+    sendCode(captcha?: string): Promise<LoginStep>; verify(code: string): Promise<LoginStep>;
+    cancel(): void | Promise<void> /* v1.1：可 await 等待取消落盘 */;
+  };
+  sessions?: { list(): SiteSession[]; check(site: SessionSite): Promise<SiteSession>; clear(site: SessionSite): Promise<void>; };
+  sync: { all(opts?: { force?: boolean; term?: string }): Promise<Record<ModuleId, ModuleStatus>>; module(m: ModuleId, opts?: { term?: string }): Promise<ModuleStatus>; };
+  diagnostics?: { probe(kind: DiagnosticKind, opts?: { term?: string; channel?: NoticeChannel }): Promise<DiagnosticReport>; };
+  data?: {
+    csvView(input: CsvInputs, firstMonday?: string): Promise<SuperJLU>;
+    exportCsv(kind: CsvKind, term?: string): Promise<string>;
+  };
   schedule: {
     weekOf(date: string): number; currentWeek(): number | null;
     week(n: number): Session[]; day(date: string): Session[]; next(now?: string): Session | null;
+    attendance?(query: { date: string } | { week: number; weekday?: number }): { date: string | null; items: AttendanceSession[] };
+    overlayEdits?(): { id: string; op: string; name: string; issues: string[] }[];
     overlay(op: OverlayOp): Promise<void>; exportOverlay(): string; importOverlay(json: string): Promise<{ applied: number; issues: string[] }>;
     setTermStart(date: string | null): Promise<void>;
-    exportIcs(opts?: { reminderMinutes?: number }): string;
+    exportIcs(opts?: { reminderMinutes?: number; onSkipped?: (session: Session) => void }): string;
   };
   grades: {
     rules(): GpaRuleInfo[]; effectiveRule(): GpaRuleId;
@@ -144,14 +190,19 @@ export interface SuperJLU {
     saveScheme(s: { name: string; base: BuiltinSchemeId | null; selected: string[] }): Promise<Scheme>; deleteScheme(id: string): Promise<void>;
     importFile(name: string, base64: string): Promise<{ count: number; notes: string[] }>; useSource(s: 'school' | 'import'): Promise<void>;
   };
-  rooms: { meta(): Promise<RoomMeta>; query(q: RoomQuery): Promise<Room[]>; day(date: string, buildingId: string): Promise<RoomDay[]>; };
+  rooms: { meta(): Promise<RoomMeta>; query(q: RoomQuery): Promise<Room[]>; search?(q: RoomSearch): Promise<RoomSearchResult>; day(date: string, buildingId: string): Promise<RoomDay[]>; };
   notices: {
     refresh(opts?: { more?: boolean }): Promise<void>; search(q: string): NoticeItem[];
     detail(id: string): Promise<NoticeDetail>; image(id: string): Promise<{ mime: string; data: string }>;
     markRead(id: string): void;
-    subscribe(keyword: string, sources?: NoticeSource[] | 'all'): Promise<Subscription>; unsubscribe(id: string): Promise<void>;
+    subscribe(keyword: string, sources?: NoticeSource[] | 'all', options?: { keywords?: string[]; depts?: string[]; channel?: NoticeChannel }): Promise<Subscription>; unsubscribe(id: string): Promise<void>;
+    list?(query: NoticeQuery): Promise<NoticeItem[]>;
+    catalog?(): { id: NoticeChannel; name: string; group: string }[];
+    watch?(channel?: NoticeChannel): Promise<NoticeMatch[]>;
+    matches?(since?: string): Promise<NoticeMatch[]>;
     channels(): { id: NoticeSource; name: string; group: string }[];
   };
+  plan?: { courses(query?: PlanCourseQuery): PlanCourseView[] };
   academic: { recalculate(confirm: true): Promise<{ jobId: string }>; job(jobId: string): Promise<{ state: 'running' | 'done' | 'error'; progress?: number; message?: string }>; };
   campus: { links(): CampusLink[]; jump(id: string): Promise<{ url: string; viaVpn: boolean }>; };
   network: { check(): Promise<{ items: { name: string; ok: boolean; ms: number | null; detail: string }[] }>; setRoute(r: 'direct' | 'webvpn'): Promise<void>; };
@@ -160,7 +211,7 @@ export interface SuperJLU {
   update: { check(): Promise<AppState['update']>; };
   widgets: { publish(): Promise<void> };                  // 重新生成 WidgetSnapshot 并交给宿主（课表变化后核心会自动调用）
   mcp: { handle(message: unknown): Promise<unknown> };    // JSON-RPC 2.0（MCP stdio 由宿主转发）
-  cli: { run(argv: string[], io: { out(s: string): void; err(s: string): void; prompt?(q: string, secret?: boolean): Promise<string> }): Promise<number> };
+  cli: { run(argv: string[], io: { out(s: string): void; err(s: string): void; prompt?(q: string, secret?: boolean): Promise<string> } & CliFileIo): Promise<number> };
 }
 
 export declare function createSuperJLU(host: HostBridge, opts?: { now?: () => Date; simulatorBase?: string /* 仅 debug：把学校主机映射到模拟器 */ }): SuperJLU;

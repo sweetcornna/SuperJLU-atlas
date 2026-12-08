@@ -1,10 +1,11 @@
 import type { Room, RoomDay, RoomMeta, RoomQuery, SuperJLU } from '../api.ts';
 import { NetworkError, ParseError } from '../internal.ts';
 import type { Clock, Persist, SchoolClient } from '../internal.ts';
-import { requireRoomPath } from '../net/emap-policy.ts';
+import { requireRoomPath, roomMetaGet } from '../net/emap-policy.ts';
 import type { TransportOptions } from '../net/transport.ts';
 import { asRow, fieldString, requireRows } from './emap.ts';
 import type { Row } from './emap.ts';
+import { roomMatches } from './search.ts';
 
 const APP = 'kxjas';
 const root = '/jwapp/sys/kxjas/';
@@ -17,6 +18,7 @@ const buildingParentFields = ['XXXQDM', 'XQDM', 'pId', 'XXXQ'];
 const buildingFields = ['JXLDM', 'JZWDM', 'LH'];
 const typeFields = ['JASLXDM', 'JSLXDM', 'JASLX'];
 const seatFields = ['SKZWS', 'ZWS', 'RNRS'];
+const examFields = ['KSZWS', 'KSRS'];
 const special = /实验|机房|计算机|语音|画室|琴房|舞蹈|研讨|录播|报告厅|会议|工作室|制图|体育|专用/;
 export const ROOM_PERIODS: readonly number[] = Object.freeze(Array.from({ length: 14 }, (_, i) => i + 1));
 export const ROOM_META_TTL_MS = 86_400_000;
@@ -28,6 +30,7 @@ interface Context {
 
 interface Protocol {
   fields: string[];
+  search?: NonNullable<RoomMeta['fields']>;
   dicts: Record<string, string>;
   action: string;
 }
@@ -40,6 +43,7 @@ interface CachedMeta {
 }
 
 export function parseRoomProtocol(data: unknown): Protocol {
+  const search = new Map<string, string>();
   const actions: string[] = [], fields = new Set<string>(), dicts: Record<string, string> = {};
   const stack = [data];
   while (stack.length) {
@@ -53,6 +57,8 @@ export function parseRoomProtocol(data: unknown): Protocol {
     const name = fieldString(obj, 'name');
     if (/^[A-Z][A-Z0-9_]+$/.test(name)) {
       fields.add(name);
+      const label = fieldString(obj, 'caption', 'title', 'label');
+      if (label) search.set(name, label);
       const url = fieldString(obj, 'dict', 'dictUrl', 'url');
       if (/code/i.test(url) && url.includes('.do')) dicts[name] = url;
     }
@@ -69,7 +75,8 @@ export function parseRoomProtocol(data: unknown): Protocol {
   if (Array.isArray(flat?.actions)) for (const a of flat.actions) if (typeof a === 'string') actions.push(a);
   const action = actions.find(a => /\/cxkxjs\.do$/.test(a))
     ?? actions.find(a => /(?:kxjscx|cxkxjas|jscx)\.do$/.test(a)) ?? 'kxjscx/cxkxjs.do';
-  return { fields: [...fields], dicts, action: modulePath(action) };
+  return { fields: [...fields], dicts, action: modulePath(action),
+    search: [...fields].map(name => ({ name, label: search.get(name) ?? name })) };
 }
 
 function modulePath(path: string): string {
@@ -98,11 +105,24 @@ export function roomForm(q: RoomQuery, protocol: Protocol, building: string, ter
   if (list) out[list] = ROOM_PERIODS.slice(start - 1, end).join(',');
   if (building) out[field(protocol, buildingFields)] = building;
   if (term && protocol.fields.includes('XNXQDM')) out.XNXQDM = term;
-  if (q.minSeats) {
-    const key = field(protocol, seatFields);
-    out[key + '_MIN'] = String(q.minSeats);
-    out.querySetting = JSON.stringify([{ name: key, value: String(q.minSeats), linkOpt: 'AND', builder: 'moreEqual' }]);
+  const conditions: { name: string; value: string; linkOpt: string; builder: string }[] = [];
+  function filter(name: string, value: string, builder = 'equal', suffix = '') {
+    out[name + suffix] = value;
+    conditions.push({ name, value, linkOpt: 'AND', builder });
   }
+  if (q.roomType) filter(field(protocol, typeFields), q.roomType);
+  for (const [keys, min, max] of [[seatFields, q.minSeats, q.maxSeats], [examFields, q.minExamSeats, q.maxExamSeats]] as const) {
+    const name = field(protocol, keys);
+    if (min) filter(name, String(min), 'moreEqual', '_MIN');
+    if (max) filter(name, String(max), 'lessEqual', '_MAX');
+  }
+  for (const [name, value] of Object.entries(q.extra ?? {})) {
+    if (!protocol.fields.includes(name) || Object.hasOwnProperty.call(out, name) || name === 'querySetting') {
+      throw new ParseError('rooms.query', '未知或重复的教室筛选字段：' + name);
+    }
+    if (value) filter(name, value);
+  }
+  if (conditions.length) out.querySetting = JSON.stringify(conditions);
   return out;
 }
 
@@ -118,8 +138,10 @@ function validate(q: RoomQuery) {
   if (!ROOM_PERIODS.includes(first) || !ROOM_PERIODS.includes(last) || last < first) {
     throw new ParseError('rooms.query', `节次应在 1–${ROOM_PERIODS[ROOM_PERIODS.length - 1]} 且起始不得晚于结束`);
   }
-  if (q.minSeats !== undefined && (!Number.isInteger(q.minSeats) || q.minSeats < 0)) {
-    throw new ParseError('rooms.query', '座位数应为非负整数');
+  for (const [min, max] of [[q.minSeats, q.maxSeats], [q.minExamSeats, q.maxExamSeats]]) {
+    if ([min, max].some(value => value !== undefined && (!Number.isSafeInteger(value) || value < 0)) || min && max && min > max) {
+      throw new ParseError('rooms.query', '座位数应为从小到大的非负整数');
+    }
   }
 }
 
@@ -129,9 +151,11 @@ export function parseRoom(row: Row, campus: string): Room | null {
   const building = fieldString(row, 'JXLDM_DISPLAY', 'JXLMC', 'JZWMC', 'JXLDM');
   const campusId = fieldString(row, ...campusFields) || campus;
   const id = fieldString(row, 'JASDM', 'JSDM', 'WID') || JSON.stringify([campusId, building, name]);
-  const seats = fieldString(row, ...seatFields);
-  const number = Number(seats);
-  return { id, name, building, campusId, seats: seats && Number.isFinite(number) ? Math.trunc(number) : null,
+  const count = (keys: string[]) => {
+    const text = fieldString(row, ...keys), value = Number(text);
+    return text && Number.isFinite(value) ? Math.trunc(value) : null;
+  };
+  return { id, name, building, campusId, seats: count(seatFields), examSeats: count(examFields),
     type: fieldString(row, 'JASLXDM_DISPLAY', 'JSLXDM_DISPLAY', 'JASLXMC', 'JSLXMC', 'JASLXDM') };
 }
 
@@ -152,7 +176,11 @@ export function createRoomsModule(ctx: Context) {
     const { client, clock, persist } = ctx;
     const old = cached ?? await persist.get<CachedMeta>(metaKey);
     if (old?.route === client.route && clock.now().getTime() - old.at < ROOM_META_TTL_MS) return old;
-    const protocol = parseRoomProtocol(await client.emap(APP, 'modules/kxjscx.do'));
+    const raw = await client.emap(APP, 'modules/kxjscx.do').catch((error: unknown) => {
+      if (!(error instanceof NetworkError) || ![400, 404, 405, 415].includes(error.status ?? 0)) throw error;
+      return client.emap(APP, roomMetaGet);
+    });
+    const protocol = parseRoomProtocol(raw);
     async function code(keys: string[], form?: Record<string, string>) {
       const key = keys.find(k => protocol.dicts[k]);
       if (!key) return [];
@@ -203,7 +231,7 @@ export function createRoomsModule(ctx: Context) {
       for (const b of buildings.values()) b.campusId ||= owner.get(b.id) ?? '';
     }
     const result: CachedMeta = { at: clock.now().getTime(), route: client.route, protocol,
-      data: { campuses: knownCampuses, buildings: [...buildings.values()], types: types.map(({ id, name }) => ({ id, name })) } };
+      data: { campuses: knownCampuses, buildings: [...buildings.values()], types: types.map(({ id, name }) => ({ id, name })), fields: protocol.search } };
     await persist.set(metaKey, result);
     return result;
   }
@@ -214,7 +242,8 @@ export function createRoomsModule(ctx: Context) {
   }
 
   async function list(q: RoomQuery, building: string, info: CachedMeta): Promise<Room[]> {
-    const form = roomForm(q, info.protocol, building, ctx.termId?.() ?? null);
+    const roomType = info.data.types.find(type => type.name === q.roomType || type.id === q.roomType);
+    const form = roomForm({ ...q, roomType: roomType?.id ?? q.roomType }, info.protocol, building, ctx.termId?.() ?? null);
     const target = info.data.buildings.find(b => b.id === building);
     const result = new Map<string, Room>();
     const key = /\/([^/]+)\.do/.exec(info.protocol.action)?.[1] ?? 'cxkxjs';
@@ -233,7 +262,9 @@ export function createRoomsModule(ctx: Context) {
         const buildingId = fieldString(row, ...buildingFields);
         if (room.campusId !== q.campusId) continue;
         if (building && (buildingId ? buildingId !== building : target && !!room.building && room.building !== target.name)) continue;
-        if (q.minSeats && room.seats !== null && room.seats < q.minSeats) continue;
+        if (!roomMatches(room, q, roomType?.name ?? roomType?.id) &&
+            !(room.type === roomType?.id && roomMatches(room, { ...q, roomType: undefined }))) continue;
+        if (Object.entries(q.extra ?? {}).some(([name, value]) => value && row[name] != null && fieldString(row, name) !== value)) continue;
         if (q.excludeSpecial && special.test(room.type + ' ' + room.name)) continue;
         result.set(room.id, room);
       }

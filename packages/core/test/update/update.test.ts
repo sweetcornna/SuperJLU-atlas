@@ -54,3 +54,15 @@ test('REV2-15 shorter versions keep precedence and malformed release versions re
   host.info = async () => ({ platform: 'linux', appVersion: '2.0' }) as Awaited<ReturnType<typeof host.info>>;
   await assert.rejects(createUpdateModule({ host }).check(), /无法识别发布版本/);
 });
+
+test('R3-27：API 限流后用官方 Releases 页面重定向读取版本', async () => {
+  const target = 'https://github.com/sweetcornna/SuperJLU-atlas/releases/tag/v2.1.0';
+  const urls: string[] = [];
+  const host = fakeHost(async req => {
+    urls.push(req.url);
+    return { status: urls.length === 1 ? 403 : 302, url: req.url, headers: urls.length === 1 ? [] : [['location', target]], body: '' };
+  });
+  host.info = async () => ({ platform: 'linux', appVersion: '2.0' }) as Awaited<ReturnType<typeof host.info>>;
+  assert.deepEqual(await createUpdateModule({ host }).check(), { latest: '2.1.0', url: target, notes: '' });
+  assert.equal(urls[1], 'https://github.com/sweetcornna/SuperJLU-atlas/releases/latest');
+});

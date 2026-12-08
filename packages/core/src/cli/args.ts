@@ -7,8 +7,8 @@ export class CliError extends Error {
   }
 }
 
-export type Options = Record<string, string | true>;
-export type Definitions = Record<string, 'flag' | 'value'>;
+export type Options = Record<string, string | string[] | true>;
+export type Definitions = Record<string, 'flag' | 'value' | 'list'>;
 
 export function parseArgs(argv: string[], definitions: Definitions, aliases: Record<string, string> = {}) {
   const options: Options = Object.create(null);
@@ -28,7 +28,7 @@ export function parseArgs(argv: string[], definitions: Definitions, aliases: Rec
     const name = option.startsWith('--') ? option.slice(2) : aliases[option];
     const kind = name && Object.prototype.hasOwnProperty.call(definitions, name) ? definitions[name] : undefined;
     if (!kind || !name) throw new CliError(`未知选项 ${option}，请查看 --help。`);
-    if (options[name] !== undefined) throw new CliError(`选项 --${name} 重复。`);
+    if (options[name] !== undefined && kind !== 'list') throw new CliError(`选项 --${name} 重复。`);
     if (kind === 'flag') {
       if (eq !== -1) throw new CliError(`--${name} 无需指定值。`);
       options[name] = true;
@@ -38,7 +38,9 @@ export function parseArgs(argv: string[], definitions: Definitions, aliases: Rec
     if (eq === -1 && (next === undefined || next.startsWith('--') || Object.prototype.hasOwnProperty.call(aliases, next))) {
       throw new CliError(`--${name} 缺少参数值。`);
     }
-    options[name] = eq === -1 ? argv[++i]! : raw.slice(eq + 1);
+    const input = eq === -1 ? argv[++i]! : raw.slice(eq + 1);
+    if (kind === 'list') options[name] = [...(options[name] as string[] | undefined) ?? [], input];
+    else options[name] = input;
   }
   return { options, words };
 }
