@@ -65,25 +65,26 @@ struct ScheduleSnapshot: Decodable {
 
     func isExpired(at date: Date) -> Bool { expiresAt.map { date >= $0 } ?? true }
 
-    private func canShowSessions(at date: Date) -> Bool {
-        (expiresAt ?? termBoundary).map { date < $0 } ?? true
+    private func isBeforeTermEnd(_ date: Date) -> Bool {
+        termBoundary.map { date < $0 } ?? true
     }
 
     func currentOrNext(at date: Date) -> Session? {
-        guard canShowSessions(at: date) else { return nil }
-        return sessions.first { $0.end > date && canShowSessions(at: $0.start) }
+        guard isBeforeTermEnd(date) else { return nil }
+        return sessions.first { $0.end > date && isBeforeTermEnd($0.start) }
     }
 
     func today(at date: Date) -> [Session] {
-        guard canShowSessions(at: date) else { return [] }
+        guard isBeforeTermEnd(date) else { return [] }
         let day = SchoolTime.calendar.startOfDay(for: date)
         let end = SchoolTime.calendar.date(byAdding: .day, value: 1, to: day)!
         return sessions.filter { $0.start < end && $0.end > day }
     }
 
     func nodes(after date: Date) -> [Date] {
-        var dates = Set(sessions.flatMap { [$0.start, $0.end] }.filter { $0 > date && canShowSessions(at: $0) })
-        if let end = expiresAt ?? termBoundary, end > date { dates.insert(end) }
+        var dates = Set(sessions.flatMap { [$0.start, $0.end] }.filter { $0 > date && isBeforeTermEnd($0) })
+        if let expiresAt, expiresAt > date { dates.insert(expiresAt) }
+        if let termBoundary, termBoundary > date { dates.insert(termBoundary) }
         return dates.sorted()
     }
 
@@ -91,14 +92,14 @@ struct ScheduleSnapshot: Decodable {
         let calendar = SchoolTime.calendar
         var boundaries = Set(nodes(after: date))
         let today = calendar.startOfDay(for: date)
-        let lastCourseDay = sessions.last.map { calendar.startOfDay(for: $0.end) } ?? today
-        let through = expiresAt ?? lastCourseDay
+        let lastCourseDay = sessions.last(where: { isBeforeTermEnd($0.start) })
+            .map { calendar.startOfDay(for: $0.end) } ?? today
+        let through = max(expiresAt ?? today, lastCourseDay)
         var midnight = calendar.date(byAdding: .day, value: 1, to: today)!
         while midnight <= through {
             boundaries.insert(midnight)
             midnight = calendar.date(byAdding: .day, value: 1, to: midnight)!
         }
-        if let termStart, termStart > date, canShowSessions(at: termStart) { boundaries.insert(termStart) }
         return [date] + boundaries.sorted()
     }
 }

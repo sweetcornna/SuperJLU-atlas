@@ -22,27 +22,23 @@ struct Notice {
         if let link = values["deepLink"] as? String, URL(string: link)?.scheme == "superjlu" {
             content.userInfo["deepLink"] = link
         }
-        #if os(macOS)
         if let value = values["expiresAt"] {
             guard let timestamp = value as? String, let date = SchoolTime.parse(timestamp) else {
                 throw HostFailure.invalid("notification expiration")
             }
             content.userInfo["expiresAt"] = date.timeIntervalSince1970
         }
-        #endif
         self.id = id
         self.content = content
     }
 }
 
-#if os(macOS)
 private extension UNNotificationContent {
     func hasExpired(at now: Date) -> Bool {
         guard let expiresAt = userInfo["expiresAt"] as? TimeInterval else { return false }
         return expiresAt <= now.timeIntervalSince1970
     }
 }
-#endif
 
 struct NotificationDeliveryCenter {
     var pending: () async -> [UNNotificationRequest]
@@ -71,9 +67,8 @@ struct NotificationDeliveryCenter {
 
 @MainActor
 final class Notifications: NSObject, UNUserNotificationCenterDelegate {
-    nonisolated private static let prefix = "superjlu.schedule."
     private let test: Bool
-    private var schedulePrefix: String { test ? "superjlu.test.schedule." : Self.prefix }
+    private var legacySchedulePrefix: String { test ? "superjlu.test.schedule." : "superjlu.schedule." }
     private var showPrefix: String { test ? "superjlu.test.show." : "superjlu.show." }
     var event: (([String: Any]) -> Void)?
     private var replacement: Task<[String: Any], Error>?
@@ -110,30 +105,39 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    static func scheduleRequests(_ list: [[String: Any]], now: Date, prefix: String = prefix,
-                                 limit: Int = platformLimit) throws -> [UNNotificationRequest] {
+    private struct ScheduledNotice {
+        let at: Date
+        let notice: Notice
+
+        var request: UNNotificationRequest {
+            let units: Set<Calendar.Component> = [.calendar, .timeZone, .year, .month, .day, .hour, .minute, .second]
+            let parts = SchoolTime.calendar.dateComponents(units, from: at)
+            return UNNotificationRequest(identifier: notice.id, content: notice.content,
+                                         trigger: UNCalendarNotificationTrigger(dateMatching: parts, repeats: false))
+        }
+    }
+
+    private static func scheduleEntries(_ list: [[String: Any]], now: Date) throws -> [ScheduledNotice] {
         var seen = Set<String>()
-        return try list.compactMap { values -> (Date, Notice)? in
+        return try list.compactMap { values -> ScheduledNotice? in
             guard let timestamp = values["at"] as? String, let date = SchoolTime.parse(timestamp) else {
                 throw HostFailure.invalid("notification timestamp")
             }
             let notice = try Notice(values)
-            #if os(macOS)
             if notice.content.hasExpired(at: now) { return nil }
-            #endif
-            return date > now ? (date, notice) : nil
-        }.sorted { $0.0 < $1.0 }.filter { seen.insert($0.1.id).inserted }.prefix(limit).map { date, notice in
-            let units: Set<Calendar.Component> = [.calendar, .timeZone, .year, .month, .day, .hour, .minute, .second]
-            let parts = SchoolTime.calendar.dateComponents(units, from: date)
-            return UNNotificationRequest(identifier: prefix + notice.id, content: notice.content,
-                                         trigger: UNCalendarNotificationTrigger(dateMatching: parts, repeats: false))
-        }
+            return ScheduledNotice(at: date, notice: notice)
+        }.sorted { $0.at < $1.at }.filter { seen.insert($0.notice.id).inserted }
+    }
+
+    static func scheduleRequests(_ list: [[String: Any]], now: Date,
+                                 limit: Int = platformLimit) throws -> [UNNotificationRequest] {
+        try scheduleEntries(list, now: now).filter { $0.at > now }.prefix(limit).map(\.request)
     }
 
     nonisolated private static let platformLimit = 64
 
     func schedule(_ list: [[String: Any]], basis: Int?) async throws -> [String: Any] {
-        _ = try Self.scheduleRequests(list, now: now(), limit: .max)
+        _ = try Self.scheduleEntries(list, now: now())
         try await store.publishNotificationPlan(list, basis: basis)
         return try await enqueue { try await self.reconcile() }
     }
@@ -229,40 +233,37 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
 
     private func apply(_ plan: DiskStore.NotificationPlan) async throws -> [String: Any]? {
         let center = center
-        let prefix = plan.stamp.map { schedulePrefix + "\(plan.epoch.generation).\($0.inode).\($0.seconds).\($0.nanoseconds)." } ?? schedulePrefix
         let pending = await center.pending()
         let delivered = await center.delivered()
         let time = now()
-        let requests = try Self.scheduleRequests(plan.list, now: time, prefix: prefix, limit: .max)
-        let own = Set(pending.map(\.identifier).filter { $0.hasPrefix(schedulePrefix) })
-        let observed = (pending + delivered).filter { $0.identifier.hasPrefix(schedulePrefix) || $0.identifier.hasPrefix(showPrefix) }
-        #if os(macOS)
-        let expired = Set(observed.filter { $0.content.hasExpired(at: time) }.map(\.identifier))
-        // The system may still be delivering a missed trigger after waking. Keep its request until class ends.
-        let late = pending.compactMap { request -> String? in
-            guard request.identifier.hasPrefix(prefix), !expired.contains(request.identifier),
-                  let trigger = request.trigger as? UNCalendarNotificationTrigger,
-                  let at = trigger.dateComponents.date, at <= time else { return nil }
-            return request.identifier
+        let entries = try Self.scheduleEntries(plan.list, now: time)
+        let active = Set(entries.map(\.notice.id))
+        let due = Set(entries.filter { $0.at <= time }.map(\.notice.id))
+        let requests = entries.filter { $0.at > time }.map(\.request)
+        let own = pending.count { plan.registrations[$0.identifier] != nil || $0.identifier.hasPrefix(legacySchedulePrefix) }
+        let observed = (pending + delivered).filter {
+            plan.registrations[$0.identifier] != nil || $0.identifier.hasPrefix(legacySchedulePrefix) || $0.identifier.hasPrefix(showPrefix)
         }
-        #else
-        let expired: Set<String> = []
-        let late: [String] = []
-        #endif
-        let slots = max(0, Self.platformLimit - (pending.count - own.count) - late.count)
+        let expired = Set(observed.filter { $0.content.hasExpired(at: time) }.map(\.identifier))
+        // A due reminder stays with the system only if we previously registered it and it is still pending.
+        let late = pending.map(\.identifier).filter { id in plan.registrations[id].map(due.contains) == true }
+            .filter { !expired.contains($0) }
+        let displayed = delivered.map(\.identifier).filter { id in plan.registrations[id].map(active.contains) == true }
+        let slots = max(0, Self.platformLimit - (pending.count - own) - late.count)
         let granted = requests.isEmpty ? true : await center.granted()
         let batch = granted ? Array(requests.prefix(slots)) : []
-        let deliveredFromPlan = delivered.map(\.identifier).filter { plan.stamp != nil && $0.hasPrefix(prefix) }
-        let keep = Set(batch.map(\.identifier)).union(late).union(deliveredFromPlan).subtracting(expired)
+        let keep = Set(batch.map(\.identifier)).union(late).union(displayed).subtracting(expired)
         guard try await store.reconcileNotifications(plan, keep: keep, observed: Set(observed.map(\.identifier)), expired: expired,
                                                      remove: center.remove) else { return nil }
-        for request in Self.missingRequests(batch, pending: pending) {
+        let existing = pending.filter { plan.registrations[$0.identifier] == $0.identifier && !expired.contains($0.identifier) }
+        let missingRequests = Self.missingRequests(batch, pending: existing)
+        for request in missingRequests {
             try Task.checkCancellation()
             guard try await add(request, epoch: plan.epoch, plan: plan) else { return nil }
         }
         let registered = await center.pending()
         guard try await store.currentPlan(plan) else {
-            center.remove(batch.map(\.identifier))
+            center.remove(missingRequests.map(\.identifier))
             return nil
         }
         let missing = Set(Self.missingRequests(batch, pending: registered).map(\.identifier))
@@ -303,9 +304,7 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
 
     func show(_ notice: Notice) async throws {
         let epoch = try await store.notificationEpoch()
-        #if os(macOS)
         if notice.content.hasExpired(at: now()) { return }
-        #endif
         let cleanup = epoch.cleanup?.uuidString ?? "initial"
         let request = UNNotificationRequest(identifier: showPrefix + "\(epoch.generation).\(cleanup)." + notice.id,
                                             content: notice.content, trigger: nil)
@@ -343,7 +342,9 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
             throw error
         }
         guard accepted else { return false }
-        let current = try await store.permitsNotification(request.identifier)
+        let current: Bool
+        if let plan { current = try await store.currentPlan(plan) }
+        else { current = try await store.permitsNotification(request.identifier) }
         if !current { center.remove([request.identifier]) }
         return current
     }
@@ -351,9 +352,7 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                             willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
         guard (try? await store.permitsNotification(notification.request.identifier)) == true else { return [] }
-        #if os(macOS)
         if notification.request.content.hasExpired(at: .now) { return [] }
-        #endif
         return [.list, .banner, .sound]
     }
 
