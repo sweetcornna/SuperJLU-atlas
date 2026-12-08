@@ -40,7 +40,9 @@ test('R12-UI1 重开 App 后「加载更多」从已缓存的第 11 页继续，
   assert.deepEqual(calls, [], '到底后不再请求');
 });
 
-test('R12-UI1 加载更多之后再刷新（同步只读前 5 页），翻页位置不退回第 5 页', async () => {
+// R13-UI2 改了这条的口径：刷新把翻页位置放回它读到的第 5 页（学校增删通知会移动页边界，旧页码续翻会漏），
+// 之后的加载更多重读已缓存的第 6–10 页时不算数、在同一次里接着取到第 11–14 页（不漏、也不多点一次空的）。
+test('R12-UI1 / R13-UI2 加载更多之后再刷新（同步只读前 5 页），再加载更多：跳过已缓存的页，同一次取到末页', async () => {
   const { calls, opts } = oa();
   const { host } = makeHost();
   const app = createSuperJLU(host, opts).notices;
@@ -48,7 +50,7 @@ test('R12-UI1 加载更多之后再刷新（同步只读前 5 页），翻页位
   await app.refresh({ more: true });
   const refreshed = await app.refresh();
   const more = await app.refresh({ more: true });
-  assert.deepEqual(calls, [...range(1, 10), ...range(1, 5), ...range(11, PAGES)]);
+  assert.deepEqual(calls, [...range(1, 10), ...range(1, 5), ...range(6, PAGES)]);
   assert.equal(app.search('').length, TOTAL);
   assert.deepEqual([refreshed, more], [{ hasMore: true }, { hasMore: false }]);
 });

@@ -36,7 +36,7 @@ export interface NoticeCache {
   nextSubscription: number;
   oaMembership?: Record<string, string[]>;
   oaNames?: Record<string, string>;
-  /** 各 OA 栏目「加载更多」已经翻到的页（随缓存保存：重开 App、刷新前几页之后都从这里接着翻）与来源是否还有下一页。 */
+  /** 各 OA 栏目「加载更多」已经翻到的页（随缓存保存：重开 App 后从这里接着翻；刷新后回到刷新读到的页）与来源是否还有下一页。 */
   oaPages?: Record<string, OaPage>;
   seen?: Partial<Record<NoticeChannel, string[]>>;
   matches?: NoticeMatch[];
@@ -63,6 +63,8 @@ interface LegacyOa {
 const cacheKey = 'notices';
 const OA_DETAIL_VERSION = 2;
 const COLLEGE_MAX_BYTES = 2_000_000;
+/** 「加载更多」一次最多翻的页数：读到的页全是已缓存条目时在本次接着往后翻，翻到这么多页为止（R13-UI2）。 */
+const MORE_LIMIT = 10;
 const oaOrigin = new URL(OA_BASE).origin;
 const referer = { Referer: OA_BASE };
 const accept: [string, string][] = [['Accept', 'text/html,image/*,*/*'], ['Accept-Language', 'zh-CN,zh;q=0.9']];
@@ -235,6 +237,11 @@ export function createNoticesModule(ctx: Context) {
     const previous = current().oaPages?.[channel];
     if (more && previous && !previous.more) return { reduce: (latest: NoticeCache) => latest, found: new Set<string>() };
     const start = more ? (previous?.page ?? 0) + 1 : 1;
+    // R13-UI2：加载更多读到的页全是已缓存的条目（刷新把游标放回前几页、学校增删让页边界移动）时不算数，本次接着往后翻，
+    // 直到取到 pages 页含新通知的页、来源到底，或一次翻满 MORE_LIMIT 页（没取到新通知也按来源保留「加载更多」）
+    const cached = more && !keyword ? new Set(current().items.map(articleKey)) : undefined;
+    const limit = cached ? Math.max(pages, MORE_LIMIT) : pages;
+    let fresh = 0;
     const items = new Map<string, NoticeItem>();
     const channelIds: Record<string, string> = {};
     const names: Record<string, string> = {};
@@ -244,21 +251,24 @@ export function createNoticesModule(ctx: Context) {
     let total = more ? previous?.total ?? null : null;
     let failure: ChannelRefresh['failure'];
     try {
-      for (let n = start; n < start + pages && next; n++) {
+      for (let n = start; n < start + limit && next && fresh < pages; n++) {
         const params = new URLSearchParams();
         params.append(keyword ? 'searchId' : 'channelId', keyword || channel);
         if (!keyword || n > 1) params.append('startPage', String(n));
         const data = parseOaList(await oaPage(OA_LIST + '?' + params), ctx.clock.now());
         Object.assign(names, data.channels);
         const before = items.size;
+        let found = !cached;
         for (const row of data.items) {
           if (!row.id || !row.url || items.has(row.id) || keyword && explicit && row.channel && row.channel !== channel) continue;
           const { id, title, dept, publishedAt, pinned } = row;
+          if (!cached?.has(id)) found = true;
           channelIds[id] = keyword ? row.channel || channel : channel;
           items.set(id, { id, title, dept, publishedAt, source: 'oa', url: oaDetailUrl(id, row.channel || channel),
             pinned: !keyword && n === 1 && pinned, read: false, matched: [] });
         }
         if (n === 1) verified = !keyword && items.size > 0;
+        if (found) fresh++;
         cursor = n;
         if (data.totalPages !== null) total = Math.max(total ?? 0, data.totalPages);
         next = total === null ? data.items.length > 0 : n < total;
@@ -275,8 +285,9 @@ export function createNoticesModule(ctx: Context) {
       for (const [id, entry] of Object.entries(channelIds)) membership[id] = [...new Set([
         ...(membership[id] ?? (latest.oaChannelById[id] ? [latest.oaChannelById[id]!] : [])), entry,
       ])];
-      // 翻页位置只往后走：刷新（同步、订阅检查）只读前几页，不把已经加载更多到的页退回去
-      const prior = latest.oaPages?.[channel], page = Math.max(prior?.page ?? 0, cursor);
+      // 加载更多只往后走；刷新把翻页位置放回它读到的页（R13-UI2：学校增删通知会移动页边界，
+      // 留着旧的较大页码续翻会跨过还没读到的通知——之后的加载更多重读已缓存的页时由上面接着往后翻）
+      const prior = latest.oaPages?.[channel], page = more ? Math.max(prior?.page ?? 0, cursor) : cursor;
       const cache = { ...latest, oaChannelById: { ...latest.oaChannelById, ...channelIds }, oaMembership: membership,
         oaNames: { ...latest.oaNames, ...names },
         pins_verified: verified ? { ...latest.pins_verified, [channel]: true } : latest.pins_verified,
