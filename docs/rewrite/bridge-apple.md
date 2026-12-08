@@ -44,7 +44,7 @@ if (!ok) throw Object.assign(new Error(error.message), { code: error.code })
 | `ui.ready` | 显示 WebView，记录首次就绪时间 | 同左 |
 | `back.handled` | `unsupported` | `unsupported` |
 
-`file.save` 的返回值是 `saved`、`shared` 或 `cancelled`。文件选择器取消时返回 `null`。
+`file.save` 的返回值是 `saved`、`shared` 或 `cancelled`。iOS 声明 `file-save` 与 `share`，课表及考试导出经系统分享面板交付 `.ics` 文件。文件选择器取消时返回 `null`。
 
 macOS 导航栏快捷键 ⌘1 至 ⌘7 分别发出 `open-tab:schedule`、`open-tab:grades`、`open-tab:exams`、`open-tab:academic`、`open-tab:rooms`、`open-tab:notices`、`open-tab:more`。⌘R 发出 `sync`，⌘, 发出 `settings`。窗口位置和大小由 AppKit 保存。Dock 徽标显示有效快照中今天尚未结束的课数。菜单栏在唤醒、时钟变更及日期变更时重算。菜单常驻，关闭主窗口后仍可打开。
 

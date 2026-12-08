@@ -19,7 +19,7 @@ final class PhoneController: UIViewController, HostUI, UIDocumentPickerDelegate 
     override var preferredStatusBarStyle: UIStatusBarStyle { statusStyle }
 
     var capabilities: [String] {
-        ["notifications", "schedule-notifications", "file-pick", "share", "haptics"]
+        ["notifications", "schedule-notifications", "file-save", "file-pick", "share", "haptics"]
     }
 
     private var scheme: String { traitCollection.userInterfaceStyle == .dark ? "dark" : "light" }
