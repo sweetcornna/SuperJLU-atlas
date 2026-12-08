@@ -30,7 +30,6 @@ using winrt::Windows::Networking::Connectivity::NetworkConnectivityLevel;
 using winrt::Windows::Networking::Connectivity::NetworkStatusChangedEventHandler;
 constexpr wchar_t class_name[] = L"SuperJLU.Atlas.Window";
 constexpr wchar_t test_class[] = L"SuperJLU.Atlas.TestWindow";
-constexpr wchar_t archive_changed[] = L"SuperJLU.Atlas.ArchiveChanged";
 constexpr UINT wake_requests = WM_APP + 2;
 constexpr UINT wake_worker = WM_APP + 3;
 constexpr UINT activate_window = WM_APP + 4;
@@ -222,6 +221,15 @@ std::wstring resource_source(ICoreWebView2WebMessageReceivedEventArgs* args) {
     return text.get();
 }
 
+JsonObject csv_environment() {
+    JsonObject result;
+    for (const auto name : {L"JLU_SCHEDULE_CSV", L"JLU_GRADES_CSV", L"JLU_EXAMS_CSV"}) {
+        const auto value = get_env(name);
+        if (!value.empty()) result.Insert(name, str(value));
+    }
+    return result;
+}
+
 class App {
 public:
     explicit App(Options options)
@@ -252,8 +260,8 @@ public:
     int run(HINSTANCE instance) {
         const auto name = options_.test_dir.empty() ? class_name : test_class;
         if (!options_.headless && !claim_window(name)) return 0;
-        archive_changed_message_ = RegisterWindowMessageW(archive_changed);
-        check_win(archive_changed_message_ != 0, L"io", L"注册存档变化通知失败");
+        storage_.recover();
+        store_changes_.emplace(root_);
         emit_link();
         WNDCLASSEXW wc{sizeof(wc)};
         wc.lpfnWndProc = window_proc;
@@ -294,12 +302,14 @@ public:
         if (!options_.headless) {
             tray_ = std::make_unique<Tray>(window_, packaged_app());
             tray_->add();
-            restore_tray_record(tray_storage_, L"snapshot", [this](const auto& saved) {
+            if (!restore_tray_record(tray_storage_, L"snapshot", [this](const auto& saved) {
                 publish_snapshot(saved.GetObject(), false);
-            });
+            })) tray_refresh_due_ = utc_now();
             restore_tray_record(tray_storage_, L"reminders", [this](const auto& saved) { reminders_.restore(saved); });
             arm_notification();
-            if (!tray_refresh_due_) tray_refresh_due_ = utc_now();
+            if constexpr (debug_build) {
+                if (options_.local_test == L"tray-measure") tray_refresh_due_ = utc_now();
+            }
             arm_tray_refresh();
             SetTimer(window_, tray_timer, 15000, nullptr);
             network_token_ = NetworkInformation::NetworkStatusChanged(
@@ -308,14 +318,20 @@ public:
                 }));
         }
 
-        MSG message{};
-        int received;
-        while ((received = GetMessageW(&message, nullptr, 0, 0)) > 0) {
-            TranslateMessage(&message);
-            DispatchMessageW(&message);
+        const HANDLE changes = store_changes_->event();
+        for (;;) {
+            const auto result = MsgWaitForMultipleObjectsEx(1, &changes, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            if (result == WAIT_OBJECT_0) emit_store_changes();
+            else {
+                check_win(result == WAIT_OBJECT_0 + 1, L"io", L"Windows 消息循环失败");
+                MSG message{};
+                while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+                    if (message.message == WM_QUIT) return static_cast<int>(message.wParam);
+                    TranslateMessage(&message);
+                    DispatchMessageW(&message);
+                }
+            }
         }
-        check_win(received == 0, L"io", L"Windows 消息循环失败");
-        return static_cast<int>(message.wParam);
     }
 
 private:
@@ -448,6 +464,12 @@ private:
                     const bool allowed = url.starts_with(origin) ||
                         (frame && (url == L"about:blank" || url == L"about:srcdoc"));
                     const auto cancelled = args->put_Cancel(!allowed);
+                    if (SUCCEEDED(cancelled) && allowed && !frame) {
+                        ready_ = false;
+                        mask_dismissed_ = false;
+                        online_.reset();
+                        resize();
+                    }
                     if (SUCCEEDED(cancelled) && !allowed) {
                         BOOL redirected = FALSE;
                         if constexpr (debug_build) winrt::check_hresult(args->get_IsRedirected(&redirected));
@@ -576,7 +598,7 @@ private:
     void external_navigation(std::wstring_view url, std::wstring_view kind) {
         if (!options_.headless && (url.starts_with(L"https://") || url.starts_with(L"http://"))) {
             if constexpr (debug_build) {
-                if (options_.test_page) {
+                if (options_.test_page || options_.simulator_test) {
                     test_external_.Append(object({{L"kind", str(kind)}, {L"url", str(url)}}));
                     return;
                 }
@@ -628,7 +650,7 @@ private:
         if (!options_.headless) GetClientRect(window_, &bounds);
         winrt::check_hresult(controller_->put_Bounds(bounds));
         sync_visibility();
-        if (mask_ && !ready_) {
+        if (mask_ && !mask_dismissed_) {
             SetWindowPos(mask_, HWND_TOP, 0, 0, bounds.right, bounds.bottom, SWP_NOACTIVATE | SWP_SHOWWINDOW);
         }
     }
@@ -658,8 +680,7 @@ private:
         controller_ = nullptr;
         environment_ = nullptr;
         ready_ = false;
-        reload_requested_ = false;
-        storage_.forget_core_revision();
+        mask_dismissed_ = false;
         webview_visible_ = false;
         online_.reset();
     }
@@ -694,7 +715,7 @@ private:
     void mark_ready() {
         if (ready_) return;
         ready_ = true;
-        if (mask_) ShowWindow(mask_, SW_HIDE);
+        dismiss_mask();
         const auto elapsed = (utc_now() - started_) / millis100ns;
         const auto line = first_ready_ ? "process_start_to_ui_ready_ms=" + std::to_string(elapsed) + "\n" :
             "webview_reopen_to_ui_ready_ms=" + std::to_string((utc_now() - webview_started_) / millis100ns) + "\n";
@@ -710,10 +731,31 @@ private:
         sync_visibility();
         if (!options_.headless) {
             update_badge();
-            for (const auto& payload : pending_events_) event(payload);
-            pending_events_.clear();
-            emit_network();
+            if (auto reason = storage_.pending_reset())
+                event(object({{L"type", str(L"storageReset")}, {L"reason", str(*reason)}}));
         }
+        auto pending = std::exchange(pending_events_, {});
+        for (const auto& payload : pending) event(payload);
+        emit_network();
+    }
+
+    void dismiss_mask() {
+        mask_dismissed_ = true;
+        if (mask_) ShowWindow(mask_, SW_HIDE);
+    }
+
+    void mark_failed(const JsonArray& args) {
+        const auto phase = args.GetStringAt(0);
+        require(phase == L"host" || phase == L"core-load" || phase == L"init" || phase == L"render",
+                L"denied", L"未知的启动阶段");
+        const auto reason = args.Size() > 1 ? args.GetStringAt(1) : winrt::hstring{};
+        require(reason.size() <= 32 && (reason.empty() || (reason[0] >= L'a' && reason[0] <= L'z' &&
+            std::wstring_view(reason).find_first_not_of(L"abcdefghijklmnopqrstuvwxyz0123456789-") ==
+            std::wstring_view::npos)), L"denied", L"无效的启动错误代码");
+        dismiss_mask();
+        const auto line = "ui_failed=" + winrt::to_string(phase) + " " + winrt::to_string(reason) + "\n";
+        atomic_write(root_ / L"startup-failed.log", line);
+        OutputDebugStringA(line.c_str());
     }
 
     void update_badge() {
@@ -723,7 +765,7 @@ private:
     void publish_snapshot(const JsonObject& snapshot, bool persist = true) {
         const auto next = tray_refresh_time(snapshot);
         tray_->publish(snapshot);
-        if (persist) tray_storage_.set(L"snapshot", snapshot, true);
+        if (persist) tray_storage_.set_cache(L"snapshot", snapshot);
         tray_refresh_due_ = next;
         arm_tray_refresh();
     }
@@ -751,6 +793,7 @@ private:
         KillTimer(window_, tray_refresh_timer);
         tray_refresh_due_ = 0;
         tray_refreshing_ = true;
+        tray_refresh_started_ = utc_now();
         start_webview();
     }
 
@@ -800,16 +843,19 @@ private:
         if (op == L"info") return app_info(options_.headless, debug_build);
         if (op == L"store.get" || op == L"prefs.get") return storage_.get(args.GetStringAt(0), op == L"store.get");
         if (op == L"store.set" || op == L"prefs.set") {
-            const auto name = args.GetStringAt(0);
-            storage_.set(name, args.GetAt(1), op == L"store.set");
-            if (op == L"store.set") notify_archive_change(name);
-        } else if (op == L"store.delete") {
-            const auto name = args.GetStringAt(0);
-            storage_.remove(name);
-            notify_archive_change(name);
-        }
-        else if (op == L"store.list") return storage_.list();
-        else if (op == L"legacy.list") return storage_.list_legacy();
+            storage_.set(args.GetStringAt(0), args.GetAt(1), op == L"store.set");
+        } else if (op == L"store.delete") storage_.remove(args.GetStringAt(0));
+        else if (op == L"store.getVersioned") {
+            const auto record = storage_.get_versioned(args.GetStringAt(0));
+            return object({{L"value", record.value}, {L"rev", num(static_cast<double>(record.revision))}});
+        } else if (op == L"store.compareAndSet") {
+            const auto expected = args.GetNumberAt(1);
+            require(expected >= 0 && expected <= static_cast<double>(max_store_revision) &&
+                    std::trunc(expected) == expected, L"denied", L"无效的存档修订号");
+            const auto next = storage_.compare_and_set(args.GetStringAt(0), static_cast<uint64_t>(expected), args.GetAt(2));
+            return next ? num(static_cast<double>(*next)) : nil();
+        } else if (op == L"store.list") return storage_.list();
+        else if (op == L"legacy.list") return storage_.pending_reset() ? JsonArray() : storage_.list_legacy();
         else if (op == L"legacy.read") return storage_.read_legacy(args.GetStringAt(0));
         else if (op == L"image.decodeGray") {
             const auto opts = arg(args, 1);
@@ -817,6 +863,7 @@ private:
                 opts.GetObject().GetNamedString(L"mask", L"") == L"rgb-lt-50");
         }
         else if (op == L"ui.ready") mark_ready();
+        else if (op == L"ui.failed") mark_failed(args);
         else if (op == L"ui.setChrome") {
             const auto chrome = args.GetObjectAt(0);
             const auto scheme = chrome.GetNamedString(L"colorScheme");
@@ -864,9 +911,12 @@ private:
             if (!ok)
                 OutputDebugStringW(args.GetStringAt(0).c_str());
             if constexpr (debug_build) {
-                if (options_.local_test == L"tray")
+                if (options_.local_test == L"tray" || options_.local_test == L"tray-measure")
                     atomic_write(root_ / L"tray-test-complete.json",
-                        utf8(object({{L"ok", boolean(ok)}, {L"error", arg(args, 0)}})));
+                        utf8(object({{L"ok", boolean(ok)}, {L"error", arg(args, 0)},
+                            {L"elapsedMs", num(static_cast<double>(utc_now() - tray_refresh_started_) / millis100ns)}})));
+                if (options_.local_test == L"tray-measure")
+                    PostMessageW(window_, WM_CLOSE, ok ? 0 : 1, 1);
             }
             tray_refresh_done_ = true;
         }
@@ -878,7 +928,9 @@ private:
         } else if (debug_build && (options_.test_page || options_.simulator_test || !options_.local_test.empty()) &&
                    op == L"test.complete") {
             complete_test(args.GetObjectAt(0));
-        } else if (debug_build && options_.test_page && op == L"test.navigation") {
+        } else if (debug_build && options_.test_page && op == L"test.maskVisible") {
+            return boolean(IsWindowVisible(mask_) != FALSE);
+        } else if (debug_build && (options_.test_page || options_.simulator_test) && op == L"test.navigation") {
             return object({{L"info", test_info_}, {L"external", test_external_}});
         } else if (debug_build && options_.local_test == L"storage" && op == L"test.checkpoint") {
             atomic_write(root_ / L"storage-checkpoint.json", "{}");
@@ -887,8 +939,16 @@ private:
     }
 
     IJsonValue headless_call(std::wstring_view op, const JsonArray& args) {
-        if (op == L"stdio.args") return object({{L"argv", options_.argv}});
-        if (op == L"stdio.out") Console::write(STD_OUTPUT_HANDLE, args.GetStringAt(0));
+        if (op == L"stdio.args") return object({{L"argv", options_.argv}, {L"csvEnv", csv_environment()}});
+        if (op == L"stdio.readFile") {
+            const auto file = read_file(fs::path(std::wstring_view(args.GetStringAt(0))));
+            require(file.has_value(), L"not_found", L"找不到输入文件");
+            return str(base64(*file));
+        }
+        if (op == L"stdio.writeFile")
+            atomic_write(fs::absolute(fs::path(std::wstring_view(args.GetStringAt(0)))),
+                         winrt::to_string(args.GetStringAt(1)));
+        else if (op == L"stdio.out") Console::write(STD_OUTPUT_HANDLE, args.GetStringAt(0));
         else if (op == L"stdio.err") Console::write(STD_ERROR_HANDLE, args.GetStringAt(0));
         else if (op == L"stdio.exit") {
             const auto code = args.GetNumberAt(0);
@@ -911,7 +971,6 @@ private:
 
     void drain_requests() {
         if (dispatching_) return;
-        watch_shared_state();
         dispatching_ = true;
         while (!requests_.empty()) {
             const auto envelope = std::move(requests_.front());
@@ -922,7 +981,6 @@ private:
             if (id.ValueType() != JsonValueType::String && id.ValueType() != JsonValueType::Number) continue;
             bool asynchronous = false;
             const auto response = reply(id, [&]() -> IJsonValue {
-                require(!reload_requested_, L"io", L"存档已被另一进程修改，正在重新加载");
                 const auto op = message.GetNamedString(L"op");
                 const auto args = message.GetNamedArray(L"args");
                 if constexpr (debug_build) {
@@ -969,25 +1027,21 @@ private:
         if (dispatching_ || pending_workers_ || !requests_.empty()) return;
         if (tray_refresh_done_) finish_tray_refresh();
         else if (release_requested_) release_to_tray();
-        else {
-            watch_shared_state();
-            if (reload_requested_ && !webview_starting_ && IsWindowVisible(window_)) {
-                close_webview();
-                start_webview();
-            } else if (!options_.headless && !options_.test_page && !IsWindowVisible(window_)) suspend_webview();
-        }
+        else if (!options_.headless && !options_.test_page && !IsWindowVisible(window_)) suspend_webview();
     }
 
-    void watch_shared_state() {
-        if (!options_.headless && !tray_refreshing_ && web_ && !reload_requested_)
-            reload_requested_ = storage_.core_changed();
-    }
-
-    void notify_archive_change(std::wstring_view name) const {
-        if (options_.headless && name == L"core_state") {
-            const auto window = FindWindowW(options_.test_dir.empty() ? class_name : test_class, nullptr);
-            if (window) PostMessageW(window, archive_changed_message_, 0, 0);
+    void emit_store_changes() {
+        JsonArray names;
+        for (const auto& name : store_changes_->take()) {
+            if (!storage_.written_externally(name)) continue;
+            if (tray_only_ && name == L"core_state") {
+                tray_refresh_due_ = utc_now();
+                arm_tray_refresh();
+            }
+            names.Append(str(name));
         }
+        if (names.Size() && web_ && !tray_refreshing_)
+            event(object({{L"type", str(L"storeChanged")}, {L"names", names}}));
     }
 
     void complete_test(const JsonObject& result) {
@@ -1162,7 +1216,6 @@ private:
             else quit(static_cast<int>(wparam));
             return 0;
         default:
-            if (message == archive_changed_message_) finish_hidden_work();
             if (message == taskbar_created_ && tray_) {
                 tray_->add();
                 send_due();
@@ -1216,6 +1269,7 @@ private:
     Options options_;
     fs::path root_;
     Storage storage_;
+    std::optional<StoreChanges> store_changes_;
     Storage tray_storage_;
     ReminderPlan reminders_;
     bool tray_only_;
@@ -1223,6 +1277,7 @@ private:
     bool tray_refresh_done_ = false;
     bool activate_after_refresh_ = false;
     uint64_t tray_refresh_due_ = 0;
+    uint64_t tray_refresh_started_ = 0;
     HWND window_ = nullptr;
     HWND mask_ = nullptr;
     bool system_dark_;
@@ -1234,12 +1289,11 @@ private:
     bool webview_starting_ = false;
     bool webview_visible_ = false;
     bool release_requested_ = false;
-    bool reload_requested_ = false;
+    bool mask_dismissed_ = false;
     bool dispatching_ = false;
     bool taskbar_ready_ = false;
     UINT taskbar_created_ = 0;
     UINT taskbar_button_created_ = 0;
-    UINT archive_changed_message_ = 0;
     HRESULT error_code_ = E_FAIL;
     const wchar_t* webview_stage_ = L"Environment";
     uint64_t started_ = 0;
@@ -1302,7 +1356,7 @@ Options options() {
                 for (int index = 3; index < count; ++index) result.argv.Append(str(values[index]));
             } else {
                 result.local_test = values[3];
-                result.start_in_tray = result.local_test == L"tray";
+                result.start_in_tray = result.local_test == L"tray" || result.local_test == L"tray-measure";
             }
             return result;
         }

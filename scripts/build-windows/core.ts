@@ -3,7 +3,7 @@ import { createSuperJLU as create } from '../../packages/core/src/index.ts';
 import type { HostBridge } from '../../packages/core/src/host.ts';
 import theme from '../../packages/design/generated/widget-theme.json';
 import strings from '../../packages/design/generated/widget-strings.json';
-import { runSimulatorFlow, simulatorClock } from './simulator-flow.ts';
+import { observeSimulatorSync, simulatorClock } from './simulator-flow.ts';
 import { runLocalFlow } from './local-flow.ts';
 
 declare const __ATLAS_DEBUG__: boolean;
@@ -23,7 +23,7 @@ export function createSuperJLU(host: HostBridge, options?: Parameters<typeof cre
       const simulatorBase = `http://127.0.0.1:${port}`;
       if (params.has('atlas-e2e')) {
         const app = create(host, { ...appOptions, simulatorBase, now: simulatorClock });
-        runSimulatorFlow(app, host, simulatorBase);
+        observeSimulatorSync(app);
         return app;
       }
       return create(host, { ...appOptions, simulatorBase });

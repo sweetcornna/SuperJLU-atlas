@@ -48,6 +48,7 @@ private:
     HWND window_;
     bool packaged_;
     bool has_schedule_ = false;
+    std::wstring covered_through_;
     HFONT menu_font_ = nullptr;
     bool added_ = false;
     JsonArray sessions_;

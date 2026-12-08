@@ -9,6 +9,7 @@ uint64_t utc_now();
 uint64_t notification_time(std::wstring_view value);
 std::wstring shanghai_now();
 uint64_t tray_refresh_time(const JsonObject& snapshot);
+bool tray_coverage_expired(std::wstring_view through, std::wstring_view shanghai_now);
 bool restore_tray_record(Storage& cache, std::wstring_view name,
                          const std::function<void(const IJsonValue&)>& restore);
 

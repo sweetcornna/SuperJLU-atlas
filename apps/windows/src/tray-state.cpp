@@ -87,19 +87,26 @@ uint64_t tray_refresh_time(const JsonObject& snapshot) {
     const auto generated = std::wstring(snapshot.GetNamedString(L"generatedAt"));
     const auto generated_at = notification_time(generated);
     const auto shanghai_day = (generated_at + 480 * minute_ticks) / day;
-    const auto coverage = (shanghai_day + 14) * day - 480 * minute_ticks;
+    const auto through = snapshot.GetNamedValue(L"coveredThrough", nil());
+    const auto coverage = through.ValueType() == JsonValueType::Null ?
+        (shanghai_day + 14) * day - 480 * minute_ticks :
+        notification_time(std::wstring(through.GetString()) + L"T00:00") + day;
     const auto boundary = snapshot.GetNamedValue(L"termBoundary", nil());
     if (boundary.ValueType() != JsonValueType::Null) {
         const auto midnight = notification_time(std::wstring(boundary.GetString()) + L"T00:00");
-        if (midnight > generated_at) return std::min(coverage, midnight);
+        if (midnight > generated_at) return coverage > generated_at ? std::min(coverage, midnight) : midnight;
     }
-    return coverage;
+    return coverage > generated_at ? coverage : 0;
+}
+
+bool tray_coverage_expired(std::wstring_view through, std::wstring_view shanghai_now) {
+    return !through.empty() && shanghai_now.substr(0, 10) > through;
 }
 
 bool restore_tray_record(Storage& cache, std::wstring_view name,
                          const std::function<void(const IJsonValue&)>& restore) {
     try {
-        const auto value = cache.get(name, true);
+        const auto value = cache.get_cache(name);
         if (value.ValueType() == JsonValueType::Null) return false;
         restore(value);
         return true;
@@ -143,7 +150,7 @@ void ReminderPlan::save(const std::vector<Entry>& pending) {
     JsonArray values, ids;
     for (const auto& entry : pending) values.Append(entry.item);
     for (const auto& id : delivered_) ids.Append(str(id));
-    cache_.set(L"reminders", object({{L"pending", values}, {L"delivered", ids}}), true);
+    cache_.set_cache(L"reminders", object({{L"pending", values}, {L"delivered", ids}}));
 }
 
 void ReminderPlan::replace(const JsonArray& values) {

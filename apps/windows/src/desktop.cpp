@@ -148,9 +148,9 @@ JsonObject app_info(bool headless, bool debug) {
     GetUserDefaultLocaleName(locale, std::size(locale));
     BOOL animations = TRUE;
     SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animations, 0);
-    const auto capabilities = headless ? array({str(L"legacy-import")}) :
+    const auto capabilities = headless ? array({str(L"legacy-import"), str(L"store-cas")}) :
         array({str(L"tray"), str(L"widgets"), str(L"notifications"), str(L"schedule-notifications"),
-               str(L"file-save"), str(L"file-pick"), str(L"legacy-import")});
+               str(L"file-save"), str(L"file-pick"), str(L"legacy-import"), str(L"store-cas")});
     return object({{L"platform", str(headless ? L"headless" : L"windows")}, {L"osVersion", str(os)},
                    {L"appVersion", str(ATLAS_VERSION)}, {L"build", str(ATLAS_BUILD)},
                    {L"locale", str(locale)}, {L"colorScheme", str(system_dark() ? L"dark" : L"light")},
@@ -379,6 +379,8 @@ void Tray::publish(const JsonObject& snapshot) {
         course.GetNamedString(L"place");
     }
     has_schedule_ = snapshot.GetNamedValue(L"termStart", nil()).ValueType() == JsonValueType::String;
+    const auto through = snapshot.GetNamedValue(L"coveredThrough", nil());
+    covered_through_ = through.ValueType() == JsonValueType::Null ? L"" : std::wstring(through.GetString());
     sessions_ = sessions;
     refresh();
 }
@@ -393,6 +395,10 @@ void Tray::tip(std::wstring_view text) const {
 void Tray::refresh() {
     if (!added_) return;
     const auto now = shanghai_now();
+    if (tray_coverage_expired(covered_through_, now)) {
+        tip(L"打开 SuperJLU 更新课表");
+        return;
+    }
     for (const auto& item : sessions_) {
         const auto course = item.GetObject();
         const auto start = std::wstring(course.GetNamedString(L"start"));

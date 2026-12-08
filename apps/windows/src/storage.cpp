@@ -1,6 +1,7 @@
 #include "storage.h"
 
 #include <bcrypt.h>
+#include <objbase.h>
 #include <wincred.h>
 
 #include <algorithm>
@@ -28,7 +29,7 @@ using Credential = std::unique_ptr<CREDENTIALW, decltype(&CredFree)>;
 Credential credential_at(const std::wstring& target) {
     PCREDENTIALW raw = nullptr;
     if (!CredReadW(target.c_str(), CRED_TYPE_GENERIC, 0, &raw) && GetLastError() != ERROR_NOT_FOUND)
-        check_win(false, L"crypto", L"读取 Windows 凭据失败");
+        check_win(false, L"io", L"读取 Windows 凭据失败");
     return Credential(raw, CredFree);
 }
 
@@ -201,7 +202,32 @@ Storage::Storage(fs::path root, fs::path legacy, std::wstring service, std::wstr
       legacy_key_service_(std::move(legacy_key_service)) {}
 
 namespace {
-constexpr std::wstring_view core_state = L"core_state";
+// Revision, writer PID and presence are authenticated as part of the record's AAD.
+constexpr std::string_view version_magic = "SJW1";
+constexpr size_t header_size = version_magic.size() + sizeof(uint64_t) + sizeof(DWORD) + 1;
+constexpr std::wstring_view reset_file = L"storage-reset.pending";
+
+std::optional<std::wstring> record_name(const fs::path& path) {
+    const auto stem = path.stem().wstring();
+    if (path.extension() == L".enc" && stem.starts_with(L"v-") && valid_name(std::wstring_view(stem).substr(2)))
+        return stem.substr(2);
+    return std::nullopt;
+}
+
+std::vector<fs::path> encrypted_files(const fs::path& directory) {
+    std::vector<fs::path> paths;
+    if (fs::exists(directory)) {
+        for (const auto& entry : fs::directory_iterator(directory)) {
+            if (record_name(entry.path()) && entry.is_regular_file()) paths.push_back(entry.path());
+        }
+    }
+    return paths;
+}
+
+std::string record_aad(std::wstring_view name, std::span<const BYTE> header) {
+    return winrt::to_string(name) + ":" + winrt::to_string(base64(header));
+}
+
 
 class StorageLock {
 public:
@@ -218,18 +244,63 @@ private:
 };
 }  // namespace
 
-const Key& Storage::master_key(bool create) {
-    if (key_) return *key_;
-    const StorageLock lock(L"Local\\" + service_ + L".StorageKey");
-    key_ = read_credential(service_);
-    if (!key_) {
-        require(create, L"crypto", L"找不到 Windows 凭据中的主密钥");
-        Key key{};
-        random_bytes(key);
-        write_credential(service_, key);
-        key_ = key;
+StoreChanges::StoreChanges(const fs::path& root)
+    : directory_(root / L"store"), signal_(CreateEventW(nullptr, TRUE, FALSE, nullptr)) {
+    check_win(static_cast<bool>(signal_), L"io", L"创建存档变化事件失败");
+    fs::create_directories(directory_);
+    directory_handle_.attach(CreateFileW(directory_.c_str(), FILE_LIST_DIRECTORY,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, nullptr));
+    check_win(static_cast<bool>(directory_handle_), L"io", L"监视存档目录失败");
+    change_.hEvent = signal_.get();
+    watch();
+}
+
+StoreChanges::~StoreChanges() {
+    CancelIoEx(directory_handle_.get(), &change_);
+    DWORD ignored = 0;
+    GetOverlappedResult(directory_handle_.get(), &change_, &ignored, TRUE);
+}
+
+void StoreChanges::watch() {
+    ResetEvent(signal_.get());
+    check_win(ReadDirectoryChangesW(directory_handle_.get(), notices_.data(),
+        static_cast<DWORD>(notices_.size()), FALSE, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE,
+        nullptr, &change_, nullptr), L"io", L"读取存档变化失败");
+}
+
+std::set<std::wstring> StoreChanges::take() {
+    DWORD size = 0;
+    check_win(GetOverlappedResult(directory_handle_.get(), &change_, &size, FALSE), L"io", L"读取存档变化失败");
+    std::set<std::wstring> names;
+    if (!size) {
+        for (const auto& file : encrypted_files(directory_)) names.insert(record_name(file).value());
+    } else {
+        for (DWORD at = 0;;) {
+            const auto& change = *reinterpret_cast<const FILE_NOTIFY_INFORMATION*>(notices_.data() + at);
+            if (change.Action == FILE_ACTION_ADDED || change.Action == FILE_ACTION_RENAMED_NEW_NAME ||
+                change.Action == FILE_ACTION_MODIFIED) {
+                const auto name = record_name(std::wstring_view(change.FileName, change.FileNameLength / sizeof(wchar_t)));
+                if (name) names.insert(*name);
+            }
+            if (!change.NextEntryOffset) break;
+            at += change.NextEntryOffset;
+        }
     }
-    return *key_;
+    watch();
+    return names;
+}
+
+std::wstring Storage::lock_name() const {
+    return L"Local\\" + service_ + L".Storage";
+}
+
+Key Storage::master_key() const {
+    if (auto key = read_credential(service_)) return *key;
+    Key key{};
+    random_bytes(key);
+    write_credential(service_, key);
+    return key;
 }
 
 fs::path Storage::record(std::wstring_view name, bool secret) const {
@@ -239,84 +310,181 @@ fs::path Storage::record(std::wstring_view name, bool secret) const {
            (L"v-" + std::wstring(name) + (secret ? L".enc" : L".json"));
 }
 
-winrt::file_handle Storage::open_core() const {
-    const auto file = record(core_state, true);
-    winrt::file_handle handle(CreateFileW(file.c_str(), GENERIC_READ,
-        FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
-    if (!handle && (GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND))
-        return {};
-    check_win(static_cast<bool>(handle), L"io", L"打开核心存档失败");
-    return handle;
+StoreRecord Storage::read_record(std::wstring_view name, const std::optional<Key>& key) const {
+    const auto data = read_file(record(name, true));
+    if (!data) return {};
+    require(key.has_value(), L"crypto", L"找不到 Windows 凭据中的主密钥");
+    StoreRecord result{nil(), 1, 0, true};
+    const auto bytes = std::span<const BYTE>(*data);
+    auto encrypted = bytes;
+    auto aad = winrt::to_string(name);
+    if (bytes.size() >= header_size && std::equal(version_magic.begin(), version_magic.end(), bytes.begin())) {
+        const auto header = bytes.first(header_size);
+        std::memcpy(&result.revision, header.data() + version_magic.size(), sizeof(result.revision));
+        std::memcpy(&result.writer, header.data() + version_magic.size() + sizeof(result.revision), sizeof(result.writer));
+        result.present = header.back() != 0;
+        require(result.revision > 0 && result.revision <= max_store_revision && header.back() <= 1,
+                L"crypto", L"存档修订头无效");
+        aad = record_aad(name, header);
+        encrypted = bytes.subspan(header_size);
+    }
+    const auto plain = decrypt(*key, aad, encrypted);
+    JsonValue value{nullptr};
+    require(JsonValue::TryParse(winrt::to_hstring(std::string_view(
+                reinterpret_cast<const char*>(plain.data()), plain.size())), value),
+            L"crypto", L"加密存档不是有效 JSON");
+    if (result.present) result.value = value;
+    return result;
 }
 
-Storage::Revision Storage::revision(HANDLE file) {
-    if (!file || file == INVALID_HANDLE_VALUE) return {};
-    BY_HANDLE_FILE_INFORMATION info{};
-    check_win(GetFileInformationByHandle(file, &info), L"io", L"读取核心存档版本失败");
-    return {info.dwVolumeSerialNumber, (uint64_t(info.nFileIndexHigh) << 32) | info.nFileIndexLow,
-        (uint64_t(info.ftLastWriteTime.dwHighDateTime) << 32) | info.ftLastWriteTime.dwLowDateTime};
-}
-
-bool Storage::core_changed() const {
-    return core_revision_ && revision(open_core().get()) != *core_revision_;
+StoreRecord Storage::get_versioned(std::wstring_view name) const {
+    const StorageLock lock(lock_name());
+    return read_record(name, read_credential(service_));
 }
 
 IJsonValue Storage::get(std::wstring_view name, bool secret) {
-    std::optional<Bytes> data;
-    if (secret && name == core_state) {
-        const auto file = open_core();
-        core_revision_ = revision(file.get());
-        if (file) data = read_handle(file.get());
-    } else {
-        data = read_file(record(name, secret));
-    }
-    if (!data) return nil();
-    const auto plain = secret ? decrypt(master_key(false), winrt::to_string(name), *data) : *data;
-    return parse(std::string(plain.begin(), plain.end()));
+    if (secret) return get_versioned(name).value;
+    const auto data = read_file(record(name, false));
+    return data ? parse(std::string(data->begin(), data->end())) : nil();
+}
+
+std::optional<uint64_t> Storage::commit(std::wstring_view name, std::optional<uint64_t> expected,
+                                        const IJsonValue& value, bool present) {
+    const StorageLock lock(lock_name());
+    const auto current_key = read_credential(service_);
+    const auto current = read_record(name, current_key);
+    if (expected && *expected != current.revision) return std::nullopt;
+    require(current.revision < max_store_revision, L"io", L"存档修订号已经用尽");
+    const auto revision = current.revision + 1;
+    const auto writer = GetCurrentProcessId();
+    Bytes data(version_magic.begin(), version_magic.end());
+    const auto* rev_bytes = reinterpret_cast<const BYTE*>(&revision);
+    data.insert(data.end(), rev_bytes, rev_bytes + sizeof(revision));
+    const auto* pid_bytes = reinterpret_cast<const BYTE*>(&writer);
+    data.insert(data.end(), pid_bytes, pid_bytes + sizeof(writer));
+    data.push_back(present ? 1 : 0);
+    const auto plain = utf8(value);
+    const auto key = current_key ? *current_key : master_key();
+    const auto encrypted = encrypt(key, random_nonce(), record_aad(name, data),
+        {reinterpret_cast<const BYTE*>(plain.data()), plain.size()});
+    data.insert(data.end(), encrypted.begin(), encrypted.end());
+    atomic_write(record(name, true), data);
+    if (name == L"core_state" && value.ValueType() == JsonValueType::Object &&
+        value.GetObject().GetNamedValue(L"storageReset", nil()).ValueType() == JsonValueType::Object)
+        fs::remove(root_ / reset_file);
+    return revision;
 }
 
 void Storage::set(std::wstring_view name, const IJsonValue& value, bool secret) {
-    const auto path = record(name, secret);
-    const auto plain = utf8(value);
-    if (secret) {
-        std::optional<StorageLock> commit;
-        if (name == core_state) {
-            commit.emplace(L"Local\\" + service_ + L".CoreCommit");
-            require(!core_changed(), L"io", L"存档已被另一进程修改，请重新加载后再保存");
-        }
-        const auto bytes = std::span(reinterpret_cast<const BYTE*>(plain.data()), plain.size());
-        atomic_write(path, encrypt(master_key(true), random_nonce(), winrt::to_string(name), bytes));
-        if (commit) core_revision_ = revision(open_core().get());
-    } else {
-        atomic_write(path, plain);
-    }
+    if (secret) commit(name, std::nullopt, value, true);
+    else atomic_write(record(name, false), utf8(value));
 }
 
 void Storage::remove(std::wstring_view name) {
-    std::optional<StorageLock> commit;
-    if (name == core_state) {
-        commit.emplace(L"Local\\" + service_ + L".CoreCommit");
-        require(!core_changed(), L"io", L"存档已被另一进程修改，请重新加载后再删除");
-    }
-    fs::remove(record(name, true));
-    if (commit) core_revision_ = Revision{};
+    commit(name, std::nullopt, nil(), false);
+}
+
+std::optional<uint64_t> Storage::compare_and_set(std::wstring_view name, uint64_t revision, const IJsonValue& value) {
+    return commit(name, revision, value, true);
 }
 
 JsonArray Storage::list() const {
+    const StorageLock lock(lock_name());
     std::vector<std::wstring> names;
-    const auto dir = root_ / L"store";
-    if (fs::exists(dir)) {
-        for (const auto& entry : fs::directory_iterator(dir)) {
-            const auto stem = entry.path().stem().wstring();
-            if (entry.is_regular_file() && entry.path().extension() == L".enc" &&
-                stem.starts_with(L"v-") && valid_name(std::wstring_view(stem).substr(2)))
-                names.push_back(stem.substr(2));
-        }
+    const auto key = read_credential(service_);
+    for (const auto& file : encrypted_files(root_ / L"store")) {
+        const auto name = record_name(file).value();
+        if (read_record(name, key).present) names.push_back(name);
     }
     std::sort(names.begin(), names.end());
     JsonArray result;
     for (const auto& name : names) result.Append(str(name));
     return result;
+}
+
+bool Storage::written_externally(std::wstring_view name) const {
+    const auto path = record(name, true);
+    winrt::file_handle file(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (!file) {
+        check_win(GetLastError() == ERROR_FILE_NOT_FOUND, L"io", L"打开变更存档失败");
+        return false;
+    }
+    std::array<BYTE, header_size> header{};
+    DWORD size = 0;
+    check_win(ReadFile(file.get(), header.data(), static_cast<DWORD>(header.size()), &size, nullptr),
+              L"io", L"读取存档修订头失败");
+    if (size != header.size() || !std::equal(version_magic.begin(), version_magic.end(), header.begin()))
+        return true;
+    DWORD writer = 0;
+    std::memcpy(&writer, header.data() + version_magic.size() + sizeof(uint64_t), sizeof(writer));
+    return writer != GetCurrentProcessId();
+}
+
+IJsonValue Storage::get_cache(std::wstring_view name) const {
+    const StorageLock lock(lock_name());
+    return read_record(name, read_credential(service_)).value;
+}
+
+void Storage::set_cache(std::wstring_view name, const IJsonValue& value) {
+    const StorageLock lock(lock_name());
+    const auto plain = utf8(value);
+    atomic_write(record(name, true), encrypt(master_key(), random_nonce(), winrt::to_string(name),
+        {reinterpret_cast<const BYTE*>(plain.data()), plain.size()}));
+}
+
+void Storage::recover() {
+    const StorageLock lock(lock_name());
+    const auto active = encrypted_files(root_ / L"store");
+    const auto cached = encrypted_files(root_ / L"tray/store");
+    if (active.empty() && cached.empty()) return;
+    std::string_view reason;
+    std::optional<Key> key;
+    bool replace_key = false;
+    try {
+        key = read_credential(service_);
+    } catch (const HostError& error) {
+        if (std::wstring_view(error.code) != L"crypto") throw;
+        replace_key = true;
+        reason = "corrupt";
+    }
+    if (!replace_key) {
+        if (!key) reason = "key-missing";
+        else try {
+            for (const auto& file : active) read_record(record_name(file).value(), key);
+        } catch (const HostError& error) {
+            if (std::wstring_view(error.code) != L"crypto") throw;
+            reason = "corrupt";
+        }
+    }
+    if (reason.empty()) return;
+
+    GUID id{};
+    winrt::check_hresult(CoCreateGuid(&id));
+    wchar_t guid[40]{};
+    StringFromGUID2(id, guid, static_cast<int>(std::size(guid)));
+    const auto quarantine = root_ / L"storage-quarantine" / guid;
+    const auto move = [&](const std::vector<fs::path>& files) {
+        for (const auto& file : files) {
+            const auto target = quarantine / file.lexically_relative(root_);
+            fs::create_directories(target.parent_path());
+            check_win(MoveFileExW(file.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH), L"io", L"隔离旧密文失败");
+        }
+    };
+    atomic_write(root_ / reset_file, reason);
+    move(active);
+    move(cached);
+    if (replace_key) {
+        Key replacement{};
+        random_bytes(replacement);
+        write_credential(service_, replacement);
+    }
+}
+
+std::optional<std::wstring> Storage::pending_reset() const {
+    const auto data = read_file(root_ / reset_file);
+    if (!data) return std::nullopt;
+    return std::wstring(data->begin(), data->end());
 }
 
 JsonArray Storage::list_legacy() const {

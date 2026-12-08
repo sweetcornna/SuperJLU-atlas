@@ -64,10 +64,16 @@ async function run() {
     check(['tray', 'notifications', 'schedule-notifications', 'file-save', 'file-pick', 'legacy-import']
       .every(item => info.capabilities.includes(item)), '能力声明不完整');
     check(info.capabilities.includes('widgets'), '托盘需要启用课表快照发布');
+    check(info.capabilities.includes('store-cas'), '缺少 store-cas 能力');
   });
   await test('ui.setChrome', () => call('ui.setChrome', {
     colorScheme: info?.colorScheme ?? 'light', background: info?.colorScheme === 'dark' ? '#262624' : '#faf9f5'
   }));
+  await test('ui.failed removes the startup mask', async () => {
+    check(await call('test.maskVisible'), '启动时遮罩不可见');
+    await call('ui.failed', 'init', 'io');
+    check(!await call('test.maskVisible'), '失败页仍被启动遮罩挡住');
+  });
   await test('ui.ready', () => call('ui.ready'));
   await test('HostEvent', async () => {
     for (let tick = 0; tick < 20 && !events.some(event => event.type === 'network'); ++tick) await wait(25);
@@ -120,6 +126,20 @@ async function run() {
     await call('store.delete', 'con');
     check(await call('store.get', 'con') === null, '删除后依然有值');
     await errorCode('denied', 'store.get', '../invalid');
+  });
+  await test('store-cas revisions survive deletion and reject stale writes', async () => {
+    const name = 'cas-test';
+    const get = () => call('store.getVersioned', name);
+    const cas = (rev, value) => call('store.compareAndSet', name, rev, value);
+    check((await get()).rev === 0 && (await get()).value === null, '初始修订号应为 0');
+    check(await cas(0, { count: 1 }) === 1, '首次 CAS 应返回 1');
+    check(await cas(0, { count: 99 }) === null && (await get()).value.count === 1, '旧写入覆盖了新版本');
+    await call('store.set', name, { count: 2 });
+    check((await get()).rev === 2, 'set 未递增修订号');
+    await call('store.delete', name);
+    check((await get()).rev === 3 && (await get()).value === null, '删除丢失修订号');
+    check(!(await call('store.list')).includes(name), '已删除的记录出现在列表');
+    check(await cas(1, { count: 99 }) === null && await cas(3, { count: 3 }) === 4, '删除导致 ABA');
   });
   await test('prefs.get / set', async () => {
     await call('prefs.set', 'theme', false);

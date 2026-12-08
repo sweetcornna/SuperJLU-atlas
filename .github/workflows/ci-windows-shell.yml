@@ -1,6 +1,7 @@
 name: Windows Shell
 on:
   workflow_call:
+  workflow_dispatch:
 
 jobs:
   smoke:
@@ -45,7 +46,7 @@ jobs:
       - name: Run WebView2 bridge and official core CLI/MCP
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: python apps/windows/tests/smoke.py build/windows-debug-bridge/Release/superjlu.exe build/windows-evidence
-      - name: Sign in and synchronize against the school simulator
+      - name: Sign in, synchronize and inspect all seven pages in WebView2
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: node apps/windows/tests/acceptance.mjs build/windows-debug-bridge/Release/superjlu.exe build/windows-evidence
       - name: Migrate real v1 data and verify shared storage and tray renewal
@@ -61,7 +62,10 @@ jobs:
             build/windows-evidence/**/testpage.png
             build/windows-evidence/**/self-test.json
             build/windows-evidence/**/error.txt
-            build/windows-evidence/real-schedule.png
+            build/windows-evidence/**/startup-failed.log
+            build/windows-evidence/shots/*.png
+            build/windows-evidence/failure-*.json
+            build/windows-evidence/simulator-samples.json
             build/windows-evidence/simulator.json
           if-no-files-found: warn
 

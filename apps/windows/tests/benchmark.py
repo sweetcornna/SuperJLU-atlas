@@ -1,5 +1,6 @@
 """Compare the old shell, Atlas and the official v1 plus an isolated Edge window."""
 import ctypes
+from contextlib import contextmanager
 from ctypes import wintypes
 import json
 import os
@@ -224,6 +225,24 @@ def aggregate(rows):
     }
 
 
+@contextmanager
+def isolated_data(scratch):
+    # The pre-v1.3 binary reads JLUT1 records. Give it its own Atlas data between rounds.
+    current = scratch / "current-data"
+    old = scratch / "old-data"
+    if root.exists():
+        root.rename(current)
+    try:
+        if old.exists():
+            old.rename(root)
+        yield
+    finally:
+        if root.exists():
+            root.rename(old)
+        if current.exists():
+            current.rename(root)
+
+
 def main(v1, old, atlas, output, old_msix=None, atlas_msix=None):
     programs = {name: Path(path).resolve() for name, path in [("v1_edge", v1), ("old_shell", old), ("atlas", atlas)]}
     rows = {name: [] for name in [*programs, "atlas_flags", "atlas_fresh_profile"]}
@@ -238,7 +257,8 @@ def main(v1, old, atlas, output, old_msix=None, atlas_msix=None):
             try:
                 for index in range(5):
                     rows["v1_edge"].append(v1_run(programs["v1_edge"], scratch / f"v1-{index}"))
-                    rows["old_shell"].append(atlas_run(programs["old_shell"], scratch / "old"))
+                    with isolated_data(scratch):
+                        rows["old_shell"].append(atlas_run(programs["old_shell"], scratch / "old"))
                     rows["atlas"].append(atlas_run(programs["atlas"], scratch / "atlas", stages=True))
                     rows["atlas_flags"].append(atlas_run(trial, scratch / "trial", trial_flags, stages=True))
                     rows["atlas_fresh_profile"].append(atlas_run(programs["atlas"], scratch / f"fresh-{index}", stages=True))
