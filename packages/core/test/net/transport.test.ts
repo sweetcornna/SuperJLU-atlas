@@ -194,3 +194,11 @@ test('REV1-13 every allowed host rejects cookie domains above its registrable bo
     }
   }
 });
+
+test('R3W-8：每一跳都把 maxBytes 交给宿主，并继续检查宿主返回的正文', async () => {
+  const { calls, transport, jar } = stub(req => req.url.endsWith('/start')
+    ? { status: 302, headers: [['location', '/end']] } : { status: 200, body: '123' });
+  await transport.request(jar, 'direct', 'GET', iedu + '/start', { maxBytes: 3 });
+  assert.deepEqual(calls.map(call => call.maxBytes), [3, 3]);
+  await assert.rejects(transport.request(jar, 'direct', 'GET', iedu + '/end', { maxBytes: 2 }), NetworkError);
+});
