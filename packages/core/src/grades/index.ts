@@ -104,13 +104,10 @@ export function createGradeRules(config?: NewGpaRule) {
     if (rule === 'jlu-2016') return legacyPoint(grade.scoreText.trim());
     if (grade.passFail) return null;
     if (rule === 'reported') return grade.reportedPoint ?? pointOf(grade, cohortRule(cohort), cohort);
-    if (rule === 'jlu-new' && !enabled) return null;
+    if (!enabled) return null;
     const label = scoreLabel(grade.scoreText);
-    if (rule === 'jlu-new') {
-      if (Object.hasOwnProperty.call(config?.levels ?? {}, label)) return config!.levels![label]!;
-      return grade.score === null ? null : table?.find(([minimum]) => grade.score! >= minimum)?.[1] ?? null;
-    }
-
+    if (Object.hasOwnProperty.call(config?.levels ?? {}, label)) return config!.levels![label]!;
+    return grade.score === null ? null : table?.find(([minimum]) => grade.score! >= minimum)?.[1] ?? null;
   }
   return { info, effective, pointOf };
 }

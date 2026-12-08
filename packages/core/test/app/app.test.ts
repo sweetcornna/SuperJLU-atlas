@@ -1,5 +1,8 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
+import type { CoreDependencies } from '../../src/app.ts';
+import { SessionExpiredError } from '../../src/internal.ts';
+import type { Site } from '../../src/internal.ts';
 import { createSuperJLU } from '../../src/index.ts';
 import { makeGrades, restoreSchemes } from '../../src/grades/index.ts';
 import { normalizePlan } from '../../src/jwxt/plan.ts';
@@ -90,4 +93,160 @@ test('REV3-8：培养方案补全旧成绩性质，兼容两种完整课程键',
   await app.init();
   assert.equal(app.state.get().grades[0]?.nature, '必修');
   for (const scheme of ['v1', 'atlas', 'scholarship']) assert.equal(app.grades.compute({ scheme }).courses, 1);
+});
+
+const base64 = (text: string) => Buffer.from(text).toString('base64');
+const personalSlot = { name: '我的课', teacher: '', place: '个人地点', weekday: 1 as const, periods: [5, 5] as [number, number], weeks: [1] };
+
+function fakeLogin(school: ReturnType<typeof makeSchool>, restored?: string): NonNullable<CoreDependencies['createNetwork']> {
+  return () => {
+    let username = restored;
+    const logout = async () => { username = undefined; };
+    const auth = {
+      async start(value: string) { username = value; return { step: 'success' as const, username: value }; },
+      async sendCode() { return { step: 'idle' as const }; },
+      async verify() { return { step: 'idle' as const }; },
+      cancel() {}, logout, async forgetAccount() {}, async check() { return 'ok' as const; },
+    };
+    return { auth, vpn: auth, client: school.client, async restore() {}, username: () => username,
+      session: () => ({ jwxt: username ? 'ok' : 'none', vpn: 'none', checkedAt: null }),
+      savedAccounts: () => [], async setRoute() {} };
+  };
+}
+
+test('REV3-1：切换账号和重启后，各账号仍有原个人资料', async () => {
+  const { host, values } = makeHost();
+  const school = makeSchool();
+  const opts = { dependencies: { createNetwork: fakeLogin(school) } };
+  const imported = makeGrades([{ name: 'A 的课', term: 'T', scoreText: '85', credit: 2 }]);
+  values.set('core_state', { ...blankSaved(), account: { username: 'A' }, term: 'T', termStart: '2026-09-07',
+    imported: { name: 'a.csv', notes: [], grades: imported }, gradeSource: 'import' });
+  const app = createSuperJLU(host, opts);
+  await app.schedule.overlay({ op: 'add', slot: personalSlot });
+  await app.grades.saveScheme({ name: 'A 的方案', base: null, selected: [imported[0]!.key] });
+  await app.auth.start('B', '', false);
+  assert.deepEqual([app.state.get().importedFile, app.state.get().slots.length, app.state.get().calendar], [undefined, 0, null]);
+  await app.grades.importFile('b.csv', base64('课程,成绩,学分\nB 的课,95,2'));
+  const restarted = createSuperJLU(host, opts);
+  await restarted.auth.start('A', '', false);
+  assert.equal(restarted.state.get().importedFile, 'a.csv');
+  assert.equal(restarted.state.get().calendar?.termStart, '2026-09-07');
+  assert.equal(restarted.state.get().slots[0]?.name, '我的课');
+  assert.equal(restarted.grades.compute({ scheme: 'A 的方案' }).courses, 1);
+  await restarted.auth.logout();
+  assert.deepEqual([restarted.state.get().importedFile, restarted.state.get().slots.length], [undefined, 0]);
+  await restarted.auth.start('B', '', false);
+  assert.equal(restarted.state.get().importedFile, 'b.csv');
+});
+
+test('REV3-3：手填日期只覆盖当前学期，切回后仍能恢复', async () => {
+  const { host } = makeHost();
+  const school = makeSchool();
+  const app = createSuperJLU(host, { client: school.client });
+  await app.sync.all();
+  await app.schedule.setTermStart('2026-09-14');
+  school.responses.dqxnxq = [{ DM: '2026-2027-2' }];
+  school.responses.cxxljc = [{ XQKSRQ: '2027-03-01', ZZC: 20 }];
+  await app.sync.all();
+  assert.equal(app.schedule.week(1)[0]?.date, '2027-03-01');
+  school.responses.dqxnxq = [{ DM: '2026-2027-1' }];
+  school.responses.cxxljc = [{ XQKSRQ: '2026-09-07', ZZC: 20 }];
+  await app.sync.all();
+  assert.equal(app.schedule.week(1)[0]?.date, '2026-09-14');
+});
+
+test('REV3-4：新一轮全量同步发布同学期的课表、校历和调课', async () => {
+  const { host } = makeHost();
+  const school = makeSchool();
+  const emap = school.client.emap.bind(school.client);
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  school.client.emap = async (app, path, form) => {
+    if (path.endsWith('/cxxszhxqkb.do') && form?.XNXQDM === '2026-2027-1') {
+      entered.resolve();
+      await release.promise;
+    }
+    return emap(app, path, form);
+  };
+  const app = createSuperJLU(host, { client: school.client });
+  const old = app.sync.module('schedule');
+  await entered.promise;
+  school.responses.dqxnxq = [{ DM: '2026-2027-2' }];
+  school.responses.cxxljc = [{ XQKSRQ: '2027-03-01', ZZC: 20 }];
+  const calendar = Promise.withResolvers<void>();
+  school.client.emap = async (app, path, form) => {
+    const result = await emap(app, path, form);
+    if (path.endsWith('/cxxljc.do')) calendar.resolve();
+    return result;
+  };
+  const full = app.sync.all();
+  await calendar.promise;
+  release.resolve();
+  assert.equal((await old).status, 'stale');
+  const statuses = await full;
+  assert.deepEqual([statuses.schedule.status, statuses.calendar.status, statuses.adjustments.status], ['ok', 'ok', 'ok']);
+  assert.equal(app.state.get().calendar?.termId, '2026-2027-2');
+  assert.equal(app.schedule.week(1)[0]?.date, '2027-03-01');
+});
+
+test('REV3-14：节流写入失败，暂停仍能持久化已读状态', async () => {
+  const { host, values, emit } = makeHost();
+  const item = { id: 'n', title: '通知', source: 'oa' as const, dept: '', publishedAt: null, pinned: false, url: '', read: false, matched: [] };
+  values.set('core_state', { ...blankSaved(), notices: [item] });
+  const app = createSuperJLU(host);
+  await app.init();
+  const set = host.store.set;
+  const first = Promise.withResolvers<void>(), second = Promise.withResolvers<void>();
+  let attempts = 0;
+  host.store.set = async (name, value) => {
+    if (name !== 'core_state') return set(name, value);
+    if (++attempts === 1) {
+      first.resolve();
+      throw new Error('磁盘暂不可写');
+    }
+    await set(name, value);
+    second.resolve();
+  };
+  app.notices.markRead('n');
+  await first.promise;
+  emit({ type: 'pause' });
+  await Promise.race([second.promise, new Promise(resolve => setImmediate(resolve))]);
+  const restarted = createSuperJLU(host);
+  await restarted.init();
+  assert.equal(restarted.state.get().notices[0]?.read, true);
+});
+
+test('REV1-2：OA 和学院会话过期只标记通知同步，教务和 VPN 分别更新', async () => {
+  const { host } = makeHost();
+  const school = makeSchool();
+  let site: Site = 'oa';
+  const app = createSuperJLU(host, { dependencies: {
+    createNetwork: fakeLogin(school, 'A'),
+    createNoticesModule: () => ({
+      async refresh() { throw new SessionExpiredError(site); },
+      search: () => [], detail: async () => { throw new Error(); }, image: async () => { throw new Error(); },
+      markRead() {}, subscribe: async () => { throw new Error(); }, async unsubscribe() {}, channels: () => [],
+    }),
+  } });
+  for (const value of ['oa', 'college', 'vpn', 'jwxt'] as const) {
+    site = value;
+    const result = await app.sync.module('notices');
+    assert.equal(result.status === 'error' && result.error.code, 'session-expired');
+    assert.equal(app.state.get().session.jwxt, value === 'jwxt' ? 'expired' : 'ok');
+    assert.equal(app.state.get().session.vpn, value === 'vpn' || value === 'jwxt' ? 'expired' : 'none');
+  }
+});
+
+test('REV3-17/19：下午的快照保留早课，演示不会取消真实提醒', async () => {
+  const { host, record } = makeHost();
+  const school = makeSchool();
+  const app = createSuperJLU(host, { client: school.client, now: () => new Date('2026-09-07T05:00:00Z') });
+  await app.sync.all();
+  await app.schedule.overlay({ op: 'add', slot: personalSlot });
+  await app.settings.set('classReminderMinutes', 15);
+  await app.widgets.publish();
+  assert.deepEqual(record.widgets.at(-1)?.sessions.slice(0, 2).map(item => item.title), ['数学', '我的课']);
+  const count = record.notifications.length;
+  await app.demo.enter();
+  assert.equal(record.notifications.length, count);
+  assert.equal(record.notifications.at(-1)?.[0]?.title, '我的课');
 });
