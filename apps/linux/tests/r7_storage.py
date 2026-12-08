@@ -65,6 +65,10 @@ def resume_seen():
                 data = line()
             reply = result(spawn(profile, 'clearAll'))
             assert reply['errorCode'] == 7 and blocked.exists(), reply
+            binding = ConfigParser()
+            root = blocked.parent
+            binding.read(root / '.store-clearing')
+            pending_generation = binding['Store']['generation']
             # Drain the intent and active-directory events before allowing a same-generation resume.
             assert json.loads(line())['type'] == 'storeChanged'
             observer.stdin.write(b'drain\n')
@@ -72,6 +76,8 @@ def resume_seen():
                 pass
             blocked.chmod(0o700)
             call(profile, 'clearAll')
+            binding.read(root / '.store-profile')
+            assert binding['Store']['generation'] == pending_generation
             assert json.loads(line()) == {'type': 'storeChanged', 'names': ['core_state']}
         finally:
             if blocked.exists():
@@ -178,10 +184,11 @@ if __name__ == '__main__':
     checks = {'3': bad_metadata, '4': resume_seen, '6': expired_archive, '9': high_water_checksum, '10': interrupted_cleanup}
     failed = []
     for issue in sys.argv[3:] or checks:
+        label = {'9': 'S9 checksum', '10': 'S10 process interruption'}.get(issue, f'R7L-{issue}')
         try:
             checks[issue]()
-            print(f'R7L-{issue} passed', flush=True)
+            print(f'{label} passed', flush=True)
         except AssertionError as error:
-            failed.append(issue)
-            print(f'R7L-{issue} failed: {error}', flush=True)
+            failed.append(label)
+            print(f'{label} failed: {error}', flush=True)
     assert not failed, failed

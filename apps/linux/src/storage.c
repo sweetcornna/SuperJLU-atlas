@@ -486,9 +486,13 @@ static void watch_generation(StorageWatch *watch)
     g_key_file_load_from_file(file, path, G_KEY_FILE_NONE, NULL);
     gint64 generation = g_key_file_get_int64(file, "Store", "generation", NULL);
     g_autofree char *intent = g_build_filename(root, CLEAR_INTENT, NULL);
-    gboolean clearing = g_file_test(intent, G_FILE_TEST_EXISTS) ||
-        g_key_file_get_boolean(file, "Store", "clear", NULL) ||
-        g_key_file_has_key(file, "Store", "prune", NULL);
+    g_autoptr(GKeyFile) clearing_intent = g_key_file_new();
+    gboolean clearing = g_key_file_load_from_file(clearing_intent, intent, G_KEY_FILE_NONE, NULL);
+    if (clearing)
+        generation = g_key_file_get_int64(clearing_intent, "Store", "generation", NULL);
+    else
+        clearing = g_key_file_get_boolean(file, "Store", "clear", NULL) ||
+            g_key_file_has_key(file, "Store", "prune", NULL);
     if (generation != watch->generation || clearing != watch->clearing) {
         watch->generation = generation;
         watch->clearing = clearing;
