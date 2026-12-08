@@ -21,18 +21,24 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             meson ninja-build libgtk-4-dev libwebkitgtk-6.0-dev libsoup-3.0-dev libsecret-1-dev \
             libjson-glib-dev libgnutls28-dev glib-networking gnome-keyring python3-keyring \
-            python3-cryptography python3-gi xvfb xauth x11-utils imagemagick fonts-noto-cjk \
+            python3-cryptography python3-gi xvfb xauth x11-utils xdotool imagemagick fonts-noto-cjk \
             desktop-file-utils appstream rpm squashfs-tools librsvg2-common flatpak flatpak-builder
       - name: Build and verify native bridge
         run: |
+          mkdir -p packages/ui/dist packages/core/dist
+          touch packages/ui/dist/linux-ci-sentinel
+          printf 'independent core build\n' > packages/core/dist/core.iife.js
           meson setup build-linux-test apps/linux -Ddebug_bridge=true
           meson compile -C build-linux-test
           meson test -C build-linux-test --print-errorlogs
-          # Ubuntu's AppArmor policy blocks bubblewrap on the hosted test runner.
-          # Only this synthetic test instance receives the WebKit override.
-          WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 apps/linux/tests/run.sh build-linux-test/superjlu linux-test-results
-          WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 apps/linux/tests/run.sh \
-            build-linux-test/superjlu linux-test-results/online online
+          sed "s@^profile superjlu /usr/bin/superjlu @profile superjlu-ci $(realpath build-linux-test/superjlu) @" \
+            apps/linux/packaging/apparmor > "$RUNNER_TEMP/superjlu-ci.profile"
+          sudo apparmor_parser -r -T "$RUNNER_TEMP/superjlu-ci.profile"
+          trap 'sudo apparmor_parser -R "$RUNNER_TEMP/superjlu-ci.profile"' EXIT
+          apps/linux/tests/run.sh build-linux-test/superjlu linux-test-results
+          apps/linux/tests/run.sh build-linux-test/superjlu linux-test-results/online online
+          test -f packages/ui/dist/linux-ci-sentinel
+          grep -qx 'independent core build' packages/core/dist/core.iife.js
       - name: Build Linux packages and measure the release shell
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
@@ -50,16 +56,40 @@ jobs:
             APPIMAGE_RUNTIME="$RUNNER_TEMP/superjlu-appimage/runtime" \
             apps/linux/packaging/build.sh build-linux-release linux-packages
           env APPIMAGE_EXTRACT_AND_RUN=1 linux-packages/SuperJLU-*.AppImage --version
-          WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 apps/linux/tests/run.sh \
-            build-linux-release/superjlu linux-test-results measure
+          sudo dpkg -i linux-packages/*.deb
+          trap 'sudo dpkg -P superjlu-atlas' EXIT
+          sh apps/linux/tests/package-sandbox.sh /usr/bin/superjlu \
+            linux-packages/SuperJLU-*.AppImage linux-test-results
+          sudo dpkg -P superjlu-atlas
+          trap - EXIT
+          test ! -f /etc/apparmor.d/superjlu
+          ! sudo grep -q '^superjlu (' /sys/kernel/security/apparmor/profiles
+          test -f packages/ui/dist/linux-ci-sentinel
+          grep -qx 'independent core build' packages/core/dist/core.iife.js
           wc -c linux-packages/*
       - name: Build and install Flatpak in the runner session
         run: |
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
           sh scripts/build-linux/flatpak.sh build-linux-release linux-packages
           flatpak install --user --noninteractive -y linux-packages/SuperJLU-*.flatpak
           dbus-run-session -- flatpak run --user io.github.sweetcornna.SuperJLU --version
+          session_dir=$(mktemp -d "$RUNNER_TEMP/superjlu-flatpak.XXXXXX")
+          trap 'rm -rf "$session_dir"' EXIT
+          export FLATPAK_USER_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/flatpak"
+          export XDG_CONFIG_HOME="$session_dir/config" XDG_DATA_HOME="$session_dir/data"
+          export XDG_CACHE_HOME="$session_dir/cache" XDG_RUNTIME_DIR="$session_dir/runtime"
+          mkdir -m 700 "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_RUNTIME_DIR"
+          unset GNOME_KEYRING_CONTROL SSH_AUTH_SOCK WAYLAND_DISPLAY
+          set +e
+          dbus-run-session -- xvfb-run -a sh -ec '
+            printf "\n" | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+            exec timeout 15 flatpak run --user --env=LIBGL_ALWAYS_SOFTWARE=1 --env=GSK_RENDERER=cairo \
+              --env=GDK_BACKEND=x11 --env=GTK_A11Y=none io.github.sweetcornna.SuperJLU
+          ' > linux-test-results/flatpak.log 2>&1
+          status=$?
+          set -e
+          test "$status" -eq 124
+          grep -F 'SuperJLU ui.ready' linux-test-results/flatpak.log
           wc -c linux-packages/*.flatpak
           (cd linux-packages && sha256sum ./*.AppImage ./*.deb ./*.rpm ./*.flatpak > SHA256SUMS && sha256sum -c SHA256SUMS)
       - uses: actions/upload-artifact@v6

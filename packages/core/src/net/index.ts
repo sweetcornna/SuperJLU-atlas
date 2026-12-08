@@ -260,13 +260,14 @@ export function createNetwork(host: Pick<HostBridge, 'http' | 'info' | 'image'>,
 
   return {
     client, auth, vpn, sessions: sessionAccess,
-    async restore(route?: Route, owner?: string | null) {
+    async restore(route?: Route, owner?: string | null, advance = true) {
       const remembered = options.commit ? undefined :
         (await persist.get<SessionRecord & { remembered?: CredentialRecord | null }>('session'))?.remembered;
-      await Promise.all([sessions.restore(route, owner), credentials.restore(remembered)]);
+      await Promise.all([sessions.restore(route, owner, advance), credentials.restore(remembered)]);
     },
     fence: () => sessions.install(sessions.record),
     installCredentials: (record: CredentialRecord | null) => credentials.install(record),
+    installSession: (record: SessionRecord) => sessions.install(record, false),
     records: () => ({ session: sessions.record, credentials: credentials.next() }),
     session: () => ({ jwxt: sessions.state, vpn: sessions.vpnState, checkedAt }),
     username: () => sessions.username,

@@ -77,7 +77,7 @@ export class Sessions {
     }
   }
 
-  async restore(route?: Route, owner?: string | null): Promise<void> {
+  async restore(route?: Route, owner?: string | null, advance = true): Promise<void> {
     const saved = await this.#persist.get<SplitRecord | SessionRecord | RouteRecord>('session');
     const version = saved && 'version' in saved ? saved.version : 1;
     const selected = route ?? (saved && 'route' in saved ? saved.route : 'direct');
@@ -85,14 +85,14 @@ export class Sessions {
       const valid = (owner === undefined || owner === saved.owner) &&
         [saved.direct, saved.webvpn, saved.cas, saved.vpn].every(part => !part || saved.owner !== null && part.username === saved.owner);
       const { owner: username, direct, webvpn, cas, vpn, siteChecks } = saved;
-      this.install(valid ? { version: 3, owner: username, route: selected, direct, webvpn, cas, vpn, siteChecks } : emptySession(selected));
+      this.install(valid ? { version: 3, owner: username, route: selected, direct, webvpn, cas, vpn, siteChecks } : emptySession(selected), advance);
       return;
     }
     const split = version === 2 ? saved as SplitRecord : undefined;
     const legacy = version === 1 ? saved as RouteRecord | null : null;
     const candidate = split?.[selected]?.username ?? split?.direct?.username ?? split?.webvpn?.username ?? legacy?.username;
     if (!candidate || owner !== undefined && owner !== candidate) {
-      this.install(emptySession(selected));
+      this.install(emptySession(selected), advance);
       return;
     }
     const own = (record: RouteRecord | null | undefined, predicate: (cookie: Cookie) => boolean, state: State) => {
@@ -113,7 +113,7 @@ export class Sessions {
       webvpn: own(split?.webvpn ?? (selected === 'webvpn' ? legacy : null), isBusiness, split?.webvpn?.state ?? 'ok'),
       cas: own(oldCas, isCas, 'ok') ?? own(legacy, isCas, 'ok'),
       vpn: own(oldVpn, isVpn, oldVpn?.state ?? 'ok') ?? own(legacy, isVpn, 'ok'),
-    });
+    }, advance);
   }
 
   login(route: Route, jar: CookieJar, owner: string, ready: boolean): SessionRecord {

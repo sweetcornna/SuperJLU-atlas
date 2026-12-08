@@ -9,3 +9,9 @@ Terminal=false
 Categories=Education;GTK;
 MimeType=x-scheme-handler/superjlu;
 StartupNotify=true
+Actions=Settings;
+
+[Desktop Action Settings]
+Name=Background settings
+Name[zh_CN]=后台设置
+Exec=superjlu --settings

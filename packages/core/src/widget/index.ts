@@ -19,7 +19,7 @@ export function widgetSnapshot(now: Date, calendar: Calendar | null, sessions: S
   const end = termBoundary && termBoundary + 'T00:00:00';
   return {
     v: 2, generatedAt: start, timezone: 'Asia/Shanghai', termStart: calendar?.termStart ?? null,
-    termBoundary,
+    termBoundary, coveredThrough: termBoundary && addDays(termBoundary, -1),
     sessions: sessions.filter(session => session.start && session.end > today && (!end || session.start < end) &&
       session.adjusted?.kind !== 'cancelled').map(session => ({
       start: session.start, end: session.end, title: session.name, place: session.place, teacher: session.teacher || undefined,

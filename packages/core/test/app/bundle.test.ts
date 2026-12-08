@@ -90,9 +90,15 @@ test('R2-5：三种正式包在空 VM 中初始化、演示课表、绩点、ICS
     import assert from 'node:assert/strict';
     import { readFileSync } from 'node:fs';
     import { SourceTextModule, createContext, runInContext } from 'node:vm';
-    import { makeHost } from './test/app/fake.ts';
+    import { makeCasHost } from './test/app/fake.ts';
     for (const format of ['esm', 'cjs', 'iife']) {
-      const { host, record } = makeHost();
+      const { host, record, attempts } = makeCasHost();
+      const compare = host.store.compareAndSet;
+      host.store.compareAndSet = async (...args) => {
+        host.store.compareAndSet = compare;
+        await host.store.set(args[0], null);
+        return compare(...args);
+      };
       const context = createContext({ host });
       const path = new URL('dist/core.' + format + '.js', import.meta.url);
       if (format === 'esm') {
@@ -124,6 +130,7 @@ test('R2-5：三种正式包在空 VM 中初始化、演示课表、绩点、ICS
       const result = await runInContext(\`(async () => {
         const app = bundle.createSuperJLU(host, { now: () => new Date('2026-09-07T00:00:00Z') });
         await app.init();
+        await app.settings.set('theme', 'dark');
         await app.demo.enter();
         const week = app.schedule.week(app.schedule.currentWeek()).length;
         const gpa = app.grades.compute({ scheme: 'comprehensive' }).gpa;
@@ -139,6 +146,7 @@ test('R2-5：三种正式包在空 VM 中初始化、演示课表、绩点、ICS
       })()\`, context);
       assert.deepEqual(JSON.parse(result), ['undefined', 'undefined', 'undefined', true, 13, 3.662, true, 3.662, 1], format);
       assert.equal(record.network, 0, format);
+      assert.deepEqual(attempts.map(write => write.written), [null, 2], format);
     }
   `;
   execFileSync(process.execPath, ['--experimental-vm-modules', '--input-type=module', '--disable-warning=ExperimentalWarning', '--eval', testCode], { cwd: workspace });

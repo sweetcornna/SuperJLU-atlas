@@ -1,8 +1,11 @@
 #include "host.h"
+#include "autostart.h"
 #include "tray.h"
+#include "wall-clock.h"
 #include "sj_theme.h"
 #include <gtk/gtk.h>
 #include <webkit/webkit.h>
+#include <stdio.h>
 #include <string.h>
 
 #define PORTAL "org.freedesktop.portal.Desktop"
@@ -10,8 +13,29 @@
 #define SETTINGS "org.freedesktop.portal.Settings"
 #define APPEARANCE "org.freedesktop.appearance"
 #define CHANNEL "superjlu"
+#define BRIDGE_WORLD "superjlu-native"
 #define CSP "default-src 'self'; script-src 'self'; style-src 'self'; " \
     "img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'"
+
+static void dismiss_sandbox_help(GObject *source G_GNUC_UNUSED, GAsyncResult *result G_GNUC_UNUSED,
+                                 gpointer data)
+{
+    g_main_loop_quit(data);
+}
+
+int desktop_sandbox_help(void)
+{
+    const char *message = "AppArmor 限制了 WebKit 沙箱所需的用户命名空间。请安装 SuperJLU 的 deb 或 Flatpak 版本。";
+    fprintf(stderr, "SuperJLU: %s\n", message);
+    if (gtk_init_check()) {
+        g_autoptr(GtkAlertDialog) dialog = gtk_alert_dialog_new("%s", "SuperJLU 无法启动");
+        gtk_alert_dialog_set_detail(dialog, message);
+        g_autoptr(GMainLoop) loop = g_main_loop_new(NULL, FALSE);
+        gtk_alert_dialog_choose(dialog, NULL, NULL, dismiss_sandbox_help, loop);
+        g_main_loop_run(loop);
+    }
+    return 1;
+}
 
 struct Desktop {
     Host *host;
@@ -25,15 +49,21 @@ struct Desktop {
     GKeyFile *labels;
     GKeyFile *widget_strings;
     Tray *tray;
+    WallClock *clock;
     JsonObject *snapshot;
     GPtrArray *scheduled;
+    GHashTable *sent;
     GQueue events;
+    GQueue info_requests;
     GdkContentProvider *clipboard_content;
     GCancellable *portal_cancel;
-    guint portal_sub, notifications_watch, gtk_notifications_watch, clipboard_timer, tray_timer;
+    guint portal_sub, notifications_watch, gtk_notifications_watch, clipboard_timer;
+    gint64 tray_change, refresh_at;
     guint portal_scheme;
-    gboolean notifications, gtk_notifications, ready;
+    guint probes;
+    gboolean notifications, gtk_notifications, ready, core_ready;
     gboolean ui_dark, user_chrome;
+    gboolean quitting;
 };
 
 static void dispatch_event(Desktop *desktop, JsonNode *node)
@@ -52,11 +82,11 @@ static const char *event_kind(JsonObject *object)
 static void event(Desktop *desktop, JsonObject *object)
 {
     g_autoptr(JsonNode) node = json_object_node(object);
-    if (desktop->ready) {
+    const char *kind = event_kind(object);
+    if (desktop->ready || (desktop->core_ready && g_str_equal(kind, "activity"))) {
         dispatch_event(desktop, node);
         return;
     }
-    const char *kind = event_kind(object);
     if (g_str_equal(kind, "activity") || g_str_equal(kind, "network") || g_str_equal(kind, "colorScheme")) {
         for (GList *link = desktop->events.head; link; link = link->next) {
             JsonNode *queued = link->data;
@@ -158,23 +188,60 @@ static gboolean notifications_available(Desktop *desktop)
     return desktop->notifications || desktop->gtk_notifications || g_getenv("FLATPAK_ID") != NULL;
 }
 
+enum { PROBE_GTK = 1, PROBE_FREEDESKTOP = 2, PROBE_TRAY = 4, PROBE_ALL = 7 };
+typedef struct { HostReply reply; gpointer data; } InfoRequest;
+
+gboolean desktop_defer_info(Desktop *desktop, HostReply reply, gpointer data)
+{
+    if (!desktop->bus || desktop->probes == PROBE_ALL)
+        return FALSE;
+    InfoRequest *request = g_new(InfoRequest, 1);
+    *request = (InfoRequest){reply, data};
+    g_queue_push_tail(&desktop->info_requests, request);
+    return TRUE;
+}
+
+static void capability_probed(Desktop *desktop, guint probe)
+{
+    desktop->probes |= probe;
+    if (desktop->probes == PROBE_ALL) {
+        while (!g_queue_is_empty(&desktop->info_requests)) {
+            g_autofree InfoRequest *request = g_queue_pop_head(&desktop->info_requests);
+            host_dispatch(desktop->host, "info", NULL, request->reply, request->data);
+        }
+    }
+}
+
+static void tray_probed(gpointer data)
+{
+    capability_probed(data, PROBE_TRAY);
+}
+
+static void notification_status(Desktop *desktop, const char *name, gboolean owned)
+{
+    gboolean available = notifications_available(desktop);
+    gboolean gtk = g_str_equal(name, "org.gtk.Notifications");
+    if (gtk) desktop->gtk_notifications = owned;
+    else desktop->notifications = owned;
+    capability_probed(desktop, gtk ? PROBE_GTK : PROBE_FREEDESKTOP);
+    if (!available && owned && (desktop->ready || desktop->core_ready))
+        simple_event(desktop, "resume");
+}
+
 static void notify_owner(GDBusConnection *connection G_GNUC_UNUSED, const char *name,
                          const char *owner G_GNUC_UNUSED, gpointer data)
 {
-    Desktop *desktop = data;
-    if (g_str_equal(name, "org.gtk.Notifications")) desktop->gtk_notifications = TRUE;
-    else desktop->notifications = TRUE;
+    notification_status(data, name, TRUE);
 }
 
 static void notify_gone(GDBusConnection *connection G_GNUC_UNUSED, const char *name, gpointer data)
 {
-    Desktop *desktop = data;
-    if (g_str_equal(name, "org.gtk.Notifications")) desktop->gtk_notifications = FALSE;
-    else desktop->notifications = FALSE;
+    notification_status(data, name, FALSE);
 }
 
 static void show_notification(Desktop *desktop, JsonObject *spec)
 {
+    const char *id = node_string(member(spec, "id"));
     const char *title = node_string(member(spec, "title"));
     const char *body = node_string(member(spec, "body"));
     const char *link = node_string(member(spec, "deepLink"));
@@ -186,26 +253,31 @@ static void show_notification(Desktop *desktop, JsonObject *spec)
         g_notification_set_body(notification, body);
     g_notification_set_default_action_and_target(notification, "app.open-link", "s",
         link && g_str_has_prefix(link, "superjlu://") ? link : "");
-    g_application_send_notification(G_APPLICATION(desktop->app), node_string(member(spec, "id")), notification);
+    g_application_send_notification(G_APPLICATION(desktop->app), id, notification);
+    g_hash_table_add(desktop->sent, g_strdup(id));
 }
 
-typedef struct { Desktop *desktop; JsonObject *spec; guint source; gint64 when; } Notice;
+typedef struct { JsonObject *spec; gint64 when; } Notice;
 
 static void notice_free(gpointer data)
 {
     g_autofree Notice *notice = data;
-    if (notice->source)
-        g_source_remove(notice->source);
     json_object_unref(notice->spec);
 }
 
-static gboolean deliver_notice(gpointer data)
+static gint64 earlier(gint64 first, gint64 second)
 {
-    Notice *notice = data;
-    notice->source = 0;
-    show_notification(notice->desktop, notice->spec);
-    g_ptr_array_remove_fast(notice->desktop->scheduled, notice);
-    return G_SOURCE_REMOVE;
+    return !first ? second : !second ? first : MIN(first, second);
+}
+
+static void arm_clock(Desktop *desktop)
+{
+    gint64 next = earlier(desktop->tray_change, desktop->refresh_at);
+    for (guint i = 0; i < desktop->scheduled->len; i++) {
+        Notice *notice = desktop->scheduled->pdata[i];
+        next = earlier(next, notice->when);
+    }
+    wall_clock_arm(desktop->clock, next);
 }
 
 static void schedule(Desktop *desktop, JsonArray *specs, HostReply reply, gpointer data)
@@ -213,6 +285,8 @@ static void schedule(Desktop *desktop, JsonArray *specs, HostReply reply, gpoint
     g_autoptr(GPtrArray) pending = g_ptr_array_new_with_free_func(notice_free);
     g_autoptr(GTimeZone) zone = g_time_zone_new_identifier("Asia/Shanghai");
     gint64 now = g_get_real_time();
+    gint64 last = 0;
+    const char *covered = NULL;
     if (!specs) {
         host_fail(reply, data, DENIED, "Expected an array of notifications");
         return;
@@ -228,22 +302,25 @@ static void schedule(Desktop *desktop, JsonArray *specs, HostReply reply, gpoint
         }
         gint64 when = g_date_time_to_unix_usec(date);
         if (when > now) {
-            Notice *notice = g_new0(Notice, 1);
-            *notice = (Notice){desktop, json_object_ref(spec), 0, when};
+            Notice *notice = g_new(Notice, 1);
+            *notice = (Notice){json_object_ref(spec), when};
             g_ptr_array_add(pending, notice);
+            if (when > last) {
+                last = when;
+                covered = at;
+            }
         }
     }
     g_ptr_array_unref(desktop->scheduled);
     desktop->scheduled = g_steal_pointer(&pending);
-    for (guint i = 0; i < desktop->scheduled->len; i++) {
-        Notice *notice = desktop->scheduled->pdata[i];
-        GSource *timer = g_timeout_source_new(0);
-        g_source_set_ready_time(timer, g_get_monotonic_time() + (notice->when - now));
-        g_source_set_callback(timer, deliver_notice, notice, NULL);
-        notice->source = g_source_attach(timer, NULL);
-        g_source_unref(timer);
-    }
-    reply(NULL, NULL, data);
+    arm_clock(desktop);
+    JsonObject *result = json_object_new();
+    json_object_set_int_member(result, "scheduled", desktop->scheduled->len);
+    json_object_set_int_member(result, "remaining", 0);
+    if (covered) json_object_set_string_member(result, "coveredThrough", covered);
+    else json_object_set_null_member(result, "coveredThrough");
+    g_autoptr(JsonNode) node = json_object_node(result);
+    reply(node, NULL, data);
 }
 
 typedef struct { HostReply reply; gpointer data; GBytes *bytes; GByteArray *picked;
@@ -491,12 +568,10 @@ void desktop_info(Desktop *desktop, JsonArray *caps, JsonObject *info)
     }
 }
 
-static gboolean update_tray(gpointer data)
+static void update_tray(Desktop *desktop, gint64 now)
 {
-    Desktop *desktop = data;
-    desktop->tray_timer = 0;
+    desktop->tray_change = 0;
     g_autoptr(GTimeZone) zone = g_time_zone_new_identifier("Asia/Shanghai");
-    gint64 now = g_get_real_time();
     JsonArray *sessions = node_array(member(desktop->snapshot, "sessions"));
     for (guint i = 0; sessions && i < json_array_get_length(sessions); i++) {
         JsonObject *session = node_object(arg(sessions, i));
@@ -511,20 +586,48 @@ static gboolean update_tray(gpointer data)
         gint64 begins_at = g_date_time_to_unix_usec(begins);
         gboolean current = begins_at <= now;
         g_autofree char *label = g_key_file_get_string(desktop->widget_strings, "Widget", current ? "now" : "next", NULL);
-        g_autofree char *summary = g_strconcat(label, " · ", title, place && *place ? " · " : "", place ? place : "", NULL);
+        g_autoptr(GDateTime) utc = g_date_time_new_from_unix_utc(now / G_USEC_PER_SEC);
+        g_autoptr(GDateTime) local_now = g_date_time_to_timezone(utc, zone);
+        g_autoptr(GDateTime) local_start = g_date_time_to_timezone(begins, zone);
+        g_autofree char *day = !current &&
+            (g_date_time_get_year(local_now) != g_date_time_get_year(local_start) ||
+             g_date_time_get_day_of_year(local_now) != g_date_time_get_day_of_year(local_start)) ?
+            g_date_time_format(local_start, "%m-%d ") : NULL;
+        g_autofree char *summary = g_strconcat(label, " · ", day ? day : "", title,
+            place && *place ? " · " : "", place ? place : "", NULL);
         tray_publish(desktop->tray, summary);
-        gint64 change = current ? g_date_time_to_unix_usec(ends) : begins_at;
-        GSource *timer = g_timeout_source_new(0);
-        g_source_set_ready_time(timer, g_get_monotonic_time() + (change - now));
-        g_source_set_callback(timer, update_tray, desktop, NULL);
-        desktop->tray_timer = g_source_attach(timer, NULL);
-        g_source_unref(timer);
-        return G_SOURCE_REMOVE;
+        desktop->tray_change = current ? g_date_time_to_unix_usec(ends) : begins_at;
+        return;
     }
     const char *empty_key = node_string(member(desktop->snapshot, "termStart")) ? "noClassToday" : "empty";
     g_autofree char *empty = g_key_file_get_string(desktop->widget_strings, "Widget", empty_key, NULL);
     tray_publish(desktop->tray, empty);
-    return G_SOURCE_REMOVE;
+}
+
+static gint64 refresh_at(Desktop *desktop, gint64 now)
+{
+    return wall_clock_refresh(now, node_string(member(desktop->snapshot, "generatedAt")),
+        node_string(member(desktop->snapshot, "termBoundary")));
+}
+
+static void clock_tick(gboolean changed, gpointer data)
+{
+    Desktop *desktop = data;
+    gint64 now = g_get_real_time();
+    for (guint i = desktop->scheduled->len; i > 0; i--) {
+        Notice *notice = desktop->scheduled->pdata[i - 1];
+        if (notice->when <= now) {
+            if (notifications_available(desktop))
+                show_notification(desktop, notice->spec);
+            g_ptr_array_remove_index_fast(desktop->scheduled, i - 1);
+        }
+    }
+    update_tray(desktop, now);
+    if (changed || (desktop->refresh_at && desktop->refresh_at <= now)) {
+        desktop->refresh_at = desktop->snapshot ? refresh_at(desktop, now) : 0;
+        simple_event(desktop, "resume");
+    }
+    arm_clock(desktop);
 }
 
 static void publish(Desktop *desktop, JsonObject *snapshot, HostReply reply, gpointer data)
@@ -535,8 +638,12 @@ static void publish(Desktop *desktop, JsonObject *snapshot, HostReply reply, gpo
     }
     g_clear_pointer(&desktop->snapshot, json_object_unref);
     desktop->snapshot = json_object_ref(snapshot);
-    g_clear_handle_id(&desktop->tray_timer, g_source_remove);
-    update_tray(desktop);
+    /* Hidden windows can publish before the page is eligible for a painted frame. */
+    desktop->core_ready = TRUE;
+    gint64 now = g_get_real_time();
+    desktop->refresh_at = refresh_at(desktop, now);
+    update_tray(desktop, now);
+    arm_clock(desktop);
     reply(NULL, NULL, data);
 }
 
@@ -568,6 +675,10 @@ void desktop_dispatch(Host *host, const char *op, JsonArray *args, HostReply rep
             }
 #endif
         }
+        reply(NULL, NULL, data);
+    } else if (g_str_equal(op, "ui.failed")) {
+        gtk_widget_set_visible(desktop->cover, FALSE);
+        g_print("SuperJLU startup error visible\n");
         reply(NULL, NULL, data);
     } else if (g_str_equal(op, "ui.setChrome")) {
         const char *color = node_string(member(opts, "background"));
@@ -612,7 +723,7 @@ void desktop_dispatch(Host *host, const char *op, JsonArray *args, HostReply rep
         }
         show_notification(desktop, opts);
         reply(NULL, NULL, data);
-    } else if (notifications_available(desktop) && g_str_equal(op, "notify.schedule")) {
+    } else if (desktop->bus && g_str_equal(op, "notify.schedule")) {
         schedule(desktop, node_array(arg(args, 0)), reply, data);
     } else if (g_str_equal(op, "widget.publish")) {
         publish(desktop, opts, reply, data);
@@ -651,12 +762,7 @@ static void resource_request(WebKitURISchemeRequest *request, gpointer data)
     webkit_uri_scheme_response_set_content_type(response, content_type);
     SoupMessageHeaders *headers = soup_message_headers_new(SOUP_MESSAGE_HEADERS_RESPONSE);
     soup_message_headers_append(headers, "Content-Type", content_type);
-    const char *policy = CSP;
-#if APP_DEBUG
-    if (desktop->host->testpage)
-        policy = CSP "; frame-src 'self' http://127.0.0.1:*";
-#endif
-    soup_message_headers_append(headers, "Content-Security-Policy", policy);
+    soup_message_headers_append(headers, "Content-Security-Policy", CSP);
     soup_message_headers_append(headers, "X-Content-Type-Options", "nosniff");
     webkit_uri_scheme_response_set_http_headers(response, headers);
     webkit_uri_scheme_request_finish_with_response(request, response);
@@ -699,6 +805,44 @@ static gboolean decide_policy(WebKitWebView *view G_GNUC_UNUSED, WebKitPolicyDec
     webkit_policy_decision_ignore(decision);
     open_url(data, uri, NULL, NULL);
     return TRUE;
+}
+
+static gboolean context_menu(WebKitWebView *web G_GNUC_UNUSED, WebKitContextMenu *menu,
+                             WebKitHitTestResult *hit, gpointer data G_GNUC_UNUSED)
+{
+    gboolean editable = webkit_hit_test_result_context_is_editable(hit);
+    g_autoptr(GList) items = g_list_copy(webkit_context_menu_get_items(menu));
+    for (GList *node = items; node; node = node->next) {
+        WebKitContextMenuItem *item = node->data;
+        WebKitContextMenuAction action = webkit_context_menu_item_get_stock_action(item);
+        if (action != WEBKIT_CONTEXT_MENU_ACTION_COPY &&
+            !(editable && (action == WEBKIT_CONTEXT_MENU_ACTION_CUT ||
+                action == WEBKIT_CONTEXT_MENU_ACTION_PASTE ||
+                action == WEBKIT_CONTEXT_MENU_ACTION_SELECT_ALL)))
+            webkit_context_menu_remove(menu, item);
+    }
+    return webkit_context_menu_get_n_items(menu) == 0;
+}
+
+static void load_changed(WebKitWebView *web G_GNUC_UNUSED, WebKitLoadEvent stage, gpointer data)
+{
+    Desktop *desktop = data;
+    if (stage == WEBKIT_LOAD_STARTED) {
+        desktop->ready = FALSE;
+        desktop->core_ready = FALSE;
+        gtk_widget_set_visible(desktop->cover, TRUE);
+    }
+}
+
+static void web_terminated(WebKitWebView *web, WebKitWebProcessTerminationReason reason, gpointer data)
+{
+    Desktop *desktop = data;
+    desktop->ready = FALSE;
+    desktop->core_ready = FALSE;
+    if (!desktop->quitting) {
+        g_message("SuperJLU web process ended (%d); loading the interface again", reason);
+        webkit_web_view_load_uri(web, ORIGIN "/index.html");
+    }
 }
 
 static gboolean close_window(GtkWindow *window, gpointer data)
@@ -755,8 +899,21 @@ static void startup(GApplication *app, gpointer data)
     webkit_security_manager_register_uri_scheme_as_cors_enabled(security, "superjlu-app");
     WebKitUserContentManager *manager = webkit_web_view_get_user_content_manager(desktop->web);
     g_signal_connect(manager, "script-message-with-reply-received::" CHANNEL, G_CALLBACK(received), desktop);
-    webkit_user_content_manager_register_script_message_handler_with_reply(manager, CHANNEL, NULL);
+    webkit_user_content_manager_register_script_message_handler_with_reply(manager, CHANNEL, BRIDGE_WORLD);
     const char *allowed[] = {ORIGIN "/*", NULL};
+    g_autoptr(GBytes) bridge = g_resources_lookup_data(ASSETS "/bridge.js", 0, NULL);
+    gsize bridge_size;
+    const char *bridge_source = g_bytes_get_data(bridge, &bridge_size);
+    for (int isolated = 0; isolated <= 1; isolated++) {
+        g_autofree char *script = g_strdup_printf("%.*s\nconnectBridge(%d);",
+            (int)bridge_size, bridge_source, isolated);
+        WebKitUserScript *user_script = isolated ? webkit_user_script_new_for_world(script,
+            WEBKIT_USER_CONTENT_INJECT_TOP_FRAME, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START,
+            BRIDGE_WORLD, allowed, NULL) : webkit_user_script_new(script,
+            WEBKIT_USER_CONTENT_INJECT_TOP_FRAME, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, allowed, NULL);
+        webkit_user_content_manager_add_script(manager, user_script);
+        webkit_user_script_unref(user_script);
+    }
 #if APP_DEBUG
     if (desktop->host->test_online)
         g_object_set(webkit_web_view_get_settings(desktop->web), "enable-write-console-messages-to-stdout", TRUE, NULL);
@@ -771,13 +928,16 @@ static void startup(GApplication *app, gpointer data)
     }
 #endif
     if (desktop->host->testpage) {
-        g_autoptr(GBytes) bridge = g_resources_lookup_data(ASSETS "/transport.js", 0, NULL);
-        WebKitUserScript *test = webkit_user_script_new(g_bytes_get_data(bridge, NULL),
+        g_autoptr(GBytes) transport = g_resources_lookup_data(ASSETS "/transport.js", 0, NULL);
+        WebKitUserScript *test = webkit_user_script_new(g_bytes_get_data(transport, NULL),
             WEBKIT_USER_CONTENT_INJECT_TOP_FRAME, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, allowed, NULL);
         webkit_user_content_manager_add_script(manager, test);
         webkit_user_script_unref(test);
     }
     g_signal_connect(desktop->web, "decide-policy", G_CALLBACK(decide_policy), desktop);
+    g_signal_connect(desktop->web, "context-menu", G_CALLBACK(context_menu), desktop);
+    g_signal_connect(desktop->web, "load-changed", G_CALLBACK(load_changed), desktop);
+    g_signal_connect(desktop->web, "web-process-terminated", G_CALLBACK(web_terminated), desktop);
 
     GtkWidget *overlay = gtk_overlay_new();
     gtk_overlay_set_child(GTK_OVERLAY(overlay), GTK_WIDGET(desktop->web));
@@ -807,8 +967,9 @@ static void startup(GApplication *app, gpointer data)
     desktop->widget_strings = g_key_file_new();
     g_autoptr(GBytes) strings = g_resources_lookup_data(ASSETS "/desktop/widget.ini", 0, NULL);
     g_key_file_load_from_bytes(desktop->widget_strings, strings, G_KEY_FILE_NONE, NULL);
-    desktop->tray = tray_new(desktop->bus, app, desktop->labels);
-    update_tray(desktop);
+    desktop->tray = tray_new(desktop->bus, app, desktop->labels, tray_probed, desktop);
+    desktop->clock = wall_clock_new(clock_tick, desktop);
+    update_tray(desktop, g_get_real_time());
     if (desktop->bus) {
         desktop->portal_cancel = g_cancellable_new();
         desktop->portal_sub = g_dbus_connection_signal_subscribe(desktop->bus, PORTAL, SETTINGS,
@@ -851,34 +1012,125 @@ static void open_files(GApplication *app, GFile **files, int count, const char *
     }
 }
 
+typedef struct { GtkWindow *parent; char *path; gboolean enabled; } AutostartChange;
+
+static void change_autostart(GObject *dialog, GAsyncResult *result, gpointer data)
+{
+    g_autofree AutostartChange *change = data;
+    g_autoptr(GtkWindow) parent = change->parent;
+    g_autofree char *path = change->path;
+    if (gtk_alert_dialog_choose_finish(GTK_ALERT_DIALOG(dialog), result, NULL) != 1)
+        return;
+    g_autoptr(GError) error = NULL;
+    if (!autostart_set(path, !change->enabled, &error)) {
+        g_autoptr(GtkAlertDialog) alert = gtk_alert_dialog_new("%s", "无法更改登录时启动设置");
+        gtk_alert_dialog_set_detail(alert, error->message);
+        gtk_alert_dialog_show(alert, parent);
+    }
+}
+
+static void settings_action(GSimpleAction *action G_GNUC_UNUSED, GVariant *value G_GNUC_UNUSED, gpointer data)
+{
+    Desktop *desktop = data;
+    g_autoptr(GtkAlertDialog) dialog = gtk_alert_dialog_new("%s", "SuperJLU 后台设置");
+    gtk_alert_dialog_set_modal(dialog, TRUE);
+    if (g_getenv("FLATPAK_ID")) {
+        gtk_alert_dialog_set_detail(dialog, "课前提醒依赖 SuperJLU 在后台运行。Flatpak 的后台权限由系统桌面管理。");
+        gtk_alert_dialog_show(dialog, desktop->window);
+        return;
+    }
+    char *path = autostart_path();
+    gboolean enabled = g_file_test(path, G_FILE_TEST_EXISTS);
+    gtk_alert_dialog_set_detail(dialog, enabled ?
+        "登录时启动已开启。关闭窗口后，SuperJLU 仍在后台发送课前提醒。" :
+        "登录时启动已关闭。开启后，SuperJLU 会在桌面登录时在后台启动并恢复课前提醒。");
+    const char *buttons[] = {"关闭", enabled ? "关闭登录时启动" : "开启登录时启动", NULL};
+    gtk_alert_dialog_set_buttons(dialog, buttons);
+    gtk_alert_dialog_set_cancel_button(dialog, 0);
+    AutostartChange *change = g_new(AutostartChange, 1);
+    *change = (AutostartChange){g_object_ref(desktop->window), path, enabled};
+    gtk_alert_dialog_choose(dialog, desktop->window, NULL, change_autostart, change);
+}
+
+static int command_line(GApplication *app, GApplicationCommandLine *command, gpointer data)
+{
+    GVariantDict *options = g_application_command_line_get_options_dict(command);
+    if (g_variant_dict_contains(options, "background"))
+        return 0;
+    g_application_activate(app);
+    if (g_variant_dict_contains(options, "settings"))
+        g_action_group_activate_action(G_ACTION_GROUP(app), "settings", NULL);
+    g_auto(GStrv) args = g_application_command_line_get_arguments(command, NULL);
+    for (guint i = 1; args[i]; i++)
+        emit_link(data, args[i]);
+    return 0;
+}
+
+static void finish_quit(Desktop *desktop)
+{
+    GApplication *app = G_APPLICATION(desktop->app);
+    GHashTableIter notices;
+    gpointer id;
+    g_hash_table_iter_init(&notices, desktop->sent);
+    while (g_hash_table_iter_next(&notices, &id, NULL))
+        g_application_withdraw_notification(app, id);
+    if (desktop->bus)
+        g_dbus_connection_flush_sync(desktop->bus, NULL, NULL);
+    g_application_quit(app);
+}
+
+static void paused_for_quit(GObject *web, GAsyncResult *result, gpointer data)
+{
+    g_autoptr(JSCValue) value = webkit_web_view_call_async_javascript_function_finish(WEBKIT_WEB_VIEW(web), result, NULL);
+    finish_quit(data);
+}
+
 static void quit_action(GSimpleAction *action G_GNUC_UNUSED, GVariant *value G_GNUC_UNUSED, gpointer data)
 {
-    g_application_quit(data);
+    Desktop *desktop = data;
+    if (desktop->quitting)
+        return;
+    desktop->quitting = TRUE;
+    if (desktop->ready || desktop->core_ready)
+        webkit_web_view_call_async_javascript_function(desktop->web, "await __superjluShutdown();",
+            -1, NULL, NULL, NULL, NULL, paused_for_quit, desktop);
+    else
+        finish_quit(desktop);
 }
 
 int desktop_run(Host *host, int argc, char **argv)
 {
     g_autoptr(GtkApplication) app = gtk_application_new(host->testpage ? APP_ID ".Test" : APP_ID,
-        G_APPLICATION_HANDLES_OPEN);
-    Desktop desktop = {.host = host, .app = app, .scheduled = g_ptr_array_new_with_free_func(notice_free)};
+        G_APPLICATION_HANDLES_OPEN | G_APPLICATION_HANDLES_COMMAND_LINE);
+    Desktop desktop = {.host = host, .app = app, .scheduled = g_ptr_array_new_with_free_func(notice_free),
+        .sent = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL)};
     host->desktop = &desktop;
     g_signal_connect(app, "startup", G_CALLBACK(startup), &desktop);
     g_signal_connect(app, "activate", G_CALLBACK(activate), &desktop);
     g_signal_connect(app, "open", G_CALLBACK(open_files), &desktop);
+    g_signal_connect(app, "command-line", G_CALLBACK(command_line), &desktop);
+    g_application_add_main_option(G_APPLICATION(app), "background", 0, G_OPTION_FLAG_NONE, G_OPTION_ARG_NONE,
+        "Run in the background", NULL);
+    g_application_add_main_option(G_APPLICATION(app), "settings", 0, G_OPTION_FLAG_NONE, G_OPTION_ARG_NONE,
+        "Open Linux background settings", NULL);
     const GActionEntry actions[] = {
         {.name = "open-link", .activate = open_link, .parameter_type = "s"},
         {.name = "quit", .activate = quit_action},
+        {.name = "settings", .activate = settings_action},
     };
-    g_action_map_add_action_entries(G_ACTION_MAP(app), actions, 1, &desktop);
-    g_action_map_add_action_entries(G_ACTION_MAP(app), actions + 1, 1, app);
+    g_action_map_add_action_entries(G_ACTION_MAP(app), actions, G_N_ELEMENTS(actions), &desktop);
     const char *accelerators[] = {"<Primary>q", NULL};
     gtk_application_set_accels_for_action(app, "app.quit", accelerators);
+    const char *settings_accelerators[] = {"<Primary>comma", NULL};
+    gtk_application_set_accels_for_action(app, "app.settings", settings_accelerators);
     int result = g_application_run(G_APPLICATION(app), argc, argv);
+    host_drain_storage();
     g_clear_handle_id(&desktop.clipboard_timer, g_source_remove);
-    g_clear_handle_id(&desktop.tray_timer, g_source_remove);
+    g_clear_pointer(&desktop.clock, wall_clock_free);
     g_clear_pointer(&desktop.snapshot, json_object_unref);
     g_clear_object(&desktop.clipboard_content);
     g_ptr_array_unref(desktop.scheduled);
+    g_hash_table_unref(desktop.sent);
     if (desktop.portal_cancel) {
         g_cancellable_cancel(desktop.portal_cancel);
         g_object_unref(desktop.portal_cancel);
@@ -894,6 +1146,10 @@ int desktop_run(Host *host, int argc, char **argv)
     g_clear_object(&desktop.css);
     g_signal_handlers_disconnect_by_data(g_network_monitor_get_default(), &desktop);
     g_queue_clear_full(&desktop.events, (GDestroyNotify)json_node_unref);
+    while (!g_queue_is_empty(&desktop.info_requests)) {
+        g_autofree InfoRequest *request = g_queue_pop_head(&desktop.info_requests);
+        host_fail(request->reply, request->data, CANCELLED, "The application is closing");
+    }
     g_clear_object(&host->session);
     return result;
 }

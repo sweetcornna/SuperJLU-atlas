@@ -53,7 +53,7 @@ const snapshot = { v: 2, generatedAt: new Date().toISOString(), timezone: 'Asia/
   sessions: [{ start: new Date(Date.now() + 60_000).toISOString(), end: new Date(Date.now() + 120_000).toISOString(), title: '示例课表', place: '教室',
     periods: [1, 2], color: '#ab5e46', week: 1 }], exams: [], theme: { light: {}, dark: {} }, strings: {} };
 
-await test('info', async () => {
+await test('L8 · first info waits for desktop capability probes', async () => {
   equal(config.platform, 'linux');
   equal(config.debug, true);
   equal(config.colorScheme, 'dark');
@@ -86,6 +86,10 @@ await test('REV2-9 · decompressed maxBytes', async () => {
   await rejects(request('/gzip/64', { maxBytes: 63 }), 'io');
   await rejects(request(`/gzip/${24 * 1024 * 1024 + 1}`), 'io');
 });
+await test('L9 · four parallel requests on one host', async () => {
+  const results = await Promise.all(Array.from({ length: 4 }, () => request('/slow', { timeoutMs: 1050 })));
+  equal(results.map(result => result.status), [200, 200, 200, 200]);
+});
 await test('store.get', async () => equal(await host.store.get('absent'), null));
 await test('store.set', async () => {
   const set = host.store.set('cross', { text: 'C → Python', n: 12 });
@@ -101,13 +105,29 @@ await test('store.delete', async () => {
 });
 await test('prefs.set', () => host.prefs.set('appearance', 'dark'));
 await test('prefs.get', async () => equal(await host.prefs.get('appearance'), 'dark'));
-await test('legacy.list', async () => equal(await host.legacy.list(), ['data/cache.json', 'session-jwxt.enc']));
-await test('legacy.read', async () => {
+await test('L10 · legacy.list through a symlinked root', async () => equal(await host.legacy.list(), ['data/cache.json', 'session-jwxt.enc']));
+await test('L10 · legacy.read through a symlinked root', async () => {
   equal(atob(await host.legacy.read('data/cache.json')), '{"legacy":true}');
   equal(atob(await host.legacy.read('session-jwxt.enc')), '{"from":"Python"}');
   equal(await host.legacy.read('missing'), null);
   await rejects(host.legacy.read('../outside'), 'denied');
   await rejects(host.legacy.read('outside'), 'denied');
+});
+await test('L14 · captcha dimensions are bounded', async () => {
+  // A PNG header above the pixel budget. The loader must reject it on dimensions.
+  const bytes = Uint8Array.from(atob(png), char => char.charCodeAt(0));
+  const view = new DataView(bytes.buffer);
+  view.setUint32(16, 4096);
+  view.setUint32(20, 1025);
+  let crc = -1;
+  for (const byte of bytes.subarray(12, 29)) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+  }
+  view.setUint32(29, ~crc);
+  const result = await host.image.decodeGray(btoa(String.fromCharCode(...bytes))).catch(error => error);
+  equal(result.code, 'io');
+  equal(result.message, 'Image dimensions exceed 4194304 pixels');
 });
 await test('image.decodeGray', async () => equal(await host.image.decodeGray(png), { width: 1, height: 1, pixels: 'lg==' }));
 await test('REV1-10 · original RGB threshold', async () => {
@@ -120,12 +140,13 @@ await test('open.url', async () => {
   await rejects(host.open.url('file:///etc/passwd'), 'denied');
   await host.open.url(`${url}/external`, { preferInApp: true });
 });
-await test('external main-frame, popup and iframe navigation', async () => {
+await test('L5 · bridge is top-frame only; external navigations leave WebKit', async () => {
   const frame = document.body.appendChild(document.createElement('iframe'));
   await new Promise(resolve => {
     frame.onload = resolve;
     frame.srcdoc = '<!doctype html><body></body>';
   });
+  equal(frame.contentWindow.webkit?.messageHandlers?.superjlu, undefined);
   const open = (doc, path, target) => {
     const link = doc.body.appendChild(doc.createElement('a'));
     link.href = `${url}/external-${path}`;
@@ -161,10 +182,11 @@ await test('clipboard.clear', async () => {
 });
 await test('notify.permission', async () => equal(await host.notify.permission(true), 'granted'));
 await test('notify.show', () => host.notify.show({ id: 'shown', title: '测试通知', body: '立即显示', deepLink: 'superjlu://tab/schedule' }));
-await test('notify.schedule', async () => {
+await test('L2/L3 · wall-clock schedule and coverage', async () => {
   const at = new Date(Date.now() + 400).toISOString();
   await host.notify.schedule([{ id: 'cancelled', at, title: '替换通知', body: '' }]);
-  await host.notify.schedule([{ id: 'scheduled', at, title: '定时通知', body: '' }]);
+  equal(await host.notify.schedule([{ id: 'scheduled', at, title: '定时通知', body: '' }]),
+    { coveredThrough: at, scheduled: 1, remaining: 0 });
 });
 await test('widget.publish', async () => {
   await rejects(host.widget.publish({ ...snapshot, v: 1 }), 'denied');
@@ -183,5 +205,8 @@ await test('HostEvent.colorScheme', async () => {
 off();
 status.textContent = failures ? `${failures} 项失败` : `${results.children.length} 项全部通过`;
 document.title = `${failures ? 'FAIL' : 'PASS'} Linux HostBridge (${results.children.length})`;
+addEventListener('superjlu:host-event', event => {
+  if (event.detail.type === 'pause') void host.store.set('quit-test', { saved: true });
+});
 await request('/result', { method: 'POST', headers: [['Content-Type', 'text/plain']],
   body: btoa(unescape(encodeURIComponent([...results.children].map(row => row.textContent).join('\n')))) });

@@ -1,33 +1,5 @@
 #include "host.h"
-#include "allowlist.h"
 #include <string.h>
-
-static gboolean host_allowed(const char *name)
-{
-    for (guint i = 0; i < G_N_ELEMENTS(allowed_hosts); i++) {
-        const char *rule = allowed_hosts[i];
-        if (rule[0] == '*' ? (strlen(name) > strlen(rule + 1) && g_str_has_suffix(name, rule + 1))
-                           : g_str_equal(name, rule))
-            return TRUE;
-    }
-    return FALSE;
-}
-
-static gboolean http_url_allowed(Host *host G_GNUC_UNUSED, const char *url)
-{
-    g_autoptr(GUri) uri = url ? g_uri_parse(url, G_URI_FLAGS_ENCODED, NULL) : NULL;
-    if (!uri || !g_uri_get_host(uri) || g_uri_get_userinfo(uri))
-        return FALSE;
-    const char *scheme = g_uri_get_scheme(uri);
-    if (!g_str_equal(scheme, "http") && !g_str_equal(scheme, "https"))
-        return FALSE;
-    g_autofree char *name = g_ascii_strdown(g_uri_get_host(uri), -1);
-#if APP_DEBUG
-    if (host->simulator_base && g_str_equal(name, "127.0.0.1"))
-        return g_str_equal(scheme, "http") && g_uri_get_port(uri) == host->simulator_port;
-#endif
-    return host_allowed(name);
-}
 
 typedef struct {
     SoupMessage *message;
@@ -154,7 +126,8 @@ void http_request(Host *host, JsonObject *req, HostReply reply, gpointer data)
     JsonNode *max_bytes = member(req, "maxBytes");
     gint64 limit = max_bytes ? node_int(max_bytes) : 24 * 1024 * 1024;
     JsonArray *headers = node_array(member(req, "headers"));
-    if (!http_url_allowed(host, url) || !method ||
+    g_autoptr(GUri) uri = http_request_uri(host, url);
+    if (!uri || !method ||
         !(g_str_equal(method, "GET") || g_str_equal(method, "HEAD") || g_str_equal(method, "POST")) ||
         !headers || timeout <= 0 || timeout > G_MAXUINT) {
         host_fail(reply, data, DENIED, "Invalid or disallowed HTTP request");
@@ -164,7 +137,11 @@ void http_request(Host *host, JsonObject *req, HostReply reply, gpointer data)
         host_fail(reply, data, DENIED, "Invalid HTTP maxBytes");
         return;
     }
-    g_autoptr(SoupMessage) message = soup_message_new(method, url);
+    g_autoptr(SoupMessage) message = soup_message_new_from_uri(method, uri);
+    if (!message) {
+        host_fail(reply, data, DENIED, "Invalid HTTP URL");
+        return;
+    }
     soup_message_add_flags(message, SOUP_MESSAGE_NO_REDIRECT);
     const char *encoded = node_string(member(req, "body"));
     if (encoded) {
@@ -188,7 +165,8 @@ void http_request(Host *host, JsonObject *req, HostReply reply, gpointer data)
         soup_message_headers_append(out, name, value);
     }
     if (!host->session)
-        host->session = g_object_new(SOUP_TYPE_SESSION, "timeout", 0, NULL);
+        host->session = g_object_new(SOUP_TYPE_SESSION, "timeout", 0,
+            "max-conns-per-host", 6, "max-conns", 16, NULL);
     Http *http = g_new0(Http, 1);
     http->message = g_steal_pointer(&message);
     http->cancel = g_cancellable_new();
