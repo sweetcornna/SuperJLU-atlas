@@ -1,6 +1,7 @@
 name: Windows Shell
 on:
   workflow_call:
+  workflow_dispatch:
 
 jobs:
   smoke:

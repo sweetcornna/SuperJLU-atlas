@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import base64
 import ctypes
+from concurrent.futures import ThreadPoolExecutor
 from ctypes import wintypes
 import json
 import os
@@ -138,21 +139,41 @@ def run(exe, base, backend):
     process = gui("storage")
     try:
         wait_for(process, (root / "storage-checkpoint.json").exists, "GUI did not load its initial archive")
-        result = subprocess.run(
-            [exe, "--local-cli", root, "oa", "subscribe", "add", "-k", "CLI 外部写入", "--json"],
-            text=True, encoding="utf-8", capture_output=True, timeout=30,
-        )
-        assert result.returncode == 0 and json.loads(result.stdout)["keyword"] == "CLI 外部写入", result
+        def add(keyword):
+            result = subprocess.run(
+                [exe, "--local-cli", root, "oa", "subscribe", "add", "-k", keyword, "--json"],
+                text=True, encoding="utf-8", capture_output=True, timeout=30,
+            )
+            assert result.returncode == 0 and json.loads(result.stdout)["keyword"] == keyword, result
+        with ThreadPoolExecutor(2) as workers:
+            list(workers.map(add, ("CLI 外部写入", "CLI 同时写入")))
         report = finish(process, timeout=10)
         assert report["theme"] == "dark" and "CLI 外部写入" in report["subscriptions"], report
         active = read_record(archive_path, key, "core_state")["active"]
         assert active["prefs"]["theme"] == "dark"
-        assert "CLI 外部写入" in [sub["keyword"] for sub in active["subscriptions"]]
+        assert {"CLI 外部写入", "CLI 同时写入"} <= {sub["keyword"] for sub in active["subscriptions"]}
     finally:
         if process.poll() is None:
             process.kill()
             process.wait()
-    print("PASS R3W-1 resident GUI observed real CLI commit before updating its theme", flush=True)
+    print("PASS storeChanged + store-cas: resident GUI and two CLI writers retained all changes", flush=True)
+
+    csv = legacy / "data/schedule.csv"
+    ics = base / "导出课表.ics"
+    fixture = subprocess.run(
+        [exe, "--local-cli", root, "ics", csv, "--first-monday", "2026-12-07", "-o", ics],
+        text=True, encoding="utf-8", capture_output=True, timeout=30,
+    )
+    assert fixture.returncode == 0 and "SUMMARY:迁移教务课程" in ics.read_text(encoding="utf-8"), fixture
+    rows = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params":
+            {"name": "courses_in_week", "arguments": {"week": 1}}}
+    csv.write_text(csv.read_text(encoding="utf-8-sig").replace("迁移教务课程", "MCP 私有 CSV"), encoding="utf-8-sig")
+    mcp = subprocess.run([exe, "--local-cli", root, "mcp"], input=json.dumps(rows) + "\n",
+                         text=True, encoding="utf-8", capture_output=True, timeout=30,
+                         env=dict(os.environ, JLU_SCHEDULE_CSV=str(csv)))
+    assert mcp.returncode == 0 and "MCP 私有 CSV" in mcp.stdout, mcp
+    csv.write_text(csv.read_text(encoding="utf-8-sig").replace("MCP 私有 CSV", "迁移教务课程"), encoding="utf-8-sig")
+    print("PASS R3-21 CLI CSV/ICS and MCP CSV environment path", flush=True)
 
     snapshots = root / "tray/store/v-snapshot.enc"
     reminders = root / "tray/store/v-reminders.enc"
@@ -200,6 +221,25 @@ def run(exe, base, backend):
             wait_webview()
     print("PASS R3W-2/4 hidden local core renewed both caches after term boundary, coverage expiry and tampering",
           flush=True)
+
+    for reason in ("corrupt", "key-missing"):
+        data = bytearray(archive_path.read_bytes())
+        if reason == "corrupt":
+            data[-1] ^= 1
+            archive_path.write_bytes(data)
+        else:
+            backend.delete_password(root.name, "storage-key")
+        (root / "self-test.json").unlink(missing_ok=True)
+        reset_app = gui(reason)
+        try:
+            assert finish(reset_app, timeout=25)["reason"] == reason
+            quarantined = list((root / "storage-quarantine").glob("*/store/v-core_state.enc"))
+            assert any(file.read_bytes() == data for file in quarantined), reason
+        finally:
+            if reset_app.poll() is None:
+                reset_app.kill()
+                reset_app.wait()
+    print("PASS storageReset: corrupt and key-missing ciphertext preserved in quarantine", flush=True)
 
 
 if __name__ == "__main__":

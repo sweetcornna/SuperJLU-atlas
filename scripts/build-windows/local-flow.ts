@@ -1,6 +1,7 @@
 import type { SuperJLU } from '../../packages/core/src/api.ts';
 
 const cliKeyword = 'CLI 外部写入';
+const secondKeyword = 'CLI 同时写入';
 
 export function runLocalFlow(app: SuperJLU, mode: string) {
   const root = document.documentElement;
@@ -17,13 +18,30 @@ export function runLocalFlow(app: SuperJLU, mode: string) {
     try {
       const state = app.state.get();
       const subscriptions = state.subscriptions.map(sub => sub.keyword);
+      if (mode === 'key-missing' || mode === 'corrupt') {
+        app.state.subscribe(current => {
+          if (current.storageReset?.reason === mode) {
+            call('test.complete', { ok: !current.account && !current.slots.length, results: current.storageReset });
+          }
+        });
+        return;
+      }
       if (mode === 'storage') {
-        if (!subscriptions.includes(cliKeyword)) {
-          call('test.checkpoint');
-          return;
-        }
+        const changed = new Set<string>();
+        channel.addEventListener('message', ({ data }: MessageEvent) => {
+          if (data.event?.type === 'storeChanged') {
+            for (const name of data.event.names) changed.add(name);
+          }
+        });
+        const off = app.state.subscribe(current => {
+          const keywords = current.subscriptions.map(sub => sub.keyword);
+          if (current.prefs.theme === 'dark' && keywords.includes(cliKeyword) && keywords.includes(secondKeyword)) {
+            off();
+            call('test.complete', { ok: changed.has('core_state'), results: { theme: current.prefs.theme, subscriptions: keywords } });
+          }
+        });
+        call('test.checkpoint');
         await app.settings.set('theme', 'dark');
-        call('test.complete', { ok: true, results: { theme: app.state.get().prefs.theme, subscriptions } });
         return;
       }
       const courses = state.slots.map(slot => slot.name).sort();

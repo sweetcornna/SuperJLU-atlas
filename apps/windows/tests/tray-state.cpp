@@ -77,6 +77,11 @@ void test_tray_state(const fs::path& dir) {
     snapshot.Insert(L"generatedAt", str(L"2026-01-12T00:01:00"));
     expect(tray_refresh_time(snapshot) == notification_time(L"2026-01-26T00:00"),
            L"R3W-4: past term boundary prevented fourteen-day renewal");
+    snapshot.Insert(L"coveredThrough", str(L"2026-02-01"));
+    snapshot.Insert(L"termStart", str(L"2026-01-05"));
+    snapshot.Insert(L"sessions", JsonArray());
+    expect(tray_refresh_time(snapshot) == notification_time(L"2026-02-02T00:00"),
+           L"coveredThrough should be inclusive in Shanghai");
     std::cout << "R3W-4 term boundary and Shanghai coverage expiry notifications\n";
 
     ReminderPlan reminders(cache);
