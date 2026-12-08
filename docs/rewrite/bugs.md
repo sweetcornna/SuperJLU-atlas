@@ -16,3 +16,19 @@
 | core-B1…B58 | core | 见 inventory/core.md §11 | open |
 | ui-B1…B20、S1…S5、P1…P7 | ui | 见 inventory/ui.md §6 | open |
 | plat-7.2/7.3 | plat | 见 inventory/platforms.md §7.2、§7.3 | open |
+
+## 审查第 1 轮（2026-12-08，三位独立审查员）
+
+| 来源 | 条数 | 结果 |
+|---|---:|---|
+| REV1 网络/认证/加密（Claude Opus） | 13 | 12 fixed；REV1-10 partial（采样已对齐 Pillow；RGB 阈值待宿主实现 `decodeGray(…, {mask:'rgb-lt-50'})`） |
+| REV2 通知/空教室/学业/更新（Codex） | 16 | 15 fixed；REV2-9 partial（核心 2,000,000 B 限额已生效；宿主 `maxBytes` 待接） |
+| REV3 教务数据/课表/绩点/导入/装配（Codex） | 21 | 17 fixed；REV3-7 fixed（主 Agent 接线 MCP/CLI）；REV3-6 partial（Linux 无界面在线流程需宿主定时器）；REV3-18 partial（iOS 64 条上限后台续排待 Apple 宿主）；REV3-20 partial（ESM 已拆包，导入块 Brotli 25.6 KB 仍高于 20 KB） |
+
+原始报告与逐条复现：reviews/core-net-security.md、core-notices-codex.md、core-data-codex.md（会话 scratchpad，未入库）。修复分支 fix-core-net、fix-core-data，每条均有同名回归测试。
+
+### QA 观察（v1 行为，新核心需确认）
+- QA-1 `jwxt.row_to_grade` 遇 `XF <= 0` 丢整行（0 学分课程成绩不显示）。
+- QA-2 一次同步同一应用最多进入 6 次、两个接口各请求 3 次（v1 64 次请求 vs Atlas 27 次）。
+- QA-3 全局刷新只取 OA 前 5 页（75 条）。
+- QA-4 空教室首次查询固定发 13 个视图脚本 + 16 个元数据请求。
