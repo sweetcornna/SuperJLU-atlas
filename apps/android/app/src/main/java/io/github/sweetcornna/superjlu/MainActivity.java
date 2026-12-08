@@ -135,7 +135,6 @@ public final class MainActivity extends Activity {
         web.postWebMessage(new WebMessage(PORT_MESSAGE, new WebMessagePort[]{endpoints[1]}), Uri.parse(WebAssets.ORIGIN));
         if (resumed) event(WireJson.object("type", "resume"));
         if (network != null) event(network);
-        sendLink();
     }
 
     private int dp(int pixels) {
@@ -194,6 +193,7 @@ public final class MainActivity extends Activity {
     void ready() {
         if (uiReady) return;
         uiReady = true;
+        sendLink();
         app.state.execute(() -> {
             try {
                 Widgets.refresh(app);
@@ -246,7 +246,7 @@ public final class MainActivity extends Activity {
     }
 
     private void sendLink() {
-        if (pendingLink == null || port == null) return;
+        if (pendingLink == null || port == null || !uiReady) return;
         event(WireJson.object("type", "deepLink", "url", pendingLink));
         pendingLink = null;
     }

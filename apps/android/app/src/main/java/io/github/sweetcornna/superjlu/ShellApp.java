@@ -8,7 +8,7 @@ import java.util.concurrent.ScheduledExecutorService;
 
 public final class ShellApp extends Application {
     final ExecutorService state = Executors.newSingleThreadExecutor();
-    final ExecutorService network = Executors.newFixedThreadPool(6);
+    final ExecutorService network = Executors.newCachedThreadPool();
     final ScheduledExecutorService deadlines = Executors.newSingleThreadScheduledExecutor();
     final ExecutorService files = Executors.newSingleThreadExecutor();
     HostStore store;

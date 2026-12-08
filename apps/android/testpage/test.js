@@ -129,8 +129,9 @@ test('http.request concurrent + overall timeout', async () => {
   expect(fast.status === 200);
   expect(await slow === 'timeout');
 });
-test('on network/resume + unsupported methods', async () => {
+test('on network/resume/deepLink + unsupported methods', async () => {
   expect(listeners.some(e => e.type === 'network') && listeners.some(e => e.type === 'resume'));
+  expect(listeners.some(e => e.type === 'deepLink' && e.url === 'superjlu://tab/schedule'));
   await denied('legacy.list', 'unsupported');
   await denied('legacy.read', 'unsupported', 'session.enc');
   await denied('ui.setBadge', 'unsupported', 1);
