@@ -378,6 +378,9 @@ function DayPage({ route }: PageProps) {
   useEffect(() => {
     if (!m && state.value.account && !state.value.demo) void loadMeta();
   }, []);
+  // UI10-2：与 UI9-4 一致——这页的「登录已过期」在重新登录成功或会话恢复有效之后收起，按原楼宇、原日期重查一次
+  const jwxtOk = state.value.session.jwxt === 'ok';
+  useEffect(() => { if (jwxtOk && err?.kind === 'session-expired') setTries(t => t + 1); }, [jwxtOk, loginDone.value]);
   useEffect(() => {
     if (!b) return;
     let dead = false;

@@ -11,7 +11,7 @@ import { dayMs } from '../app/time.ts';
 export interface Faults {
   roomsMeta?: 'offline' | 'session';
   roomsQuery?: 'incomplete' | 'offline' | 'session' | 'tech' | 'empty';
-  roomsDay?: 'fail';
+  roomsDay?: 'fail' | 'session';
   noticesRefresh?: 'fail' | 'session' | 'partial';
   /** refresh 时生成这么多条通知（性能测试用） */
   notices?: number;
@@ -204,6 +204,7 @@ export function createPagesB(c: Ctx) {
       const f = await faults();
       await wait();
       if (f.roomsDay === 'fail') throw netErr('timeout', '教务系统响应超时');
+      if (f.roomsDay === 'session') throw sessionErr('jwxt');
       // 与核心一致：全天都没有空闲记录的教室不出现在结果里
       return roomsOf(buildingId).map(r => ({ roomId: r.id, busy: PERIODS14.filter(p => busyAt(r.id, date, p)) })).filter(d => d.busy.length < 14);
     },

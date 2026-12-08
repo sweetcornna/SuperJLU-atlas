@@ -257,7 +257,7 @@ function ImportForm({ close }: { close(): void }) {
       )}
       {result && (
         <Banner kind={result.total ? 'warn' : 'error'} title={result.title}>
-          {result.issues.length ? <ul class="import-issues">{result.issues.slice(0, 5).map((x, i) => <li key={i}>{x}</li>)}{result.issues.length > 5 && <li>另有 {result.issues.length - 5} 项</li>}</ul> : '备份里没有可导入的修改。'}
+          {result.issues.length ? <ul class="import-issues">{result.issues.slice(0, 5).map((x, i) => <li key={i}>{x}</li>)}{result.issues.length > 5 && <li>另有 {result.issues.length - 5} 条</li>}</ul> : '备份里没有可导入的修改。'}
         </Banner>
       )}
       <div class="actions">

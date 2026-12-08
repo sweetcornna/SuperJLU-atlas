@@ -196,8 +196,8 @@ test('迁移：没有文件选择能力的平台只给粘贴入口；导入部�
     { id: 'a1', op: 'add', course: { name: '自习', teacher: '', location: '图书馆', weekday: 7, start: 1, end: 2, weeks: [8] } },
   ] }));
   await page.getByRole('button', { name: '导入 2 项' }).click();
-  // UI9-2（契约 v1.4 written）：两条都写入了备份，其中找不到目标课程的那条暂未生效
-  const b = page.locator('.panel .banner', { hasText: '已导入 2 项，1 项暂未生效' });
+  // UI9-2（契约 v1.4 written）：两条都写入了备份；UI10-3：核心的 issues 作为提示列出原文（找不到目标课程的原因在原文里）
+  const b = page.locator('.panel .banner', { hasText: '已导入 2 项，有 1 条提示' });
   await b.waitFor();
   assert.match(await b.innerText(), /第 1 条课表修改：找不到对应的课程「不存在的课」/);
   await clean(diag, ctx);

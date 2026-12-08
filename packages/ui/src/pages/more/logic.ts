@@ -135,7 +135,8 @@ export function previewBackup(text: string, currentDoc: string, currentTerm: str
 
 /**
  * importOverlay 的结果 → 提示文案（UI9-2）。契约 v1.4 的 written 是本次实际写入的各学期条数（含其他学期、含暂未生效的）：
- * 总数 > 0 就算写入成功（可撤销）；旧核心没有 written 时退回 applied（只算当前学期）。title 是有问题或没写入时表单里的标题。
+ * 总数 > 0 就算写入成功（可撤销）；旧核心没有 written 时退回 applied（只算当前学期）。title 是有提示或没写入时表单里的标题。
+ * UI10-3：issues 不全是「没生效」——「教务更新了这门课，请核对个人修改」时修改已经生效——所以标题只说有几条提示，原因看表单里列出的原文。
  */
 export function importSummary(r: { applied: number; issues: string[]; written?: { term: string; count: number }[] }, currentTerm: string | null) {
   const w = r.written;
@@ -145,7 +146,7 @@ export function importSummary(r: { applied: number; issues: string[]; written?: 
   return {
     total, other,
     text: other ? head : `已导入 ${total} 项课表修改`,
-    title: !total ? '没有导入任何修改' : r.issues.length ? `${head}，${r.issues.length} 项${w ? '暂未生效' : '没有导入'}` : head,
+    title: !total ? '没有导入任何修改' : r.issues.length ? `${head}，有 ${r.issues.length} 条提示` : head,
   };
 }
 
