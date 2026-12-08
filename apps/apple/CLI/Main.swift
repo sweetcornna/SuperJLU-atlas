@@ -7,7 +7,11 @@ import Security
 struct CLI {
     @MainActor
     static func main() async {
-        let executable = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
+        var pathSize: UInt32 = 0
+        _ = _NSGetExecutablePath(nil, &pathSize)
+        var path = [CChar](repeating: 0, count: Int(pathSize))
+        _ = _NSGetExecutablePath(&path, &pathSize)
+        let executable = URL(fileURLWithPath: String(cString: path)).resolvingSymlinksInPath()
         let contents = executable.deletingLastPathComponent().deletingLastPathComponent()
         let bundle = Bundle(url: contents.deletingLastPathComponent()) ?? .main
         let resource = contents.appendingPathComponent("Resources/core.iife.js")

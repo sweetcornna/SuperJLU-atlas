@@ -96,7 +96,7 @@ iOS App、Widget 和 macOS App 各自打包隐私清单。三者用系统单调�
 
 ## CLI 与 MCP
 
-发布包中的命令位于 `SuperJLU.app/Contents/Helpers/superjlu`。若需终端入口，在自己的 PATH 目录内建立符号链接。示例假设应用装在 `/Applications`。
+发布包中的命令位于 `SuperJLU.app/Contents/Helpers/superjlu`。CLI 用 macOS 提供的可执行文件路径解析符号链接，再定位包内核心。通过绝对路径、符号链接或 PATH 中的 `superjlu` 启动均可。示例假设应用装在 `/Applications`。
 
 ```sh
 mkdir -p ~/.local/bin

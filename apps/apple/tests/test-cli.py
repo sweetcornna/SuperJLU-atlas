@@ -51,13 +51,16 @@ with tempfile.TemporaryDirectory(prefix="cli-test-", dir=scratch) as tmp, isolat
     env = {**os.environ, "SUPERJLU_SCHOOL_SIMULATOR": f"http://127.0.0.1:{port_number}",
            "SUPERJLU_TEST_NO_KEYCHAIN_UI": "1"}
 
-    def run(*args, stdin=""):
-        return subprocess.run([command, *args], input=stdin, text=True, capture_output=True, timeout=15, env=env)
+    def run(*args, stdin="", launcher=command):
+        return subprocess.run([launcher, *args], input=stdin, text=True, capture_output=True,
+                              timeout=15, cwd=home, env=env)
 
     # Use real storage and fail on any attempted host write before it can alter the fixture.
     home = tmp / "home"
     home.mkdir()
     env["CFFIXED_USER_HOME"] = str(home)
+    helpers = bundle / "Contents" / "Helpers"
+    env["PATH"] = str(helpers) + os.pathsep + env["PATH"]
     root = home / "Library/Application Support" / app_id / profile
     for name in ("JLU_SCHEDULE_CSV", "JLU_GRADES_CSV", "JLU_EXAMS_CSV"):
         env.pop(name, None)
@@ -83,7 +86,7 @@ with tempfile.TemporaryDirectory(prefix="cli-test-", dir=scratch) as tmp, isolat
         return {path.relative_to(root): (path.read_bytes(), path.stat().st_mtime_ns)
                 for path in root.rglob("*") if path.is_file()}
 
-    def readonly_mcp(label):
+    def readonly_mcp(label, launcher=command):
         tool = "oa_new_matches"
         messages = [
             {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25",
@@ -94,7 +97,8 @@ with tempfile.TemporaryDirectory(prefix="cli-test-", dir=scratch) as tmp, isolat
         ]
         before = files()
         start = monotonic()
-        result = run("mcp", stdin="".join(json.dumps({"jsonrpc": "2.0", **msg}) + "\n" for msg in messages))
+        result = run("mcp", launcher=launcher,
+                     stdin="".join(json.dumps({"jsonrpc": "2.0", **msg}) + "\n" for msg in messages))
         elapsed = (monotonic() - start) * 1000
         assert result.returncode == 0, result
         replies = {reply["id"]: reply["result"] for reply in map(json.loads, result.stdout.splitlines())}
@@ -104,9 +108,11 @@ with tempfile.TemporaryDirectory(prefix="cli-test-", dir=scratch) as tmp, isolat
         after = files()
         changed = {path for path in before.keys() | after.keys() if before.get(path) != after.get(path)}
         assert not result.stderr and not changed, (f"{elapsed:.1f} ms", result.stderr, changed)
-        print(f"R4-4 MCP {label}: 3 replies, zero host writes and identical file bytes/mtime, {elapsed:.1f} ms")
+        print(f"MCP {label}: 3 replies, zero host writes and identical file bytes/mtime, {elapsed:.1f} ms", flush=True)
 
-    readonly_mcp("empty profile")
+    readonly_mcp("A8-2 symlink")
+    readonly_mcp("A8-2 absolute path", helpers / "superjlu")
+    readonly_mcp("A8-2 bare command on PATH", "superjlu")
     root.mkdir(parents=True)
     shutil.copyfile(imported, root / "fixture.csv")
     readonly_mcp("profile with an existing file")
