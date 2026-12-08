@@ -112,6 +112,10 @@ jobs:
       - name: Compare cold starts, memory and tray modes on the same runner
         run: |
           python apps/windows/tests/benchmark.py build/SuperJLU-v1.exe build/windows-before-package/superjlu.exe build/windows-package/superjlu.exe build/windows-package/benchmark.json build/windows-before-package/SuperJLU-Atlas-x64.msix build/windows-package/SuperJLU-Atlas-x64.msix
+      - name: Upgrade a signed MSIX and read its migrated archive from the portable CLI
+        shell: powershell
+        run: |
+          apps/windows/tests/msix-upgrade.ps1 -Msix build/windows-package/SuperJLU-Atlas-x64.msix -Portable build/windows-package/superjlu.exe
       - name: Upload Windows portable executable and MSIX
         if: always()
         uses: actions/upload-artifact@v4
