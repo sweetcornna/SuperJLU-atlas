@@ -31,7 +31,9 @@ html[data-form=desktop] .page{padding-bottom:var(--sp-10)}
 .offline-pill{top:calc(var(--safe-top) + 4px);background:var(--ink);color:var(--bg)}
 .save-pill{top:calc(var(--safe-top) + 4px);background:var(--warn-soft);color:var(--ink);box-shadow:inset 0 0 0 1px var(--warn);white-space:nowrap}
 .save-pill .icon{color:var(--warn)}
-.save-pill.below{top:calc(var(--safe-top) + 40px)}
+/* 同时出现多枚顶部胶囊时逐行下移（每行 36px）；桌面上的演示胶囊在右下角（下面的 desktop 规则优先级更高） */
+.save-pill.pill-row1,.demo-pill.pill-row1{top:calc(var(--safe-top) + 40px)}
+.demo-pill.pill-row2{top:calc(var(--safe-top) + 76px)}
 .demo-pill{top:calc(var(--safe-top) + var(--top-inset) + 4px);background:var(--warn-soft);color:var(--warn);font-weight:600}
 html[data-form=desktop] .demo-pill{top:auto;bottom:16px;left:auto;right:16px;transform:none}
 

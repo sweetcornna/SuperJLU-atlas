@@ -54,3 +54,18 @@ test('带操作（撤销）的提示不会被顶掉：新提示排队，等它�
   dismissToast(u);
   assert.deepEqual(visible(), ['下一条']);
 });
+
+test('错误提示不会被随后的普通提示顶掉：普通提示排队', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  reset(t);
+  toast('同步失败：网络不可用', { kind: 'error' });
+  toast('已保存');
+  assert.deepEqual(visible(), ['同步失败：网络不可用']);
+  t.mock.timers.tick(4000);
+  assert.deepEqual(visible(), ['已保存']);
+  // 同一流程的错误仍可原位更新
+  const e = toast('正在同步…', { key: 'sync' });
+  toast('同步失败', { key: 'sync', kind: 'error' });
+  assert.deepEqual(visible(), ['同步失败']);
+  assert.equal(toasts.value.find(x => !x.leaving)?.id, e);
+});

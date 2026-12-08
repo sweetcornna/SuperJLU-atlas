@@ -1,4 +1,5 @@
-// 轻提示：同一时间只显示一条，不叠放。新提示直接替换正在显示的一条；正在显示的那条带操作（如"撤销"）时，新提示排队等它结束。
+// 轻提示：同一时间只显示一条，不叠放。新提示直接替换正在显示的一条；正在显示的那条带操作（如"撤销"）或是错误提示时，
+// 新提示排队等它结束（错误不会被随后的普通提示顶掉而没被看到）。
 // 同一流程的后续提示用 key（或 replace: 上一条的 id）原位更新文字，例如「登录成功，正在同步…」→「同步完成」。
 import { signal } from '@preact/signals';
 
@@ -35,7 +36,7 @@ export function toast(text: string, o: ToastOptions = {}): number {
   }
   const t: Toast = { id: ++seq, ...base };
   const cur = toasts.value.find(x => !x.leaving);
-  if (cur?.action) {
+  if (cur && (cur.action || cur.kind === 'error')) {
     queue.push({ t, ms });
     if (queue.length > MAX_QUEUE) queue.shift();
     return t.id;

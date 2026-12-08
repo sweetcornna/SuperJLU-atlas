@@ -15,6 +15,8 @@ const isMac = () => platform.value === 'macos' || platform.value === 'ios' || (p
  * iOS 左边缘右滑返回：从屏幕左缘 24px 内起手、以横向为主的拖动，页面跟手平移；
  * 松手时超过 1/3 宽度或速度够快就出栈，否则弹回。其他平台不启用（Android 用返回键，桌面用 ⌘[ / 返回按钮）。
  */
+const pillRow = (n: number) => (n > 0 ? ' pill-row' + Math.min(n, 2) : '');
+
 function edgeSwipe(e: PointerEvent) {
   if (platform.value !== 'ios' || e.pointerType === 'mouse' || e.clientX > 24) return;
   const page = (e.currentTarget as HTMLElement);
@@ -112,9 +114,10 @@ export function Shell() {
           {!st.network.online && <div class="offline-pill t-footnote" role="status"><svg class="icon sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-wifi-off" /></svg>离线 · 显示的是本机数据</div>}
           {st.persistence?.state === 'error' && (
             // 契约 v1.1：本机写盘失败（核心会在 pause 等时机重试）。不打扰：不挡操作、不弹窗，只在顶部挂一枚提示
-            <div class={'save-pill t-footnote' + (st.network.online ? '' : ' below')} role="status"><svg class="icon sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-alert" /></svg>修改未保存 · 正在重试<span class="vh">：最近的修改没有写入本机存储，应用会自动重试{st.persistence.message ? '（' + st.persistence.message + '）' : ''}</span></div>
+            <div class={'save-pill t-footnote' + (st.network.online ? '' : ' pill-row1')} role="status"><svg class="icon sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-alert" /></svg>修改未保存 · 正在重试<span class="vh">：最近的修改没有写入本机存储，应用会自动重试{st.persistence.message ? '（' + st.persistence.message + '）' : ''}</span></div>
           )}
-          {st.demo && <div class="demo-pill t-caption" role="status">演示数据</div>}
+          {/* 顶部提示胶囊依次排开（离线 → 未保存 → 演示），不互相盖住；桌面上演示胶囊在右下角，不参与排队 */}
+          {st.demo && <div class={'demo-pill t-caption' + pillRow((st.network.online ? 0 : 1) + (st.persistence?.state === 'error' ? 1 : 0))} role="status">演示数据</div>}
           {n.visited.map(id => <TabView key={id} id={id} active={id === n.tab} stack={n.stacks[id]} />)}
         </main>
         {mode === 'tabs' && <TabBar items={mobileTabs} active={activeMobile} onSelect={id => goTab(id as TabId)} />}

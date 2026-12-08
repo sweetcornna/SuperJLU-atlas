@@ -320,6 +320,18 @@ test('写盘失败（AppState.persistence=error）：外壳顶部挂「修改未
   await page.waitForSelector('.gr-sum');
   await clean(diag);
   await ctx.close();
+  // 与离线、演示胶囊同时出现时逐行排开，不互相盖住（手机三枚都在顶部；桌面演示胶囊在右下角）
+  for (const [platform, vp] of [['android', VIEW.pixel], ['macos', VIEW.desktop]]) {
+    const o = await open(browser, srv.url, { platform, seed: 'demo', fake: { persistence: 'error', offline: true } }, vp);
+    const boxes = await o.page.evaluate(() => ['.offline-pill', '.save-pill', '.demo-pill'].map(s => { const r = document.querySelector(s).getBoundingClientRect(); return [r.top, r.bottom, r.left, r.right]; }));
+    for (let i = 0; i < 3; i++) for (let j = i + 1; j < 3; j++) {
+      const [a, b] = [boxes[i], boxes[j]];
+      const overlap = a[0] < b[1] && b[0] < a[1] && a[2] < b[3] && b[2] < a[3];
+      assert.equal(overlap, false, platform + '：第 ' + i + '、' + j + ' 枚胶囊重叠');
+    }
+    await clean(o.diag);
+    await o.ctx.close();
+  }
 });
 
 // ---------------- WebKit ----------------
