@@ -1,0 +1,24 @@
+{
+  "name": "@superjlu/ui",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "SuperJLU 五端统一 Web UI（Preact + signals）",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:real": "node scripts/build.mjs --core=real",
+    "dev": "node scripts/dev.mjs",
+    "test": "node scripts/test.mjs",
+    "test:unit": "node scripts/test.mjs unit",
+    "test:e2e": "node scripts/test.mjs e2e",
+    "shots": "node scripts/build.mjs --quiet && node scripts/shots.mjs",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@preact/signals": "2.11.4",
+    "esbuild": "0.28.2",
+    "playwright": "1.65.2",
+    "preact": "11.3.0",
+    "typescript": "7.0.2"
+  }
+}
