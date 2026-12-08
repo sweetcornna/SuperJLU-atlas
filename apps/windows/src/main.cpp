@@ -526,7 +526,6 @@ private:
                         ready_ = false;
                         delivered_reset_.reset();
                         retry_storage_ = std::exchange(startup_page_failed_, false);
-                        user_cleared_storage_ = false;
                         mask_dismissed_ = false;
                         online_.reset();
                         resize();
@@ -804,12 +803,7 @@ private:
                 "\npage_ms=" + std::to_string((utc_now() - controller_ready_) / millis100ns) + "\n");
         }
         sync_visibility();
-        if (!options_.headless) {
-            update_badge();
-            const auto reset = storage_.reset_state();
-            apply_storage_reset(reset);
-            deliver_storage_reset(reset);
-        }
+        if (!options_.headless) update_badge();
         auto pending = std::exchange(pending_events_, {});
         for (const auto& payload : pending) event(payload);
         emit_network();
@@ -921,26 +915,25 @@ private:
                   L"io", L"登记剪贴板清除失败");
     }
 
-    IJsonValue native_call(std::wstring_view op, const JsonArray& args) {
+    IJsonValue native_call(std::wstring_view op, const JsonArray& args, std::optional<StorageReset>& read_reset) {
         if (op == L"info") {
             if (std::exchange(retry_storage_, false) && storage_error_) recover_storage();
             return app_info(options_.headless, debug_build);
         }
-        if (startup_page_failed_ && op == L"store.list") return storage_.resettable_names();
-        if (startup_page_failed_ && op == L"store.delete") {
-            if (!user_cleared_storage_) {
-                storage_.clear_for_user();
-                user_cleared_storage_ = true;
-            }
+        if (op == L"store.clearAll") {
+            require(!options_.mcp(), L"denied", L"MCP 档案为只读");
+            storage_.clear_for_user();
+            storage_error_.reset();
             return nil();
         }
         if (op.starts_with(L"store.") && storage_error_) throw *storage_error_;
-        if (op == L"store.get" || op == L"prefs.get") return storage_.get(args.GetStringAt(0), op == L"store.get");
+        if (op == L"prefs.get") return storage_.get(args.GetStringAt(0), false);
         if (op == L"store.set" || op == L"prefs.set") {
             storage_.set(args.GetStringAt(0), args.GetAt(1), op == L"store.set");
         } else if (op == L"store.delete") storage_.remove(args.GetStringAt(0));
-        else if (op == L"store.getVersioned") {
-            const auto record = storage_.get_versioned(args.GetStringAt(0));
+        else if (op == L"store.getVersioned" || op == L"store.get") {
+            const auto record = storage_.get_versioned(args.GetStringAt(0), &read_reset.emplace());
+            if (op == L"store.get") return record.value;
             return object({{L"value", record.value}, {L"rev", num(static_cast<double>(record.revision))}});
         } else if (op == L"store.compareAndSet") {
             const auto expected = args.GetNumberAt(1);
@@ -948,7 +941,7 @@ private:
                     std::trunc(expected) == expected, L"denied", L"无效的存档修订号");
             const auto next = storage_.compare_and_set(args.GetStringAt(0), static_cast<uint64_t>(expected), args.GetAt(2));
             return next ? num(static_cast<double>(*next)) : nil();
-        } else if (op == L"store.list") return storage_.list();
+        } else if (op == L"store.list") return storage_.list(&read_reset.emplace());
         else if (op == L"legacy.list") {
             const auto reset = storage_.reset_state();
             return reset.generation || reset.pending ? JsonArray() : storage_.list_legacy();
@@ -1086,7 +1079,8 @@ private:
             const auto id = message.GetNamedValue(L"id");
             if (id.ValueType() != JsonValueType::String && id.ValueType() != JsonValueType::Number) continue;
             bool asynchronous = false;
-            const auto response = reply(id, [&]() -> IJsonValue {
+            std::optional<StorageReset> read_reset;
+            auto response = reply(id, [&]() -> IJsonValue {
                 const auto op = message.GetNamedString(L"op");
                 const auto args = message.GetNamedArray(L"args");
                 if constexpr (debug_build) {
@@ -1111,9 +1105,17 @@ private:
                     asynchronous = true;
                     return nil();
                 }
-                return native_call(op, args);
+                return native_call(op, args, read_reset);
             });
-            if (!asynchronous) post(response.Stringify());
+            if (!asynchronous) {
+                if (read_reset && response.GetNamedBoolean(L"ok") && !options_.mcp()) {
+                    apply_storage_reset(*read_reset);
+                    if (const auto reset_event = prepare_reset_event(*read_reset))
+                        response.Insert(L"before", *reset_event);
+                    view_generation_ = read_reset->generation;
+                }
+                post(response.Stringify());
+            }
         }
         dispatching_ = false;
         finish_hidden_work();
@@ -1136,14 +1138,12 @@ private:
         else if (!options_.headless && !options_.test_page && !IsWindowVisible(window_)) suspend_webview();
     }
 
-    void deliver_storage_reset(const StorageReset& reset) {
-        if (!ready_ || tray_refreshing_ || !reset.complete || reset.reason.empty() ||
+    std::optional<JsonObject> prepare_reset_event(const StorageReset& reset) {
+        if (!reset.complete || reset.reason.empty() ||
                 (delivered_reset_ && *delivered_reset_ == reset.generation) ||
-                (!reset.pending && reset.generation == view_generation_)) return;
-        if (!webview_visible_)
-            winrt::check_hresult(web_.as<ICoreWebView2_3>()->Resume());
-        event(object({{L"type", str(L"storageReset")}, {L"reason", str(reset.reason)}}));
-        delivered_reset_ = view_generation_ = reset.generation;
+                (!reset.pending && (!ready_ || reset.generation == view_generation_))) return std::nullopt;
+        delivered_reset_ = reset.generation;
+        return object({{L"type", str(L"storageReset")}, {L"reason", str(reset.reason)}});
     }
 
     void apply_storage_reset(const StorageReset& reset) {
@@ -1164,13 +1164,21 @@ private:
         if (tray_ && storage_complete_) {
             tray_refresh_due_ = utc_now();
             arm_tray_refresh();
-            deliver_storage_reset(reset);
         }
     }
 
     void emit_store_changes(bool notified) {
         const auto changed = store_changes_->take(notified);
-        if (changed.reset) apply_storage_reset(*changed.reset);
+        if (changed.reset) {
+            apply_storage_reset(*changed.reset);
+            if (ready_ && web_ && !tray_refreshing_) {
+                if (const auto payload = prepare_reset_event(*changed.reset)) {
+                    if (!webview_visible_) winrt::check_hresult(web_.as<ICoreWebView2_3>()->Resume());
+                    view_generation_ = changed.reset->generation;
+                    event(*payload);
+                }
+            }
+        }
         JsonArray names;
         for (const auto& name : changed.names) {
             if (tray_only_ && name == L"core_state") {
@@ -1422,7 +1430,6 @@ private:
     std::optional<uint64_t> delivered_reset_;
     bool startup_page_failed_ = false;
     bool retry_storage_ = false;
-    bool user_cleared_storage_ = false;
     uint64_t quarantine_prune_due_ = 0;
     bool tray_only_;
     bool tray_refreshing_ = false;

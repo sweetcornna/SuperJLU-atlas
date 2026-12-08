@@ -68,13 +68,12 @@ public:
     IJsonValue get(std::wstring_view name, bool secret);
     void set(std::wstring_view name, const IJsonValue& value, bool secret);
     void remove(std::wstring_view name);
-    StoreRecord get_versioned(std::wstring_view name) const;
+    StoreRecord get_versioned(std::wstring_view name, StorageReset* reset = nullptr) const;
     std::optional<uint64_t> compare_and_set(std::wstring_view name, uint64_t revision, const IJsonValue& value);
-    JsonArray list() const;
+    JsonArray list(StorageReset* reset = nullptr) const;
     IJsonValue get_cache(std::wstring_view name) const;
     void set_cache(std::wstring_view name, const IJsonValue& value, uint64_t generation);
     void recover();
-    JsonArray resettable_names() const;
     void clear_for_user();
     void expire_quarantine();
     StorageReset reset_state() const;

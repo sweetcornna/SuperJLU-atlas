@@ -597,9 +597,10 @@ StoreRecord Storage::read_record(std::wstring_view name, const std::optional<Key
     return result;
 }
 
-StoreRecord Storage::get_versioned(std::wstring_view name) const {
+StoreRecord Storage::get_versioned(std::wstring_view name, StorageReset* reset) const {
     return storage_read(root_, read_only_, [&] {
         const auto recovery = writable_archive(root_);
+        if (reset) *reset = recovery.notice;
         return read_record(name, read_credential(service_), recovery.floor());
     });
 }
@@ -681,9 +682,10 @@ std::optional<uint64_t> Storage::compare_and_set(std::wstring_view name, uint64_
     return commit(name, revision, value, true);
 }
 
-JsonArray Storage::list() const {
+JsonArray Storage::list(StorageReset* reset) const {
     return storage_read(root_, read_only_, [&] {
         const auto recovery = writable_archive(root_);
+        if (reset) *reset = recovery.notice;
         std::vector<std::wstring> names;
         const auto key = read_credential(service_);
         for (const auto& file : encrypted_files(root_ / L"store")) {
@@ -783,13 +785,6 @@ void Storage::finish_recovery() {
     }
     recovery.phase = L"complete";
     save_recovery(root_, recovery);
-}
-
-JsonArray Storage::resettable_names() const {
-    const StorageLock lock(root_);
-    JsonArray names;
-    for (const auto& file : encrypted_files(root_ / L"store")) names.Append(str(*record_name(file)));
-    return names;
 }
 
 void Storage::clear_for_user() {

@@ -4,6 +4,7 @@ const events = [];
 const results = [];
 let nextId = 0;
 channel.addEventListener('message', ({ data }) => {
+  if (data.before) events.push(data.before);
   if (data.event) {
     events.push(data.event);
     return;
@@ -291,6 +292,7 @@ async function run() {
     const current = await call('store.getVersioned', 'absent');
     check(current.rev > old.rev && await call('store.compareAndSet', 'absent', old.rev, 1) === null,
       '空档案重置没有递增代次');
+    for (let tick = 0; tick < 20 && !events.some(event => event.type === 'storeChanged'); ++tick) await wait(25);
     check(events.some(event => event.type === 'storeChanged' && event.names.includes('core_state')), '没有通知档案变更');
   });
   document.getElementById('status').textContent = `${results.filter(test => test.ok).length} / ${results.length} 项通过`;

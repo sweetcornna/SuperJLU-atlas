@@ -26,9 +26,8 @@ export function runLocalFlow(app: SuperJLU, mode: string) {
       if (mode === 'resident-reset') {
         const reason = 'key-missing';
         if (!state.slots.length) throw new Error('缺少重置前的课表');
-        const unlisten = app.state.subscribe((current, previous) => {
-          if (current.storageReset?.reason === reason &&
-              previous.persistence.state === 'pending' && current.persistence.state === 'saved') {
+        const unlisten = app.state.subscribe(current => {
+          if (current.storageReset?.reason === reason && current.persistence.state === 'saved') {
             unlisten();
             call('test.complete', { ok: !current.account && !current.slots.length, results: current.storageReset });
           }
