@@ -9,6 +9,7 @@ import signal
 import subprocess
 import sys
 import time
+from uuid import uuid4
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from keyring.backends.SecretService import Keyring
@@ -22,6 +23,7 @@ config = Path(os.environ['XDG_CONFIG_HOME'])
 assert (config.parent / 'private-test-session').is_file()
 assert 'DBUS_SESSION_BUS_ADDRESS' in os.environ
 subprocess.run([sys.executable, str(Path(__file__).with_name('r5_storage.py')), exe, output], check=True)
+subprocess.run([sys.executable, str(Path(__file__).with_name('r6_storage.py')), exe, output], check=True)
 check_mcp_readonly(exe)
 legacy = config / 'jlu-toolkit'
 old_data = config.parent / 'old-data'
@@ -194,6 +196,34 @@ with (output / 'app.log').open('w') as log, (output / 'mock.log').open('w') as f
                         str(Path(__file__).with_name('no-default-keyring.py')),
                         exe, config.parent / 'startup-keyring'], check=True)
         print('L11 · startup keyring error clears the native cover')
+        clear_home = config.parent / 'clear-unreadable'
+        clear_env = {**os.environ, 'XDG_CONFIG_HOME': str(clear_home)}
+        subprocess.run([exe.with_name('storage-service-test'), '--call', 'store.set', '["core_state", {}]'],
+                       env=clear_env, check=True, capture_output=True)
+        active = clear_home / 'superjlu-atlas/store/core_state.enc'
+        active.write_bytes(b'JLUT1')
+        archive = active.parents[1] / f'store-reset-corrupt-{uuid4()}'
+        archive.mkdir()
+        (archive / 'old.enc').touch()
+        with dbus_init() as secret_bus:
+            key_path = atlas_item(clear_home, secret_bus).item_path
+        (output / 'portal-case').write_text('clear')
+        clear_log = output / 'clear.log'
+        with clear_log.open('w') as stream:
+            app = subprocess.Popen([exe, '--testpage'], env=clear_env, stdout=stream, stderr=stream)
+            try:
+                line = until(lambda: next((line for line in clear_log.read_text().splitlines()
+                    if line.startswith('R6L-5 ')), None), 'unreadable clear')
+                assert line.endswith('✓'), line
+            finally:
+                app.terminate()
+                app.wait(timeout=10)
+        assert not active.exists() and not archive.exists()
+        assert 'AddNotification clear-reminder' not in notices_path.read_text()
+        assert 'RemoveNotification clear-delivered' in notices_path.read_text()
+        with dbus_init() as secret_bus:
+            assert any(item.item_path == key_path for item in get_default_collection(secret_bus).get_all_items())
+        print('R6L-5 · clear unreadable archive, invalidate CAS and drop pending reminders')
         for permission in ('no', 'unknown', 'yes', 'rejected'):
             (output / 'portal-case').write_text(permission)
             portal_log = output / f'portal-{permission}.log'

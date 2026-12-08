@@ -54,6 +54,28 @@ const snapshot = { v: 2, generatedAt: new Date().toISOString(), timezone: 'Asia/
     periods: [1, 2], color: '#ab5e46', week: 1 }], exams: [], theme: { light: {}, dark: {} }, strings: {} };
 
 const portalCase = atob((await request('/portal-case')).body);
+if (portalCase === 'clear') {
+  await test('R6L-5 · clear unreadable records and advance the archive generation', async () => {
+    await rejects(host.store.list(), 'crypto');
+    await host.widget.publish(snapshot);
+    await host.notify.show({ id: 'clear-delivered', title: '已投递的测试通知', body: '' });
+    const at = new Date(Date.now() + 1000).toISOString();
+    await host.notify.schedule([{ id: 'clear-reminder', at, title: '测试清理提醒', body: '' }]);
+    await host.store.clearAll();
+    equal(await host.store.list(), []);
+    const first = await host.store.getVersioned('core_state');
+    equal(first.value, null);
+    equal(first.rev > 1, true);
+    equal(await host.store.compareAndSet('core_state', 1, 'stale'), null);
+    await host.store.clearAll();
+    equal((await host.store.getVersioned('core_state')).rev > first.rev, true);
+    equal(decodeURIComponent(escape(atob((await request('/tray')).body))).includes('示例课表'), false);
+    await pause(1100);
+  });
+  await webkit.messageHandlers.superjlu.postMessage({ id: 0, op: 'test.report',
+    args: [results.textContent] });
+  await new Promise(() => {});
+}
 if (portalCase) {
   await test('R5L-9 · portal permission and delivery', async () => {
     equal(await host.notify.permission(true), { no: 'denied', unknown: 'default', yes: 'granted', rejected: 'default' }[portalCase]);

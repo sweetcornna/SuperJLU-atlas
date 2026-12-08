@@ -3,6 +3,14 @@
 #include <stdio.h>
 #include <string.h>
 
+static void watch_event(JsonObject *object, gpointer data G_GNUC_UNUSED)
+{
+    g_autoptr(JsonNode) node = json_object_node(object);
+    g_autofree char *json = json_to_string(node, FALSE);
+    puts(json);
+    fflush(stdout);
+}
+
 static void increment(void)
 {
     g_autoptr(JsonNode) name = json_from_string("[\"interleaved\"]", NULL);
@@ -27,6 +35,15 @@ static void increment(void)
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && g_str_equal(argv[1], "--watch")) {
+        StorageWatch *watch = storage_watch(watch_event, NULL);
+        g_autoptr(GMainLoop) loop = g_main_loop_new(NULL, FALSE);
+        puts("watching");
+        fflush(stdout);
+        g_main_loop_run(loop);
+        storage_unwatch(watch);
+        return 0;
+    }
     if (argc == 4) {
         gboolean checked = FALSE;
         StorageReset reset = {0};
@@ -36,6 +53,7 @@ int main(int argc, char **argv)
         JsonObject *reply = json_object_new();
         json_object_set_string_member(reply, "reset", reset.pending ? reset.reason : NULL);
         json_object_set_string_member(reply, "error", error ? error->message : NULL);
+        json_object_set_int_member(reply, "errorCode", error ? error->code : -1);
         json_object_set_member(reply, "value", value ? g_steal_pointer(&value) : json_node_new(JSON_NODE_NULL));
         g_autoptr(JsonNode) node = json_object_node(reply);
         g_autofree char *json = json_to_string(node, FALSE);

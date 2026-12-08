@@ -64,6 +64,7 @@ typedef struct StorageWatch StorageWatch;
 StorageWatch *storage_watch(HostEvent, gpointer);
 void storage_unwatch(StorageWatch *);
 void desktop_info(Desktop *, JsonArray *capabilities, JsonObject *info);
+void desktop_clear_snapshot(Desktop *);
 gboolean desktop_defer_info(Desktop *, HostReply, gpointer);
 void desktop_dispatch(Host *, const char *, JsonArray *, HostReply, gpointer);
 int desktop_run(Host *, int argc, char **argv);

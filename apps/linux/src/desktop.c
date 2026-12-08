@@ -1225,7 +1225,7 @@ static int command_line(GApplication *app, GApplicationCommandLine *command, gpo
     return 0;
 }
 
-static void finish_quit(Desktop *desktop)
+static void withdraw_notifications(Desktop *desktop)
 {
     GApplication *app = G_APPLICATION(desktop->app);
     GHashTableIter notices;
@@ -1238,9 +1238,25 @@ static void finish_quit(Desktop *desktop)
         else
             g_application_withdraw_notification(app, id);
     }
+    g_hash_table_remove_all(desktop->sent);
+}
+
+void desktop_clear_snapshot(Desktop *desktop)
+{
+    g_clear_pointer(&desktop->snapshot, json_object_unref);
+    desktop->refresh_at = 0;
+    g_ptr_array_set_size(desktop->scheduled, 0);
+    update_tray(desktop, g_get_real_time());
+    arm_clock(desktop);
+    withdraw_notifications(desktop);
+}
+
+static void finish_quit(Desktop *desktop)
+{
+    withdraw_notifications(desktop);
     if (desktop->bus)
         g_dbus_connection_flush_sync(desktop->bus, NULL, NULL);
-    g_application_quit(app);
+    g_application_quit(G_APPLICATION(desktop->app));
 }
 
 static void paused_for_quit(GObject *web, GAsyncResult *result, gpointer data)
