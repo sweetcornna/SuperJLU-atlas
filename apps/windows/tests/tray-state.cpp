@@ -11,13 +11,11 @@ static void expect(bool condition, const wchar_t* message) {
 }
 
 void test_tray_state(const fs::path& dir) {
-    Key key{};
     GUID id{};
     winrt::check_hresult(CoCreateGuid(&id));
     wchar_t guid[40]{};
     StringFromGUID2(id, guid, static_cast<int>(std::size(guid)));
     const auto service = std::wstring(L"SuperJLU.Atlas.Test.Tray.") + guid;
-    write_credential(service, key);
     const auto cleanup = [&](const wchar_t* name) { CredDeleteW(name, CRED_TYPE_GENERIC, 0); };
     const std::unique_ptr<const wchar_t, decltype(cleanup)> credential(service.c_str(), cleanup);
     Storage cache(dir / L"tray-test", {}, service);

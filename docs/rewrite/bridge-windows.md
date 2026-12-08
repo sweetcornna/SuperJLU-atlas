@@ -67,7 +67,7 @@ chrome.webview.postMessage({ id: 3, op: 'ui.ready', args: [] })
 
 CMake 将 `packages/core/dist/core.iife.js` 编入隐藏页。页面先建立 `globalThis.host`，再调用 `globalThis.SuperJLUCore.createSuperJLU`，初始化后运行 CLI 或 MCP。Windows CI 对同一份 IIFE 发起真实 CLI 帮助以及 MCP 初始化、工具列表请求。
 
-Windows 记录核心存档读入时的文件标识和最后写入时间。GUI 发现其他进程已提交新版本时重建核心并读入新存档。提交时在进程间锁内比较版本，冲突以 `io` 返回，避免旧快照覆盖已提交的数据。原子替换前先刷新临时文件内容。冻结契约目前只支持整份存档写入，同时修改时需要核心提供合并与重新提交。
+Windows 记录核心存档读入时的文件标识和最后写入时间。CLI 和 MCP 写入后发出窗口消息，GUI 核对磁盘版本，再重建核心并读入新存档。提交时在进程间锁内比较版本，冲突以 `io` 返回，避免旧快照覆盖已提交的数据。原子替换前先刷新临时文件内容。冻结契约目前只支持整份存档写入，同时修改时需要核心提供合并与重新提交。
 
 ## 构建与测试
 

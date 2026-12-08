@@ -30,6 +30,7 @@ using winrt::Windows::Networking::Connectivity::NetworkConnectivityLevel;
 using winrt::Windows::Networking::Connectivity::NetworkStatusChangedEventHandler;
 constexpr wchar_t class_name[] = L"SuperJLU.Atlas.Window";
 constexpr wchar_t test_class[] = L"SuperJLU.Atlas.TestWindow";
+constexpr wchar_t archive_changed[] = L"SuperJLU.Atlas.ArchiveChanged";
 constexpr UINT wake_requests = WM_APP + 2;
 constexpr UINT wake_worker = WM_APP + 3;
 constexpr UINT activate_window = WM_APP + 4;
@@ -251,6 +252,8 @@ public:
     int run(HINSTANCE instance) {
         const auto name = options_.test_dir.empty() ? class_name : test_class;
         if (!options_.headless && !claim_window(name)) return 0;
+        archive_changed_message_ = RegisterWindowMessageW(archive_changed);
+        check_win(archive_changed_message_ != 0, L"io", L"注册存档变化通知失败");
         emit_link();
         WNDCLASSEXW wc{sizeof(wc)};
         wc.lpfnWndProc = window_proc;
@@ -796,8 +799,14 @@ private:
         if (op == L"info") return app_info(options_.headless, debug_build);
         if (op == L"store.get" || op == L"prefs.get") return storage_.get(args.GetStringAt(0), op == L"store.get");
         if (op == L"store.set" || op == L"prefs.set") {
-            storage_.set(args.GetStringAt(0), args.GetAt(1), op == L"store.set");
-        } else if (op == L"store.delete") storage_.remove(args.GetStringAt(0));
+            const auto name = args.GetStringAt(0);
+            storage_.set(name, args.GetAt(1), op == L"store.set");
+            if (op == L"store.set") notify_archive_change(name);
+        } else if (op == L"store.delete") {
+            const auto name = args.GetStringAt(0);
+            storage_.remove(name);
+            notify_archive_change(name);
+        }
         else if (op == L"store.list") return storage_.list();
         else if (op == L"legacy.list") return storage_.list_legacy();
         else if (op == L"legacy.read") return storage_.read_legacy(args.GetStringAt(0));
@@ -973,6 +982,13 @@ private:
             reload_requested_ = storage_.core_changed();
     }
 
+    void notify_archive_change(std::wstring_view name) const {
+        if (options_.headless && name == L"core_state") {
+            const auto window = FindWindowW(options_.test_dir.empty() ? class_name : test_class, nullptr);
+            if (window) PostMessageW(window, archive_changed_message_, 0, 0);
+        }
+    }
+
     void complete_test(const JsonObject& result) {
         test_result_ = result;
         winrt::com_ptr<IStream> stream;
@@ -1145,6 +1161,7 @@ private:
             else quit(static_cast<int>(wparam));
             return 0;
         default:
+            if (message == archive_changed_message_) finish_hidden_work();
             if (message == taskbar_created_ && tray_) {
                 tray_->add();
                 send_due();
@@ -1221,6 +1238,7 @@ private:
     bool taskbar_ready_ = false;
     UINT taskbar_created_ = 0;
     UINT taskbar_button_created_ = 0;
+    UINT archive_changed_message_ = 0;
     HRESULT error_code_ = E_FAIL;
     const wchar_t* webview_stage_ = L"Environment";
     uint64_t started_ = 0;

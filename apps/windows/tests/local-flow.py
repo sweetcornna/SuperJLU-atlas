@@ -93,8 +93,8 @@ def run(exe, base, backend):
     def gui(mode):
         return subprocess.Popen([exe, "--local-test", root, mode])
 
-    def finish(app):
-        assert app.wait(timeout=40) == 0, (
+    def finish(app, timeout=40):
+        assert app.wait(timeout=timeout) == 0, (
             (root / "self-test.json").read_text(encoding="utf-8") if (root / "self-test.json").exists()
             else (root / "error.txt").read_text(encoding="utf-8") if (root / "error.txt").exists() else None
         )
@@ -127,7 +127,7 @@ def run(exe, base, backend):
             text=True, encoding="utf-8", capture_output=True, timeout=30,
         )
         assert result.returncode == 0 and json.loads(result.stdout)["keyword"] == "CLI 外部写入", result
-        report = finish(process)
+        report = finish(process, timeout=10)
         assert report["theme"] == "dark" and "CLI 外部写入" in report["subscriptions"], report
         active = read_record(archive_path, key, "core_state")["active"]
         assert active["prefs"]["theme"] == "dark"

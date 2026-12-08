@@ -15,7 +15,7 @@ export function createSuperJLU(host: HostBridge, options?: Parameters<typeof cre
     const local = params.get('atlas-local-test');
     if (local) {
       const app = create(host, appOptions);
-      runLocalFlow(app, host, local);
+      runLocalFlow(app, local);
       return app;
     }
     const port = params.get('atlas-simulator');
