@@ -23,6 +23,13 @@ export interface MockHost extends HostBridge {
   lastWidget: unknown;
 }
 
+/** prefs 写穿到 sessionStorage：同一浏览器标签页刷新后保留（模拟宿主的持久偏好；新上下文/新标签页从空开始）。 */
+const PREFS_KEY = 'sj-mock-prefs';
+function readPrefs(): [string, unknown][] {
+  try { const v = JSON.parse(sessionStorage.getItem(PREFS_KEY) ?? '[]'); return Array.isArray(v) ? v : []; } catch { return []; }
+}
+function writePrefs(m: Map<string, unknown>) { try { sessionStorage.setItem(PREFS_KEY, JSON.stringify([...m])); } catch { /* 隐私模式等：只留内存 */ } }
+
 export function guessPlatform(ua: string): Platform {
   if (/iPhone|iPad/.test(ua)) return 'ios';
   if (/Android/.test(ua)) return 'android';
@@ -39,7 +46,7 @@ export function createMockHost(params: URLSearchParams = new URLSearchParams(loc
   const safeParam = params.get('safe')?.split(',').map(Number);
   const safeArea = safeParam && safeParam.length === 4 ? { top: safeParam[0]!, right: safeParam[1]!, bottom: safeParam[2]!, left: safeParam[3]! } : (SAFE[platform] ?? { top: 0, right: 0, bottom: 0, left: 0 });
   const caps = (params.get('caps')?.split(',').filter(Boolean) as Capability[] | undefined) ?? CAPS[platform] ?? ['file-save'];
-  const store = new Map<string, unknown>(), prefs = new Map<string, unknown>();
+  const store = new Map<string, unknown>(), prefs = new Map<string, unknown>(readPrefs());
   const listeners = new Set<(e: HostEvent) => void>();
   const calls: MockHost['calls'] = [];
   const rec = (op: string, ...args: unknown[]) => { calls.push({ op, args, at: performance.now() }); };
@@ -64,7 +71,7 @@ export function createMockHost(params: URLSearchParams = new URLSearchParams(loc
     },
     prefs: {
       async get(n) { rec('prefs.get', n); checkName(n); return prefs.has(n) ? clone(prefs.get(n)) : null; },
-      async set(n, v) { rec('prefs.set', n, v); checkName(n); prefs.set(n, clone(v)); },
+      async set(n, v) { rec('prefs.set', n, v); checkName(n); prefs.set(n, clone(v)); writePrefs(prefs); },
     },
     image: {
       async decodeGray(b64) {
@@ -79,7 +86,7 @@ export function createMockHost(params: URLSearchParams = new URLSearchParams(loc
         return { width: bmp.width, height: bmp.height, pixels: btoa(s) };
       },
     },
-    open: { async url(u) { rec('open.url', u); if (!/^https?:/.test(u)) throw new HostCallError('denied', '只允许 http(s) 链接'); window.open(u, '_blank', 'noopener,noreferrer'); } },
+    open: { async url(u) { rec('open.url', u); if (/^superjlu:\/\/android-settings$/.test(u)) return; /* 应用内原生页（PROTOCOL.md §5.1）：只记录 */ if (!/^https?:/.test(u)) throw new HostCallError('denied', '只允许 http(s) 链接'); window.open(u, '_blank', 'noopener,noreferrer'); } },
     file: {
       async save(f) {
         rec('file.save', f.name, f.mime);

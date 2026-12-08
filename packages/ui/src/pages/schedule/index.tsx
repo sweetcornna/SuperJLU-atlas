@@ -12,6 +12,9 @@ import { WeekGrid } from './WeekGrid.tsx';
 import { openCourseDetail, openCourseForm } from './CourseSheets.tsx';
 import { clampWeek, maxPeriod, nowInfo, weekCount, weekDates, weekOfDate } from './logic.ts';
 
+/** 登录页按需加载（不进首屏）。 */
+const openLoginLazy = (o?: { reason?: 'expired' }) => { import('../login/index.tsx').then(m => m.openLogin(o), e => toast(errorText(e, '登录页加载失败，请重试'), { kind: 'error' })); };
+
 function NowCard({ week, onJump }: { week: number; onJump(s: Session): void }) {
   const st = state.value, now = clock.value;
   const cw = ctx.app.schedule.currentWeek();
@@ -165,7 +168,7 @@ export default function SchedulePage({ active }: PageProps) {
     <Card class="grid-empty">
       <EmptyState icon="schedule" title="还没有课表"
         actions={<>
-          {!st.account && <Button variant="primary" icon="user" onClick={() => openSheet({ title: '登录', content: () => <p class="t-callout ink2">登录页由后续版本实现。</p> })}>登录并同步</Button>}
+          {!st.account && <Button variant="primary" icon="user" onClick={() => openLoginLazy()}>登录并同步</Button>}
           {st.account && <Button variant="primary" icon="sync" onClick={() => runCommand('sync')}>同步课表</Button>}
           <Button variant="secondary" icon="plus" onClick={() => openCourseForm({ week })}>手动添加</Button>
           {!st.account && !st.demo && <Button variant="plain" onClick={() => app.demo.enter()}>先看看演示</Button>}
@@ -197,7 +200,7 @@ export default function SchedulePage({ active }: PageProps) {
       {header}
       {sync.status === 'error' && sync.error && (
         <Banner kind={sync.error.code === 'offline' ? 'offline' : 'warn'} title={sync.error.code === 'session-expired' ? '登录已过期' : '课表同步失败'}
-          action={st.account ? { label: '重试', run: () => { app.sync.module('schedule').catch(e => toast(errorText(e), { kind: 'error' })); } } : undefined}>
+          action={sync.error.code === 'session-expired' ? { label: '重新登录', run: () => openLoginLazy({ reason: 'expired' }) } : st.account ? { label: '重试', run: () => { app.sync.module('schedule').catch(e => toast(errorText(e), { kind: 'error' })); } } : undefined}>
           {sync.error.message}
         </Banner>
       )}

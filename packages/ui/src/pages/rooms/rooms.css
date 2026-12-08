@@ -1,0 +1,48 @@
+/* 空教室：查询表单（节次 1–14 网格、校区/楼宇/座位胶囊）、结果分组、全天视图表格。桌面两栏（表单固定在左）。只用 tokens 变量。 */
+.rooms-form{display:flex;flex-direction:column;gap:var(--sp-4)}
+.rooms-form fieldset{border:0;margin:0;padding:0;min-width:0}
+.rooms-form legend{display:flex;align-items:center;justify-content:space-between;width:100%;margin-bottom:var(--sp-2);color:var(--ink2);font-weight:500;font-size:var(--fs-footnote)}
+.rooms-form legend .note{font-weight:400}
+.pgrid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
+.pcell{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:44px;padding:2px 0;border-radius:var(--r-md);background:var(--surface-raised);box-shadow:inset 0 0 0 1px var(--line-strong);color:var(--ink);font-variant-numeric:tabular-nums;transition:background-color var(--dur-fast)}
+.pcell b{font-size:var(--fs-callout);font-weight:600;line-height:1.1}
+.pcell small{font-size:var(--fs-caption2,10px);color:var(--ink3);line-height:1.2}
+.pcell:hover{background:color-mix(in srgb,var(--surface-raised),var(--ink) 4%)}
+.pcell[aria-pressed=true]{background:var(--accent-fill);color:var(--on-accent);box-shadow:none}
+.pcell[aria-pressed=true] small{color:inherit;opacity:.85}
+.ppresets{margin-top:var(--sp-2)}
+.ppresets .chip{min-height:28px;font-size:var(--fs-footnote)}
+.rooms-form .chip .icon{width:14px;height:14px}
+.rooms-switch{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-3)}
+.rooms-date{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-2)}
+.rooms-date .field{flex:1 1 160px;max-width:220px}
+.rooms-date .field-input{min-height:36px}
+.rooms-go{width:100%}
+.rooms-sum{display:flex;align-items:flex-end;justify-content:space-between;gap:var(--sp-2);flex-wrap:wrap;margin:var(--sp-5) 0 var(--sp-2)}
+.rooms-sum h2{font:var(--fw-title3) var(--fs-title3)/var(--lh-title3) var(--ff-title3)}
+.rooms-sum .seg{min-width:180px}
+.rgroup-head{display:flex;align-items:center;gap:var(--sp-2)}
+.rgroup-head .icon{color:var(--warn)}
+.rseats{font-variant-numeric:tabular-nums;color:var(--ink2)}
+html[data-form=desktop] .rooms-layout{display:grid;grid-template-columns:minmax(300px,360px) minmax(0,1fr);gap:var(--sp-6);align-items:start}
+html[data-form=desktop] .rooms-sum{margin-top:0}
+.rooms-results{min-width:0}
+/* 全天视图 */
+.rday-wrap{overflow-x:auto;margin:0 calc(-1 * var(--pad));padding:0 var(--pad)}
+.rday{border-collapse:separate;border-spacing:2px;width:100%;min-width:340px;font-variant-numeric:tabular-nums}
+.rday th{font-weight:500;color:var(--ink3);font-size:var(--fs-caption);text-align:center;padding:2px 0}
+.rday th[scope=row]{text-align:left;color:var(--ink);font-size:var(--fs-footnote);font-weight:500;white-space:nowrap;padding-right:var(--sp-2);max-width:9em;overflow:hidden;text-overflow:ellipsis}
+.rday tr.focus th[scope=row]{color:var(--accent);font-weight:700}
+.rday td{height:26px;min-width:16px;border-radius:4px;padding:0}
+/* 空闲/占用靠边框（--ok 实色，对背景 ≥3:1）+ 斜纹区分，不只靠色相（WCAG 1.4.1 / 1.4.11） */
+.rday td.free{background:var(--ok-soft);box-shadow:inset 0 0 0 1.5px var(--ok)}
+.rday td.busy{background:var(--bg-sunken);background-image:repeating-linear-gradient(135deg,transparent 0 3px,color-mix(in srgb,var(--ink3) 60%,transparent) 3px 4px)}
+.rday td.sel{outline:2px solid var(--accent);outline-offset:-1px}
+.rday-legend{display:flex;gap:var(--sp-4);align-items:center;flex-wrap:wrap;margin:var(--sp-2) 0 var(--sp-3);color:var(--ink2);font-size:var(--fs-footnote)}
+.rday-legend i{display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-2px;margin-right:6px}
+.rday-legend .lf{background:var(--ok-soft);box-shadow:inset 0 0 0 1.5px var(--ok)}
+.rday-legend .lb{background:var(--bg-sunken);background-image:repeating-linear-gradient(135deg,transparent 0 3px,color-mix(in srgb,var(--ink3) 60%,transparent) 3px 4px);box-shadow:inset 0 0 0 1px var(--line-strong)}
+.rday-focus{margin-bottom:var(--sp-3)}
+.fav-list .nchan,.fav-row{display:flex;align-items:center;gap:var(--sp-2);padding:var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-4);min-height:calc(var(--hit) + 4px)}
+.fav-row+.fav-row{border-top:var(--bw-hairline) solid var(--line)}
+.fav-row label{flex:1;min-width:0}
