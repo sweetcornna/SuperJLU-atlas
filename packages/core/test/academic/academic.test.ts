@@ -69,3 +69,24 @@ test('提交状态不明时不重发；两分钟后结束未确认任务', async
     assert.equal(writes, 1);
   }
 });
+
+test('确认后切换账号时，旧培养方案不会用新会话提交', async () => {
+  let epoch = 1;
+  let unblock!: () => void;
+  const wait = new Promise<void>(resolve => { unblock = resolve; });
+  let writes = 0;
+  const client = fakeClient({
+    async emap<T>() {
+      await wait;
+      return { datas: { cxxsscfa: [{ XH: 'before', PYFADM: 'old-plan' }] } } as T;
+    },
+    async request(_method, url) { writes++; return response('{"code":0}', url); },
+  });
+  const module = createAcademicModule({ client, clock: { now: () => new Date() }, sessionEpoch: () => epoch });
+  const { jobId } = await module.recalculate(true);
+  epoch++;
+  unblock();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(writes, 0);
+  assert.equal((await module.job(jobId)).state, 'error');
+});

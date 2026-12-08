@@ -16,9 +16,10 @@ interface Context {
   client: SchoolClient; clock: Clock;
   /** Integrator refreshes completion and plan for the active account. */
   onCalculated?: () => Promise<void>;
+  sessionEpoch?: () => number;
 }
 
-export function createAcademicModule({ client, clock, onCalculated }: Context): SuperJLU['academic'] {
+export function createAcademicModule({ client, clock, onCalculated, sessionEpoch }: Context): SuperJLU['academic'] {
   const jobs = new Map<string, Job>();
   let active: string | undefined;
   let seq = 0;
@@ -47,10 +48,15 @@ export function createAcademicModule({ client, clock, onCalculated }: Context): 
   async function run(id: string) {
     let submitted = false;
     let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+    const epoch = sessionEpoch?.();
+    function requireSameSession() {
+      if (sessionEpoch?.() !== epoch) throw new SessionExpiredError('jwxt', '账号或连接方式已切换');
+    }
     try {
       const before = await summary();
       let target = before;
       if (!fieldString(target, 'XH') || !fieldString(target, 'PYFADM')) {
+        requireSameSession();
         const r = await client.emap(app, path + 'grpyfacx.do');
         const { rows } = requireRows(r, 'grpyfacx');
         const majors = rows.filter(row => fieldString(row, 'XDLXDM') === '01');
@@ -60,6 +66,7 @@ export function createAcademicModule({ client, clock, onCalculated }: Context): 
       }
       const XH = fieldString(target, 'XH'), PYFADM = fieldString(target, 'PYFADM');
       if (!XH || !PYFADM) throw new ParseError('academic', '缺少当前账号的培养方案信息');
+      requireSameSession();
       submitted = true;
       const reply = await post('bysc', { XH, PYFADM, BYNJDM: '-', SCLBDM: '04' }, 12_000) as { code?: unknown };
       if (String(reply.code) !== '0') throw new ParseError('academic', '教务未接受重算请求');
@@ -73,8 +80,10 @@ export function createAcademicModule({ client, clock, onCalculated }: Context): 
         await new Promise<void>(resolve => setTimeout(resolve, pollMs));
         const remaining = deadline - clock.now().getTime();
         if (active !== id || remaining <= 0) break;
+        requireSameSession();
         const r = await post('byscjd', { ZXJDKEY: 'BYSC_' + XH }, remaining);
         if (active !== id) break;
+        requireSameSession();
         const row = requireRows(r, 'byscjd').rows[0];
         if (!row) continue;
         const totalRaw = fieldString(row, 'ZS'), doneRaw = fieldString(row, 'YWCS');
@@ -86,6 +95,7 @@ export function createAcademicModule({ client, clock, onCalculated }: Context): 
         }
         const latest = await summary();
         if (active !== id) break;
+        requireSameSession();
         const stamp = fieldString(latest, 'CZSJ');
         if (fieldString(latest, 'XH') !== XH) throw new SessionExpiredError('jwxt', '账号已切换');
         if (fieldString(latest, 'PYFADM') !== PYFADM || !stamp || stamp === fieldString(before, 'CZSJ')) continue;

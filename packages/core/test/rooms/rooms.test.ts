@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createRoomsModule, ROOM_PERIODS, ROOM_META_TTL_MS } from '../../src/rooms/index.ts';
-import { fakeClient, memory, now } from '../network/fake.ts';
+import { fakeClient, memory, now, response } from '../network/fake.ts';
 
 const fixture = (name: string) => JSON.parse(readFileSync(new URL('../../../../tests/fixtures/replay/' + name, import.meta.url), 'utf8'));
 const rawMeta = fixture('rooms_meta.json');
@@ -76,4 +76,20 @@ test('全天查询分页未完成时不把缺失房间判成占用', async () =>
     return { datas: { cxkxjs: { rows: form.pageNumber === 1 ? rawRows.slice(0, 100) : [], totalSize: 200 } } } as T;
   };
   await assert.rejects(createRoomsModule(ctx).day('2026-10-20', 'B1'), /未获取完整/);
+});
+
+test('教室全局字典沿用 kxjas 会话，走 /jwapp/code 而非应用模块', async () => {
+  const { ctx } = setup();
+  const original = ctx.client.emap;
+  ctx.client.emap = async <T>(app: string, path: string, form?: Record<string, string | number>) => {
+    if (path !== 'modules/kxjscx.do') return original<T>(app, path, form);
+    return { ...rawMeta, dicts: { ...rawMeta.dicts, JXLDM: '/jwapp/code/abc-jxl.do' } } as T;
+  };
+  ctx.client.request = async (method, url, options) => {
+    assert.equal(method, 'POST');
+    assert.equal(url, 'https://iedu.jlu.edu.cn/jwapp/code/abc-jxl.do');
+    assert.equal(options?.headers?.Referer, 'https://iedu.jlu.edu.cn/jwapp/sys/kxjas/*default/index.do');
+    return response('[{"id":"B1","name":"某楼","XXXQDM":"01"}]', url);
+  };
+  assert.deepEqual((await createRoomsModule(ctx).meta()).buildings, [{ id: 'B1', name: '某楼', campusId: '01' }]);
 });
