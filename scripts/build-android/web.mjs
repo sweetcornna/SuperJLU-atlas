@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { options, writeHtml } from '../../packages/ui/scripts/build.mjs';
+import { guard } from '../build-common/guard.mjs';
 
 const uiRequire = createRequire(new URL('../../packages/ui/package.json', import.meta.url));
 const { build } = uiRequire('esbuild');
@@ -23,7 +24,7 @@ for (const variant of ['debug', 'release']) {
   };
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
-  const result = await build({ ...config, outdir: dir, plugins: [platform, ...config.plugins] });
+  const result = await build({ ...config, outdir: dir, plugins: [guard(platform), ...config.plugins] });
   writeFileSync(join(dir, 'index.html'), html);
   if (variant === 'debug') cpSync('apps/android/testpage', join(dir, 'testpage'), { recursive: true });
   const bytes = Object.values(result.metafile.outputs).reduce((sum, output) => sum + output.bytes, Buffer.byteLength(html));

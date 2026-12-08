@@ -76,19 +76,20 @@ static void allowlist() {
     for (const auto host : {L"jlu.edu.cn", L"cas.jlu.edu.cn", L"deep.oa.jlu.edu.cn", L"API.GITHUB.COM", L"github.com",
                             L"jdyy.cn", L"www.jdyy.cn", L"jdey.com.cn", L"m.zrlyyy.com",
                             L"objects.githubusercontent.com", L"release-assets.githubusercontent.com"})
-        expect(allowed_host(host, false), L"Allowed hostname rejected");
+        expect(allowed_host(host), L"Allowed hostname rejected");
     for (const auto host : {L"127.0.0.1", L"jlu.edu.cn.example.org", L"badjdyy.cn",
                             L"api.github.com.example.org", L"[::1]", L"localhost", L"evilgithub.com"})
-        expect(!allowed_host(host, false), L"Unlisted hostname accepted");
-    expect(allowed_host(L"127.0.0.1", true), L"Debug loopback rejected");
-    std::cout << "Release and debug host allowlists passed\n";
+        expect(!allowed_host(host), L"Unlisted hostname accepted");
+    std::cout << "Production host allowlist passed\n";
 }
 
 static JsonObject call(std::wstring_view base, std::wstring_view path, DWORD timeout = 3000,
                        const IJsonValue& headers = array({})) {
     return http_request(object({{L"url", str(std::wstring(base) + std::wstring(path))},
                                 {L"method", str(L"GET")}, {L"timeoutMs", num(timeout)},
-                                {L"headers", headers}}), true, SteadyClock::now());
+                                {L"headers", headers}}),
+                        static_cast<uint16_t>(std::stoul(std::wstring(base.substr(base.rfind(L':') + 1)))),
+                        SteadyClock::now());
 }
 
 static void http_test(std::wstring_view base) {

@@ -1,4 +1,4 @@
-"""Measure the release placeholder first frame and check single-instance activation."""
+"""Exercise the packaged release bundle and verify disabled debug entry points."""
 import ctypes
 from ctypes import wintypes
 import os
@@ -10,6 +10,15 @@ import time
 
 
 exe = Path(sys.argv[1]).resolve()
+binary = exe.read_bytes()
+for marker in (b"atlas-e2e", b"__mockHost", b"__atlas/test/", b"test.complete"):
+    assert marker not in binary and marker.decode().encode("utf-16le") not in binary, marker
+for flag in ("--simulator", "--self-test", "--simulator-test"):
+    probe = subprocess.run([exe, flag, exe.parent / "unexpected-debug-data", "1"],
+                           text=True, encoding="utf-8", capture_output=True, timeout=30)
+    assert probe.returncode != 0 and flag in probe.stderr, probe
+    assert not (exe.parent / "unexpected-debug-data").exists()
+print("Release bundle contains the real UI and rejects the debug switches", flush=True)
 log = Path(os.environ["LOCALAPPDATA"]) / "SuperJLU/Atlas/startup.log"
 old = log.stat().st_mtime_ns if log.exists() else 0
 user = ctypes.WinDLL("user32", use_last_error=True)
@@ -32,7 +41,10 @@ def until(predicate, message, seconds=30):
 app = subprocess.Popen([exe])
 window = None
 try:
-    until(lambda: log.exists() and log.stat().st_mtime_ns > old, "Release shell did not reach ui.ready")
+    error_log = log.with_name("error.txt")
+    until(lambda: error_log.exists() or (log.exists() and log.stat().st_mtime_ns > old),
+          "Release shell did not reach ui.ready")
+    assert not error_log.exists(), error_log.read_text(encoding="utf-8") if error_log.exists() else ""
     print("Release " + log.read_text().strip(), flush=True)
     window = user.FindWindowW("SuperJLU.Atlas.Window", None)
     pid = wintypes.DWORD()

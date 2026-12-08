@@ -2,7 +2,7 @@
 
 ## 前端接入
 
-入口是 `https://app.superjlu.invalid/`。WebView2 通过 `WebResourceRequested` 从 exe 资源读取页面和脚本。构建优先使用 `packages/ui/dist/index.html` 所在目录。独立构建还可以用自带占位页。页面脚本使用单独文件，CSP 只允许同源脚本，禁止直接发网络请求。通知正文由前端在无脚本的沙箱 iframe 中渲染。
+入口是 `https://app.superjlu.invalid/`。WebView2 通过 `WebResourceRequested` 从 exe 资源读取页面和脚本。CMake 构建时从共享前端和真实核心生成资源，再编入 exe。Windows 编译适配器接入共享设计令牌，去掉浏览器的 mock 宿主。页面脚本使用单独文件，CSP 只允许同源脚本，禁止直接发网络请求。通知正文由前端在无脚本的沙箱 iframe 中渲染。主框、子框和弹窗尝试打开外部 HTTP(S) 地址时，宿主把地址交给系统浏览器，并取消 WebView2 内的导航。
 
 `window.chrome.webview` 由 WebView2 注入。发送 JavaScript **对象**，回复读取 `message` 事件的 `data`。每个请求使用独立数字或字符串 ID。参数按 `host.ts` 的方法声明放在 `args` 数组里。可选参数可以省略。二进制为标准 base64，成功的无返回值操作回复 `result: null`。
 
@@ -18,21 +18,21 @@ chrome.webview.postMessage({ id: 3, op: 'ui.ready', args: [] })
 {"event":{"type":"command","name":"open-tab:schedule"}}
 ```
 
-`on(listener)` 由前端注册，同一个消息监听器分发 `data.event`。窗口发出 `resume`、`pause`、`network`、`colorScheme`、`deepLink` 和 `command`。`ui.ready` 后宿主显示 WebView，并发送初始联网状态。托盘命令包括 `open-tab:schedule` 和 `sync`。MSIX 注册 `superjlu://` 协议。同时运行多个桌面启动命令会激活已有窗口。
+`on(listener)` 由前端注册，同一个消息监听器分发 `data.event`。窗口发出 `resume`、`pause`、`network`、`colorScheme`、`deepLink` 和 `command`。`ui.ready` 后宿主撤去启动遮罩，并发送初始联网状态、待处理深链接和托盘命令。托盘的「打开课表」与「同步」会唤醒已有窗口或重建 WebView。MSIX 注册 `superjlu://` 协议。同时运行多个桌面启动命令会激活已有窗口。
 
 | 操作 | Windows 行为 |
 | --- | --- |
 | `info` | 报告系统版本、环境、主题、动效偏好和可用能力。桌面为 `windows`，CLI 和 MCP 为 `headless`。 |
-| `http.request` | 系统 WinHTTP 和证书库。关闭 Cookie 管理和自动重定向。WinHTTP 无客户端 HTTP 响应缓存。头名小写，同名头各为一项，保留同名值的顺序。不同名称的头使用 WinHTTP 导出的顺序。整体超时涵盖传输及读取响应体。 |
+| `http.request` | 系统 WinHTTP 和证书库。关闭 Cookie 管理和自动重定向。WinHTTP 无客户端 HTTP 响应缓存。头名小写，同名头各为一项，保留同名值的顺序。不同名称的头使用 WinHTTP 导出的顺序。整体超时涵盖传输及读取响应体。WinHTTP 解压 gzip/deflate，按解压后字节数检查 `maxBytes`，缺省 24 MiB，超过上限返回 `io`。 |
 | `store.get/set/delete/list` | 加密 KV，支持 `null`、布尔、字符串、数值、数组和对象。键名按契约校验。 |
 | `prefs.get/set` | 键和值的格式与 `store` 一致，偏好文件以明文 JSON 保存。 |
 | `legacy.list/read` | 使用相对于旧数据根目录的斜杠路径。读普通文件为 base64 字节，读 `.enc` 为解密后的 base64 字节。缺失返回 `null`。 |
-| `image.decodeGray` | WIC 解 JPEG 或 PNG。像素为每行连续的 8 位灰度。 |
+| `image.decodeGray` | WIC 解 JPEG 或 PNG。像素为每行连续的 8 位灰度。传入 `{mask: "rgb-lt-50"}` 时按未预乘的三个颜色通道取值，全部小于 50 输出 0，其余输出 255。 |
 | `open.url` | 打开 HTTP 或 HTTPS 的系统浏览器。`preferInApp: true` 返回 `unsupported`。 |
 | `file.save/pick` | 使用系统保存和打开对话框。取消分别返回 `cancelled` 和 `null`。选择器支持扩展名、常见 MIME 与系统注册 MIME，并在读入前检查 `maxBytes`。 |
 | `clipboard.write/read/clear` | Unicode 文本。敏感写入标记不进入 Windows 剪贴板历史、云同步和监控处理。到期时按剪贴板序列号核对，原写入内容仍在时才清空。计时由进程负责。 |
-| `notify.permission/show/schedule` | Windows 托盘气泡接入系统通知。`permission` 报告气泡接口可用性，实际提醒由系统通知设置决定。批量重排替换旧计划，运行期间投递，遵循本地时间或 ISO 时区偏移。通知点击可以发出 `deepLink`。 |
-| `widget.publish` | 托盘接收 v2、上海时区的快照，显示今日课表和下一节课。`tray` 表示这项能力。`widgets` 留给桌面小组件。 |
+| `notify.permission/show/schedule` | MSIX 使用 Windows Toast，便携版使用带应用图标的 Shell 通知。批量重排保存加密计划，托盘进程运行期间投递。无偏移的 ISO 时间按北京时间解释，显式偏移按传入值解释。通知点击可以发出 `deepLink`。 |
+| `widget.publish` | 托盘接收 v2、上海时区的快照，保存加密副本，显示今日课表和下一节课。`widgets` 启用共享核心的快照发布。`tray` 声明托盘入口。 |
 | `ui.setChrome/ready/setBadge` | 更新原生底色、标题栏和任务栏角标。颜色接受 `#RGB` 与 `#RRGGBB`。首次就绪记录启动毫秒数。 |
 | `ui.haptic`、`back.handled` | 返回 `unsupported`。 |
 
@@ -40,7 +40,15 @@ chrome.webview.postMessage({ id: 3, op: 'ui.ready', args: [] })
 
 ## WinHTTP 响应头顺序
 
-同一个 Windows 模拟器响应依次发送 `Set-Cookie: a=1`、`Location` 和 `Set-Cookie: b=2`。Windows CI 上，`WinHttpQueryHeaders` 的 CRLF 文本、线缆编码格式和 `WinHttpQueryHeadersEx` 都返回 `Location` 在两个 Cookie 之前。同名 Cookie 的两条记录及其先后顺序都在。这里保留冻结契约的响应结构，跨名称的原始顺序仍需主 Agent 决定是否允许 Windows 平台差异。详见 [Windows 对照运行](https://github.com/sweetcornna/SuperJLU-atlas/actions/runs/48011470263)。
+同一个 Windows 模拟器响应依次发送 `Set-Cookie: a=1`、`Location` 和 `Set-Cookie: b=2`。Windows CI 上，`WinHttpQueryHeaders` 的 CRLF 文本、线缆编码格式和 `WinHttpQueryHeadersEx` 都返回 `Location` 在两个 Cookie 之前。同名 Cookie 的两条记录及其先后顺序都在。这里保留冻结契约的响应结构，宿主契约 v1.1 允许采用 WinHTTP 导出的异名头顺序。详见 [Windows 对照运行](https://github.com/sweetcornna/SuperJLU-atlas/actions/runs/48011470263)。
+
+## 启动与托盘
+
+窗口和 WebView2 环境异步启动。应用、CLI 与 MCP 共用持久的 `webview2` 用户数据目录。任务栏最小化或关闭窗口时，WebView2 进入低内存状态并尝试挂起。托盘菜单的「仅保留托盘」彻底释放 WebView2，之后继续从原生课表快照显示课程并投递提醒。
+
+默认关闭登录时启动。便携版在托盘点「开机启动」切换，MSIX 的「开机启动设置」打开系统设置。两种方式启用后都从仅有托盘的状态开始。
+
+托盘菜单按系统主题取设计系统颜色，文字、间距和圆角来自生成的令牌。系统 Toast 负责系统主题、文字布局和无障碍呈现，应用提供品牌图标、文案与跳转地址。
 
 ## 凭据和迁移
 
@@ -53,7 +61,7 @@ chrome.webview.postMessage({ id: 3, op: 'ui.ready', args: [] })
 
 `superjlu.exe mcp` 通过隐藏 WebView2 读取 UTF-8，每行一个 JSON-RPC 消息，回复各占一行，诊断走 stderr。其余参数传给 `core.cli.run(argv, io)`，支持 `out`、`err`、`prompt` 和退出码。Windows GUI 子系统允许启动时没有控制台窗口。使用 MCP 客户端或程序化调用时传入 stdio 管道。PowerShell 交互调用若要等待程序退出，可用 `Start-Process -NoNewWindow -Wait`。
 
-`packages/core/dist/core.iife.js` 应导出 `globalThis.SuperJLU.createSuperJLU`，也识别全局 `createSuperJLU`。隐藏页加载脚本和桥接实现，提供 `globalThis.host`，再调用核心工厂。核心缺失时进程从 stderr 提示并以状态 2 退出。开发测试构建使用 `apps/windows/tests/core-fixture.js` 驱动同一调用路径。
+CMake 将 `packages/core/dist/core.iife.js` 原样编入隐藏页。页面先建立 `globalThis.host`，再调用 `globalThis.SuperJLUCore.createSuperJLU`，初始化后运行 CLI 或 MCP。Windows CI 对同一份 IIFE 发起真实 CLI 帮助以及 MCP 初始化、工具列表请求。
 
 ## 构建与测试
 
@@ -63,19 +71,20 @@ cmake --build build/windows-release --config Release --parallel
 apps/windows/packaging/package.ps1 -Exe build/windows-release/Release/superjlu.exe -Output build/windows-package
 ```
 
-CMake 从 NuGet 下载并验证固定 SHA-256 的 WebView2 SDK，链接静态 loader。MSVC Release 使用静态 CRT、面向大小的优化、全程序优化和链接裁剪。运行需要系统 Evergreen WebView2 Runtime。MSIX 默认未签名，Store Identity 和 Publisher 在注入发布值后使用。签名可设置 `SIGN_TOOL` 与 `SignPath`。打包同时输出两个产物的 SHA-256。
+需要 Node 26。CMake 从仓库根目录运行 `npm ci` 和核心构建，再用共享 UI 的真实核心构建配置生成 Windows 资源。CMake 从 NuGet 下载并验证固定 SHA-256 的 WebView2 SDK，链接静态 loader。MSVC Release 使用静态 CRT、面向大小的优化、全程序优化和链接裁剪。运行需要系统 Evergreen WebView2 Runtime。MSIX 默认未签名，Store Identity 和 Publisher 在注入发布值后使用。签名可设置 `SIGN_TOOL` 与 `SignPath`。打包同时输出两个产物的 SHA-256。
 
-合并核心后，构建自动从 `packages/core/src/allowlist.ts` 的 `HOST_ALLOWLIST` 生成 C++ 表。单独构建使用同规则的 JSON 快照，也可用 `ATLAS_ALLOWLIST` 指定核心导出的 JSON。只有 `ATLAS_DEBUG_BRIDGE=ON` 允许 WinHTTP 连接 `127.0.0.1`，并嵌入 `apps/windows/testpage/index.html`。
+构建从 `packages/core/src/allowlist.ts` 的 `HOST_ALLOWLIST` 生成 C++ 表。使用 `ATLAS_DEBUG_BRIDGE=ON` 构建后，可显式传入 `--simulator <数据目录> <端口>`。这时所有原生 HTTP 请求只允许 `http://127.0.0.1:<端口>`，并由真实核心将学校请求映射到该端口。普通启动继续使用核心生成的白名单。发布版去掉测试页面、模拟器入口和测试脚本。
 
-Windows Actions 使用本机模拟器运行原生测试和 WebView2 测试页，上传截图和测试结果。可本机用同一脚本运行整条自测。
+Windows Actions 运行原生测试、WebView2 桥接自测、真实核心模拟器验收与内存启动对照，并上传截图和测试结果。浏览器参数对照以不同文件名启动同一 EXE，通过 runner 的机器策略给该文件配置实验参数，并从 WebView2 实际命令行记录生效项。
 
 ```powershell
 python -m pip install cryptography keyring==25.7.0
-cmake -S apps/windows -B build/windows-debug-bridge -A x64 -DATLAS_DEBUG_BRIDGE=ON "-DATLAS_CORE_IIFE=$PWD/apps/windows/tests/core-fixture.js"
+cmake -S apps/windows -B build/windows-debug-bridge -A x64 -DATLAS_DEBUG_BRIDGE=ON
 cmake --build build/windows-debug-bridge --config Release --parallel
 ctest --test-dir build/windows-debug-bridge -C Release --output-on-failure
 python apps/windows/tests/interop.py build/windows-debug-bridge/Release/atlas-native-tests.exe build/windows-debug-bridge/generated/interop
 python apps/windows/tests/smoke.py build/windows-debug-bridge/Release/superjlu.exe build/windows-evidence
+node apps/windows/tests/acceptance.mjs build/windows-debug-bridge/Release/superjlu.exe build/windows-evidence
 ```
 
-普通启动日志为 `%LOCALAPPDATA%\SuperJLU\Atlas\startup.log`。CLI 和 MCP 使用同目录的 `startup-headless.log`。测试页使用自测输出目录的 `startup.log`。日志字段 `process_start_to_ui_ready_ms` 从 Windows 进程创建时间计时，止于宿主收到首次 `ui.ready`。测量包含新建 WebView2 配置所需时间，和正式核心及 UI 集成后的时间分开记录。
+普通启动日志为 `%LOCALAPPDATA%\SuperJLU\Atlas\startup.log`。CLI 和 MCP 使用同目录的 `startup-headless.log`。测试页使用自测输出目录的 `startup.log`。日志字段 `process_start_to_ui_ready_ms` 从 Windows 进程创建时间计时，止于宿主收到首次 `ui.ready`。同时记录环境创建、控制器创建与页面就绪的耗时，并分别测量首次创建数据目录和复用数据目录的冷启动。
