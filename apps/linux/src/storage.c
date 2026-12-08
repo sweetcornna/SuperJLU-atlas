@@ -789,7 +789,8 @@ static JsonNode *store_access(const char *root, const char *dir, const char *pro
         if (!save_record(dir, name, key, rev + 1, next, error))
             goto done;
         if (g_str_equal(name, "core_state")) {
-            prune_archives(root, forgets_account(value, next));
+            gboolean cleared = !next || JSON_NODE_HOLDS_NULL(next);
+            prune_archives(root, cleared || forgets_account(value, next));
             JsonObject *before = node_object(member(node_object(value), "storageReset"));
             JsonObject *after = node_object(next);
             if (profile->pending && node_bool(member(after, "legacyMigrationBlocked")) &&

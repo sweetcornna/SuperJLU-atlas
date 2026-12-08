@@ -155,6 +155,9 @@ def complete_pending_move_and_forget():
     call(profile, 'set', 'core_state', {'legacyMigrationBlocked': True, 'forgotten': ['test-account']})
     assert not archive.exists()
     assert (elsewhere / 'keep').is_file()
+    archive.mkdir()
+    call(profile, 'delete', 'core_state')
+    assert not archive.exists()
 
 
 if __name__ == '__main__':
@@ -170,4 +173,4 @@ if __name__ == '__main__':
     assert not failed, failed
     uncertain_key()
     complete_pending_move_and_forget()
-    print('S1/S4/S5 · unbound key retained, interrupted reset completed, dismiss acknowledged and forget purged archive')
+    print('S1/S4/S5 · unbound key retained, interrupted reset completed, dismiss acknowledged and forget/delete purged archive')
