@@ -1,8 +1,6 @@
 name: Windows Shell
 on:
-  push:
-    branches: [be-windows]
-  workflow_dispatch:
+  workflow_call:
 
 jobs:
   smoke:

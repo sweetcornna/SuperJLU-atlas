@@ -1,0 +1,147 @@
+name: Atlas CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26'
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck --workspace packages/core
+      - run: npm test --workspace packages/core
+      - run: npm run build --workspace packages/core
+      - run: node --test scripts/release/release.test.mjs
+
+  ui:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26'
+          cache: npm
+      - name: Build and test the UI
+        run: |
+          if [[ ! -d packages/ui ]]; then
+            # TODO: Remove the temporary skip when the Atlas UI is integrated.
+            echo "::notice::packages/ui 尚未合入"
+            exit 0
+          fi
+          npm ci
+          npm run build --workspace packages/core
+          npm run build --workspace packages/ui
+          npm test --workspace packages/ui
+
+  legacy-python:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ['3.10', '3.13']
+    env:
+      JLU_TOOLKIT_NO_KEYRING: '1'
+      UV_PYTHON: ${{ matrix.python }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26'
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - name: Restore CommonJS scope for the frozen UI tests
+        shell: bash
+        run: printf '%s\n' '{"type":"commonjs"}' > tests/package.json
+      - name: Python tests with the legacy lockfile
+        run: uv run --frozen --extra captcha --with pytest python scripts/release/test-legacy-python.py
+      - name: Legacy UI tests
+        shell: bash
+        run: |
+          for suite in grade grade_import network schedule_edit boot_periods_tdz update_card; do
+            node "tests/js_${suite}_test.js"
+          done
+          uv run --frozen python scripts/release/check-legacy-ui.py
+
+  wechat:
+    runs-on: ubuntu-latest
+    env:
+      JLU_TOOLKIT_NO_KEYRING: '1'
+    defaults:
+      run:
+        working-directory: wechat
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: npm run check
+      - run: npm test
+      - name: Check generated bookmark is current
+        run: |
+          node scripts/build-phone-bookmark.js
+          git diff --exit-code -- miniprogram/data/phone-bookmark.js
+      - run: python -m pip install -r server/requirements.txt
+      - run: python ../scripts/release/test-legacy-wechat.py
+
+  apple:
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [macOS, iOS]
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Generate Xcode project
+        id: xcode
+        run: |
+          brew install xcodegen
+          xcodegen generate --spec apps/apple/project.yml
+          echo "version=$(xcodebuild -version | tr '\n' '-')" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/atlas-derived-data
+          key: atlas-xcode-${{ runner.arch }}-${{ matrix.platform }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('apps/apple/**', 'packages/core/src/allowlist.ts') }}
+          restore-keys: atlas-xcode-${{ runner.arch }}-${{ matrix.platform }}-${{ steps.xcode.outputs.version }}-
+      - name: Build and run XCTest
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          DERIVED_DATA: ${{ runner.temp }}/atlas-derived-data
+        run: bash scripts/release/test-apple.sh "$PLATFORM"
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+          cache-dependency-path: apps/android/**/*.gradle*
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-36 build-tools;36.0.0'
+      - name: Build Atlas Android and run JVM tests
+        working-directory: apps/android
+        run: ./gradlew --no-daemon assembleDebug assembleRelease testDebugUnitTest
+
+  windows:
+    uses: ./.github/workflows/ci-windows-shell.yml
+
+  linux:
+    uses: ./.github/workflows/ci-linux-shell.yml

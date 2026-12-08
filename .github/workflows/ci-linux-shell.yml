@@ -1,21 +1,7 @@
 name: Linux shell
 
 on:
-  push:
-    branches: [be-linux, rewrite/v2]
-    paths:
-      - 'apps/linux/**'
-      - 'packages/core/src/allowlist.ts'
-      - 'packages/core/dist/**'
-      - 'packages/ui/dist/**'
-      - '.github/workflows/ci-linux-shell.yml'
-  pull_request:
-    paths:
-      - 'apps/linux/**'
-      - 'packages/core/src/allowlist.ts'
-      - 'packages/core/dist/**'
-      - 'packages/ui/dist/**'
-      - '.github/workflows/ci-linux-shell.yml'
+  workflow_call:
 
 permissions:
   contents: read
