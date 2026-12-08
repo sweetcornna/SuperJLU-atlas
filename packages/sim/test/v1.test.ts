@@ -54,4 +54,51 @@ for (const route of ['direct', 'webvpn'] as const) {
     }
   });
 }
+
+async function withV1(name: string, fn: (sim: Awaited<ReturnType<typeof createSim>>, home: string) => Promise<void>) {
+  const base = process.env.SIM_TEST_TMP ?? join(tmpdir(), 'superjlu-sim');
+  mkdirSync(base, { recursive: true });
+  const dir = mkdtempSync(join(base, name + '-'));
+  const sim = await createSim({ rttMs: 0, vpnRttMs: 0, certDir: join(dir, 'certs') });
+  try { await fn(sim, join(dir, 'home')); } finally {
+    await sim.close();
+    if (!process.env.SIM_KEEP_TMP) rmSync(dir, { recursive: true, force: true });
+  }
+}
+const okRun = (r: { code: number; result: any; stderr: string }) => { assert.equal(r.code, 0, r.stderr.slice(-3000)); return r.result; };
+
+test('v1 官方绩点回退：主路径 500 时改走另一种 rxylgpacx 路径，仍取到官方绩点', { skip: hasUv ? false : '未安装 uv', timeout: 240_000 }, async () => {
+  await withV1('gpa', async (sim, home) => {
+    okRun(await runDriver(sim, home, ['login']));
+    const enc = 'iedu.jlu.edu.cn/jwapp/sys/cjcx/modules%2Acjcx/rxylgpacx/rxylgpacxcx.do';
+    const star = 'iedu.jlu.edu.cn/jwapp/sys/cjcx/modules*cjcx/rxylgpacx/rxylgpacxcx.do';
+    // 先看 v1 默认先打哪条，再让那条失败
+    sim.reset(false);
+    let s = okRun(await runDriver(sim, home, ['sync']));
+    const first = sim.stats.byPath['POST ' + enc] ? enc : star;
+    const other = first === enc ? star : enc;
+    assert.equal(s.result.official_gpa.source, 'official');
+    sim.opts.failPaths = [first];
+    sim.reset(false);
+    s = okRun(await runDriver(sim, home, ['sync']));
+    assert.equal(s.result.official_gpa.ok, true, JSON.stringify(s.result.official_gpa));
+    assert.equal(s.result.official_gpa.source, 'official');
+    assert.ok(sim.stats.byPath['POST ' + first] >= 1, '应先尝试主路径');
+    assert.ok(sim.stats.byPath['POST ' + other] >= 1, '主路径失败后应回退到另一条路径');
+  });
+});
+
+test('v1 学业重算：bysc.do 提交、byscjd.do 进度轮询到 100%、CZSJ 更新后重新同步学业', { skip: hasUv ? false : '未安装 uv', timeout: 240_000 }, async () => {
+  await withV1('bysc', async (sim, home) => {
+    sim.opts.bysc = { durationMs: 800 };
+    okRun(await runDriver(sim, home, ['login']));
+    okRun(await runDriver(sim, home, ['sync']));
+    sim.reset(false);
+    const r = okRun(await runDriver(sim, home, ['recalc']));
+    assert.equal(r.job.state, 'success', JSON.stringify(r.job));
+    assert.equal(sim.stats.byPath['POST iedu.jlu.edu.cn/jwapp/sys/xywccx/modules/xywccx/bysc.do'], 1, '写操作只能提交一次');
+    assert.ok(sim.stats.byPath['POST iedu.jlu.edu.cn/jwapp/sys/xywccx/modules/xywccx/byscjd.do'] >= 2, '应轮询进度');
+    assert.ok(sim.state.completionCzsj.get('simstu'), 'CZSJ 应被更新');
+  });
+});
 void REPO_ROOT;

@@ -1,5 +1,7 @@
 // 页面切换 / 首屏可交互 测量（Playwright，Chromium 与 WebKit）。v1 本地 UI 与 atlas-ui 共用。
-// 口径：点击 tab → requestAnimationFrame 双帧（"渲染完成"）；另记"稳定"= 页面内所有 fetch 完成后再双帧。
+// 口径：点击 tab → requestAnimationFrame 双帧（"渲染完成"，受帧率量化，60 Hz 下下限 ≈ 2 帧）；
+// syncMs = click() 同步返回（事件处理 JS）；layoutMs = 再强制一次样式+布局（offsetHeight），不受帧率量化，用于新旧区分；
+// settledMs = 页面内所有 fetch 完成后再双帧。
 // 所有非 127.0.0.1 请求一律 abort 并记录（防止 UI 引用外部资源时访问外网）。
 export async function loadPlaywright() {
   try { return await import('playwright'); } catch (e) { return { error: '未安装 playwright（cd bench && npm install && npx playwright install chromium webkit）：' + e.message }; }
@@ -58,9 +60,9 @@ export async function measureUi(pw, o) {
             if (t === cur) continue;
             const b = document.querySelector(sel.replace('{id}', t));
             if (!b) { out.push({ to: t, missing: true }); continue; }
-            const t0 = performance.now(); b.click(); const ts = performance.now(); await window.__raf2(); const t1 = performance.now();
+            const t0 = performance.now(); b.click(); const ts = performance.now(); void document.body.offsetHeight; const tl = performance.now(); await window.__raf2(); const t1 = performance.now();
             await window.__idle(); await window.__raf2(); const t2 = performance.now();
-            out.push({ from: cur, to: t, ms: t1 - t0, syncMs: ts - t0, settledMs: t2 - t0, first: !visited.has(t) });
+            out.push({ from: cur, to: t, ms: t1 - t0, syncMs: ts - t0, layoutMs: tl - t0, settledMs: t2 - t0, first: !visited.has(t) });
             visited.add(t); cur = t;
           }
           return out;

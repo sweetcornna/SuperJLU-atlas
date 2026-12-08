@@ -1,7 +1,7 @@
 <!-- bench:begin（由 node bench/report.mjs 生成，勿手改） -->
 # SuperJLU v1.3.4 基线测量（全部打学校模拟器，不访问真实学校服务器）
 
-> 由 `node bench/report.mjs` 根据 `bench/results/v1-*.json` 生成；数值为中位数（括号内 最小–最大）。生成时间 2026-12-08T07:39:43.672Z。
+> 由 `node bench/report.mjs` 根据 `bench/results/v1-*.json` 生成；数值为中位数（括号内 最小–最大）。生成时间 2026-12-08T07:46:33.435Z。
 
 ## 0. 环境与口径
 
@@ -10,20 +10,22 @@
 - 学校侧全部由 `packages/sim` 模拟：每个 HTTP 请求固定延迟 RTT（不含 TCP/TLS 握手、服务端处理抖动），数据为真实规模合成学生（25 门课 / 80 条成绩 / 12 场考试 / 200 条通知 / 1030 间教室）。
 - v1 进程隔离：HOME、XDG_CONFIG_HOME 指向 scratchpad 临时目录，JLU_TOOLKIT_NO_KEYRING=1；所有主机名解析被替换为模拟器，非回环地址一律拒绝（fail closed）；代理变量清空。
 - 场景：`local-0`（RTT 0，只剩客户端 + 本机开销 = **可控部分**）、`campus-30`（校园网直连 30 ms）、`campus-80`（直连 80 ms）、`webvpn-80`（校外 WebVPN 路由，80 ms）。
-- "往返数" = v1 进程发出的 HTTP 请求数（http.client.putrequest 计数，与模拟器侧计数交叉核对一致）；v1 用 urllib，每个请求新建一条连接（连接数 = 请求数）。
+- "往返数" = v1 进程发出的 HTTP 请求数（http.client.putrequest 计数；run.mjs 对每次迭代断言它与模拟器侧计数相等）；v1 用 urllib，每个请求新建一条连接（连接数 = 请求数）。
 
 ## 1. 主 Agent 已测（真机/构建产物）
 
+以下数字由主 Agent 测得并提供，本任务未复测（方法栏只写任务书给出的信息）。
+
 | 指标 | v1 基线 | 方法 |
 |---|---|---|
-| Android APK 体积 | 40,074,210 B | 发布产物字节数 |
-| Windows EXE 体积 | 23,854,816 B | PyInstaller 单文件 |
-| Android 冷启动到内容稳定 | 2.70 / 2.95 / 2.99 s | 模拟器 sjlu35，截屏差分法 |
-| Android 内存 | PSS 121 MB / RSS 290 MB | dumpsys meminfo |
-| 源码桌面空数据启动 | 28–31 ms | 本地 UI 服务启动 |
-| 首页 HTML | 246,482 B | GET / |
-| pytest | 677 过 1 败（X1） | uv run pytest |
-| Android 构建 | 9 分钟 | Gradle + Chaquopy |
+| Android APK 体积 | 40,074,210 B | 主 Agent 提供 |
+| Windows EXE 体积 | 23,854,816 B | 主 Agent 提供 |
+| Android 冷启动到内容稳定 | 2.70 / 2.95 / 2.99 s | Android 模拟器 sjlu35，截屏差分 |
+| Android 内存 | PSS 121 MB / RSS 290 MB | 主 Agent 提供 |
+| 源码桌面空数据启动 | 28–31 ms | 主 Agent 提供 |
+| 首页 HTML | 246,482 B | 主 Agent 提供；本基准实测 246,482 B |
+| pytest | 677 过 1 败（台账 X1） | 主 Agent 提供 |
+| Android 构建 | 9 分钟 | 主 Agent 提供 |
 
 ## 2. 登录（密码 + 图形码自动识别 + 微信码）
 
@@ -40,12 +42,12 @@
 
 ## 3. 同步（v1 `sync_all` 全部模块）
 
-| 场景 | 首次同步 ms | 往返数 | 再次同步 ms（学业缓存命中） | 往返数 |
-|---|---|---|---|---|
-| local-0 | 75（71–84） | 64 | 58（53–63） | 39 |
-| campus-30 | 2,145（2,070–2,251） | 64 | 1,332（1,272–1,395） | 39 |
-| campus-80 | 5,393（5,336–5,413） | 64 | 3,289（3,211–3,346） | 39 |
-| webvpn-80 | 5,339（5,293–5,349） | 64 | 3,277（3,271–3,288） | 39 |
+| 场景 | 首次同步 ms | 往返数 | 经 WebVPN | 再次同步 ms（学业缓存命中） | 往返数 |
+|---|---|---|---|---|---|
+| local-0 | 75（71–84） | 64 | — | 58（53–63） | 39 |
+| campus-30 | 2,145（2,070–2,251） | 64 | — | 1,332（1,272–1,395） | 39 |
+| campus-80 | 5,393（5,336–5,413） | 64 | — | 3,289（3,211–3,346） | 39 |
+| webvpn-80 | 5,339（5,293–5,349） | 64 | — | 3,277（3,271–3,288） | 39 |
 
 各模块（首次同步；term = 取当前学期，含其他模块内部再次调用的累计）：
 
@@ -78,7 +80,7 @@
 | 空教室查询（profile 缓存命中） | 98（96–98） ms，3 个往返 |
 | 空教室查询（再次） | 99（98–100） ms，3 个往返 |
 
-空教室查询含网络（RTT 30 ms）。v1 首次查询会把 4 个元数据模块 × 4 种取法全部试一遍，模拟器对其中不存在的返回 404：
+空教室查询含网络（RTT 30 ms）。v1 首次查询（无 rooms_profile/rooms_meta 缓存）先进入应用，`emap.discover` 不论命中与否抓取全部 13 个候选视图脚本（上限 30），随后 `rooms.fetch_meta` 把 4 个候选模块（kxjscx/kxjas/kxjs/jscx）× 4 种取法（POST、GET ?*json=1、POST *json=1、GET）共 16 个请求全部发出并合并（命中后不停止）。下列地址在模拟器上 404（模拟器只实现 `kxjscx.do` 元数据与 `cxkxjs.do`；真实服务器上存在的视图脚本还会把其中引用的脚本继续入队，所以首次往返数是下限估计）：
 
 - `GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/public/js/main.js`
 - `GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/kxjscx/kxjscx.js`
@@ -104,6 +106,31 @@
 - `GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/jscx.do?*json=1`
 - `GET https://iedu.jlu.edu.cn/jwapp/sys/kxjas/modules/jscx.do`
 
+## 5. 页面切换与首屏（Playwright）
+
+7 个 tab：kb 课表 / cj 成绩 / xy 学业 / js 空教室 / ks 考试 / oa 通知 / sz 设置。ms = 点击→双 rAF；settledMs = 点击→页面内 fetch 全部完成→双 rAF。interactive = 导航开始→#grid 出现课程格→双 rAF。预置 localStorage 跳过成绩页首访说明弹窗。
+
+浏览器：chromium 158.0.8127.108（chrome）（headless，视口 1280×860）。
+
+| 数据集 | 首页 HTML B（gzip / br） | /api/data B（gzip / br） |
+|---|---|---|
+| demo | 246,482（76,620 / 63,471） | 15,257（2,713 / 2,166） |
+| synced | 246,482（76,620 / 63,471） | 114,137（9,300 / 6,623） |
+
+| 数据集 / 引擎 | 首屏可交互 ms | DOMContentLoaded ms | 切换：双 rAF ms | 切换：JS+样式布局 ms | 切换含数据加载 ms | 首次进入 tab（双 rAF）ms |
+|---|---|---|---|---|---|---|
+| demo / chromium | 104（103–104） | 46（45–46） | 33.3（33.2–33.6） | — | 66.6（66.5–66.7） | 33.2（30.4–35.8） |
+| synced / chromium | 103（89–103） | 44（43–44） | 33.2（30.4–34.7） | — | 66.6（63.4–69.2） | 33.3（30.9–35.2） |
+
+各 tab 稳态切换（点击→JS+样式布局完成，中位 ms；双 rAF 读数被帧率量化，见上表）：
+
+| 数据集 / 引擎 | kb | cj | xy | js | ks | oa | sz |
+|---|---|---|---|---|---|---|---|
+| demo / chromium | — | — | — | — | — | — | — |
+| synced / chromium | — | — | — | — | — | — | — |
+
+页面脚本错误：无。被拦截的外部请求：无。
+
 ## 6. 内存（v1 桌面内核进程 RSS）
 
 | 时点 | RSS |
@@ -122,7 +149,7 @@
 
 | 类别 | 往返数 | 说明 |
 |---|---|---|
-| 门户 `emaphome/portal/index.do` | 19 | 每个模块（甚至同模块内多次）都先 GET 门户"保活/确认会话" |
+| 门户 `emaphome/portal/index.do` | 19 | `JwxtClient` 每次进入应用后都再 GET 一次门户（代码注释："部分部署会在此写入通用 Cookie"），与进入应用次数一一对应 |
 | 进入应用 `*/default/index.do` | 19 | wdkb 6、xywccx 6、xsfacx 4、cjcx 2、studentWdksapApp 1：同一应用在一次 sync 中被反复进入 |
 | 数据接口（教务） | 21 | 去重后 16 个接口；`dqxnxq` 2 次、`grpyfacx` 3 次、`cxxsscfa` 3 次 |
 | OA 通知列表 | 5 | 前 5 页 × 15 条 |
@@ -130,10 +157,10 @@
 登录 12 个往返中，验证步 8 个：CAS 提交 → 回跳 iedu（2 次 `/`）→ 门户 3 次 → 预进入 wdkb、cjcx。
 
 **结论（给新核心）**：
-1. 64 个往返里约 60% 是"导航"（门户 + 进入应用），真正取数据的只有 21 + 5 个。会话内每个应用只进一次、去掉门户保活，sync 可降到 ≈ 6（进应用）+ 16（数据）+ 5（OA）≈ 27 个往返；同学期第二次 sync 还可以省掉学期/校历/培养方案。
+1. 64 个往返里约 60% 是"导航"（门户 + 进入应用），真正取数据的只有 21 + 5 个。会话内每个应用只进一次、去掉进入后的门户请求，sync 可降到 ≈ 5（进 wdkb/xywccx/xsfacx/cjcx/studentWdksapApp 各一次）+ 16（去重数据接口）+ 5（OA）≈ 26 个往返；同学期第二次 sync 还可以省掉学期/校历/培养方案。
 2. v1 全部串行且每请求新建 TCP+TLS 连接（`http.client` 统计连接数 = 请求数）。模拟器默认不额外计握手（`connectRtts=0`），所以表中网络耗时 ≈ 往返数 × RTT 是**偏乐观的 v1 基线**；真实网络下 v1 每个请求还要多 1–2 个 RTT 握手，新实现复用连接的收益会比本表显示的更大。用 `--connect-rtts 2` 可以看这部分。
 3. 互不依赖的模块（课表/成绩/考试/OA/学业）可并行：在 30 ms RTT 下，理论下限约为"依赖链深度 × RTT"（学期 → 进应用 → 数据 ≈ 3–4 个 RTT ≈ 0.1 s），而 v1 是 2.1 s。这一部分受网络约束，不能只靠本地代码优化达到。
-4. 本地可控部分（local-0）：登录 28–48 ms、sync 75 ms、快照 1.9 ms、绩点 0.02 ms、通知搜索 1 ms——v1 本地计算已经很快，**新实现的主要收益在往返数与并行，而不是本地计算**。页面切换的 JS 同步耗时约 0.4 ms，双 rAF 读数被 60 Hz 帧率量化在 ~33 ms（两帧），说明 v1 切换 tab 本身不是瓶颈；首屏可交互 ~100 ms（源码桌面版，本机 HTTP），Android 冷启动 2.7–3.0 s 的大头在 Chaquopy/Python 启动而不在页面。
+4. 本地可控部分（local-0）：登录 28–48 ms、sync 75 ms、快照 1.9 ms、绩点 0.02 ms、通知搜索 1 ms——v1 本地计算已经很快，**新实现的主要收益在往返数与并行，而不是本地计算**。页面侧见 §5：UI_SUMMARY_PLACEHOLDER Android 冷启动 2.7–3.0 s 与本机浏览器首屏之间的差距来自哪里（Chaquopy/Python 启动、WebView 初始化还是页面），本任务没有测，只能推测，留给 Android 外壳任务用 `ui.ready` 打点确认。
 5. 空教室首次查询 34 个往返（≈1.1 s @30 ms），其中 23 个是元数据发现的探测（见 §4）；新核心应内置元数据或只取已知接口。
 6. 体积：首页 HTML 246,482 B（gzip 76,620 B）每次启动全量下发；`/api/data` 同步后 114,137 B。新前端目标"brotli 后 < 120 KB 首屏 + 按 tab 懒加载"。
 

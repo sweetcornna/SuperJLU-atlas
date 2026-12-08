@@ -12,7 +12,8 @@ const rng = (s, d = 0) => (s ? `${f(s.median, d)}（${f(s.min, d)}–${f(s.max, 
 const L = [];
 const p = (...xs) => L.push(...xs);
 
-p('# SuperJLU v1.3.4 基线测量（全部打学校模拟器，不访问真实学校服务器）', '',
+const ver = (readFileSync(join(ROOT, 'jlu_toolkit/__init__.py'), 'utf8').match(/__version__ = "([^"]+)"/) || [])[1] ?? '?';
+p(`# SuperJLU v${ver} 基线测量（全部打学校模拟器，不访问真实学校服务器）`, '',
   `> 由 \`node bench/report.mjs\` 根据 \`bench/results/v1-*.json\` 生成；数值为中位数（括号内 最小–最大）。生成时间 ${new Date().toISOString()}。`, '');
 const env = login?.env ?? sync?.env;
 if (env) p('## 0. 环境与口径', '',
@@ -21,18 +22,19 @@ if (env) p('## 0. 环境与口径', '',
   '- 学校侧全部由 `packages/sim` 模拟：每个 HTTP 请求固定延迟 RTT（不含 TCP/TLS 握手、服务端处理抖动），数据为真实规模合成学生（25 门课 / 80 条成绩 / 12 场考试 / 200 条通知 / 1030 间教室）。',
   '- v1 进程隔离：HOME、XDG_CONFIG_HOME 指向 scratchpad 临时目录，JLU_TOOLKIT_NO_KEYRING=1；所有主机名解析被替换为模拟器，非回环地址一律拒绝（fail closed）；代理变量清空。',
   '- 场景：`local-0`（RTT 0，只剩客户端 + 本机开销 = **可控部分**）、`campus-30`（校园网直连 30 ms）、`campus-80`（直连 80 ms）、`webvpn-80`（校外 WebVPN 路由，80 ms）。',
-  '- "往返数" = v1 进程发出的 HTTP 请求数（http.client.putrequest 计数，与模拟器侧计数交叉核对一致）；v1 用 urllib，每个请求新建一条连接（连接数 = 请求数）。', '');
+  '- "往返数" = v1 进程发出的 HTTP 请求数（http.client.putrequest 计数；run.mjs 对每次迭代断言它与模拟器侧计数相等）；v1 用 urllib，每个请求新建一条连接（连接数 = 请求数）。', '');
 
 p('## 1. 主 Agent 已测（真机/构建产物）', '',
+  '以下数字由主 Agent 测得并提供，本任务未复测（方法栏只写任务书给出的信息）。', '',
   '| 指标 | v1 基线 | 方法 |', '|---|---|---|',
-  '| Android APK 体积 | 40,074,210 B | 发布产物字节数 |',
-  '| Windows EXE 体积 | 23,854,816 B | PyInstaller 单文件 |',
-  '| Android 冷启动到内容稳定 | 2.70 / 2.95 / 2.99 s | 模拟器 sjlu35，截屏差分法 |',
-  '| Android 内存 | PSS 121 MB / RSS 290 MB | dumpsys meminfo |',
-  '| 源码桌面空数据启动 | 28–31 ms | 本地 UI 服务启动 |',
-  '| 首页 HTML | 246,482 B | GET / |',
-  '| pytest | 677 过 1 败（X1） | uv run pytest |',
-  '| Android 构建 | 9 分钟 | Gradle + Chaquopy |', '');
+  '| Android APK 体积 | 40,074,210 B | 主 Agent 提供 |',
+  '| Windows EXE 体积 | 23,854,816 B | 主 Agent 提供 |',
+  '| Android 冷启动到内容稳定 | 2.70 / 2.95 / 2.99 s | Android 模拟器 sjlu35，截屏差分 |',
+  '| Android 内存 | PSS 121 MB / RSS 290 MB | 主 Agent 提供 |',
+  '| 源码桌面空数据启动 | 28–31 ms | 主 Agent 提供 |',
+  `| 首页 HTML | 246,482 B | 主 Agent 提供${ui?.datasets?.demo?.homeHtmlBytes ? `；本基准实测 ${f(ui.datasets.demo.homeHtmlBytes)} B` : ''} |`,
+  '| pytest | 677 过 1 败（台账 X1） | 主 Agent 提供 |',
+  '| Android 构建 | 9 分钟 | 主 Agent 提供 |', '');
 
 if (login) {
   p('## 2. 登录（密码 + 图形码自动识别 + 微信码）', '',
@@ -45,8 +47,8 @@ if (login) {
 
 if (sync) {
   p('## 3. 同步（v1 `sync_all` 全部模块）', '',
-    '| 场景 | 首次同步 ms | 往返数 | 再次同步 ms（学业缓存命中） | 往返数 |', '|---|---|---|---|---|');
-  for (const [id, s] of Object.entries(sync.scenarios)) p(`| ${id} | ${rng(s.cold.totalMs)} | ${med(s.cold.requests)} | ${rng(s.warm.totalMs)} | ${med(s.warm.requests)} |`);
+    '| 场景 | 首次同步 ms | 往返数 | 经 WebVPN | 再次同步 ms（学业缓存命中） | 往返数 |', '|---|---|---|---|---|---|');
+  for (const [id, s] of Object.entries(sync.scenarios)) p(`| ${id} | ${rng(s.cold.totalMs)} | ${med(s.cold.requests)} | ${s.cold.viaVpn ? med(s.cold.viaVpn) : '—'} | ${rng(s.warm.totalMs)} | ${med(s.warm.requests)} |`);
   const c = sync.scenarios['campus-30']?.cold, v = sync.scenarios['webvpn-80']?.cold, z = sync.scenarios['local-0']?.cold;
   if (c) {
     p('', '各模块（首次同步；term = 取当前学期，含其他模块内部再次调用的累计）：', '',
@@ -67,7 +69,7 @@ if (query) {
     `| 空教室查询（无缓存：元数据发现 + 方案试探） | ${rng(query.rooms.cold.ms)} ms，${med(query.rooms.cold.requests)} 个往返，${query.rooms.cold.rooms} 间 |`,
     `| 空教室查询（profile 缓存命中） | ${rng(query.rooms.warm.ms)} ms，${med(query.rooms.warm.requests)} 个往返 |`,
     `| 空教室查询（再次） | ${rng(query.rooms.warm2.ms)} ms，${med(query.rooms.warm2.requests)} 个往返 |`, '',
-    '空教室查询含网络（RTT 30 ms）。v1 首次查询先进入应用，再由 `emap.discover` 不论命中与否抓取全部 13 个候选视图脚本（上限 30 个），然后按 `META_MODULES` 依次试探元数据接口（POST / GET ?*json=1 / GET），直到命中 kxjscx 之外的可用模块为止。下列地址在模拟器上 404（模拟器只实现 `kxjscx.do` 元数据与 `cxkxjs.do`；真实服务器上存在的视图脚本还会把其引用的脚本继续入队，所以这个往返数是下限估计）：', '',
+    '空教室查询含网络（RTT 30 ms）。v1 首次查询（无 rooms_profile/rooms_meta 缓存）先进入应用，`emap.discover` 不论命中与否抓取全部 13 个候选视图脚本（上限 30），随后 `rooms.fetch_meta` 把 4 个候选模块（kxjscx/kxjas/kxjs/jscx）× 4 种取法（POST、GET ?*json=1、POST *json=1、GET）共 16 个请求全部发出并合并（命中后不停止）。下列地址在模拟器上 404（模拟器只实现 `kxjscx.do` 元数据与 `cxkxjs.do`；真实服务器上存在的视图脚本还会把其中引用的脚本继续入队，所以首次往返数是下限估计）：', '',
     ...(query.roomsUnroutedProbes ?? []).map(u => '- `' + u + '`'), '');
 }
 
@@ -75,16 +77,16 @@ if (ui) {
   p('## 5. 页面切换与首屏（Playwright）', '');
   if (ui.status === 'unavailable') p(`未测：${ui.reason}`, '');
   else {
-    p(ui.note, '', '| 数据集 | 首页 HTML B（gzip / br） | /api/data B（gzip / br） |', '|---|---|---|');
+    p(ui.note, '', `浏览器：${Object.entries(ui.engines).map(([k, v]) => `${k} ${v}`).join('，')}（headless，视口 1280×860）。`, '', '| 数据集 | 首页 HTML B（gzip / br） | /api/data B（gzip / br） |', '|---|---|---|');
     for (const [ds, d] of Object.entries(ui.datasets)) p(`| ${ds} | ${f(d.homeHtmlBytes)}（${f(d.homeHtmlGzip)} / ${f(d.homeHtmlBrotli)}） | ${f(d.apiDataBytes)}（${f(d.apiDataGzip)} / ${f(d.apiDataBrotli)}） |`);
-    p('', '| 数据集 / 引擎 | 首屏可交互 ms | DOMContentLoaded ms | tab 切换（稳态）ms | 切换含数据加载 ms | 首次进入 tab ms |', '|---|---|---|---|---|---|');
+    p('', '| 数据集 / 引擎 | 首屏可交互 ms | DOMContentLoaded ms | 切换：双 rAF ms | 切换：JS+样式布局 ms | 切换含数据加载 ms | 首次进入 tab（双 rAF）ms |', '|---|---|---|---|---|---|---|');
     for (const [ds, d] of Object.entries(ui.datasets)) for (const [en, e] of Object.entries(d.engines)) {
       if (e.error) { p(`| ${ds} / ${en} | 出错：${e.error.slice(0, 80)} | | | | |`); continue; }
-      p(`| ${ds} / ${en} | ${rng(e.interactiveMs)} | ${rng(e.domContentLoadedMs)} | ${rng(e.switchMs, 1)} | ${rng(e.switchSettledMs, 1)} | ${rng(e.firstVisitMs, 1)} |`);
+      p(`| ${ds} / ${en} | ${rng(e.interactiveMs)} | ${rng(e.domContentLoadedMs)} | ${rng(e.switchMs, 1)} | ${rng(e.switchLayoutMs, 2)} | ${rng(e.switchSettledMs, 1)} | ${rng(e.firstVisitMs, 1)} |`);
     }
     const tabs = ['kb', 'cj', 'xy', 'js', 'ks', 'oa', 'sz'];
-    p('', '各 tab 稳态切换（点击→双 rAF，中位 ms）：', '', '| 数据集 / 引擎 | ' + tabs.join(' | ') + ' |', '|---|' + tabs.map(() => '---').join('|') + '|');
-    for (const [ds, d] of Object.entries(ui.datasets)) for (const [en, e] of Object.entries(d.engines)) if (!e.error) p(`| ${ds} / ${en} | ` + tabs.map(t => med(e.byTab[t]?.steadyMs, 1)).join(' | ') + ' |');
+    p('', '各 tab 稳态切换（点击→JS+样式布局完成，中位 ms；双 rAF 读数被帧率量化，见上表）：', '', '| 数据集 / 引擎 | ' + tabs.join(' | ') + ' |', '|---|' + tabs.map(() => '---').join('|') + '|');
+    for (const [ds, d] of Object.entries(ui.datasets)) for (const [en, e] of Object.entries(d.engines)) if (!e.error) p(`| ${ds} / ${en} | ` + tabs.map(t => med(e.byTab[t]?.steadyLayoutMs, 2)).join(' | ') + ' |');
     const errs = Object.entries(ui.datasets).flatMap(([ds, d]) => Object.entries(d.engines).flatMap(([en, e]) => (e.pageErrors ?? []).map(x => `${ds}/${en}: ${x}`)));
     const blocked = Object.entries(ui.datasets).flatMap(([, d]) => Object.values(d.engines).flatMap(e => e.blocked ?? []));
     p('', `页面脚本错误：${errs.length ? errs.map(x => '`' + x + '`').join('；') : '无'}。被拦截的外部请求：${blocked.length ? [...new Set(blocked)].join('、') : '无'}。`, '');

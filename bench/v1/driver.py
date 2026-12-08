@@ -13,7 +13,7 @@ import time
 
 H = harness
 p = argparse.ArgumentParser()
-p.add_argument("cmd", choices=["login", "sync", "query", "e2e", "ui", "probe"])
+p.add_argument("cmd", choices=["login", "sync", "query", "e2e", "ui", "probe", "recalc"])
 p.add_argument("--route", default="direct", choices=["direct", "webvpn"])
 p.add_argument("--user", default="simstu")
 p.add_argument("--password", default="Sim-Passw0rd!")
@@ -179,6 +179,14 @@ elif args.cmd == "e2e":
     lg = do_login(args.route)
     sy = do_sync()
     H.emit({"login": lg, "sync": sy, "blocked": H.BLOCKED})
+elif args.cmd == "recalc":
+    # 学业重算（v1 唯一的教务写操作）：bysc.do 提交 → byscjd.do 轮询 → 重新同步学业
+    from jlu_toolkit import academic, ui
+    store = ui.Store(ui.data_dir())
+    job = academic.Recalculator(store, ui._client)
+    s0 = snap()
+    job.run(timeout=30, interval=0.2)
+    H.emit({"job": job.status(), **delta(s0, snap())})
 elif args.cmd == "probe":
     import urllib.request as ur
     H.emit({"cas": ur.urlopen("https://cas.jlu.edu.cn/tpass/login", timeout=5).status, "blocked": H.BLOCKED})

@@ -15,6 +15,7 @@ export interface SimOptions {
   connectRtts: number;          // 新 TCP 连接额外的 RTT 倍数（默认 0 = 关闭；1≈TCP，2≈TCP+TLS1.3）
   errorRate: number;            // 随机错误概率（0..1）
   errorMode: 'status' | 'reset';
+  failPaths: string[];           // 定点故障："host/原始路径"（不含 query）一律 500
   rateLimit: { windowMs: number; max: number } | null;  // 每主机、每客户端
   sessionTtlMs: number;         // 教务 / WebVPN 会话空闲超时
   tgcTtlMs: number;             // CAS TGC 有效期
@@ -27,7 +28,7 @@ export interface SimOptions {
   bysc: { durationMs: number };
 }
 export const DEFAULTS: SimOptions = {
-  rttMs: 30, vpnRttMs: 80, rttByHost: {}, bandwidthKBps: null, connectRtts: 0, errorRate: 0, errorMode: 'status', rateLimit: null,
+  rttMs: 30, vpnRttMs: 80, rttByHost: {}, bandwidthKBps: null, connectRtts: 0, errorRate: 0, errorMode: 'status', failPaths: [], rateLimit: null,
   sessionTtlMs: 30 * 60_000, tgcTtlMs: 8 * 3600_000, wechatTtlMs: 5 * 60_000, wechatCooldownMs: 60_000, maxPasswordFails: 5, failWindowMs: 10 * 60_000,
   seed: 20261207, oaPageSize: 15, bysc: { durationMs: 4000 },
 };

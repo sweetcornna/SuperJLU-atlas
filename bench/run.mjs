@@ -2,7 +2,7 @@
 // SuperJLU 基准入口：node bench/run.mjs <target> [--suites a,b] [--iterations N] [--quick]
 //   target = v1-python | atlas-core | atlas-ui
 // 全部打 packages/sim（学校模拟器），绝不访问真实学校服务器。结果写 bench/results/<target>-<suite>.json。
-import { writeFileSync, mkdirSync, existsSync, readFileSync, rmSync } from 'node:fs';
+import { writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { gzipSync, brotliCompressSync } from 'node:zlib';
@@ -48,7 +48,10 @@ async function v1Login() {
     for (let i = 0; i < ITER; i++) {
       sim.reset(true);
       const home = scratchDir('home');
+      const v0 = sim.stats.viaVpn;
       const r = ok(await runDriver(sim, home, ['login', '--route', sc.route, '--repeat', '2']));
+      for (const it of r.iterations) if (it.total.requests !== it.total.sim_requests) throw new Error(`客户端/模拟器计数不一致 ${it.total.requests} != ${it.total.sim_requests}`);
+      if (sc.route === 'webvpn' && sim.stats.viaVpn === v0) throw new Error('webvpn 场景没有请求经过 WebVPN');
       cold.push(r.iterations[0]); warm.push(r.iterations[1]);
       rmSync(home, { recursive: true, force: true });
     }
@@ -77,8 +80,13 @@ async function v1Sync() {
       const home = scratchDir('home');
       ok(await runDriver(sim, home, ['login', '--route', sc.route]));
       Object.assign(sim.opts, { rttMs: sc.rttMs, vpnRttMs: sc.vpnRttMs });
+      const v0 = sim.stats.viaVpn;
       const c = ok(await runDriver(sim, home, ['sync']));
+      const v1 = sim.stats.viaVpn;
       const w = ok(await runDriver(sim, home, ['sync']));
+      for (const x of [c, w]) if (x.total.requests !== x.total.sim_requests) throw new Error(`客户端/模拟器计数不一致 ${x.total.requests} != ${x.total.sim_requests}`);
+      c.viaVpn = v1 - v0; w.viaVpn = sim.stats.viaVpn - v1;
+      if (sc.route === 'webvpn' && (!c.viaVpn || !w.viaVpn)) throw new Error('webvpn 场景 sync 没有经过 WebVPN');
       if (c.error || w.error) throw new Error('sync 失败 ' + (c.error || w.error));
       cold.push(c); warm.push(w);
       rmSync(home, { recursive: true, force: true });
@@ -86,7 +94,7 @@ async function v1Sync() {
     const mods = Object.keys(cold[0].modules);
     const agg = runs => ({ totalMs: summarize(pick(runs, 'total.ms')), requests: summarize(pick(runs, 'total.requests')), connections: summarize(pick(runs, 'total.connections')),
       modules: Object.fromEntries(mods.map(m => [m, { ms: summarize(pick(runs, `modules.${m}.ms`)), requests: summarize(pick(runs, `modules.${m}.requests`)) }])),
-      result: runs[0].result, counts: runs[0].counts });
+      viaVpn: summarize(pick(runs, 'viaVpn')), result: runs[0].result, counts: runs[0].counts });
     out.scenarios[sc.id] = { ...sc, unrouted: sim.stats.unrouted.length, cold: agg(cold), warm: agg(warm) };
     log('sync', sc.id, out.scenarios[sc.id].cold.totalMs, out.scenarios[sc.id].warm.totalMs);
     await sim.close();
@@ -164,7 +172,7 @@ async function v1UiSuite() {
   const pw = await loadPlaywright();
   if (pw.error) return save('v1-ui', { target: 'v1-python', suite: 'ui', status: 'unavailable', reason: pw.error });
   const sim = await createSim({ rttMs: 0, vpnRttMs: 0, certDir: scratchDir('certs') });
-  const out = { target: 'v1-python', suite: 'ui', env: env(), engines: {}, datasets: {}, note: '7 个 tab：kb 课表 / cj 成绩 / xy 学业 / js 空教室 / ks 考试 / oa 通知 / sz 设置。ms = 点击→双 rAF；settledMs = 点击→页面内 fetch 全部完成→双 rAF。interactive = 导航开始→#grid 出现课程格→双 rAF。预置 localStorage 跳过成绩页首访说明弹窗。' };
+  const out = { target: 'v1-python', suite: 'ui', env: env(), engines: {}, datasets: {}, note: '7 个 tab：kb 课表 / cj 成绩 / xy 学业 / js 空教室 / ks 考试 / oa 通知 / sz 设置。ms = 点击→双 rAF；settledMs = 点击→页面内 fetch 全部完成→双 rAF。interactive = 导航开始→课表网格出现第一个课程块（#grid .cls）→双 rAF；layoutMs = 点击→强制样式与布局完成（不受帧率量化）。预置 localStorage 跳过成绩页首访说明弹窗。' };
   for (const ds of ['demo', 'synced']) {
     sim.reset(true);
     const home = scratchDir('home');
@@ -177,14 +185,14 @@ async function v1UiSuite() {
     for (const engine of opt('--engines', 'chromium,webkit').split(',')) {
       try {
         const r = await measureUi(pw, { engine, url: srv.info.url, tabs: ['kb', 'cj', 'xy', 'js', 'ks', 'oa', 'sz'], tabSelector: 'nav button[data-t="{id}"]',
-          readyProbe: "document.querySelector('#grid') && document.querySelector('#grid').querySelectorAll('*').length > 20", loads: quick ? 2 : ITER, rounds: quick ? 3 : 10 });
+          readyProbe: "document.querySelector('#grid .cls')", loads: quick ? 2 : ITER, rounds: quick ? 3 : 10 });
         const sw = r.switches.filter(s => !s.missing);
         const byTab = Object.fromEntries(['kb', 'cj', 'xy', 'js', 'ks', 'oa', 'sz'].map(t => [t, {
           first: sw.find(s => s.to === t && s.first) ?? null,
-          steadyMs: summarize(sw.filter(s => s.to === t && !s.first).map(s => s.ms)), steadySyncMs: summarize(sw.filter(s => s.to === t && !s.first).map(s => s.syncMs)), steadySettledMs: summarize(sw.filter(s => s.to === t && !s.first).map(s => s.settledMs)) }]));
+          steadyMs: summarize(sw.filter(s => s.to === t && !s.first).map(s => s.ms)), steadySyncMs: summarize(sw.filter(s => s.to === t && !s.first).map(s => s.syncMs)), steadyLayoutMs: summarize(sw.filter(s => s.to === t && !s.first).map(s => s.layoutMs)), steadySettledMs: summarize(sw.filter(s => s.to === t && !s.first).map(s => s.settledMs)) }]));
         out.datasets[ds].engines[engine] = {
           interactiveMs: summarize(pick(r.loads, 'interactive')), domContentLoadedMs: summarize(pick(r.loads, 'domContentLoaded')), loadMs: summarize(pick(r.loads, 'load')),
-          switchMs: summarize(sw.filter(s => !s.first).map(s => s.ms)), switchSettledMs: summarize(sw.filter(s => !s.first).map(s => s.settledMs)), switchSyncMs: summarize(sw.filter(s => !s.first).map(s => s.syncMs)),
+          switchMs: summarize(sw.filter(s => !s.first).map(s => s.ms)), switchSettledMs: summarize(sw.filter(s => !s.first).map(s => s.settledMs)), switchSyncMs: summarize(sw.filter(s => !s.first).map(s => s.syncMs)), switchLayoutMs: summarize(sw.filter(s => !s.first).map(s => s.layoutMs)),
           firstVisitMs: summarize(sw.filter(s => s.first).map(s => s.ms)), byTab, pageErrors: [...new Set(r.loads.flatMap(l => l.errors))], blocked: [...new Set(r.blocked)], missingTabs: r.switches.filter(s => s.missing).map(s => s.to) };
         out.engines[engine] = `${r.version}（${r.channel}）`;
         log('ui', ds, engine, out.datasets[ds].engines[engine].interactiveMs, out.datasets[ds].engines[engine].switchMs);
@@ -250,7 +258,7 @@ async function atlasUi() {
     try {
       const r = await measureUi(pw, { engine, url, tabs, tabSelector: '[data-tab="{id}"]', readyProbe: "document.documentElement.dataset.ready === '1' || window.__atlasReady === true", loads: ITER, rounds: 10 });
       const sw = r.switches.filter(s => !s.missing);
-      out.engines[engine] = { interactiveMs: summarize(pick(r.loads, 'interactive')), switchMs: summarize(sw.filter(s => !s.first).map(s => s.ms)), switchSettledMs: summarize(sw.filter(s => !s.first).map(s => s.settledMs)), firstVisitMs: summarize(sw.filter(s => s.first).map(s => s.ms)), missingTabs: r.switches.filter(s => s.missing).map(s => s.to), blocked: r.blocked };
+      out.engines[engine] = { version: `${r.version}（${r.channel}）`, interactiveMs: summarize(pick(r.loads, 'interactive')), switchMs: summarize(sw.filter(s => !s.first).map(s => s.ms)), switchLayoutMs: summarize(sw.filter(s => !s.first).map(s => s.layoutMs)), switchSettledMs: summarize(sw.filter(s => !s.first).map(s => s.settledMs)), firstVisitMs: summarize(sw.filter(s => s.first).map(s => s.ms)), missingTabs: r.switches.filter(s => s.missing).map(s => s.to), blocked: r.blocked };
     } catch (e) { out.engines[engine] = { error: String(e).slice(0, 500) }; }
   }
   srv.close();
@@ -264,4 +272,3 @@ if (target === 'v1-python') {
 } else if (target === 'atlas-core') await atlasCore();
 else if (target === 'atlas-ui') await atlasUi();
 else { console.error('用法：node bench/run.mjs <v1-python|atlas-core|atlas-ui> [--suites login,sync,query,memory,ui] [--iterations N] [--quick]'); process.exit(2); }
-void readFileSync;

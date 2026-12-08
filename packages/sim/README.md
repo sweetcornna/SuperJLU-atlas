@@ -78,6 +78,7 @@ jwpubapp（pyfa/kzkccx）、kxjas（kxjscx.do 元数据、cxkxjs 空教室、`/j
 | `connectRtts` | 0 | 新 TCP 连接额外 RTT 倍数（opt-in；奖励 keep-alive，默认关闭以免夸大新实现收益） |
 | `bandwidthKBps` | null | 响应体按带宽追加延迟 |
 | `errorRate` / `errorMode` | 0 / status | 随机 502 或直接断连（seed 可复现） |
+| `failPaths` | [] | 定点故障：`host/原始路径`（不含 query）返回 500，经 WebVPN 代理同样生效；测回退路径用 |
 | `rateLimit` | null | `{windowMs,max}`，每主机×客户端，超限 429 |
 | `sessionTtlMs` / `tgcTtlMs` | 30 min / 8 h | 教务/VPN 空闲超时、TGC 有效期 |
 | `wechatTtlMs` / `wechatCooldownMs` | 5 min / 60 s | 微信码有效期与重发冷却 |

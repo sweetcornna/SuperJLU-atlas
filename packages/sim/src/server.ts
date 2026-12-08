@@ -157,6 +157,11 @@ export class Sim {
       url: `${scheme}://${host}${target}`, client: String(headers['x-sim-session'] ?? 'default'), viaVpn };
   }
   async dispatchSite(req: SimRequest): Promise<SimResponse | null> {
+    // 定点故障：host + 原始路径（不含 query）命中 failPaths 时返回 500（直连与经 WebVPN 代理都生效），用于测试客户端回退
+    if (this.opts.failPaths.length && this.opts.failPaths.includes(req.host + req.path)) {
+      this.stats.errorsInjected++;
+      return { status: 500, headers: [['content-type', 'text/html;charset=UTF-8']], body: Buffer.from('<html><body><h1>500 Internal Server Error</h1></body></html>') };
+    }
     for (const s of this.sites) {
       const ok = typeof s.hosts === 'function' ? s.hosts(req.host) : s.hosts.includes(req.host);
       if (ok) { const res = await s.handle(req); if (res) return res; }
