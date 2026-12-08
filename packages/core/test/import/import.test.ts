@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import fc from 'fast-check';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { decodeUtf8 } from '../../src/import/bytes.ts';
 import { parseCsv } from '../../src/import/csv.ts';
 import { importGrades, importRows } from '../../src/import/index.ts';
 import { fuzzSpreadsheet } from './fuzz.ts';
@@ -85,4 +86,17 @@ with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
 sys.stdout.buffer.write(out.getvalue())
 `]);
   assert.throws(() => importGrades('成绩.xlsx', payload), /XLSX 解析内容过大/);
+});
+
+test('REV3-16：逐行读取保留 XLS 稀疏行中的表头和课程', () => {
+  const rows: unknown[][] = [];
+  rows[4] = ['课程', '成绩', '学分'];
+  rows[7] = ['数学', '85', '2'];
+  assert.equal(importRows(rows).grades[0]?.score, 85);
+});
+
+test('REV3-6：内部 UTF-8 解码与原生解码一致，含截断和畸形字节', () => {
+  fc.assert(fc.property(fc.uint8Array({ maxLength: 64 }), fc.boolean(), (bytes, ignoreBOM) => {
+    assert.equal(decodeUtf8(bytes, false, ignoreBOM), new TextDecoder('utf-8', { ignoreBOM }).decode(bytes));
+  }));
 });

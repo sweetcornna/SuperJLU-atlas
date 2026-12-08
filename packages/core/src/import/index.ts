@@ -20,6 +20,7 @@ const scoreLabels = [
   new Set(['考试成绩']),
 ];
 type Column = keyof typeof aliases | 'score';
+type SheetRows = Iterable<unknown[] | undefined>;
 const names: Record<Column, string> = { name: '课程名', score: '总成绩', credit: '学分', nature: '课程性质', point: '绩点', term: '学年学期', year: '学年' };
 const must: Column[] = ['name', 'score', 'credit'];
 const clean = (value: unknown): string => value == null ? '' : String(value).trim();
@@ -51,7 +52,7 @@ function scoreColumn(labels: string[], used: Set<number>): number | undefined {
     if (hits.length === 1) return hits[0];
   }
 }
-function inferScore(rows: Iterable<unknown[]>, labels: string[], used: Set<number>): number | undefined {
+function inferScore(rows: SheetRows, labels: string[], used: Set<number>): number | undefined {
   const candidates = new Map<number, { nonempty: number; numeric: number[] }>();
   labels.forEach((label, i) => {
     if (!used.has(i) && !/学号|编号|代码|序号|排名|学时|课时|电话|id|rank|hour|code|number|平时|期中|期末|考试|补考|重修/.test(label)) {
@@ -59,6 +60,7 @@ function inferScore(rows: Iterable<unknown[]>, labels: string[], used: Set<numbe
     }
   });
   for (const row of rows) {
+    if (!row) continue;
     for (const index of Object.keys(row)) {
       const stat = candidates.get(Number(index));
       if (!stat) continue;
@@ -81,16 +83,17 @@ function inferScore(rows: Iterable<unknown[]>, labels: string[], used: Set<numbe
   return possible;
 }
 
-export function importRows(rows: Iterable<unknown[]>): ImportResult {
+export function importRows(rows: SheetRows): ImportResult {
   const iterator = rows[Symbol.iterator]();
   for (let index = 0; index < 30; index++) {
     const next = iterator.next();
     if (next.done) break;
+    if (!next.value) continue;
     const headers = Array.from(next.value, (value, i) => clean(value) || `未命名列${i + 1}`);
     const { positions, used, labels } = columns(headers);
     if (!positions.has('name') || !positions.has('credit')) continue;
     const notes: string[] = [];
-    let data: Iterable<unknown[]> = { [Symbol.iterator]: () => iterator };
+    let data: SheetRows = { [Symbol.iterator]: () => iterator };
     let score = scoreColumn(labels, used);
     if (new Set(headers).size !== headers.length) throw badFile('成绩单有重复列名');
     if (score === undefined) {
@@ -111,6 +114,7 @@ export function importRows(rows: Iterable<unknown[]>): ImportResult {
     if (!positions.has('point')) notes.push('未提供单科绩点，计算时使用所选规则。');
     const records = [];
     for (const row of data) {
+      if (!row) continue;
       const field = (column: Column) => clean(row[positions.get(column) ?? -1]);
       const name = field('name');
       if (!name || /^(?:合计|总计|汇总|平均|平均成绩)$/.test(name)) continue;
