@@ -1,0 +1,280 @@
+import Foundation
+import XCTest
+#if os(iOS)
+import Security
+#endif
+
+final class Round3Tests: XCTestCase {
+    func testSnapshotDoesNotClaimNoClassesPastCoverage() throws {
+        let day = try XCTUnwrap(SchoolTime.parse("2027-03-15T00:00:00"))
+        var json: [String: Any] = ["v": 2, "timezone": "Asia/Shanghai", "termStart": "2027-02-22",
+                                   "generatedAt": "2027-03-01T12:00:00", "termBoundary": "2027-04-01",
+                                   "sessions": [], "strings": [:], "theme": [:]]
+        let legacy = try ScheduleSnapshot.decode(encodedJSON(json))
+        XCTAssertFalse(legacy.isExpired(at: day.addingTimeInterval(-1)))
+        XCTAssertTrue(legacy.isExpired(at: day))
+        XCTAssertTrue(legacy.timelineDates(from: day.addingTimeInterval(-1)).contains(day))
+        json["coveredThrough"] = "2027-03-22"
+        let covered = try ScheduleSnapshot.decode(encodedJSON(json))
+        XCTAssertFalse(covered.isExpired(at: day))
+        XCTAssertTrue(covered.isExpired(at: try XCTUnwrap(SchoolTime.parse("2027-03-23T00:00:00"))))
+        json["coveredThrough"] = "2027-04-30"
+        let bounded = try ScheduleSnapshot.decode(encodedJSON(json))
+        XCTAssertTrue(bounded.isExpired(at: try XCTUnwrap(SchoolTime.parse("2027-04-01T00:00:00"))))
+    }
+
+    #if os(iOS)
+    func testLockedWidgetRetriesButMissingSnapshotWaitsForPublish() {
+        let now = Date(timeIntervalSince1970: 1234)
+        let locked = SnapshotStore.load { throw KeychainFailure(status: errSecInteractionNotAllowed) }
+        let missing = SnapshotStore.load { nil }
+        XCTAssertEqual(locked.retry(at: now), now.addingTimeInterval(900))
+        XCTAssertNil(missing.retry(at: now))
+    }
+
+    @MainActor
+    func testNotificationDelegateConnectsBeforeViewLoads() {
+        let center = UNUserNotificationCenter.current()
+        let original = center.delegate
+        defer { center.delegate = original }
+        let controller = PhoneController()
+        controller.connectNotifications()
+        XCTAssertFalse(controller.isViewLoaded)
+        XCTAssertTrue(center.delegate === controller.notifications)
+    }
+    #endif
+}
+
+#if os(iOS)
+import UIKit
+import UserNotifications
+@testable import SuperJLU
+#endif
+
+import WebKit
+
+extension Round3Tests {
+    @MainActor
+    func testWebShellRecoversAfterTerminationAndMissingReady() async throws {
+        let file = try IsolatedStorage()
+        defer { file.remove() }
+        try Data("<title>fixture</title><main>启动错误夹具</main>".utf8).write(to: file.root.appendingPathComponent("index.html"))
+        #if os(iOS)
+        let snapshots = SnapshotStore(service: file.keys.service)
+        #else
+        let snapshots = SnapshotStore(root: file.root)
+        #endif
+        let host = AppleHost(platform: "test", store: DiskStore(root: file.root, keys: file.keys), snapshots: snapshots)
+        let shell = WebShell(bridge: host, directory: file.root, elapsed: { 0 }, readyTimeout: .milliseconds(80))
+        let firstReveal = expectation(description: "finished page is revealed without ready")
+        shell.placeholderChanged = { if !$0 { firstReveal.fulfill() } }
+        await fulfillment(of: [firstReveal], timeout: 5)
+        XCTAssertEqual(shell.web.title, "fixture")
+
+        let rebuild = expectation(description: "cover then freshly loaded page")
+        rebuild.expectedFulfillmentCount = 2
+        var changes: [Bool] = []
+        shell.placeholderChanged = { changes.append($0); rebuild.fulfill() }
+        #if os(macOS)
+        let webPID = try XCTUnwrap(shell.web.value(forKey: "_webProcessIdentifier") as? Int32)
+        XCTAssertGreaterThan(webPID, 0)
+        guard webPID > 0 else { return }
+        XCTAssertEqual(kill(webPID, SIGKILL), 0)
+        #else
+        shell.webViewWebContentProcessDidTerminate(shell.web)
+        #endif
+        await fulfillment(of: [rebuild], timeout: 5)
+        XCTAssertEqual(changes, [true, false])
+        XCTAssertEqual(shell.web.title, "fixture")
+        shell.placeholderChanged = nil
+    }
+
+    @MainActor
+    func testWebShellStopsWaitingOnUIFailed() async throws {
+        let file = try IsolatedStorage()
+        defer { file.remove() }
+        try Data("<title>fixture</title>".utf8).write(to: file.root.appendingPathComponent("index.html"))
+        #if os(iOS)
+        let snapshots = SnapshotStore(service: file.keys.service)
+        #else
+        let snapshots = SnapshotStore(root: file.root)
+        #endif
+        let host = AppleHost(platform: "test", store: DiskStore(root: file.root, keys: file.keys), snapshots: snapshots)
+        let shell = WebShell(bridge: host, directory: file.root, elapsed: { 0 })
+        var covering = true
+        var error: String?
+        shell.placeholderChanged = { covering = $0 }
+        shell.failureChanged = { error = $0 }
+        shell.failed("启动错误夹具")
+        XCTAssertFalse(covering)
+        XCTAssertEqual(error, "启动错误夹具")
+    }
+
+    func testBundlePolicyAllowsNoticeFramesAndDisallowsBlobFrames() {
+        XCTAssertTrue(BundleScheme.policy.contains("frame-src about:;"))
+        XCTAssertTrue(BundleScheme.policy.contains("img-src 'self' blob: data:"))
+        XCTAssertFalse(WebShell.allowsSubframe(URL(string: "blob:superjlu-app://bundle/fixture")))
+        XCTAssertTrue(WebShell.allowsSubframe(URL(string: "about:srcdoc")))
+    }
+}
+
+#if os(iOS)
+extension Round3Tests {
+    func testPrivacyManifestsAreInAppAndWidget() throws {
+        for bundle in [Bundle.main.bundleURL, Bundle.main.bundleURL.appendingPathComponent("PlugIns/SuperJLUWidget.appex")] {
+            let data = try Data(contentsOf: bundle.appendingPathComponent("PrivacyInfo.xcprivacy"))
+            let manifest = try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+            XCTAssertEqual(manifest["NSPrivacyTracking"] as? Bool, false)
+            XCTAssertEqual(manifest["NSPrivacyCollectedDataTypes"] as? [String], [])
+            let reasons = try XCTUnwrap(manifest["NSPrivacyAccessedAPITypes"] as? [[String: Any]])
+            XCTAssertTrue(reasons.contains {
+                $0["NSPrivacyAccessedAPIType"] as? String == "NSPrivacyAccessedAPICategorySystemBootTime" &&
+                    $0["NSPrivacyAccessedAPITypeReasons"] as? [String] == ["35F9.1"]
+            })
+        }
+    }
+}
+#endif
+
+extension Round3Tests {
+    @MainActor
+    func testNotificationCoverageReportsRegisteredBatch() throws {
+        let now = try XCTUnwrap(SchoolTime.parse("2027-03-01T00:00:00"))
+        let entries = (1...70).map { minute -> [String: Any] in
+            let time = String(format: "2027-03-01T08:%02d:00", (minute - 1) % 60)
+            return ["id": String(minute), "at": minute <= 60 ? time : "2027-03-02T08:00:00",
+                    "title": "Fixture", "body": ""]
+        }
+        let requests = try Notifications.scheduleRequests(entries, now: now, limit: .max)
+        let batch = Array(requests.prefix(64))
+        let result = Notifications.coverage(batch, total: requests.count)
+        XCTAssertEqual(result["scheduled"] as? Int, 64)
+        XCTAssertEqual(result["remaining"] as? Int, 6)
+        XCTAssertEqual(result["coveredThrough"] as? String, "2027-03-02T08:00:00")
+    }
+}
+
+#if os(macOS)
+import AppKit
+
+extension Round3Tests {
+    @MainActor
+    func testSensitiveClipboardCleanupRespectsNewWrites() throws {
+        let board = NSPasteboard.withUniqueName()
+        let clipboard = DesktopClipboard(board)
+        try clipboard.write("temporary", sensitive: true, seconds: 60)
+        clipboard.clearSensitive()
+        XCTAssertNil(board.string(forType: .string))
+        try clipboard.write("temporary", sensitive: true, seconds: 60)
+        board.clearContents()
+        board.setString("later", forType: .string)
+        clipboard.clearSensitive()
+        XCTAssertEqual(board.string(forType: .string), "later")
+    }
+
+    func testFinderLegacyDiscoveryAndSingleKeyRead() async throws {
+        let fixture = try IsolatedStorage()
+        defer { fixture.remove() }
+        let home = fixture.root
+        let legacyRoot = home.appendingPathComponent("Library/Application Support/jlu-toolkit")
+        try privateDirectory(legacyRoot)
+        XCTAssertEqual(LegacyStore.locate(home: home, environment: [:]).path, legacyRoot.path)
+        let key = Data(0..<32)
+        for file in ["credentials", "official_gpa"] {
+            try JLUT1.seal(Data("{}".utf8), name: file, key: key).write(to: legacyRoot.appendingPathComponent(file + ".enc"))
+        }
+        var reads = 0
+        let store = LegacyStore(root: legacyRoot) {
+            reads += 1
+            return Data(key.base64EncodedString().utf8)
+        }
+        async let credentials = store.read("credentials.enc")
+        async let grades = store.read("official_gpa.enc")
+        let values = try await (credentials as? String, grades as? String)
+        XCTAssertEqual(values.0, "e30=")
+        XCTAssertEqual(values.1, "e30=")
+        XCTAssertEqual(reads, 1)
+    }
+}
+#endif
+
+extension Round3Tests {
+    func testOversizedPNGReturnsIOBeforeDecoding() throws {
+        // A valid 2049 × 2049 grayscale PNG compressed from an all-zero frame.
+        let png = """
+        iVBORw0KGgoAAAANSUhEUgAACAEAAAgBAQAAAAC+QlYGAAACFklEQVR4nO3BAQEAAACCIP+vbkhAAQAAAAAAAAAAAAAAAAAAAAAA
+        AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+        AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+        AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+        AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+        AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+        AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+        AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAC8GxF6AAHomz2hAAAAAElFTkSuQmCC
+        """.replacingOccurrences(of: "\n", with: "")
+        XCTAssertThrowsError(try GrayImage.decode(png, mask: true)) {
+            XCTAssertEqual(($0 as? HostFailure)?.code, "io")
+        }
+    }
+}
+
+#if os(macOS)
+extension Round3Tests {
+    @MainActor
+    func testV1PythonKeychainMigrationThroughRealCore() async throws {
+        let fixture = try IsolatedStorage()
+        defer { fixture.remove() }
+        let root = fixture.root.appendingPathComponent("legacy")
+        var legacyKeys = fixture.keys
+        legacyKeys.service = "jlu-toolkit"
+        try legacyKeys.add(Data(Data(0..<32).base64EncodedString().utf8))
+        let bundle = Bundle(for: Self.self)
+        let vector = try XCTUnwrap(bundle.url(forResource: "legacy-migration", withExtension: "json", subdirectory: "vectors"))
+        let files = try JSONDecoder().decode([String: Data].self, from: Data(contentsOf: vector))
+        for (name, data) in files {
+            let path = root.appendingPathComponent(name)
+            try privateDirectory(path.deletingLastPathComponent())
+            try data.write(to: path)
+        }
+        let disk = DiskStore(root: fixture.root, keys: fixture.keys)
+        let host = AppleHost(platform: "headless", store: disk, snapshots: SnapshotStore(root: fixture.root),
+                             legacyRoot: root, legacyKeys: legacyKeys)
+        let script = try XCTUnwrap(bundle.url(forResource: "core.iife", withExtension: "js"))
+        let runtime = try CoreRuntime(script: script, host: host)
+        let result = try await runtime.run("""
+            await core.init();
+            const state = core.state.get();
+            return { ready: state.ready, account: state.savedAccounts[0] };
+            """).toDictionary()
+        XCTAssertEqual(result?["ready"] as? Bool, true)
+        XCTAssertEqual(result?["account"] as? String, "legacyfixture")
+        let archive = try await disk.get("core_state", encrypted: true) as? [String: Any]
+        let active = archive?["active"] as? [String: Any]
+        let gpa = active?["officialGpa"] as? [String: Any]
+        XCTAssertEqual(gpa?["source"] as? String, "fixture")
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("credentials.enc")), files["credentials.enc"])
+    }
+}
+#endif
+
+#if os(macOS)
+extension Round3Tests {
+    @MainActor
+    func testStatusRefreshesOnWakeClockAndDayChanges() {
+        let clock = NotificationCenter()
+        let workspace = NotificationCenter()
+        let observer = StatusRefreshObserver()
+        DesktopClockEvents.observe(observer, action: #selector(StatusRefreshObserver.refresh(_:)),
+                                   clock: clock, workspace: workspace)
+        workspace.post(name: NSWorkspace.didWakeNotification, object: nil)
+        clock.post(name: .NSSystemClockDidChange, object: nil)
+        clock.post(name: .NSCalendarDayChanged, object: nil)
+        XCTAssertEqual(observer.received, [NSWorkspace.didWakeNotification, .NSSystemClockDidChange, .NSCalendarDayChanged])
+    }
+}
+
+private final class StatusRefreshObserver: NSObject {
+    private(set) var received: [Notification.Name] = []
+
+    @objc func refresh(_ notification: Notification) { received.append(notification.name) }
+}
+#endif

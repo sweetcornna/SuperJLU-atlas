@@ -12,7 +12,11 @@ struct CLI {
         let resource = contents.appendingPathComponent("Resources/core.iife.js")
         let code: Int32
         do {
-            let runtime = try CoreRuntime(script: resource, bundle: bundle)
+            guard let lock = try AppDataLock.acquire(appDataDirectory()) else {
+                throw RuntimeFailure(message: "请先退出 SuperJLU 或其他正在运行的 superjlu 命令")
+            }
+            defer { lock.release() }
+            let runtime = try CoreRuntime(script: resource, host: .standard(platform: "headless", bundle: bundle))
             _ = try await runtime.run("await core.init()")
             let argv = Array(CommandLine.arguments.dropFirst())
             if argv == ["mcp"] {
@@ -64,34 +68,5 @@ struct CLI {
     private static func send(_ message: Any) throws {
         let data = try encodedJSON(message) + Data([10])
         try FileHandle.standardOutput.write(contentsOf: data)
-    }
-}
-
-enum Stdio {
-    private static let input = DispatchQueue(label: appID + ".stdin")
-
-    static func write(_ value: String, to handle: FileHandle) {
-        try? handle.write(contentsOf: Data(value.utf8))
-    }
-
-    static func line() async -> String? {
-        await withCheckedContinuation { reply in
-            input.async { reply.resume(returning: readLine()) }
-        }
-    }
-
-    static func prompt(_ question: String, secret: Bool) async -> String? {
-        await withCheckedContinuation { reply in
-            input.async {
-                if secret {
-                    var buffer = [CChar](repeating: 0, count: 4096)
-                    let result = readpassphrase(question, &buffer, buffer.count, RPP_REQUIRE_TTY)
-                    reply.resume(returning: result.map { String(cString: $0) })
-                } else {
-                    write(question, to: .standardError)
-                    reply.resume(returning: readLine())
-                }
-            }
-        }
     }
 }

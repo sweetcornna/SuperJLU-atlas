@@ -12,8 +12,8 @@ final class CoreRuntime {
     private let context = JSContext()!
     private let host: AppleHost
 
-    init(script: URL, bundle: Bundle) throws {
-        host = .standard(platform: "headless", bundle: bundle)
+    init(script: URL, host: AppleHost) throws {
+        self.host = host
         bind()
         try evaluate(Self.bootstrap, url: nil)
         try evaluate(BrowserURL.bootstrap, url: nil)

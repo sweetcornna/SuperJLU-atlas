@@ -10,7 +10,11 @@ final class WebShell: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWith
     let web: WKWebView
     let bridge: AppleHost
 
-    private var revealed = false
+    private var pageReady = false
+    private var navigation: WKNavigation?
+    private var readyDeadline: Task<Void, Never>?
+    private let readyTimeout: Duration
+    private var showingCover = true
     private var loggedLaunch = false
     private var pending: [(String, [String: Any])] = []
     private let monitor = NWPathMonitor()
@@ -19,11 +23,14 @@ final class WebShell: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWith
     #endif
     private let elapsed: () -> Double
     var placeholderChanged: ((Bool) -> Void)?
+    var failureChanged: ((String?) -> Void)?
     var external: ((URL) -> Void)?
 
-    init(bridge: AppleHost, directory: URL, elapsed: @escaping () -> Double) {
+    init(bridge: AppleHost, directory: URL, elapsed: @escaping () -> Double,
+         readyTimeout: Duration = .seconds(8)) {
         self.bridge = bridge
         self.elapsed = elapsed
+        self.readyTimeout = readyTimeout
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.setURLSchemeHandler(BundleScheme(directory: directory), forURLScheme: BundleScheme.scheme)
@@ -52,7 +59,7 @@ final class WebShell: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWith
             }
         }
         #endif
-        web.load(URLRequest(url: URL(string: "superjlu-app://bundle/index.html")!))
+        loadPage()
         monitor.pathUpdateHandler = { [weak self] path in
             let kind: String
             if path.usesInterfaceType(.wifi) { kind = "wifi" }
@@ -65,7 +72,35 @@ final class WebShell: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWith
         monitor.start(queue: DispatchQueue(label: appID + ".network-status"))
     }
 
-    deinit { monitor.cancel() }
+    deinit {
+        monitor.cancel()
+        readyDeadline?.cancel()
+    }
+
+    func loadPage() {
+        readyDeadline?.cancel()
+        pageReady = false
+        failureChanged?(nil)
+        setCover(true)
+        navigation = web.load(URLRequest(url: URL(string: "superjlu-app://bundle/index.html")!))
+    }
+
+    func ensurePage() {
+        if navigation == nil, web.url == nil { loadPage() }
+    }
+
+    private func setCover(_ active: Bool) {
+        guard showingCover != active else { return }
+        showingCover = active
+        placeholderChanged?(active)
+    }
+
+    func failed(_ message: String) {
+        readyDeadline?.cancel()
+        setCover(false)
+        failureChanged?(message)
+        startup.error("startup.error: \(message, privacy: .private)")
+    }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
                                replyHandler: @escaping (Any?, String?) -> Void) {
@@ -82,9 +117,11 @@ final class WebShell: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWith
     }
 
     func ready() {
-        guard !revealed else { return }
-        revealed = true
-        placeholderChanged?(false)
+        guard !pageReady else { return }
+        pageReady = true
+        readyDeadline?.cancel()
+        failureChanged?(nil)
+        setCover(false)
         if !loggedLaunch {
             loggedLaunch = true
             startup.notice("ui.ready elapsed_ms=\(self.elapsed(), privacy: .public)")
@@ -115,7 +152,7 @@ final class WebShell: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWith
     func safeArea(_ payload: [String: Any]) { dispatch("superjlu:safe-area", payload) }
 
     private func dispatch(_ name: String, _ payload: [String: Any]) {
-        guard revealed else {
+        guard pageReady else {
             // Initial network/appearance updates only need their latest values.
             if let type = payload["type"] as? String, ["network", "colorScheme", "pause", "resume"].contains(type) {
                 pending.removeAll { $0.1["type"] as? String == type }
@@ -128,21 +165,50 @@ final class WebShell: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWith
                                 arguments: ["name": name, "payload": payload], in: nil, in: .page)
     }
 
-    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-        if revealed {
-            revealed = false
-            placeholderChanged?(true)
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        loadPage()
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard self.navigation === navigation else { return }
+        self.navigation = nil
+        guard !pageReady, showingCover else { return }
+        readyDeadline = Task { [weak self, readyTimeout] in
+            do { try await Task.sleep(for: readyTimeout) }
+            catch { return }
+            guard let self else { return }
+            self.setCover(false)
+            startup.error("startup.error: ui.ready timed out")
+            let hasContent = try? await self.web.callAsyncJavaScript(
+                "return Boolean(document.querySelector('#app')?.textContent.trim() || document.querySelector('main')?.textContent.trim())",
+                arguments: [:], in: nil, contentWorld: .page
+            ) as? Bool
+            if hasContent != true, !self.pageReady, !self.showingCover {
+                self.failureChanged?("SuperJLU 启动失败，请重新打开应用")
+            }
         }
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        self.webView(webView, didFail: navigation, withError: error)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        guard self.navigation === navigation else { return }
+        self.navigation = nil
+        failed("无法加载 SuperJLU，请重新打开应用")
+    }
+
+    nonisolated static func allowsSubframe(_ url: URL?) -> Bool {
+        url?.absoluteString == "about:srcdoc" || url?.absoluteString == "about:blank"
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         let url = action.request.url
-        if BundleScheme.owns(url), action.targetFrame != nil {
+        if BundleScheme.owns(url), action.targetFrame?.isMainFrame == true {
             decisionHandler(.allow)
-        } else if action.targetFrame?.isMainFrame == false,
-                  url?.absoluteString == "about:srcdoc" || url?.absoluteString == "about:blank"
-                    || url?.scheme == "blob" && url?.absoluteString.hasPrefix("blob:superjlu-app://bundle/") == true {
+        } else if action.targetFrame?.isMainFrame == false, Self.allowsSubframe(url) {
             decisionHandler(.allow)
         } else {
             decisionHandler(.cancel)

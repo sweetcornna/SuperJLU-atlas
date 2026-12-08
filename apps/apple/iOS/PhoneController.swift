@@ -11,8 +11,10 @@ final class PhoneController: UIViewController, HostUI, UIDocumentPickerDelegate 
     private let bridge = AppleHost.standard(platform: "ios", test: BridgeTestMode.active)
     lazy var shell = WebShell(bridge: bridge, directory: appPageDirectory(), elapsed: superjlu_launch_elapsed_ms)
     private let launchCover = UIView()
+    private let startupError = UILabel()
     lazy var notifications = Notifications(store: bridge.store, test: BridgeTestMode.active)
     private var pickerReply: CheckedContinuation<URL?, Never>?
+    private var resetNoticePending = false
     private var statusStyle: UIStatusBarStyle = .default
     private lazy var pasteboard = BridgeTestMode.active ? UIPasteboard.withUniqueName() : .general
 
@@ -37,8 +39,6 @@ final class PhoneController: UIViewController, HostUI, UIDocumentPickerDelegate 
         super.viewDidLoad()
         shell.bridge.ui = self
         shell.external = { url in UIApplication.shared.open(url) }
-        notifications.event = { [weak self] event in self?.shell.event(event) }
-        notifications.connect()
         shell.web.isOpaque = false
         shell.web.backgroundColor = .clear
         shell.web.scrollView.contentInsetAdjustmentBehavior = .never
@@ -55,6 +55,21 @@ final class PhoneController: UIViewController, HostUI, UIDocumentPickerDelegate 
                 layer.leadingAnchor.constraint(equalTo: view.leadingAnchor), layer.trailingAnchor.constraint(equalTo: view.trailingAnchor)
             ])
         }
+        startupError.numberOfLines = 0
+        startupError.textAlignment = .center
+        startupError.backgroundColor = launchCover.backgroundColor
+        startupError.isHidden = true
+        startupError.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(startupError)
+        NSLayoutConstraint.activate([
+            startupError.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            startupError.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 20),
+            startupError.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -20)
+        ])
+        shell.failureChanged = { [weak self] message in
+            self?.startupError.text = message
+            self?.startupError.isHidden = message == nil
+        }
         shell.placeholderChanged = { [weak self] active in self?.launchCover.isHidden = !active }
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (controller: PhoneController, _: UITraitCollection) in
             controller.shell.event(["type": "colorScheme", "value": controller.scheme])
@@ -66,9 +81,31 @@ final class PhoneController: UIViewController, HostUI, UIDocumentPickerDelegate 
         shell.safeArea(safeArea)
     }
 
+    func connectNotifications() {
+        notifications.event = { [weak self] event in self?.shell.event(event) }
+        notifications.connect()
+    }
+
     func snapshotChanged() { WidgetCenter.shared.reloadAllTimelines() }
 
+    func storageReset() {
+        resetNoticePending = true
+        shell.event(["type": "storageReset", "reason": "missingKey", "message": Self.resetMessage])
+        showResetNotice()
+    }
+
+    private static let resetMessage = "本机数据无法解密，已重置，请重新登录"
+
+    private func showResetNotice() {
+        guard resetNoticePending, viewIfLoaded?.window != nil, presentedViewController == nil else { return }
+        resetNoticePending = false
+        let alert = UIAlertController(title: Self.resetMessage, message: nil, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "好", style: .default))
+        present(alert, animated: true)
+    }
+
     func resume() {
+        showResetNotice()
         shell.event(["type": "resume"])
         Task {
             do { try await notifications.resumeSchedule() }
@@ -104,7 +141,7 @@ final class PhoneController: UIViewController, HostUI, UIDocumentPickerDelegate 
         case "clipboard.read": return pasteboard.string ?? ""
         case "clipboard.clear": pasteboard.items = []
         case "notify.permission": return try await notifications.permission(request: args.optional(0) ?? false)
-        case "notify.schedule": try await notifications.schedule(args.require(0))
+        case "notify.schedule": return try await notifications.schedule(args.require(0))
         case "notify.show": try await notifications.show(Notice(args.require(0)))
         case "ui.setChrome":
             let values: [String: Any] = try args.require(0)
@@ -126,6 +163,9 @@ final class PhoneController: UIViewController, HostUI, UIDocumentPickerDelegate 
             try await notifications.badge(count)
         case "ui.ready":
             shell.ready()
+            showResetNotice()
+        case "ui.failed":
+            shell.failed(args.optional(0) ?? "SuperJLU 启动失败")
         default:
             throw HostFailure.unsupported(op)
         }

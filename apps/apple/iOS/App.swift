@@ -7,6 +7,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         controller = PhoneController()
+        controller.connectNotifications()
         controller.notifications.registerBackgroundRefresh()
         return true
     }
@@ -35,6 +36,8 @@ final class PhoneSceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.makeKeyAndVisible()
         forward(options.urlContexts)
     }
+
+    func sceneWillEnterForeground(_ scene: UIScene) { controller?.shell.ensurePage() }
 
     func sceneDidBecomeActive(_ scene: UIScene) { controller?.resume() }
     func sceneWillResignActive(_ scene: UIScene) { controller?.shell.event(["type": "pause"]) }

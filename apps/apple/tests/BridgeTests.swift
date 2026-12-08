@@ -67,7 +67,7 @@ final class BridgeTests: XCTestCase {
         let stored = try XCTUnwrap(snapshots.item.read())
         XCTAssertLessThan(stored.count, SnapshotRecord.compressionThreshold)
         XCTAssertEqual(snapshots.read()?.strings, ["fixture": large])
-        try fixture.assertSharedItem(account: snapshots.item.account)
+        try fixture.assertItem(account: snapshots.item.account, shared: true)
         #else
         let stored = try Data(contentsOf: snapshots.url)
         #endif
@@ -205,7 +205,7 @@ final class BridgeTests: XCTestCase {
         XCTAssertTrue(snapshot.timelineDates(from: late).contains(midnight))
     }
 
-    func testSnapshotChangesDayWithoutCoursesAndCrossesTermStart() throws {
+    func testSnapshotChangesDayWithoutCoursesAndStopsAtExpiry() throws {
         let data = Data("""
             {"v":2,"generatedAt":"2027-02-01T15:00:00","termStart":"2027-02-22",
              "timezone":"Asia/Shanghai","sessions":[],"strings":{},"theme":{}}
@@ -213,9 +213,9 @@ final class BridgeTests: XCTestCase {
         let snapshot = try ScheduleSnapshot.decode(data)
         let date = try XCTUnwrap(SchoolTime.parse("2027-02-01T15:00:00"))
         let dates = snapshot.timelineDates(from: date)
-        XCTAssertEqual(dates.count, 16)
+        XCTAssertEqual(dates.count, 15)
         XCTAssertEqual(dates[1], SchoolTime.parse("2027-02-02T00:00:00"))
-        XCTAssertEqual(dates.last, SchoolTime.parse("2027-02-22T00:00:00"))
+        XCTAssertEqual(dates.last, SchoolTime.parse("2027-02-15T00:00:00"))
     }
 
     @MainActor
@@ -226,17 +226,12 @@ final class BridgeTests: XCTestCase {
              "at": start.addingTimeInterval(Double(hour * 3600)).ISO8601Format()]
         }
         let requests = try Notifications.scheduleRequests(entries, now: start)
-        #if os(iOS)
         XCTAssertEqual(requests.count, 64)
         XCTAssertTrue(requests.last?.identifier.hasSuffix(".64") == true)
         // REV3-18: after the first reminder fires, the next one can be registered.
         let resumed = try Notifications.scheduleRequests(entries, now: start.addingTimeInterval(3600))
         XCTAssertEqual(resumed.count, 64)
         XCTAssertTrue(resumed.last?.identifier.hasSuffix(".65") == true)
-        #else
-        XCTAssertEqual(requests.count, 70)
-        XCTAssertTrue(requests.last?.identifier.hasSuffix(".70") == true)
-        #endif
         XCTAssertTrue(requests.first?.identifier.hasSuffix(".1") == true)
     }
 }

@@ -5,7 +5,7 @@ struct ScheduleWidgetView: View {
     @Environment(\.widgetFamily) private var family
     let entry: ScheduleEntry
 
-    private var empty: String { WidgetWords.empty(entry.snapshot, today: entry.today) }
+    private var empty: String { WidgetWords.empty(entry.snapshot, today: entry.today, at: entry.date) }
 
     var body: some View {
         switch family {

@@ -42,7 +42,7 @@ targetTemplates:
     type: bundle.unit-test
     sources:
       - path: Shared
-        excludes: [Web, Theme]
+        excludes: [Theme]
       - path: tests
         excludes: [vectors, generate-vectors.py, http-fixture.py, core-fixture.js, test-cli.py]
       - path: tests/vectors
@@ -73,6 +73,8 @@ targets:
           - CFBundleURLSchemes: [superjlu]
         BGTaskSchedulerPermittedIdentifiers: [io.github.sweetcornna.superjlu.reminders]
         UIBackgroundModes: [fetch]
+        SuperJLUPrivateKeychainGroup: "$(AppIdentifierPrefix)io.github.sweetcornna.superjlu"
+        SuperJLUWidgetKeychainGroup: "$(AppIdentifierPrefix)io.github.sweetcornna.superjlu.shared"
         LSRequiresIPhoneOS: true
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
@@ -102,6 +104,7 @@ targets:
         CFBundleDisplayName: SuperJLU
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        SuperJLUWidgetKeychainGroup: "$(AppIdentifierPrefix)io.github.sweetcornna.superjlu.shared"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
@@ -151,6 +154,16 @@ targets:
   HostTests-macOS:
     templates: [Tests]
     platform: macOS
+    sources:
+      - CLI/BrowserURL.swift
+      - CLI/CoreRuntime.swift
+      - CLI/Stdio.swift
+    postBuildScripts:
+      - name: 构建迁移测试所需的正式核心
+        script: |
+          export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+          node "$SRCROOT/../../scripts/build-apple/core.mjs" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/core.iife.js"
+        basedOnDependencyAnalysis: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.sweetcornna.superjlu.tests.mac
