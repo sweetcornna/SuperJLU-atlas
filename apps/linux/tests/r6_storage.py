@@ -1,6 +1,7 @@
 """Linux R6 regressions using a private GNOME Keyring and real file monitors."""
 import base64
 from configparser import ConfigParser
+import json
 import os
 import select
 import subprocess
@@ -131,25 +132,35 @@ def interrupted_forget():
     assert archive.is_dir()
 
 
-def first_write_seen():
-    profile = config / 'r6-missing-root' / 'deep' / 'config'
+def expect_change(profile, name, write):
     with subprocess.Popen([helper, '--watch'], text=True, stdout=subprocess.PIPE,
                           env={**os.environ, 'XDG_CONFIG_HOME': str(profile)}) as observer:
         try:
             assert select.select([observer.stdout], [], [], 5)[0]
             assert observer.stdout.readline().strip() == 'watching'
-            assert not profile.exists()
-            call(profile, 'set', 'sample', 'first')
-            assert select.select([observer.stdout], [], [], 8)[0], 'missing first storeChanged'
-            assert observer.stdout.readline().strip() == '{"type":"storeChanged","names":["sample"]}'
+            write()
+            assert select.select([observer.stdout], [], [], 8)[0], 'missing storeChanged'
+            assert json.loads(observer.stdout.readline()) == {'type': 'storeChanged', 'names': [name]}
         finally:
             observer.terminate()
+
+
+def empty_clear_seen():
+    profile = config / 'r6-empty-clear'
+    profile.mkdir()
+    expect_change(profile, 'core_state', lambda: call(profile, 'clearAll'))
+
+
+def first_write_seen():
+    profile = config / 'r6-missing-root' / 'deep' / 'config'
+    assert not profile.exists()
+    expect_change(profile, 'sample', lambda: call(profile, 'set', 'sample', 'first'))
 
 
 if __name__ == '__main__':
     import sys
 
-    checks = {1: unbound_wrong_key, 2: two_old_keys, 3: persistent_binding,
+    checks = {1: unbound_wrong_key, 2: two_old_keys, 3: persistent_binding, 5: empty_clear_seen,
               6: interrupted_forget, 8: first_write_seen}
     for issue in map(int, sys.argv[3:]) if sys.argv[3:] else checks:
         checks[issue]()
