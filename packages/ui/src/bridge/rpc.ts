@@ -59,7 +59,14 @@ export function timeoutFor(op: string, args: unknown[]): number {
   return 30_000;
 }
 
+/**
+ * host.ts 之外的扩展（PROTOCOL.md §5「启动失败」；已在 FE2 回复里提契约变更请求）：
+ * 启动失败、错误页画好后调用，原生据此撤下启动遮罩。code = 失败阶段，reason = 错误自带的短代码（可省）。
+ */
+export interface UiFailedExt { failed(code: string, reason?: string): Promise<void> }
+
 export interface RpcHost extends HostBridge {
+  ui: HostBridge['ui'] & UiFailedExt;
   /** 平台适配器收到原生消息时调用（回复或事件）。 */
   deliver(raw: unknown): void;
   /** 直接派发一个宿主事件（CustomEvent 通道用）。 */
@@ -125,7 +132,7 @@ export function createRpcHost(transport: Transport, opts: { setTimeout?: typeof 
     clipboard: { write: c('clipboard.write') as HostBridge['clipboard']['write'], read: c('clipboard.read') as () => Promise<string>, clear: c('clipboard.clear') as () => Promise<void> },
     notify: { permission: c('notify.permission') as HostBridge['notify']['permission'], schedule: c('notify.schedule') as HostBridge['notify']['schedule'], show: c('notify.show') as HostBridge['notify']['show'] },
     widget: { publish: c('widget.publish') as HostBridge['widget']['publish'] },
-    ui: { setChrome: c('ui.setChrome') as HostBridge['ui']['setChrome'], haptic: c('ui.haptic') as NonNullable<HostBridge['ui']['haptic']>, setBadge: c('ui.setBadge') as NonNullable<HostBridge['ui']['setBadge']>, ready: c('ui.ready') as () => Promise<void> },
+    ui: { setChrome: c('ui.setChrome') as HostBridge['ui']['setChrome'], haptic: c('ui.haptic') as NonNullable<HostBridge['ui']['haptic']>, setBadge: c('ui.setBadge') as NonNullable<HostBridge['ui']['setBadge']>, ready: c('ui.ready') as () => Promise<void>, failed: c('ui.failed') as UiFailedExt['failed'] },
     on(l) { listeners.add(l); return () => { listeners.delete(l); }; },
     back: { handled(v: boolean) { call('back.handled', v).catch(() => {}); } },
     deliver, emit,

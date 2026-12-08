@@ -2,7 +2,7 @@
 //   ?platform=ios|android|macos|windows|linux|web-dev &scheme=light|dark &reduceMotion=1 &safe=59,0,34,0 &caps=widgets,haptics
 // window.__mockHost 暴露调用记录与 emit()，供 e2e 测试注入宿主事件（back、deepLink、command…）。
 import type { AppInfo, Capability, HostBridge, HostEvent, Platform } from '../types.ts';
-import { HostCallError } from './rpc.ts';
+import { HostCallError, type UiFailedExt } from './rpc.ts';
 
 const SAFE: Partial<Record<Platform, AppInfo['safeArea']>> = {
   ios: { top: 59, right: 0, bottom: 34, left: 0 },
@@ -17,6 +17,7 @@ const CAPS: Record<string, Capability[]> = {
 };
 
 export interface MockHost extends HostBridge {
+  ui: HostBridge['ui'] & UiFailedExt;
   calls: { op: string; args: unknown[]; at: number }[];
   emit(e: HostEvent): void;
   backHandled: boolean[];
@@ -107,6 +108,7 @@ export function createMockHost(params: URLSearchParams = new URLSearchParams(loc
       async haptic(k) { rec('ui.haptic', k); },
       async setBadge(n) { rec('ui.setBadge', n); },
       async ready() { rec('ui.ready'); },
+      async failed(code, reason) { rec('ui.failed', code, reason); },
     },
     on(l) { listeners.add(l); return () => { listeners.delete(l); }; },
     back: { handled(v) { rec('back.handled', v); host.backHandled.push(v); } },

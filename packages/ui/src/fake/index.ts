@@ -39,8 +39,10 @@ function gradesFrom(rows: typeof D.GRADE_ROWS): Grade[] {
  *   academic: 'ok' | 'unknown' | 'fail'   学业重算任务的结局（默认 ok；unknown = 已提交但无法确认结果）
  *   exams: 'none'  已登录但教务没有考试安排
  *   errors: { 模块: 错误码 }   启动时这些模块处于同步失败
+ *   persistence: 'error' | 'pending'   AppState.persistence（写盘失败 / 待写）
+ *   init: 'fail'   app.init() 拒绝（模拟本机存储无法解密），用来看启动失败页与 ui.failed
  */
-export interface FakeKnobs { grades?: number; academic?: 'ok' | 'unknown' | 'fail'; exams?: 'none'; errors?: Partial<Record<ModuleId, UserError['code']>>; persistence?: 'error' | 'pending' }
+export interface FakeKnobs { grades?: number; academic?: 'ok' | 'unknown' | 'fail'; exams?: 'none'; errors?: Partial<Record<ModuleId, UserError['code']>>; persistence?: 'error' | 'pending'; init?: 'fail' }
 const knobs = (): FakeKnobs => ((globalThis as { __SJ_FAKE__?: FakeKnobs }).__SJ_FAKE__ ?? {});
 
 /** FakeApp 的极简 CSV 导入（逗号分隔、UTF-8、无引号转义）：只为前端开发看导入报告；真实解析见 packages/core/src/import。 */
@@ -333,6 +335,7 @@ export function createSuperJLU(host: HostBridge, opts: FakeOptions = {}): SuperJ
   const app: SuperJLU = {
     state,
     async init() {
+      if (knob.init === 'fail') throw err('internal', '本机数据无法解密（FakeApp 模拟）');
       const theme = await host.prefs.get('theme').catch(() => null);
       const patch: Partial<AppState> = { ready: true };
       if (theme === 'light' || theme === 'dark' || theme === 'system') patch.prefs = { ...state.get().prefs, theme };

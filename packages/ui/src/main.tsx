@@ -14,6 +14,7 @@ import { startKeys, runCommand } from './app/keys.ts';
 import { back, nav, openDeepLink, currentHash, goTab } from './app/nav.ts';
 import { closeTop } from './app/overlay.ts';
 import { Shell } from './app/Shell.tsx';
+import { showBootError, type BootPhase } from './app/bootError.ts';
 
 const root = document.documentElement;
 
@@ -39,26 +40,36 @@ function onHostEvent(host: HostBridge, e: HostEvent, tick: () => void) {
   }
 }
 
+// 启动进度：失败时错误页据此说明原因，并决定能否通知宿主（ui.failed）与提供「重置本地数据」
+let phase: BootPhase = 'host', bootHost: HostBridge | null = null, bootInfo: AppInfo | null = null;
+
 async function boot() {
   const kind = detectHostKind();
   const corePromise = import('#core'); // 与宿主握手并行下载核心块
+  corePromise.catch(() => {}); // 宿主握手先失败时不要再多一个未处理的 rejection；真正的错误在下面 await 时处理
   const host = await createHost(kind, applySafe);
+  bootHost = host;
   const i = await host.info();
+  bootInfo = i;
   info.value = i;
   applyPlatform(i);
-  const q = new URLSearchParams(location.search);
   // 只有 mock 宿主（浏览器开发/测试）才传这些；seed/latency 是 FakeApp 专有，真实核心只认 now（多余字段被忽略）。
+  // __SJ_MOCK__：packages/ui 自己的构建（npm run build/test/perf/smoke）为 true；平台发布构建（options() 默认）为 false，整段被剔除。
   let opts: { now?: () => Date; seed?: FakeSeed; latency?: number } = {};
-  if (kind === 'mock') {
+  if ((__SJ_MOCK__ || __SJ_DEV__) && kind === 'mock') {
+    const q = new URLSearchParams(location.search);
     // 开发/截图/测试：?seed=student|demo|empty|loading|error|noterm&now=2026-10-27T10:20:00%2B08:00&latency=0
     const nowQ = q.get('now'), off = nowQ ? Date.parse(nowQ) - Date.now() : 0;
     const now = () => new Date(Date.now() + off);
     if (nowQ && Number.isFinite(off)) setNowSource(now);
     opts = { now, seed: (q.get('seed') as FakeSeed | null) ?? 'student', latency: q.has('latency') ? +q.get('latency')! : 450 };
   }
+  phase = 'core-load';
   const { createSuperJLU } = await corePromise;
+  phase = 'init';
   const app = createSuperJLU(host, opts);
   await app.init();
+  phase = 'render';
   bindApp(host, app);
   const tick = startClock();
   startTheme();
@@ -68,7 +79,7 @@ async function boot() {
   viewport.value = { w: innerWidth, h: innerHeight };
 
   // 浏览器开发态：地址栏 #/tab 与导航同步，便于刷新与分享链接
-  if (kind === 'mock') {
+  if ((__SJ_MOCK__ || __SJ_DEV__) && kind === 'mock') {
     if (location.hash.length > 2) openDeepLink(location.hash);
     addEventListener('hashchange', () => { if (location.hash !== currentHash()) openDeepLink(location.hash); });
     nav.subscribe(() => { const h = currentHash(); if (location.hash !== h) history.replaceState(null, '', h); });
@@ -87,12 +98,6 @@ async function boot() {
 
 boot().catch(err => {
   console.error(err);
-  const el = document.getElementById('app');
-  if (el) {
-    el.textContent = '';
-    const p = document.createElement('p');
-    p.className = 'boot-error';
-    p.textContent = 'SuperJLU 启动失败：' + (err instanceof Error ? err.message : String(err)) + '。请重新打开应用。';
-    el.append(p);
-  }
+  // 错误页带重新启动 / 导出诊断 / 重置本地数据（二次确认），画完后通知宿主 ui.failed 撤下启动遮罩
+  showBootError({ phase, err, host: bootHost, info: bootInfo });
 });

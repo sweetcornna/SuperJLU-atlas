@@ -44,7 +44,11 @@ const corePlugin = kind => ({
   setup(b) { b.onResolve({ filter: /^#core$/ }, () => ({ path: coreEntry(kind) })); },
 });
 
-export function options({ dev = false, core = 'fake' } = {}) {
+/**
+ * mock：是否保留 main.tsx 里只给浏览器 mock 宿主用的 ?seed/now/latency 与 hash 同步分支（__SJ_MOCK__）。
+ * 默认 false——平台脚本（scripts/build-*）直接调 options() 得到的发布构建会剔除这段；packages/ui 自己的 CLI 构建传 true。
+ */
+export function options({ dev = false, core = 'fake', mock = false } = {}) {
   const pkg = JSON.parse(readFileSync(join(UI, 'package.json'), 'utf8'));
   const pages = pageCss();
   return {
@@ -54,7 +58,7 @@ export function options({ dev = false, core = 'fake' } = {}) {
     entryNames: '[dir]/[name]', chunkNames: 'chunks/[name]-[hash]', assetNames: 'assets/[name]-[hash]',
     jsx: 'automatic', jsxImportSource: 'preact', minify: !dev, sourcemap: dev ? 'linked' : false,
     legalComments: 'none', charset: 'utf8', metafile: true, logLevel: 'silent',
-    define: { __SJ_DEV__: String(dev), __SJ_VERSION__: JSON.stringify(pkg.version), __SJ_PAGE_CSS__: JSON.stringify(pages) },
+    define: { __SJ_DEV__: String(dev), __SJ_MOCK__: String(mock), __SJ_VERSION__: JSON.stringify(pkg.version), __SJ_PAGE_CSS__: JSON.stringify(pages) },
     plugins: [corePlugin(core)],
   };
 }
@@ -112,7 +116,7 @@ export async function buildAll({ dev = false, core = 'fake', quiet = false, budg
   const t0 = performance.now();
   rmSync(DIST, { recursive: true, force: true });
   writeHtml();
-  const res = await build(options({ dev, core }));
+  const res = await build(options({ dev, core, mock: true })); // 本包的 dist 只在浏览器里配 mock 宿主用
   const ms = performance.now() - t0;
   const report = sizeReport(res.metafile);
   writeFileSync(join(DIST, 'size.json'), JSON.stringify({ ...report, buildMs: Math.round(ms), coreKind: core }, null, 2));

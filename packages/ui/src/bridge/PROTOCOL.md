@@ -13,7 +13,8 @@ JS → 原生   { id: number, op: string, args: unknown[] }
 
 - `op` = HostBridge 上的方法路径：`info`、`http.request`、`store.get|set|delete|list`、`prefs.get|set`、`legacy.list|read`、
   `image.decodeGray`、`open.url`、`file.save|pick`、`clipboard.write|read|clear`、`notify.permission|schedule|show`、
-  `widget.publish`、`ui.setChrome|haptic|setBadge|ready`、`back.handled`。
+  `widget.publish`、`ui.setChrome|haptic|setBadge|ready|failed`、`back.handled`。
+  其中 `ui.failed` 是 host.ts 之外的扩展（见 §5「启动失败」），JS 侧类型在 `rpc.ts` 的 `UiFailedExt`。
 - `args` 是位置参数，末尾的 `undefined` 会被去掉（`prefs.get('theme')` → `args: ['theme']`）。
 - 平台不支持的 op 回 `{ ok:false, error:{ code:'unsupported' } }`，并且不要在 `AppInfo.capabilities` 里声明对应能力。
 - 未知 `error.code` 在 JS 侧归为 `internal`；无法解析的消息直接丢弃（`decodeInbound` 对任意输入不抛异常，有模糊测试）。
@@ -58,6 +59,14 @@ Android 与 WebView2 也可以走消息通道发 `{ event: HostEvent }`。
   `.js` 必须以 `text/javascript` MIME 返回（ES 模块）。
 - CSP 由 `index.html` 的 meta 声明；原生若再加响应头 CSP，不得比它宽。
 - 原生在 `ui.ready` 前显示与 `tokens.json` `color.<scheme>.bg` 同色的背景占位；UI 首帧后调用 `ui.ready`，之后用 `ui.setChrome` 同步主题色。
+- **启动失败**：宿主握手（`info`）、核心块加载、核心 `init()`（只读本机存储，例如解密失败）或首帧渲染任一步失败时，UI 画出错误页
+  （重新启动 / 导出诊断信息 / 重置本地数据，后者二次确认后清空 `store.list()` 里的全部条目），**不会**再调用 `ui.ready`，
+  而是在错误页画好后（两帧之后）调用 `ui.failed(code, reason?)`：`{ op: 'ui.failed', args: [code] }` 或 `args: [code, reason]`。
+  原生收到后**同样撤下启动占位**并照常回复 `{ ok: true }`（不支持的旧外壳回 `unsupported`，UI 忽略）。
+  - `code`（失败阶段，固定取值）：`host` 宿主握手失败 · `core-load` 核心块下载/执行失败 · `init` 核心初始化失败 · `render` 首帧渲染失败。
+  - `reason`（可省）：错误自带的短代码（`UserError` / `HostError` 的 `code`，匹配 `^[a-z][a-z0-9-]{0,31}$`），只用于原生日志；不含个人数据。
+  - 「重新启动」= 页面 `location.reload()`：原生在页面重新加载后要重新走一遍端口移交（Android）/ 事件缓冲，并再次等待 `ui.ready` 或 `ui.failed`。
+  - 在 `info` 之前就失败（例如桥本身不可用）时 UI 无法通知原生；原生应为启动占位设超时兜底（建议 15 s 后撤下并显示原生错误提示）。
 - **导航策略（必需）**：WebView 只允许加载应用自身来源；主框或任何子框（含 `<SafeHtml>` 的 srcdoc iframe）要导航到别处时一律拦截——
   http(s) 交给 `open.url` 的同一逻辑（系统浏览器 / 应用内浏览器），其它 scheme 直接丢弃。
   Apple：`WKNavigationDelegate.decidePolicyFor`（`navigationAction.targetFrame` 非主框也要判）；Windows：`NavigationStarting` + `FrameNavigationStarting`；

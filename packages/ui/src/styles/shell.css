@@ -45,3 +45,14 @@ html[data-form=desktop] .demo-pill{top:auto;bottom:16px;left:auto;right:16px;tra
 .account-text{display:flex;flex-direction:column;gap:2px;min-width:0}
 .about-hero{display:flex;flex-direction:column;align-items:center;gap:var(--sp-2);padding:var(--sp-8) 0 var(--sp-4);color:var(--accent);text-align:center}
 .about-hero h1{color:var(--ink)}
+/* 启动失败页（app/bootError.ts）：外壳没起来时的纯 DOM 页面 */
+.boot-error{box-sizing:border-box;max-width:560px;margin:0 auto;padding:calc(var(--safe-top) + 56px) var(--sp-5) calc(var(--safe-bottom, 0px) + 32px);display:flex;flex-direction:column;gap:var(--sp-3);-webkit-user-select:text;user-select:text}
+.boot-error-title{margin:0}
+.boot-error-what{margin:0;color:var(--ink2)}
+.boot-error-actions,.boot-error-confirm{display:flex;flex-wrap:wrap;gap:var(--sp-2)}
+.boot-error-confirm{padding:var(--sp-3);border-radius:var(--r-md);background:var(--surface);box-shadow:inset 0 0 0 1px var(--line-strong)}
+.boot-error-confirm p{flex:1 1 100%;margin:0;color:var(--ink)}
+.boot-error-status{margin:0;color:var(--ink2)}
+.boot-error-status:empty{display:none}
+.boot-error-diag summary{cursor:pointer;color:var(--ink2)}
+.boot-error-diag pre{margin:var(--sp-2) 0 0;padding:var(--sp-3);white-space:pre-wrap;overflow-wrap:anywhere;border-radius:var(--r-md);background:var(--bg-sunken);color:var(--ink2);-webkit-user-select:text;user-select:text}

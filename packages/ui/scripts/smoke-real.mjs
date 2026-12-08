@@ -2,18 +2,33 @@
 // npm run smoke:real：真实核心（packages/core/src/index.ts）+ mock 宿主的集成冒烟（Chromium + WebKit，iOS / Windows 两种外壳）。
 // 检查：首帧与 ui.ready、启动期零 http.request、零 CSP 违规、零控制台错误、零外部请求、空课表状态、懒加载页可渲染；
 // 再点「先看看演示」确认核心演示数据能画出课块（不联网：mock 宿主的 http.request 一律拒绝）。
+// 另外检查发布构建（平台脚本调用的 options({ core: 'real' })）不含只给浏览器 mock 宿主用的 ?seed/now/latency 分支（__SJ_MOCK__ 剔除）。
 // 先 node scripts/build.mjs --core=real --no-budget（npm script 已包含）。截图写到 --out=<目录>（可选）。
 import { chromium, webkit } from 'playwright';
 import { join } from 'node:path';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
+import { build } from 'esbuild';
 import { serve } from './serve.mjs';
-import { UI } from './build.mjs';
+import { UI, DIST, options } from './build.mjs';
 
 const size = JSON.parse(readFileSync(join(UI, 'dist/size.json'), 'utf8'));
 if (size.coreKind !== 'real') { console.error('dist 不是用 --core=real 构建的'); process.exit(1); }
 const outDir = process.argv.find(a => a.startsWith('--out='))?.slice(6);
-const srv = await serve(join(UI, 'dist'));
 const problems = [], rows = [];
+
+// mock 专用分支的特征串（压缩后仍保留的字符串字面量）。对照：本包 dist（mock 构建）里必须有，发布构建里必须没有，检查才不是空转。
+const MOCK_MARKERS = [/\.get\("seed"\)/, /\.get\("now"\)/, /\.(?:get|has)\("latency"\)/];
+const jsIn = dir => readdirSync(dir, { recursive: true }).filter(f => String(f).endsWith('.js')).map(f => readFileSync(join(dir, String(f)), 'utf8')).join('\n');
+const devJs = jsIn(DIST);
+const missing = MOCK_MARKERS.filter(re => !re.test(devJs));
+if (missing.length) problems.push('对照失败：mock 构建里找不到 ' + missing.join(' ') + '（特征串过时，请更新 MOCK_MARKERS）');
+const rel = await build({ ...options({ core: 'real' }), write: false });
+const relJs = rel.outputFiles.filter(f => f.path.endsWith('.js')).map(f => f.text).join('\n');
+const leaked = MOCK_MARKERS.filter(re => re.test(relJs));
+if (leaked.length) problems.push('发布构建含 mock 专用分支：' + leaked.join(' '));
+rows.push(`发布构建（options({ core: 'real' })）：${rel.outputFiles.length} 个文件，mock 专用分支特征串 ${leaked.length ? '残留 ' + leaked.length + ' 处' : '已剔除'}`);
+
+const srv = await serve(join(UI, 'dist'));
 for (const [type, bname] of [[chromium, 'chromium'], [webkit, 'webkit']]) {
   const browser = await type.launch().catch(() => null);
   if (!browser) { rows.push(bname + ': 未安装，跳过'); continue; }
@@ -29,7 +44,10 @@ for (const [type, bname] of [[chromium, 'chromium'], [webkit, 'webkit']]) {
     await page.goto(srv.url + '?platform=' + platform);
     if (!(await page.waitForSelector('html[data-ready]', { timeout: 10000 }).then(() => true, () => false))) { problems.push(tag + ': 没有到达 ui.ready'); await ctx.close(); continue; }
     const boot = await page.evaluate(() => ({ http: window.__mockHost.calls.filter(c => c.op === 'http.request').length, empty: !!document.querySelector('.empty') }));
-    for (const id of ['grades', 'notices', 'more', 'schedule']) { await page.locator(`button[data-tab="${id}"]`).first().click(); await page.waitForTimeout(120); }
+    for (const id of ['grades', 'exams', 'academic', 'notices', 'more', 'schedule']) {
+      const b = page.locator(`button[data-tab="${id}"]`).first(); // 手机底栏没有考试/学业（在「更多」里）
+      if (await b.count()) { await b.click(); await page.waitForTimeout(120); }
+    }
     const broken = await page.evaluate(() => [...document.querySelectorAll('.tabview')].filter(t => t.querySelector('.banner:not(.banner-warn):not(.banner-info):not(.banner-offline)')).map(t => t.dataset.tab));
     await page.getByRole('button', { name: '先看看演示' }).click();
     await page.waitForFunction(() => document.querySelectorAll('.course').length > 0, null, { timeout: 5000 }).catch(() => {});
