@@ -1,0 +1,96 @@
+package io.github.sweetcornna.superjlu;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
+
+public final class WidgetSnapshot {
+    public record Session(long start, long end, String title, String place, String color) {}
+
+    private final List<Session> sessions;
+    private final JSONObject strings;
+    private final JSONObject theme;
+
+    private WidgetSnapshot(List<Session> sessions, JSONObject strings, JSONObject theme) {
+        this.sessions = sessions;
+        this.strings = strings;
+        this.theme = theme;
+    }
+
+    static WidgetSnapshot empty() {
+        return new WidgetSnapshot(Collections.emptyList(), new JSONObject(), new JSONObject());
+    }
+
+    static WidgetSnapshot parse(JSONObject data) throws JSONException {
+        if (!(data.opt("v") instanceof Number n) || n.doubleValue() != 2
+                || !"Asia/Shanghai".equals(data.optString("timezone"))) {
+            throw new JSONException("只支持 Asia/Shanghai 的 v2 小组件快照");
+        }
+        SchoolTime.parse(data.getString("generatedAt"));
+        JSONArray raw = data.getJSONArray("sessions");
+        var sessions = new ArrayList<Session>();
+        for (int i = 0; i < raw.length(); i++) {
+            JSONObject row = raw.getJSONObject(i);
+            long start = SchoolTime.parse(row.getString("start"));
+            long end = SchoolTime.parse(row.getString("end"));
+            if (end <= start) throw new JSONException("课程结束时间须晚于开始时间");
+            sessions.add(new Session(start, end, row.getString("title"), row.getString("place"), row.getString("color")));
+        }
+        sessions.sort(Comparator.comparingLong(Session::start));
+        return new WidgetSnapshot(sessions, data.getJSONObject("strings"), data.getJSONObject("theme"));
+    }
+
+    public String text(String name, String defaultValue) {
+        return strings.optString(name, defaultValue);
+    }
+
+    public JSONObject theme(boolean dark) {
+        return theme.optJSONObject(dark ? "dark" : "light");
+    }
+
+    public Session next(long now) {
+        for (Session session : sessions) {
+            if (session.end() > now) return session;
+        }
+        return null;
+    }
+
+    public List<Session> today(long now) {
+        long start = SchoolTime.today(now), end = SchoolTime.nextMidnight(now);
+        var result = new ArrayList<Session>();
+        for (Session session : sessions) {
+            if (session.start() >= start && session.start() < end) result.add(session);
+        }
+        return result;
+    }
+
+    public long nextWeek(long now) {
+        return SchoolTime.nextMonday(now);
+    }
+
+    public List<Session> week(long now) {
+        long start = SchoolTime.monday(now), end = SchoolTime.nextMonday(now);
+        var result = new ArrayList<Session>();
+        for (Session session : sessions) {
+            if (session.end() > now && session.start() >= start && session.start() < end) result.add(session);
+        }
+        return result;
+    }
+
+    public long nextBoundary(long now) {
+        long boundary = SchoolTime.nextMidnight(now);
+        for (Session session : sessions) {
+            if (session.start() > now) boundary = Math.min(boundary, session.start());
+            if (session.end() > now) boundary = Math.min(boundary, session.end());
+        }
+        return boundary;
+    }
+
+    public static String date(long instant, String pattern) {
+        return SchoolTime.format(instant, pattern);
+    }
+}

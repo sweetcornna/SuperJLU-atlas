@@ -1,0 +1,114 @@
+package io.github.sweetcornna.superjlu;
+
+import android.app.AlarmManager;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Build;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+final class Reminders {
+    private static final String CHANNEL = "reminders";
+    private static final String NEXT_CHANNEL = "next-class";
+    private static final int POST_ID = 1;
+    private static final int LOCK_ID = 2;
+
+    static PendingIntent open(Context context, String link) {
+        var intent = new Intent(context, MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        if (link.startsWith("superjlu://")) intent.setData(Uri.parse(link));
+        return PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    static void replace(ShellApp app, JSONArray list) throws Exception {
+        var ids = new java.util.HashSet<String>();
+        var future = new JSONArray();
+        long now = System.currentTimeMillis();
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject reminder = list.getJSONObject(i);
+            if (!ids.add(reminder.getString("id"))) throw new IllegalArgumentException("通知 ID 重复");
+            reminder.getString("title");
+            reminder.getString("body");
+            if (SchoolTime.parse(reminder.getString("at")) > now) future.put(reminder);
+        }
+        app.store.internal(CHANNEL, future);
+        arm(app, future);
+    }
+
+    static void deliver(ShellApp app) throws Exception {
+        Object stored = app.store.internal(CHANNEL);
+        if (!(stored instanceof JSONArray queue)) return;
+        var future = new JSONArray();
+        long now = System.currentTimeMillis();
+        for (int i = 0; i < queue.length(); i++) {
+            JSONObject reminder = queue.getJSONObject(i);
+            if (SchoolTime.parse(reminder.getString("at")) > now) future.put(reminder);
+            else if (manager(app).areNotificationsEnabled()) show(app, reminder);
+        }
+        if (future.length() != queue.length()) app.store.internal(CHANNEL, future);
+        arm(app, future);
+    }
+
+    private static void arm(Context context, JSONArray pending) throws Exception {
+        var alarm = context.getSystemService(AlarmManager.class);
+        var tick = PendingIntent.getBroadcast(context, 0, new Intent(context, ReminderReceiver.class),
+                PendingIntent.FLAG_IMMUTABLE);
+        long earliest = Long.MAX_VALUE;
+        for (int i = 0; i < pending.length(); i++) {
+            earliest = Math.min(earliest, SchoolTime.parse(pending.getJSONObject(i).getString("at")));
+        }
+        if (earliest == Long.MAX_VALUE) alarm.cancel(tick);
+        else alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, earliest, tick);
+    }
+
+    static void show(Context context, JSONObject data) throws Exception {
+        String id = data.getString("id");
+        String title = data.getString("title"), body = data.getString("body");
+        if (!manager(context).areNotificationsEnabled()) throw new HostFailure("denied", "通知权限未授予");
+        var builder = builder(context, CHANNEL, R.string.notif_reminders, NotificationManager.IMPORTANCE_DEFAULT)
+                .setContentTitle(title).setContentText(body)
+                .setStyle(new Notification.BigTextStyle().bigText(body))
+                .setContentIntent(open(context, data.optString("deepLink")))
+                .setAutoCancel(true);
+        if (!data.isNull("threadId")) builder.setGroup(data.getString("threadId"));
+        manager(context).notify(id, POST_ID, builder.build());
+    }
+
+    static void lockscreen(ShellApp context, WidgetSnapshot.Session next, long now) throws Exception {
+        if (!Boolean.TRUE.equals(context.store.pref("lockscreennextclass"))
+                || !manager(context).areNotificationsEnabled() || next == null) {
+            manager(context).cancel(LOCK_ID);
+            return;
+        }
+        long edge = next.start() > now ? next.start() : next.end();
+        var builder = builder(context, NEXT_CHANNEL, R.string.notif_next_class, NotificationManager.IMPORTANCE_LOW)
+                .setContentTitle(next.title())
+                .setContentText(WidgetSnapshot.date(next.start(), "MM/dd HH:mm") + " · " + next.place())
+                .setContentIntent(open(context, "superjlu://tab/schedule"))
+                .setOnlyAlertOnce(true).setOngoing(true).setShowWhen(true).setWhen(edge)
+                .setUsesChronometer(true).setChronometerCountDown(true);
+        manager(context).notify(LOCK_ID, builder.build());
+    }
+
+    private static NotificationManager manager(Context c) {
+        return c.getSystemService(NotificationManager.class);
+    }
+
+    @SuppressWarnings("deprecation")
+    private static Notification.Builder builder(Context c, String channel, int label, int priority) {
+        Notification.Builder builder;
+        if (Build.VERSION.SDK_INT >= 26) {
+            manager(c).createNotificationChannel(new NotificationChannel(channel, c.getString(label), priority));
+            builder = new Notification.Builder(c, channel);
+        } else {
+            builder = new Notification.Builder(c)
+                    .setPriority(priority == NotificationManager.IMPORTANCE_LOW ? Notification.PRIORITY_LOW : Notification.PRIORITY_DEFAULT);
+        }
+        return builder.setSmallIcon(R.drawable.notif_icon).setVisibility(Notification.VISIBILITY_PRIVATE);
+    }
+}

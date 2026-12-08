@@ -1,0 +1,4 @@
+<resources>
+    <color name="splash_surface">#262624</color>
+    <bool name="splash_light">false</bool>
+</resources>

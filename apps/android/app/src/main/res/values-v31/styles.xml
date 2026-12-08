@@ -1,0 +1,7 @@
+<resources>
+    <style name="AppTheme" parent="AppBase">
+        <item name="android:windowLightNavigationBar">@bool/splash_light</item>
+        <item name="android:windowSplashScreenBackground">@color/splash_surface</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_blank</item>
+    </style>
+</resources>

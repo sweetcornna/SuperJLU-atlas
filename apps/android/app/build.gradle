@@ -1,0 +1,152 @@
+plugins {
+    id 'com.android.application'
+}
+
+def pkg = 'io.github.sweetcornna.superjlu'
+def signingValue = { name -> providers.gradleProperty(name).orElse(providers.environmentVariable(name)).orNull }
+
+android {
+    namespace = pkg
+    compileSdk = 36
+    defaultConfig {
+        applicationId = pkg
+        minSdk = 24
+        targetSdk = 36
+        versionCode = 1
+        versionName = '2.0.0'
+    }
+    buildFeatures {
+        buildConfig = true
+    }
+    signingConfigs {
+        if (signingValue('SUPERJLU_KEYSTORE')) {
+            release {
+                storeFile = file(signingValue('SUPERJLU_KEYSTORE'))
+                storePassword = signingValue('SUPERJLU_KEYSTORE_PASSWORD')
+                keyAlias = signingValue('SUPERJLU_KEY_ALIAS')
+                keyPassword = signingValue('SUPERJLU_KEY_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled = true
+            shrinkResources = true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+            signingConfig = signingConfigs.findByName('release')
+        }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20160810'
+}
+
+android.sourceSets.test.resources.srcDir(rootProject.file('tests/vectors'))
+
+def repo = rootProject.file('../..')
+def ui = new File(repo, 'packages/ui/dist')
+def coreDist = new File(repo, 'packages/core/dist')
+def allowlist = new File(repo, 'packages/core/src/allowlist.ts')
+
+androidComponents.onVariants(androidComponents.selector().all(), { variant ->
+    def prepare = tasks.register("prepare${variant.name.capitalize()}WebAssets", PrepareWebAssets) {
+        uiDirectory.set(ui)
+        coreDirectory.set(coreDist)
+        placeholderDirectory.set(rootProject.file('placeholder'))
+        testPageDirectory.set(rootProject.file('testpage'))
+        debug.set(variant.buildType == 'debug')
+        outputDirectory.set(layout.buildDirectory.dir("generated/webAssets/${variant.name}"))
+    }
+    variant.sources.assets.addGeneratedSourceDirectory(prepare) { it.outputDirectory }
+
+    def generate = tasks.register("generate${variant.name.capitalize()}Allowlist", GenerateHostAllowlist) {
+        coreDirectory.set(allowlist.parentFile)
+        debug.set(variant.buildType == 'debug')
+        outputDirectory.set(layout.buildDirectory.dir("generated/allowlist/${variant.name}/java"))
+        resourcesDirectory.set(layout.buildDirectory.dir("generated/allowlist/${variant.name}/res"))
+    }
+    variant.sources.java.addGeneratedSourceDirectory(generate) { it.outputDirectory }
+    variant.sources.res.addGeneratedSourceDirectory(generate) { it.resourcesDirectory }
+})
+
+abstract class PrepareWebAssets extends DefaultTask {
+    @Internal abstract DirectoryProperty getUiDirectory()
+    @Internal abstract DirectoryProperty getCoreDirectory()
+    @Internal abstract DirectoryProperty getPlaceholderDirectory()
+    @Internal abstract DirectoryProperty getTestPageDirectory()
+    @Input abstract Property<Boolean> getDebug()
+    @InputFiles @PathSensitive(PathSensitivity.RELATIVE) FileCollection getInputsOnDisk() {
+        project.files(uiDirectory.get().asFileTree, coreDirectory.get().asFileTree.matching {
+            include 'core.iife.js'
+        }, placeholderDirectory.get().asFileTree, testPageDirectory.get().asFileTree)
+    }
+    @OutputDirectory abstract DirectoryProperty getOutputDirectory()
+
+    @TaskAction void copyAssets() {
+        File ui = uiDirectory.get().asFile
+        File placeholder = placeholderDirectory.get().asFile
+        File core = coreDirectory.file('core.iife.js').get().asFile
+        project.sync {
+            into outputDirectory
+            from(new File(ui, 'index.html').isFile() ? ui : placeholder) { exclude 'core.iife.js' }
+            from(core.isFile() ? core : new File(placeholder, 'core.iife.js'))
+            if (debug.get()) {
+                into('testpage') { from(testPageDirectory) }
+            }
+        }
+    }
+}
+
+abstract class GenerateHostAllowlist extends DefaultTask {
+    @Input abstract Property<Boolean> getDebug()
+    @OutputDirectory abstract DirectoryProperty getResourcesDirectory()
+    @Internal abstract DirectoryProperty getCoreDirectory()
+    @InputFiles @PathSensitive(PathSensitivity.RELATIVE) FileTree getCoreAllowlist() {
+        coreDirectory.get().asFileTree.matching { include 'allowlist.ts' }
+    }
+    @OutputDirectory abstract DirectoryProperty getOutputDirectory()
+
+    @TaskAction void generate() {
+        File source = coreDirectory.file('allowlist.ts').get().asFile
+        def names = ['*.jlu.edu.cn', 'jdyy.cn', '*.jdyy.cn', 'api.github.com', 'github.com', 'objects.githubusercontent.com']
+        if (source.isFile()) {
+            def declared = source.text =~ /(?:const|let)\s+HOST_ALLOWLIST\s*(?::[^=]+)?=\s*\[([\s\S]*?)\]/
+            if (!declared.find()) throw new GradleException('请将 Android 白名单生成器与核心 HOST_ALLOWLIST 的声明格式对齐')
+            def entries = declared.group(1).replaceAll(/(?m)\/\/.*$/, '') =~ /['"]([*.a-z0-9-]+)['"]/
+            names = entries.collect { it[1] }.findAll { it != '127.0.0.1' }
+            if (names.empty) throw new GradleException('核心 HOST_ALLOWLIST 为空')
+        }
+        File java = outputDirectory.file('io/github/sweetcornna/superjlu/GeneratedHostAllowlist.java').get().asFile
+        java.parentFile.mkdirs()
+        java.text = """package io.github.sweetcornna.superjlu;
+final class GeneratedHostAllowlist {
+    static final String[] HOSTS = {${names.collect { '"' + it + '"' }.join(', ')}};
+}
+"""
+        def scopes = [:]
+        names.each { name ->
+            boolean wildcard = name.startsWith('*.')
+            String base = wildcard ? name.substring(2) : name
+            scopes[base] = wildcard || scopes[base] == true
+        }
+        if (debug.get()) scopes['127.0.0.1'] = false
+        def domains = scopes.collect { host, subdomains ->
+            "        <domain includeSubdomains=\"${subdomains}\">${host}</domain>"
+        }
+        File xml = resourcesDirectory.file('xml/network_security.xml').get().asFile
+        xml.parentFile.mkdirs()
+        xml.text = """<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+${domains.join('\n')}
+    </domain-config>
+</network-security-config>
+"""
+    }
+}
