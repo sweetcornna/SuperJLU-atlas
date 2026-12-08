@@ -44,6 +44,21 @@ test('旧课表备份可合并显式与无学期修改，并保留按周隐藏',
   assert.equal(applyOverlay([original], ops).slots[1]?.place, '二教');
 });
 
+test('C8-3：按课程身份隐藏的备份往返后只命中原教学班', () => {
+  fc.assert(fc.property(fc.integer({ min: 1, max: 30 }), fc.integer({ min: 1, max: 7 }), (week, day) => {
+    const weekday = day as 1 | 2 | 3 | 4 | 5 | 6 | 7;
+    const course = { name: '数学', teacher: '', place: '一教', weekday, periods: [1, 2] as [number, number], weeks: [week] };
+    const first = slotFrom({ ...course, source: 'school', classId: 'A' });
+    const second = slotFrom({ ...course, source: 'school', classId: 'B' });
+    const base = [first, second];
+    const added = changeOverlay([], base, { op: 'add', slot: { ...course, place: '自习室' } }, 'personal');
+    const edited = changeOverlay(added, applyOverlay(base, added).slots, { op: 'hide', id: first.id, weeks: [week] }, 'hide');
+    const updated = slotFrom({ ...course, name: '高等数学', place: '二教', source: 'school', classId: 'A' });
+    const { terms } = readOverlay(JSON.stringify({ version: 2, terms: { T: edited } }), 'T');
+    assert.deepEqual(applyOverlay([updated, second], terms.T!).slots.map(slot => slot.id), [second.id, 'user:personal']);
+  }));
+});
+
 test('REV3-5/10：倒序连调只保留最终课次，日历 UID 沿用原课', () => {
   const original = slotFrom({ name: '数学', classId: 'A', teacher: '', place: '一教', weekday: 1, periods: [1, 2], weeks: [1, 2], source: 'school' });
   const [first, second] = ([1, 3, 5] as const).slice(0, 2).map((_, i) => {
