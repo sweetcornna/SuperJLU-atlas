@@ -60,6 +60,7 @@ test('每个 MCP 工具都有双语说明、有效的结构化结果和文本回
   for (const tool of manifest) {
     assert.match(tool.description, /[\u4e00-\u9fff].*[A-Za-z]/u);
     assert.equal(tool.annotations.readOnlyHint, true);
+    assert.equal(tool.outputSchema.type, 'object', tool.name);
     for (const property of Object.values(tool.inputSchema.properties)) assert.ok(property.examples.length);
     const { result } = await handle(request('tools/call', { name: tool.name, arguments: examples[tool.name] }));
     assert.equal(result.isError, undefined, tool.name + ': ' + result.content[0].text);

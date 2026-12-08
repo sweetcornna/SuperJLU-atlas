@@ -202,7 +202,7 @@ export function toolsFor(app: SuperJLU): Map<string, Tool> {
     }, true);
   add('college_notices', '列出学院栏目，或查询某个学院的通知。 List college channels or notices.',
     { ...searchArgs, college: string('学院栏目 ID 或名称，如 college:cs', '计算机'), refresh },
-    either(pageOf(channel, { kind: { const: 'channels' } }), pageOf(notice, { kind: { const: 'notices' } })), async a => {
+    { type: 'object', ...either(pageOf(channel, { kind: { const: 'channels' } }), pageOf(notice, { kind: { const: 'notices' } })) }, async a => {
       const channels = listChannels(app).filter(c => c.id.startsWith('college:'));
       const college = text(a, 'college');
       if (!college) return { kind: 'channels', ...page(channels, a) };
