@@ -7,6 +7,11 @@ conf = configuration_data()
 version = get_option('release_version')
 if version == ''
   version = meson.project_version()
+elif not get_option('prepared_assets')
+  # Prepared Flatpak assets and their version come from this native build.
+  release = run_command(find_program('node'), files('../../scripts/build-common/version.mjs'), version,
+    check: true).stdout().split('\n')
+  version = release[0].split('=')[1]
 endif
 conf.set_quoted('APP_VERSION', version)
 package_conf = configuration_data({'PACKAGE_VERSION': version})

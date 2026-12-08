@@ -3,8 +3,9 @@ set -euo pipefail
 
 if [[ "${1:-}" == --verify ]]; then
   out=$(realpath "$2")
-  version="$3"
-  package_version=$(node "$(dirname "$0")/../build-common/version.mjs" "$version" | sed -n 's/^deb_version=//p')
+  versions=$(node "$(dirname "$0")/../build-common/version.mjs" "$3")
+  version=$(sed -n 's/^version=//p' <<< "$versions")
+  package_version=$(sed -n 's/^deb_version=//p' <<< "$versions")
   arch=$(uname -m)
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
