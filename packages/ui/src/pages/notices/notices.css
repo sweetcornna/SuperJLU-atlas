@@ -30,7 +30,7 @@
 .ptr.ready .icon{color:var(--accent)}
 .ibtn.spin .icon{animation:nt-spin 1s linear infinite}
 @keyframes nt-spin{to{transform:rotate(360deg)}}
-html[data-reduce-motion] .ibtn.spin .icon{animation-duration:2.4s}
+html[data-reduce-motion] .ibtn.spin .icon{animation:none} /* 减少动态效果：不转，按钮禁用 + 「正在刷新…」副标题已说明状态 */
 /* 详情 */
 .ndetail-head{padding:var(--sp-2) 0 var(--sp-4)}
 .ndetail-head h1{font:var(--fw-title2) var(--fs-title2)/var(--lh-title2) var(--ff-title2);margin:0 0 var(--sp-2);text-wrap:pretty}
