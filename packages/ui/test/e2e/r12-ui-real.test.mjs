@@ -126,7 +126,8 @@ test('R12-UI3（真实核心）手动刷新失败 → 通知同步成功收起�
   await page.evaluate(() => { window.__oaDown = true; });
   await page.getByRole('button', { name: '刷新通知' }).click();
   await banner.first().waitFor();
-  assert.doesNotMatch(await banner.innerText(), /通知同步失败/, '前提：这是手动刷新的失败横幅');
+  // R13-UI3 起手动刷新与通知同步共用一份按档案保存的结果（sync.notices），失败横幅同为「通知同步失败」
+  assert.equal(await page.evaluate(() => window.__sj.app.state.get().sync.notices.status), 'error', '前提：手动刷新的失败已记下');
   await page.evaluate(() => { window.__oaDown = false; });
   assert.equal(await syncNotices(), 'ok');
   await page.waitForTimeout(200);
@@ -140,7 +141,7 @@ test('R12-UI3（真实核心）手动刷新失败 → 通知同步成功收起�
   await failed.getByRole('button', { name: '重试' }).click();
   await page.waitForFunction(() => /共 75 条/.test(document.querySelector('.notices .nlist[role="list"]')?.getAttribute('aria-label') ?? ''));
   await page.waitForTimeout(200);
-  assert.equal(await page.evaluate(() => window.__sj.app.state.get().sync.notices.status), 'error', '前提：同步记录仍是失败');
+  assert.equal(await page.evaluate(() => window.__sj.app.state.get().sync.notices.status), 'ok', '手动刷新成功改写了通知同步记录（R13-UI3）');
   assert.equal(await banner.count(), 0, '手动刷新后完成且成功：不再显示「通知同步失败」');
   assert.deepEqual(errors, []);
 });

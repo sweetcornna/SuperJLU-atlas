@@ -472,7 +472,9 @@ audit('Codex #11', 'A 刷 OA → B 改主题 → A 加载更多', async () => {
   await r.a.app.notices.list!({ channel: 'oa', refresh: true, pages: 1 });
   await r.b.app.settings.set('theme', 'dark');
   await r.a.app.notices.list!({ channel: channels[0], more: true, pages: 1 });
-  assert.deepEqual(pages, ['1', '2']);
+  // 加载更多从第 2 页接着翻（翻页位置没被 B 的写入冲掉）。这里的模拟 OA 每页都是同一条通知：第 2 页全是已缓存条目，
+  // R13-UI2 起加载更多在本次接着往后翻，到第 3 页遇到本次已读过的重复页停下
+  assert.deepEqual(pages, ['1', '2', '3']);
 });
 
 audit('Codex #12', '订阅 oa 与 oa:179577 → 建立基线 → 发现新通知', async () => {
@@ -1029,7 +1031,8 @@ const effects = {
     assert.deepEqual(after.active.notices, before?.active.notices.map(item => item.id === '2000' ? { ...item, read: true } : item));
   } },
   oa: only(...noticeKeys),
-  refresh: only(...noticeKeys),
+  // R13-UI3：手动刷新把结果写进当前档案的通知同步状态
+  refresh: only(...noticeKeys, 'active.sync.notices'),
   detail: only('active.notices', 'active.noticeMeta.details'),
   watch: only(...noticeKeys, 'active.noticeMeta.seen', 'active.noticeMeta.claimed', 'active.noticeMeta.matches'),
   rooms: only('auxiliary.rooms_meta'),
