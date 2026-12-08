@@ -1008,6 +1008,7 @@ test('FX-R5 / Apple P1-1：启动读档期间收到存储重置，提示保留�
   await reopened.init();
   assert.deepEqual(reopened.state.get().storageReset, app.state.get().storageReset);
   await reopened.notices.dismissStorageReset!();
+  emit({ type: 'storageReset', reason: 'key-missing' });
   await app.init();
   assert.equal(app.state.get().storageReset, undefined);
   assert.equal(app.state.get().prefs.theme, 'dark');

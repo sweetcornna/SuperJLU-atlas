@@ -208,10 +208,11 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
   let legacySessionHandled = false;
   let forgotten: string[] = [];
   let storageReset: AppState['storageReset'];
+  let storageResetAcknowledged = false;
   const legacyRecords = new Map<string, unknown>();
   const legacySessionKeys = new Set(['session', 'session-cas', 'session-vpn', 'session-pay', 'session-ilearn', 'session-xsxk', 'session-lib']);
   const archive = (): StateArchive => ({ version: 2, active: saved, inactive: [...profiles], migrationOwner,
-    auth: authRecords, auxiliary, storageGeneration, credentialRevisions, sessionClearRevisions, legacyMigrationBlocked, legacySessionHandled, forgotten, storageReset });
+    auth: authRecords, auxiliary, storageGeneration, credentialRevisions, sessionClearRevisions, legacyMigrationBlocked, legacySessionHandled, forgotten, storageReset, storageResetAcknowledged });
   const writer = createStateWriter(host.store, hasCas, archive, persistence => {
     const previous = store.get().persistence;
     if (previous.state !== persistence.state || previous.message !== persistence.message) patch({ persistence: { ...previous, ...persistence, message: persistence.message } });
@@ -338,6 +339,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     legacySessionHandled = next.legacySessionHandled ?? false;
     forgotten = next.forgotten ?? [];
     storageReset = next.storageReset;
+    storageResetAcknowledged = next.storageResetAcknowledged ?? false;
     noticeScope = undefined;
     if (identityChanged || sessionChanged || credentialsChanged) {
       await network?.restore(saved.prefs.route, saved.account?.username ?? null, identityChanged);
@@ -1027,6 +1029,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
         legacySessionHandled = prior.legacySessionHandled ?? false;
         forgotten = prior.forgotten ?? [];
         storageReset = prior.storageReset;
+        storageResetAcknowledged = prior.storageResetAcknowledged ?? false;
       }
     }
     writer.restore(loaded, archive());
@@ -1146,8 +1149,11 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     })();
   }
 
-  function resetStorage(notice: NonNullable<AppState['storageReset']>) {
-    return writer.reset(notice);
+  async function resetStorage(notice: NonNullable<AppState['storageReset']>) {
+    await writer.reset(notice);
+    const generation = storageGeneration;
+    const needsNotice = () => generation === storageGeneration && legacyMigrationBlocked && !storageReset && !storageResetAcknowledged;
+    if (needsNotice()) await writer.transaction(() => ({ ...archive(), storageReset: notice }), needsNotice, acceptExternal);
   }
 
   async function resume() {
@@ -1412,8 +1418,11 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
         const notice = store.get().storageReset;
         await init();
         if (!notice) return;
-        await writer.transaction(() => ({ ...archive(), storageReset: undefined }), () => sameReset(notice, storageReset), () => {
+        const generation = storageGeneration;
+        await writer.transaction(() => ({ ...archive(), storageReset: undefined, storageResetAcknowledged: true }),
+          () => generation === storageGeneration && sameReset(notice, storageReset), () => {
           storageReset = undefined;
+          storageResetAcknowledged = true;
           patch({ storageReset });
         });
       },

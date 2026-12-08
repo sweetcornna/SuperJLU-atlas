@@ -171,6 +171,7 @@ export interface StateArchive {
   legacySessionHandled?: boolean;
   forgotten?: string[];
   storageReset?: AppState['storageReset'];
+  storageResetAcknowledged?: boolean;
 }
 
 export function normalizeSaved(record: SavedState, at: string): SavedState {
@@ -449,8 +450,10 @@ export function createStateWriter(storage: HostBridge['store'], hasCas: HasCas, 
         const result = await update(latest => {
           if (latest.value !== null) return false;
           const next = archiveAt(latest);
-          return { snapshot: { ...next, storageGeneration: Math.max((baseline?.storageGeneration ?? 0) + 1, next.storageGeneration ?? 0, firstGeneration),
-            legacyMigrationBlocked: true, legacySessionHandled: true, storageReset: notice } };
+          const storageGeneration = latest.rev === undefined
+            ? Math.max(currentGeneration() + 1, next.storageGeneration ?? 0, firstGeneration)
+            : next.storageGeneration || 1;
+          return { snapshot: { ...next, storageGeneration, legacyMigrationBlocked: true, legacySessionHandled: true, storageReset: notice } };
         });
         if (!result) return;
         discard();
