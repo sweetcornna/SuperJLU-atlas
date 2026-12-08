@@ -45,3 +45,11 @@ export class Credentials {
     return editCredentials({ accounts: this.#accounts }, remember, forget === undefined ? undefined : normalizeUsername(forget));
   }
 }
+
+export function accountId(username: string): string | undefined {
+  return /^(?:19|20)\d{6,}$/.test(username) ? username : undefined;
+}
+export function inferredCohort(username: string | undefined): number | null {
+  const match = /^(19\d{2}|20\d{2})\d+$/.exec(username ?? '');
+  return match ? Number(match[1]) : null;
+}

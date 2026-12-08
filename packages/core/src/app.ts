@@ -14,7 +14,7 @@ import { examStatus } from './jwxt/exam-status.ts';
 import type { LegacyOaFile } from './migrate/index.ts';
 import { clearSessionSite, createNetwork } from './net/assembly.ts';
 import type { NetworkChange, NetworkCommit } from './net/assembly.ts';
-import { editCredentials, normalizeUsername } from './auth/credentials.ts';
+import { accountId, editCredentials, inferredCohort, normalizeUsername } from './auth/credentials.ts';
 import { emptySession } from './auth/sessions.ts';
 import { sessionSiteIds } from './auth/sites.ts';
 import { noticeCatalog, noticeChannels, noticeMatchesText, noticeSource } from './notices/channels.ts';
@@ -121,14 +121,6 @@ function errorFor(error: unknown): UserError {
   }
   return { code: 'internal', message: error instanceof Error ? error.message : '操作未成功' };
 }
-function accountId(username: string): string | undefined {
-  return /^(?:19|20)\d{6,}$/.test(username) ? username : undefined;
-}
-function inferredCohort(username: string | undefined): number | null {
-  const match = /^(19\d{2}|20\d{2})\d+$/.exec(username ?? '');
-  return match ? Number(match[1]) : null;
-}
-
 export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): CoreApp {
   return assembleApp(host, options);
 }
@@ -315,9 +307,14 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
 
   function normalizeArchive(head: StateArchive): StateArchive {
     const at = now();
-    return { ...head, active: canonicalSavedNotices(normalizeSaved(head.active, at)),
+    const normalize = (record: SavedState) => {
+      const next = canonicalSavedNotices(normalizeSaved(record, at));
+      if (!next.explicitCohort) next.prefs.cohort = inferredCohort(next.account?.studentId ?? next.account?.username);
+      return next;
+    };
+    return { ...head, active: normalize(head.active),
       inactive: head.inactive.filter(([username, record]) => (record.account?.username ?? null) === username)
-        .map(([username, record]) => [username, canonicalSavedNotices(normalizeSaved(record, at))]) };
+        .map(([username, record]) => [username, normalize(record)]) };
   }
 
   async function acceptExternal(next: StateArchive, external: boolean) {
@@ -1015,7 +1012,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     if (readOnly) {
       await network?.restore(saved.prefs.route, saved.account?.username ?? (legacySessionHandled ? null : undefined));
       authRecords = network?.records?.();
-      writer.restore(loaded, archive());
+      writer.restore(loaded, normalizeArchive(archive()));
       return;
     }
     const migrationDone = host.legacy && await host.prefs.get(legacyMigrationDone) === true;
@@ -1153,7 +1150,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
       try { await restoreInitial(); }
       catch (error) { if (error !== startupReset && error !== staleWrite) throw error; }
       await customNotices?.init?.();
-      if (saved.account && !saved.explicitCohort) saved = { ...saved, prefs: { ...saved.prefs, cohort: inferredCohort(saved.account.studentId ?? saved.account.username) } };
+      saved = normalizeArchive(archive()).active;
       while (pendingReset || pendingStateChange) {
         const notice = pendingReset;
         pendingReset = undefined;
