@@ -25,7 +25,7 @@ jobs:
       - run: npm run typecheck --workspace packages/core
       - run: npm test --workspace packages/core
       - run: npm run build --workspace packages/core
-      - run: node --test scripts/release/release.test.mjs
+      - run: node --test scripts/release/release.test.mjs scripts/build-common/guard.test.mjs
 
   ui:
     runs-on: ubuntu-latest
