@@ -9,6 +9,10 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $sourceExecutable = (Resolve-Path $Exe).Path
+$image = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($sourceExecutable))
+if (!$image.Contains('SuperJLU.Atlas.Windows.Release/1')) {
+    throw 'Input EXE is missing the Atlas release build marker'
+}
 $directory = (New-Item -ItemType Directory -Path $Output -Force).FullName
 $portable = Join-Path $directory 'superjlu.exe'
 $msix = Join-Path $directory "SuperJLU-Atlas-$Architecture.msix"

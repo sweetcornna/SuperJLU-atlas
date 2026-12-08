@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <compressapi.h>
 #include <shlwapi.h>
 
 #include "assets.h"
@@ -9,6 +10,7 @@ namespace {
 struct Asset {
     std::wstring_view route;
     WORD resource;
+    ULONG expanded;
 };
 #include "assets.generated.h"
 
@@ -33,7 +35,8 @@ constexpr wchar_t csp[] =
     L"frame-ancestors 'none'; form-action 'none'\r\nX-Content-Type-Options: nosniff";
 }  // namespace
 
-void serve_resource(ICoreWebView2Environment* environment, ICoreWebView2WebResourceRequestedEventArgs* args) {
+void serve_resource(ICoreWebView2Environment* environment, ICoreWebView2WebResourceRequestedEventArgs* args,
+                    std::optional<uint16_t> test_port) {
     winrt::com_ptr<ICoreWebView2WebResourceRequest> request;
     winrt::check_hresult(args->get_Request(request.put()));
     LPWSTR raw = nullptr;
@@ -48,6 +51,15 @@ void serve_resource(ICoreWebView2Environment* environment, ICoreWebView2WebResou
         url.remove_prefix(origin.size() - 1);
         const auto path = url.substr(0, url.find_first_of(L"?#"));
         const auto route = path == L"/" ? L"/index.html" : path;
+        if constexpr (ATLAS_DEBUG_BRIDGE) {
+            if (test_port && route == L"/__atlas/test/redirect") {
+                const auto headers = L"Location: http://127.0.0.1:" + std::to_wstring(*test_port) + L"/redirect-navigation";
+                winrt::check_hresult(environment->CreateWebResourceResponse(
+                    nullptr, 302, L"Found", headers.c_str(), response.put()));
+                winrt::check_hresult(args->put_Response(response.get()));
+                return;
+            }
+        }
         const auto item = std::find_if(std::begin(assets), std::end(assets),
                                        [&](const Asset& asset) { return asset.route == route; });
         if (item == std::end(assets)) {
@@ -60,10 +72,30 @@ void serve_resource(ICoreWebView2Environment* environment, ICoreWebView2WebResou
             const auto loaded = LoadResource(module, resource);
             check_win(loaded != nullptr, L"io", L"加载内嵌页面失败");
             const auto body = static_cast<const BYTE*>(LockResource(loaded));
+            const auto size = SizeofResource(module, resource);
             winrt::com_ptr<IStream> stream;
-            stream.attach(SHCreateMemStream(body, SizeofResource(module, resource)));
+            if (item->expanded) {
+                DECOMPRESSOR_HANDLE handle{};
+                check_win(CreateDecompressor(COMPRESS_ALGORITHM_LZMS, nullptr, &handle),
+                          L"io", L"初始化内嵌资源解压失败");
+                const std::unique_ptr<void, decltype(&CloseDecompressor)> close(handle, CloseDecompressor);
+                Bytes unpacked(item->expanded);
+                SIZE_T written = 0;
+                check_win(Decompress(handle, body, size, unpacked.data(), unpacked.size(), &written),
+                          L"io", L"解压内嵌资源失败");
+                require(written == item->expanded, L"io", L"内嵌资源解压长度错误");
+                stream.attach(SHCreateMemStream(unpacked.data(), item->expanded));
+            } else {
+                stream.attach(SHCreateMemStream(body, size));
+            }
             require(static_cast<bool>(stream), L"io", L"读取内嵌页面失败");
-            const std::wstring headers = std::wstring(L"Content-Type: ") + content_type(route) + csp;
+            std::wstring headers = std::wstring(L"Content-Type: ") + content_type(route) + csp;
+            if constexpr (ATLAS_DEBUG_BRIDGE) {
+                if (test_port && route == L"/__atlas/test/frame.html") {
+                    constexpr std::wstring_view deny = L"frame-ancestors 'none'";
+                    headers.replace(headers.find(deny), deny.size(), L"frame-ancestors 'self'");
+                }
+            }
             winrt::check_hresult(environment->CreateWebResourceResponse(stream.get(), 200, L"OK",
                                                                         headers.c_str(), response.put()));
         }

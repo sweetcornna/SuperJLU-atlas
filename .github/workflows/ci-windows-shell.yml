@@ -32,6 +32,16 @@ jobs:
           ctest --test-dir build/windows-debug-bridge -C Release --output-on-failure
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python apps/windows/tests/interop.py build/windows-debug-bridge/Release/atlas-native-tests.exe build/windows-debug-bridge/generated/interop
+      - name: R3W-9 Refuse to package a test executable
+        run: |
+          $rejected = $false
+          try {
+            apps/windows/packaging/package.ps1 -Exe build/windows-debug-bridge/Release/superjlu.exe -Output build/rejected-package
+          } catch {
+            if ($_.Exception.Message -notmatch 'release build marker') { throw }
+            $rejected = $true
+          }
+          if (!$rejected -or (Test-Path build/rejected-package)) { throw 'A debug executable reached packaging' }
       - name: Run WebView2 bridge and official core CLI/MCP
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: python apps/windows/tests/smoke.py build/windows-debug-bridge/Release/superjlu.exe build/windows-evidence

@@ -54,6 +54,11 @@ class Fake(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Encoding", "gzip")
             self.finish_body(gzip.compress(b"a" * (24 * 1024 * 1024 + 1)))
+        elif self.path == "/brotli":
+            # Brotli stream for {"ok":true,"fixture":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}
+            self.send_response(200)
+            self.send_header("Content-Encoding", "br")
+            self.finish_body(bytes.fromhex("1b3700f82d126c9bc4db4f4843171c225f8bc8e1ed4db337bcd2e9abb4b51629a3ab9392cc525421b04bae281bac1343"))
         elif self.path == "/parallel":
             try:
                 self.parallel.wait(timeout=3)
@@ -62,7 +67,7 @@ class Fake(BaseHTTPRequestHandler):
                 self.send_response(500)
             self.finish_body()
         else:
-            if self.path in ("/target", "/page-must-not-fetch"):
+            if self.path in ("/target", "/page-must-not-fetch") or self.path.endswith("-navigation"):
                 type(self).unwanted.append(self.path)
             self.send_response(200)
             self.finish_body(self.headers.get("Cookie", "none").encode())

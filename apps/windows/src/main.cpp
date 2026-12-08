@@ -418,7 +418,7 @@ private:
             Callback<ICoreWebView2WebResourceRequestedEventHandler>(
                 [this](ICoreWebView2*, ICoreWebView2WebResourceRequestedEventArgs* args) {
                     try {
-                        serve_resource(environment_.get(), args);
+                        serve_resource(environment_.get(), args, options_.test_page ? options_.simulator_port : std::nullopt);
                         return S_OK;
                     } catch (...) {
                         winrt::com_ptr<ICoreWebView2WebResourceResponse> response;
@@ -437,7 +437,11 @@ private:
                     const std::wstring_view url(acquired);
                     const bool allowed = url.starts_with(origin) ||
                         (frame && (url == L"about:blank" || url == L"about:srcdoc"));
-                    if (!allowed) external_navigation(url);
+                    if (!allowed) {
+                        BOOL redirected = FALSE;
+                        if constexpr (debug_build) winrt::check_hresult(args->get_IsRedirected(&redirected));
+                        external_navigation(url, redirected ? L"redirect" : frame ? L"frame" : L"main");
+                    }
                     CoTaskMemFree(acquired);
                     return args->put_Cancel(!allowed);
                 });
@@ -449,7 +453,7 @@ private:
                 LPWSTR url = nullptr;
                 const auto hr = args->get_Uri(&url);
                 if (FAILED(hr)) return hr;
-                if (!std::wstring_view(url).starts_with(origin)) external_navigation(url);
+                if (!std::wstring_view(url).starts_with(origin)) external_navigation(url, L"popup");
                 CoTaskMemFree(url);
                 return args->put_Handled(TRUE);
             }).Get(), &token));
@@ -463,7 +467,11 @@ private:
                 [this](ICoreWebView2*, ICoreWebView2WebMessageReceivedEventArgs* args) {
                     const auto source = resource_source(args);
                     if (!source.starts_with(origin)) return S_OK;
-                    if (options_.headless && !source.starts_with(std::wstring(origin) + L"__atlas/headless/")) return S_OK;
+                    auto path = std::wstring_view(source).substr(origin.size());
+                    path = path.substr(0, path.find_first_of(L"?#"));
+                    const auto allowed = options_.headless ? path == L"__atlas/headless/index.html" :
+                        options_.test_page ? path == L"__atlas/test/index.html" : path.empty() || path == L"index.html";
+                    if (!allowed) return S_OK;
                     LPWSTR raw = nullptr;
                     const auto hr = args->get_WebMessageAsJson(&raw);
                     if (FAILED(hr)) return hr;
@@ -544,8 +552,14 @@ private:
         event(object({{L"type", str(L"command")}, {L"name", str(name)}}));
     }
 
-    void external_navigation(std::wstring_view url) {
+    void external_navigation(std::wstring_view url, std::wstring_view kind) {
         if (!options_.headless && (url.starts_with(L"https://") || url.starts_with(L"http://"))) {
+            if constexpr (debug_build) {
+                if (options_.test_page) {
+                    test_external_.Append(object({{L"kind", str(kind)}, {L"url", str(url)}}));
+                    return;
+                }
+            }
             external_urls_.emplace_back(url);
             PostMessageW(window_, open_external, 0, 0);
         }
@@ -799,6 +813,8 @@ private:
             update_badge();
         } else if (debug_build && (options_.test_page || options_.simulator_test) && op == L"test.complete") {
             complete_test(args.GetObjectAt(0));
+        } else if (debug_build && options_.test_page && op == L"test.navigation") {
+            return object({{L"info", test_info_}, {L"external", test_external_}});
         } else fail(L"unsupported", L"此 Windows 宿主不支持该操作");
         return nil();
     }
@@ -840,6 +856,10 @@ private:
             const auto response = reply(id, [&]() -> IJsonValue {
                 const auto op = message.GetNamedString(L"op");
                 const auto args = message.GetNamedArray(L"args");
+                if constexpr (debug_build) {
+                    if (options_.test_page && op == L"info" && id.ValueType() == JsonValueType::String)
+                        test_info_.Append(id);
+                }
                 if (op == L"http.request") {
                     const auto start = SteadyClock::now();
                     const auto request = std::wstring(args.GetObjectAt(0).Stringify());
@@ -1130,6 +1150,8 @@ private:
     std::deque<std::wstring> external_urls_;
     std::vector<JsonObject> pending_events_;
     JsonObject test_result_{nullptr};
+    JsonArray test_info_;
+    JsonArray test_external_;
     winrt::com_ptr<ICoreWebView2Environment> environment_;
     winrt::com_ptr<ICoreWebView2Controller> controller_;
     winrt::com_ptr<ICoreWebView2Controller2> controller2_;

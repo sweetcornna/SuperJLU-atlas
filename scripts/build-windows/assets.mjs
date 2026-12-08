@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync, readdirSync, writeFileSync, mkdirSync, copyFileSync } from 'node:fs';
+import { readFileSync, readdirSync, writeFileSync, mkdirSync, copyFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -45,9 +45,9 @@ const slash = value => value.replaceAll('\\', '/');
 let rc = `1 24 "${slash(join(windows, 'res/superjlu.manifest'))}"\n`;
 let routes = '';
 let id = 100;
+const assets = [];
 function embed(path, route) {
-  rc += `${++id} RCDATA "${slash(path)}"\n`;
-  routes += `    {L"${route}", ${id}},\n`;
+  assets.push({ route, id: ++id, source: path, destination: join(output, `${id}.lzms`) });
 }
 
 const logo = join(output, 'atlas.ico');
@@ -67,6 +67,19 @@ if (debug) {
     embed(join(windows, 'testpage', name), '/__atlas/test/' + name);
   }
 }
+const compression = join(output, 'compression.json');
+writeFileSync(compression, JSON.stringify(assets));
+execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+  join(root, 'scripts/build-windows/compress.ps1'), compression], { stdio: 'inherit' });
+for (const asset of assets) {
+  const size = statSync(asset.source).size;
+  const packed = statSync(asset.destination).size < size;
+  rc += `${asset.id} RCDATA "${slash(packed ? asset.destination : asset.source)}"\n`;
+  routes += `    {L"${asset.route}", ${asset.id}, ${packed ? size : 0}},\n`;
+}
+const mode = join(output, 'build-kind.txt');
+writeFileSync(mode, `SuperJLU.Atlas.Windows.${debug ? 'Debug' : 'Release'}/1`);
+rc += `2 RCDATA "${slash(mode)}"\n`;
 const strings = JSON.parse(readFileSync(join(ROOT, 'generated/widget-strings.json'), 'utf8'));
 const labels = ['now', 'next', 'today', 'noClassToday', 'doneToday', 'empty'];
 const tokens = JSON.parse(readFileSync(join(ROOT, 'tokens.json'), 'utf8'));

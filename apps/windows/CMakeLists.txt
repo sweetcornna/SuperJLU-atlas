@@ -38,7 +38,7 @@ target_link_libraries(atlas-native PUBLIC bcrypt crypt32 advapi32 shell32 ole32 
 
 include(CTest)
 if(BUILD_TESTING)
-    add_executable(atlas-native-tests tests/native.cpp)
+    add_executable(atlas-native-tests tests/native.cpp tests/durable-write.cpp)
     target_link_libraries(atlas-native-tests PRIVATE atlas-native)
     add_test(NAME native-bridge COMMAND atlas-native-tests
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/vectors/jlut1.json" "${generated}/interop")

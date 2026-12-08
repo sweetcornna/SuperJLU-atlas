@@ -236,7 +236,18 @@ JsonObject http_request(const JsonObject& input, std::optional<uint16_t> simulat
         WINHTTP_HEADER_NAME_BY_INDEX, &status, &status_size, WINHTTP_NO_HEADER_INDEX), L"查询 HTTP 状态失败");
     const auto received = response_headers(operation.handle());
     Bytes response;
-    if (method != L"HEAD") operation.read(response, static_cast<uint64_t>(max_bytes));
+    if (method != L"HEAD" && status != 204 && status != 304) {
+        unsigned compressed = 0;
+        for (const auto& header : received) {
+            const auto pair = header.GetArray();
+            if (pair.GetStringAt(0) != L"content-encoding") continue;
+            const auto value = lowercase(pair.GetStringAt(1));
+            if (value == L"identity") continue;
+            require((value == L"gzip" || value == L"deflate") && ++compressed == 1,
+                    L"io", L"WinHTTP 不支持该响应的压缩编码");
+        }
+        operation.read(response, static_cast<uint64_t>(max_bytes));
+    }
     using Milliseconds = std::chrono::duration<double, std::milli>;
     return object({
         {L"status", num(status)}, {L"url", str(url)}, {L"headers", received}, {L"body", str(base64(response))},

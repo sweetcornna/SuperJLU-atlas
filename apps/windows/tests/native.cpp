@@ -6,6 +6,7 @@
 #include <iostream>
 
 using namespace atlas;
+void test_durable_write(const fs::path& directory);
 
 static void expect(bool pass, const wchar_t* message) {
     require(pass, L"test", message);
@@ -148,6 +149,8 @@ int wmain(int argc, wchar_t** argv) {
             expect(argc == 3, L"Expected vector file and output directory");
             vectors(argv[1], argv[2]);
             allowlist();
+            test_durable_write(argv[2]);
+            std::cout << "R3W-10 durable flush order and failure passed\n";
         }
         return 0;
     } catch (const HostError& error) {
