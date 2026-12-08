@@ -20,8 +20,9 @@ final class Reminders {
     private static final int POST_ID = 1;
     private static final int LOCK_ID = 2;
     private static final int SCHEDULE_UPDATE_ID = 3;
-    private static final long INEXACT_ALARM_WINDOW_MS = 10 * 60_000L;
-    private static final long DELIVERY_WINDOW_MS = 15 * 60_000L;
+    private static final long CLASS_START_GRACE_MS = 10 * 60_000L;
+    private static final java.util.regex.Pattern CLASS_TIME =
+            java.util.regex.Pattern.compile("^([01]\\d|2[0-3]):([0-5]\\d)(?:$| · )");
 
     static void createChannels(Context context) {
         if (Build.VERSION.SDK_INT < 26) return;
@@ -54,16 +55,19 @@ final class Reminders {
     }
 
     static void deliver(ShellApp app) throws Exception {
+        deliver(app, System.currentTimeMillis());
+    }
+
+    static void deliver(ShellApp app, long now) throws Exception {
         Object stored = app.store.internal(CHANNEL);
         if (!(stored instanceof JSONArray queue)) return;
         var future = new JSONArray();
         var due = new java.util.ArrayList<JSONObject>();
-        long now = System.currentTimeMillis();
         for (int i = 0; i < queue.length(); i++) {
             JSONObject reminder = queue.getJSONObject(i);
             long at = SchoolTime.parse(reminder.getString("at"));
             if (at > now) future.put(reminder);
-            else if (now - at < DELIVERY_WINDOW_MS) due.add(reminder);
+            else if (now <= classStart(reminder, at) + CLASS_START_GRACE_MS) due.add(reminder);
         }
         // Consume each due ID on disk before alerting, so a restart cannot ring twice.
         if (future.length() != queue.length()) app.store.internal(CHANNEL, future);
@@ -71,6 +75,15 @@ final class Reminders {
         if (manager(app).areNotificationsEnabled()) {
             for (JSONObject reminder : due) post(app, reminder, CHANNEL, R.color.sj_accent);
         }
+    }
+
+    private static long classStart(JSONObject reminder, long at) {
+        // The core puts the Shanghai class time before the place, including in pre-upgrade queues.
+        var time = CLASS_TIME.matcher(reminder.optString("body"));
+        if (!"class-reminders".equals(reminder.optString("threadId")) || !time.find()) return at;
+        long offset = (Integer.parseInt(time.group(1)) * 60L + Integer.parseInt(time.group(2))) * 60_000L;
+        long start = SchoolTime.today(at) + offset;
+        return start < at - Math.floorMod(at, 60_000L) ? SchoolTime.nextMidnight(at) + offset : start;
     }
 
     private static void arm(Context context, JSONArray pending) throws Exception {
@@ -87,7 +100,7 @@ final class Reminders {
         }
         boolean exact = Build.VERSION.SDK_INT < 31 || alarm.canScheduleExactAlarms();
         if (exact) alarm.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, earliest, tick);
-        else alarm.setWindow(AlarmManager.RTC_WAKEUP, earliest, INEXACT_ALARM_WINDOW_MS, tick);
+        else alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, earliest, tick);
         if (BuildConfig.DEBUG) Log.i("SuperJLUReminder", "scheduled=" + pending.length() + " exact=" + exact + " next=" + earliest);
     }
 

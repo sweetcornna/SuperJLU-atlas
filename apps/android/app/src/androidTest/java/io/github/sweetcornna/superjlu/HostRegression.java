@@ -57,11 +57,12 @@ public final class HostRegression extends Instrumentation {
                 case "R3A-10" -> appLinkOpensBrowser();
                 case "R3A-11" -> exportSurvivesActivityRecreation();
                 case "R5A-1" -> wrappingKeyFailuresPreserveData();
-                case "R5A-2" -> inexactWindowFitsDeliveryThreshold();
+                case "R5A-2" -> inexactAlarmAllowsIdle();
                 case "R5A-3" -> quarantineRetentionAndExplicitRemoval();
                 case "R5A-4" -> updateNoticeOncePerCoverage();
                 case "R5A-5" -> resetSurvivesUnacknowledgedPage();
                 case "R5A-5-restart" -> resetReachesCoreOnRestart();
+                case "R6A-4" -> lateReminderUsesClassStart();
                 case "S3" -> staleCasCannotCrossAReset();
                 case "S7" -> silentFileChangesReachPage();
                 case "v13-ui-failed-reload" -> failedPageCanReloadAndReconnect();
@@ -442,7 +443,28 @@ public final class HostRegression extends Instrumentation {
                 StandardCharsets.UTF_8)).getString("reason")), "wrong reset reason");
     }
 
-    private void inexactWindowFitsDeliveryThreshold() throws Exception {
+    private void lateReminderUsesClassStart() throws Exception {
+        var app = app();
+        app.store = new HostStore(storeFixture());
+        long at = SchoolTime.parse("2030-01-01T23:55:00");
+        long now = SchoolTime.parse("2030-01-02T00:15:00");
+        var manager = app.getSystemService(NotificationManager.class);
+        manager.cancel("still-useful", 1);
+        manager.cancel("too-late", 1);
+        app.state.submit(() -> {
+            app.store.internal("reminders", new JSONArray()
+                    .put(reminder("still-useful", 0).put("at", SchoolTime.format(at, "yyyy-MM-dd'T'HH:mm:ss"))
+                            .put("threadId", "class-reminders").put("body", "00:20 · 教室"))
+                    .put(reminder("too-late", 0).put("at", "2030-01-02T00:01:00")
+                            .put("threadId", "class-reminders").put("body", "00:02 · 教室")));
+            Reminders.deliver(app, now);
+            return null;
+        }).get();
+        waitFor(() -> notification("still-useful") != null);
+        check(notification("too-late") == null, "posted an obsolete class reminder");
+    }
+
+    private void inexactAlarmAllowsIdle() throws Exception {
         var app = app();
         app.store = new HostStore(storeFixture());
         check(!app.getSystemService(android.app.AlarmManager.class).canScheduleExactAlarms(), "run with exact alarms denied");
@@ -453,9 +475,11 @@ public final class HostRegression extends Instrumentation {
         String dump = shell("dumpsys alarm");
         String text = dump.substring(0, dump.indexOf("Past-due non-wakeup alarms") < 0
                 ? dump.length() : dump.indexOf("Past-due non-wakeup alarms"));
-        var alarm = java.util.regex.Pattern.compile("(?m)^.*ReminderReceiver.*\\R.*window=([^ ]+)").matcher(text);
+        var alarm = java.util.regex.Pattern.compile("(?m)^.*ReminderReceiver.*\\R.*window=([^ ]+).*flags=0x([0-9a-f]+)").matcher(text);
         check(alarm.find(), "scheduled ReminderReceiver missing");
-        check(alarm.group(1).startsWith("+10m"), "unexpected inexact delivery window: " + alarm.group(1));
+        int flags = Integer.parseInt(alarm.group(2), 16);
+        check(!alarm.group(1).equals("0") && (flags & (0x4 | 0x20)) != 0,
+                "inexact alarm does not allow delivery while idle: " + alarm.group());
     }
 
     private void quarantineRetentionAndExplicitRemoval() throws Exception {
