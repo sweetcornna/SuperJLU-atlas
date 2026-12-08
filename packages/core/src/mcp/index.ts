@@ -57,7 +57,7 @@ function requestVersion(meta: Fields) {
   return version;
 }
 
-export function createMcpHandler(app: SuperJLU, prepare = async () => { if (!app.state.get().ready) await app.init(); }) {
+export function createMcpHandler(app: SuperJLU, load = async () => { if (!app.state.get().ready) await app.init(); }) {
   const tools = toolsFor(app);
   const descriptions = Array.from(tools.values(), describeTool);
   const legacyDescriptions = descriptions.map(({ outputSchema: _output, ...tool }) => tool);
@@ -72,6 +72,11 @@ export function createMcpHandler(app: SuperJLU, prepare = async () => { if (!app
   let legacy: { version: string; ready: boolean } | undefined;
   let rateWindow = 0;
   let callsInWindow = 0;
+
+  async function prepare() {
+    try { await load(); }
+    catch { throw new RpcError(-32603, '钥匙串或本地存储暂不可用，请稍后重试。'); }
+  }
 
   function takeToolCall() {
     const now = Date.now();

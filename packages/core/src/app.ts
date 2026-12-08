@@ -1016,22 +1016,17 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     legacySessionHandled = head.legacySessionHandled ?? false;
     sessionClearRevisions = head.sessionClearRevisions;
     auxiliary = head.auxiliary;
-    if (prior) {
-      saved = normalizeSaved(prior.version === 2 ? prior.active : prior, now());
-      if (prior.version === 2) {
-        for (const [username, record] of prior.inactive) {
-          if ((record.account?.username ?? null) === username) profiles.set(username, normalizeSaved(record, now()));
-        }
-        migrationOwner = prior.migrationOwner;
-        authRecords = prior.auth;
-        credentialRevisions = prior.credentialRevisions;
-        legacyMigrationBlocked = prior.legacyMigrationBlocked ?? false;
-        legacySessionHandled = prior.legacySessionHandled ?? false;
-        forgotten = prior.forgotten ?? [];
-        storageReset = prior.storageReset;
-        storageResetAcknowledged = prior.storageResetAcknowledged ?? false;
-      }
+    saved = normalizeSaved(head.active, now());
+    profiles = new Map();
+    for (const [username, record] of head.inactive) {
+      if ((record.account?.username ?? null) === username) profiles.set(username, normalizeSaved(record, now()));
     }
+    migrationOwner = head.migrationOwner;
+    authRecords = head.auth;
+    credentialRevisions = head.credentialRevisions;
+    forgotten = head.forgotten ?? [];
+    storageReset = head.storageReset;
+    storageResetAcknowledged = head.storageResetAcknowledged ?? false;
     writer.restore(loaded, archive());
     const unverifiedLegacySession = !legacySessionHandled && authRecords?.session.owner &&
       saved.migration?.imported.some(path => /^session\.(?:enc|json)$/.test(path));
@@ -1126,7 +1121,8 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
         restoreView(networkState());
       }
     });
-    return initial ??= (async () => {
+    if (initial) return initial;
+    const starting = (async () => {
       if (!readOnly) subscribeHost();
       try { await restoreInitial(); }
       catch (error) { if (error !== startupReset && error !== staleWrite) throw error; }
@@ -1147,6 +1143,12 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
         automaticPublish();
       }
     })();
+    return initial = readOnly ? starting.catch(error => {
+      initial = undefined;
+      hostInfo = undefined;
+      storeCas = undefined;
+      throw error;
+    }) : starting;
   }
 
   async function resetStorage(notice: NonNullable<AppState['storageReset']>) {
@@ -1347,7 +1349,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     },
     data: {
       async csvView(input, firstMonday) {
-        await init();
+        if (!readOnly) await init();
         const { csvView } = await import('./import/csv-workflow.ts');
         return csvView(app, input, firstMonday, clock.now, () => now().slice(0, 10), calculate);
       },
