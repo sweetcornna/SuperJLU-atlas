@@ -45,7 +45,7 @@ Android 与 WebView2 也可以走消息通道发 `{ event: HostEvent }`。
 - **在 `ui.ready` 之前产生的事件请缓冲**，ready 后按序派发（同类 `network`/`colorScheme`/`pause`/`resume` 只保留最后一个）；冷启动的 `deepLink` 必须保留。
 - `back`（Android 返回键）：JS 处理后调用 `back.handled(true|false)`。`false` 表示 UI 已在根页面，原生自行退到后台/退出。
   JS 的处理顺序：关闭最上层浮层（sheet/对话框/菜单）→ 当前 tab 的栈出栈 → 非课表 tab 回到课表 → 未处理。
-- `command`：`sync`、`open-tab:<id>`（id 见 §4）、`settings`、`quit-confirm`。
+- `command`：见 §6。
 - `deepLink`：`superjlu://tab/<id>`、`superjlu://schedule/week/<n>`、`superjlu://schedule/today`，其余忽略。
 
 ## 4. Tab / 路由 id（稳定，原生菜单与快捷键可用）
@@ -72,3 +72,5 @@ Android 与 WebView2 也可以走消息通道发 `{ event: HostEvent }`。
 | `sync` | 同步全部教务数据（等同 ⌘R / Ctrl+R） |
 | `settings` | 打开「更多」（等同 ⌘, / Ctrl+,） |
 | `open-tab:<id>` | 切到某个 tab（id 见 §4） |
+
+未知命令名 UI 忽略。退出确认之类的命令目前不处理：原生直接退出即可（UI 没有需要保存的未提交状态，核心写入是即时的）。

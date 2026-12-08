@@ -17,6 +17,7 @@ Preact + @preact/signals + esbuild。iOS / Android / macOS / Windows / Linux 五
 | `npm test` | 单元测试 ×3 个时区（Asia/Shanghai、America/Los_Angeles、UTC）→ 生产构建（含预算）→ Playwright e2e |
 | `npm run test:unit` / `test:e2e` | 只跑其中一段 |
 | `npm run test:v1` | 在 v1 上复现 ui-B1 / ui-B9（需要 uv 与仓库 .venv；隔离 HOME、不碰钥匙串、只连回环） |
+| `npm run perf` | 首帧（导航开始 → ui.ready）、tab 切换、翻周耗时（Chromium，桌面 / iPhone 尺寸 / 4× CPU 降速） |
 | `npm run shots` | 截图到 `docs/rewrite/shots/fe1`（新）与 `docs/rewrite/shots/v1`（旧）；`--only=fe1` 只截新 UI |
 | `npm run typecheck` | `tsc` 严格类型检查（`src/`，`#core` = FakeApp） |
 | `npm run typecheck:real` | 同上，`#core` 指向真实核心（合入后可用） |
@@ -98,7 +99,7 @@ toast('已保存', { kind: 'ok', action: { label: '撤销', run: undo } });
 2. 不用改注册表：`app/tabs.tsx` 已对每个 tab 做了 `import()` 懒加载（课表是唯一静态打进首屏的页面）。新增 tab id 才需要改 `TABS` 与 `app/router.ts` 的 `TAB_IDS`，并同步 PROTOCOL.md。
 3. 页面快捷键：`useEffect(() => registerKeys('grades', e => { … return true; }), [])`（只在该 tab 可见且无浮层、焦点不在输入框时触发）。
 4. 深链：`superjlu://grades/term/2026-2027-1` → `intent.value = { tab: 'grades', path: ['term', '2026-2027-1'], query }`。页面在渲染时读 `intent.value`（这样才会订阅），在 effect 里消费后置 `null`。
-5. 样式：优先复用组件类；页面专属样式放 `pages/<tab>/<tab>.css` 并在 `main.tsx` import（esbuild 不会为懒加载块自动注入 CSS；首屏 CSS 目前 8.7 KB brotli，首屏合计 40.5 KB / 45 KB）。
+5. 样式：优先复用组件类，页面专属样式尽量少。目前的做法是放 `pages/<tab>/<tab>.css` 并在 `main.tsx` import——**这会进首屏**（esbuild 不会为懒加载块自动注入 CSS）。首屏现为 40.6 KB / 45 KB brotli（其中 CSS 8.7 KB），**余量约 4.4 KB**，`npm test` 的构建步骤会在超标时失败。若某页样式超过约 1 KB brotli，改为按页单独输出 CSS 并由 `app/tabs.tsx` 的 `loadTab` 插入 `<link>`（同源，CSP 允许；尚未实现）。
 6. e2e：在 `test/e2e/` 加用例，用 `helpers.mjs` 的 `open()`（自带 CSP 违规、外部请求、控制台错误收集）。
 
 ## 真实核心与 FakeApp 的切换
