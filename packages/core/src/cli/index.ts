@@ -4,11 +4,12 @@ import { CliError, int, oneOf, parseArgs, value } from './args.ts';
 import type { Definitions, Options } from './args.ts';
 import { login, loginOptions, needsLogin } from './account.ts';
 import type { CliIo } from './account.ts';
+import { queryNotices, resolveNoticeChannel, splitSubscriptionTerms } from '../notices/channels.ts';
 import { attendance } from '../timetable/attendance.ts';
 import { searchRooms } from '../rooms/search.ts';
 import { selectPlanCourses } from '../jwxt/plan.ts';
 import { examRows } from '../jwxt/exams-view.ts';
-import { currentDate, dateMs, gpa, noticeRows, range, showList, sourceId, terminalText } from './views.ts';
+import { currentDate, dateMs, gpa, range, showList, terminalText } from './views.ts';
 
 type Output = { data: unknown; display: string; code?: number; raw?: boolean };
 type Context = { app: SuperJLU; options: Options; words: string[]; io: CliIo; emit(output: Output): void };
@@ -32,7 +33,7 @@ const statusLine = (name: string, value: ModuleStatus) => {
 const out = (data: unknown, display: string, code?: number): Output => ({ data, display, code });
 const flag = 'flag' as const;
 const arg = 'value' as const;
-const noticesOptions = { category: arg, keyword: arg, limit: arg, refresh: flag, more: flag };
+const noticesOptions = { category: arg, keyword: arg, limit: arg, refresh: flag, more: flag, pages: arg };
 const loginHint = '会话需要登录，请运行 superjlu login。';
 
 function localStatus(app: SuperJLU, code?: number) {
@@ -106,14 +107,18 @@ async function rooms({ app, options }: Context) {
 async function oa({ app, options, words, emit }: Context) {
   const action = oneOf(words[0] ?? 'notices', ['notices', 'detail', 'subscribe', 'watch'], 'OA 操作');
   const category = value(options, 'category');
-  const source = category ? sourceId(app, category) : 'oa';
+  const source = resolveNoticeChannel(app, category);
   if (action === 'subscribe') {
     const verb = oneOf(words[1] ?? 'list', ['list', 'add', 'remove'], '订阅操作');
     if (verb !== 'remove' && words.length > 2) throw new CliError('订阅操作参数过多。');
     if (verb === 'add') {
       const keyword = value(options, 'keywords', value(options, 'keyword')).trim();
       if (!keyword) throw new CliError('请用 -k 指定订阅关键词。');
-      const added = await app.notices.subscribe(keyword, [source]);
+      const keywords = splitSubscriptionTerms(keyword);
+      const depts = splitSubscriptionTerms(value(options, 'dept'));
+      if (!keywords.length) throw new CliError('请用 -k 指定订阅关键词。');
+      const added = await app.notices.subscribe(keywords[0]!, [source.startsWith('oa:') ? 'oa' : source] as NoticeItem['source'][],
+        { keywords, depts, channel: source });
       return out(added, `已添加订阅 ${added.id}  ${added.keyword}`);
     }
     if (verb === 'remove') {
@@ -133,22 +138,28 @@ async function oa({ app, options, words, emit }: Context) {
       ...detail.attachments.map(a => `${a.name}  ${a.url}`)].filter(Boolean).join('\n'));
   }
   if (words.length > 1) throw new CliError('OA 操作参数过多。');
-  if (options.refresh || options.more || action === 'watch') {
-    if (!app.state.get().prefs.noticeChannels.includes(source)) throw new CliError('请先在 App 关注该栏目再刷新。');
-  }
   if (action === 'notices') {
-    if (options.refresh || options.more) await app.notices.refresh({ more: Boolean(options.more) });
-    const items = noticeRows(app, source, options);
+    const keyword = value(options, 'keyword');
+    const limit = int(value(options, 'limit', '30'), '条数', 1);
+    const pages = options.pages ? int(value(options, 'pages'), '页数', 1) : undefined;
+    const items = (await queryNotices(app, { channel: source, keyword, pages, more: Boolean(options.more),
+      refresh: Boolean(options.refresh || category || keyword && app.notices.list) })).slice(0, limit);
     return out(items, showList(items, noticeLine, '暂无通知。'));
   }
 
   const interval = int(value(options, 'interval', '30'), '检查间隔（分钟）', 1, Math.floor(2_147_483_647 / 60_000));
-  const known = new Set(app.notices.search('').filter(n => n.source === source).map(n => n.id));
+  const watch = app.notices.watch ?? (() => {
+    const known = new Set(app.notices.search('').map(item => item.id));
+    return async () => {
+      await app.notices.refresh();
+      const rows = app.notices.search('');
+      const matches = rows.filter(item => !known.has(item.id) && item.matched.length);
+      for (const item of rows) known.add(item.id);
+      return matches;
+    };
+  })();
   do {
-    await app.notices.refresh();
-    const rows = app.notices.search('').filter(n => n.source === source);
-    const matches = rows.filter(n => !known.has(n.id) && n.matched.length);
-    for (const item of rows) known.add(item.id);
+    const matches = await watch(category ? source : undefined);
     emit(out(matches, showList(matches, noticeLine, '没有新的订阅命中。')));
     if (!options.once) await new Promise<void>(resolve => setTimeout(resolve, interval * 60_000));
   } while (!options.once);
@@ -290,9 +301,9 @@ const commandDefinitions: Record<string, Command> = {
     },
   },
   oa: {
-    synopsis: '[notices | detail ID | subscribe [add|list|remove] [ID] | watch [--once]] [--category 栏目] [-k 关键词] [--limit 条数] [--refresh | --more] [--interval 分钟]',
+    synopsis: '[notices | detail ID | subscribe [add|list|remove] [ID] | watch [--once]] [--category 栏目] [-k 关键词] [--limit 条数] [--refresh | --more] [--interval 分钟] [--dept 单位]',
     help: '查看 OA 通知、维护订阅和定期检查新通知。',
-    words: 3, options: { ...noticesOptions, keywords: arg, interval: arg, once: flag },
+    words: 3, options: { ...noticesOptions, keywords: arg, dept: arg, interval: arg, once: flag },
     short: { '-k': 'keyword', '-n': 'limit' }, run: oa,
   },
   adjustments: {
@@ -313,12 +324,9 @@ const commandDefinitions: Record<string, Command> = {
         const rows = app.notices.channels().filter(item => item.id.startsWith('college:'));
         return out(rows, showList(rows, item => `${item.id}  ${item.name}`));
       }
-      const id = sourceId(app, words[0], true);
-      if (options.refresh) {
-        if (!app.state.get().prefs.noticeChannels.includes(id)) throw new CliError('请先在 App 关注该学院栏目再刷新。');
-        await app.notices.refresh();
-      }
-      const items = noticeRows(app, id, options);
+      const channel = resolveNoticeChannel(app, words[0], true);
+      const limit = int(value(options, 'limit', '20'), '条数', 1);
+      const items = (await queryNotices(app, { channel, keyword: value(options, 'keyword'), refresh: Boolean(options.refresh) })).slice(0, limit);
       return out(items, showList(items, noticeLine, '暂无学院通知。'));
     },
   },

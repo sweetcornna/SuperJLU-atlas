@@ -1,4 +1,4 @@
-import type { GpaRuleId, NoticeItem, NoticeSource, SuperJLU } from '../api.ts';
+import type { GpaRuleId, SuperJLU } from '../api.ts';
 import { CliError, int, oneOf, value } from './args.ts';
 import type { Options } from './args.ts';
 
@@ -60,17 +60,3 @@ export function gpa(app: SuperJLU, options: Options) {
   return app.grades.compute({ scheme: scheme.id, rule: applied, terms: terms.length ? terms : undefined });
 }
 
-export function sourceId(app: SuperJLU, selection: string, collegeOnly = false): NoticeSource {
-  const channels = app.notices.channels().filter(c => !collegeOnly || c.id.startsWith('college:'));
-  const exact = channels.find(c => c.id === selection || c.id === 'college:' + selection || c.name === selection);
-  const matches = exact ? [exact] : channels.filter(c => c.name.includes(selection));
-  if (!selection || matches.length !== 1) throw new CliError('未找到唯一栏目，请先查看栏目列表。');
-  return matches[0]!.id;
-}
-
-export function noticeRows(app: SuperJLU, source: NoticeSource, options: Options) {
-  const limit = int(value(options, 'limit', '30'), '条数', 1);
-  return app.notices.search(value(options, 'keyword')).filter(n => n.source === source).slice(0, limit)
-    .map(({ id, source, title, dept, publishedAt, pinned, url, read, matched }: NoticeItem) =>
-      ({ id, source, title, dept, publishedAt, pinned, url, read, matched }));
-}

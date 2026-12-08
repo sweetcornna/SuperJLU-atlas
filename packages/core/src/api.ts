@@ -75,9 +75,12 @@ export interface Room { id: string; name: string; building: string; campusId: st
 export interface RoomDay { roomId: string; busy: number[]; }
 
 export type NoticeSource = 'oa' | `college:${string}`;
+export type NoticeChannel = NoticeSource | `oa:${string}`;
+export interface NoticeQuery { channel: NoticeChannel; keyword?: string; refresh?: boolean; more?: boolean; pages?: number; }
 export interface NoticeItem { id: string; source: NoticeSource; title: string; dept: string; publishedAt: string | null; pinned: boolean; url: string; read: boolean; matched: string[]; }
 export interface NoticeDetail extends NoticeItem { html: string /* 已白名单清洗 */; text: string; attachments: { name: string; url: string }[]; images: { id: string; url: string }[]; }
-export interface Subscription { id: string; keyword: string; sources: NoticeSource[] | 'all'; createdAt: string; }
+export interface Subscription { id: string; keyword: string; sources: NoticeSource[] | 'all'; createdAt: string; keywords?: string[]; depts?: string[]; channel?: NoticeChannel; }
+export type NoticeMatch = NoticeItem & { ruleId: string; keywordsHit: string[]; matchedAt: string };
 
 export interface CampusLink { id: string; name: string; desc: string; url: string; needsVpnOffCampus: boolean; sso: boolean; }
 
@@ -167,7 +170,11 @@ export interface SuperJLU {
     refresh(opts?: { more?: boolean }): Promise<void>; search(q: string): NoticeItem[];
     detail(id: string): Promise<NoticeDetail>; image(id: string): Promise<{ mime: string; data: string }>;
     markRead(id: string): void;
-    subscribe(keyword: string, sources?: NoticeSource[] | 'all'): Promise<Subscription>; unsubscribe(id: string): Promise<void>;
+    subscribe(keyword: string, sources?: NoticeSource[] | 'all', options?: { keywords?: string[]; depts?: string[]; channel?: NoticeChannel }): Promise<Subscription>; unsubscribe(id: string): Promise<void>;
+    list?(query: NoticeQuery): Promise<NoticeItem[]>;
+    catalog?(): { id: NoticeChannel; name: string; group: string }[];
+    watch?(channel?: NoticeChannel): Promise<NoticeMatch[]>;
+    matches?(since?: string): Promise<NoticeMatch[]>;
     channels(): { id: NoticeSource; name: string; group: string }[];
   };
   plan?: { courses(query?: PlanCourseQuery): PlanCourseView[] };

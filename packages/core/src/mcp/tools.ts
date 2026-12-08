@@ -1,6 +1,7 @@
 import type { GpaRuleId, NoticeItem, RoomSort, SuperJLU } from '../api.ts';
 import { checkArguments, choice, flag, integer, required, shape, string, stringMap, strings, ToolError } from './schema.ts';
 import type { Fields, Tool } from './schema.ts';
+import { queryNotices, resolveNoticeChannel } from '../notices/channels.ts';
 import { attendance } from '../timetable/attendance.ts';
 import { searchRooms } from '../rooms/search.ts';
 import { selectPlanCourses } from '../jwxt/plan.ts';
@@ -17,7 +18,7 @@ const scheme = string('方案 ID 或名称，可用 gpa_schemes 查看', 'compre
 const rule = choice('换算规则，auto 按入学年级选用，省略则使用 App 设置', 'auto', 'jlu-2016', 'jlu-new', 'reported');
 const campus = required(string('校区代码，可用 list_campuses 查看', '01'));
 const keyword = string('标题或单位关键词', '图书馆');
-const refresh = flag('是否显式联网刷新 App 当前关注的栏目，默认只读缓存');
+const refresh = flag('是否显式联网刷新选定栏目，默认只读缓存');
 const session = shape({ slotId: str, date: either(str, nil), start: str, end: str, week: int, name: str, place: str,
   teacher: str, periods: array(int), color: str, adjusted: shape({ kind: str, detail: str }) }, ['adjusted']);
 const grade = shape({ key: str, legacyKey: str, term: str, name: str, code: str, nature: str, category: str,
@@ -203,9 +204,10 @@ export function toolsFor(app: SuperJLU): Map<string, Tool> {
         nextTextOffset: end < detail.text.length ? end : null, attachments: page(detail.attachments, a), images: page(detail.images, a) };
     }, true);
   add('oa_notices', '查询校内 OA 通知，默认只读缓存。 List OA notices.',
-    { ...searchArgs, category: choice('校内通知栏目 ID 或名称', 'oa', '校内通知', '179577', ''), refresh }, pageOf(notice), async a => {
-      if (a.refresh === true) await app.notices.refresh();
-      return page(search(app, text(a, 'keyword'), 'oa').map(noticeRow), a);
+    { ...searchArgs, category: string('校内通知栏目 ID 或名称', '179577'), refresh }, pageOf(notice), async a => {
+      const channel = resolveNoticeChannel(app, text(a, 'category'));
+      if (channel.startsWith('college:')) throw new ToolError('学院通知请使用 college_notices。');
+      return page((await queryNotices(app, { channel, keyword: text(a, 'keyword'), refresh: a.refresh === true })).map(noticeRow), a);
     }, true);
   add('college_notices', '列出学院栏目，或查询某个学院的通知。 List college channels or notices.',
     { ...searchArgs, college: string('学院栏目 ID 或名称，如 college:cs', '计算机'), refresh },
@@ -213,19 +215,15 @@ export function toolsFor(app: SuperJLU): Map<string, Tool> {
       const channels = listChannels(app).filter(c => c.id.startsWith('college:'));
       const college = text(a, 'college');
       if (!college) return { kind: 'channels', ...page(channels, a) };
-      const chosen = channels.find(c => c.id === college || c.id === 'college:' + college || c.name === college);
-      const matches = chosen ? [chosen] : channels.filter(c => c.name.includes(college));
-      if (matches.length !== 1) throw new ToolError('找不到唯一学院栏目，请先查看栏目 ID。');
-      const id = matches[0]!.id;
-      if (a.refresh === true) {
-        if (!app.state.get().prefs.noticeChannels.includes(id)) throw new ToolError('请先在 App 关注该学院栏目后再刷新。');
-        await app.notices.refresh();
-      }
-      return { kind: 'notices', ...page(search(app, text(a, 'keyword'), id).map(noticeRow), a) };
+      const channel = resolveNoticeChannel(app, college, true);
+      const rows = await queryNotices(app, { channel, keyword: text(a, 'keyword'), refresh: a.refresh === true });
+      return { kind: 'notices', ...page(rows.map(noticeRow), a) };
     }, true);
-  add('oa_new_matches', '查看缓存中命中订阅的 OA 通知，按发布时间筛选。 Cached OA subscription matches.',
+  add('oa_new_matches', '查看已记录的订阅命中，按命中时间筛选。 Saved subscription matches.',
     { since: string('北京时间起点，如 2026-09-09T08:00:00', '2026-09-09T08:00:00', 19), ...paging },
-    pageOf(shape({ ...noticeFields, matched: array(str) })), a => {
+    pageOf(shape({ ...noticeFields, matched: array(str), ruleId: str, matchedAt: str, keywordsHit: array(str) },
+      ['ruleId', 'matchedAt', 'keywordsHit']), { rules: array(shape({ id: str, keyword: str, createdAt: str,
+        sources: either(str, array(str)), keywords: array(str), depts: array(str), channel: str }, ['keywords', 'depts', 'channel'])) }), async a => {
       const since = text(a, 'since');
       if (since) {
         dateValue(since.slice(0, 10));
@@ -233,8 +231,13 @@ export function toolsFor(app: SuperJLU): Map<string, Tool> {
           throw new ToolError('since 须为北京时间 YYYY-MM-DDTHH:MM:SS。');
         }
       }
-      return page(search(app, '', 'oa').filter(n => n.matched.length && (!since || (n.publishedAt ?? '') > since))
-        .map(n => ({ ...noticeRow(n), matched: n.matched.slice(0, 10) })), a);
+      const rules = app.state.get().subscriptions;
+      const matches = await app.notices.matches?.(since);
+      const rows = matches?.map(item => ({ ...noticeRow(item), matched: item.matched, ruleId: item.ruleId,
+        matchedAt: item.matchedAt, keywordsHit: item.keywordsHit })) ??
+        search(app, '', 'oa').filter(item => item.matched.length && !since)
+          .map(item => ({ ...noticeRow(item), matched: item.matched }));
+      return { rules, ...page(rows, a) };
     });
   add('campus_links', '列出校园服务链接与 WebVPN 提示。 List campus links.', paging, pageOf(link),
     a => page(app.campus.links(), a));

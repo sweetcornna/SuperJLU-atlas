@@ -249,16 +249,15 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
     }),
     dataJson('oa_subscriptions', row => {
       const introduced = arrayRows(row.rules).flatMap(rule => {
-        if (stringList(rule.depts).length) {
-          report.notes?.push(`带单位筛选的旧通知订阅 ${s(rule.id)} 保留在旧文件中。`);
-          return [];
-        }
-        return stringList(rule.keywords).map((keyword, i) => ({
-          id: s(rule.id) + '-' + i, keyword, sources: s(rule.channel) ? [noticeSource(s(rule.channel))] : 'all' as const,
-          createdAt: s(rule.created) || at,
-        }));
+        const keywords = stringList(rule.keywords), depts = stringList(rule.depts);
+        if (!keywords.length) return [];
+        const raw = s(rule.channel);
+        const source = noticeSource(raw);
+        const channel = /^\d+$/.test(raw) && raw !== '179577' ? `oa:${raw}` as const : source;
+        return [{ id: s(rule.id) + '-0', keyword: keywords[0]!, keywords, depts, channel,
+          sources: [source], createdAt: s(rule.created) || at }];
       });
-      const subscriptions = new Map(introduced.filter(item => !edited.has('subscription:' + item.id)).map(item => [item.id, item]));
+      const subscriptions = new Map<string, SavedState['subscriptions'][number]>(introduced.filter(item => !edited.has('subscription:' + item.id)).map(item => [item.id, item]));
       for (const item of state.subscriptions) subscriptions.set(item.id, item);
       state.subscriptions = [...subscriptions.values()];
     }),

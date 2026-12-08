@@ -104,3 +104,18 @@ print(json.dumps(overlay.with_ops({"terms":{}}, "", [item])))
   await migrated.init();
   assert.equal(migrated.state.get().slots[0]?.name, '旧版自定义课');
 });
+
+test('R3-20：迁移保留含多个关键词和单位条件的旧订阅', async () => {
+  const { host } = makeHost();
+  host.legacy = {
+    list: async () => ['data/oa_subscriptions.json'],
+    read: async () => Buffer.from(JSON.stringify({ rules: [
+      { id: 'rule', keywords: ['讲座', '奖学金'], depts: ['教务处'], channel: '12345', created: '2026-01-01T00:00:00' },
+    ] })).toString('base64'),
+  };
+  const app = createSuperJLU(host);
+  await app.init();
+  assert.deepEqual(app.state.get().subscriptions[0]?.keywords, ['讲座', '奖学金']);
+  assert.deepEqual(app.state.get().subscriptions[0]?.depts, ['教务处']);
+  assert.equal(app.state.get().subscriptions[0]?.channel, 'oa:12345');
+});

@@ -266,3 +266,59 @@ test('R3-10：多周空教室支持逗号并返回各周共同空闲的教室', 
   const resultMcp = await executeTool(tool, { campus: '01', weeks: '1,3', weekday: 1 });
   assert.deepEqual(resultMcp.structuredContent.items.map(r => r.id), ['A']);
 });
+
+test('R3-18：CLI 与 MCP 独立刷新数字 OA 栏目及未关注学院，搜索可匹配正文', async () => {
+  const { makeHost, makeSchool } = await import('../app/fake.ts');
+  const { response } = await import('../network/fake.ts');
+  const { createSuperJLU } = await import('../../src/index.ts');
+  const { toolsFor, executeTool } = await import('../../src/mcp/tools.ts');
+  const { host } = makeHost();
+  const school = makeSchool();
+  const requests: URL[] = [];
+  school.client.request = async (_, url) => {
+    const request = new URL(url);
+    requests.push(request);
+    const id = request.searchParams.has('searchId') ? '42' : '41';
+    return response(`<a class="font14" href="getInformation.action?id=${id}&channelId=179577">安排</a>`, url);
+  };
+  host.http.request = async req => ({ status: 200, url: req.url, headers: [], body: Buffer.from(
+    '<li><a href="/info/1001/1234.htm">软件学院通知</a></li>').toString('base64') });
+  const app = createSuperJLU(host, { client: school.client });
+  await app.settings.set('noticeChannels', []);
+  assert.equal((await json(app, ['oa', 'notices', '--category', '179577', '--refresh']))[0].id, '41');
+  const tools = toolsFor(app);
+  const result = await executeTool(tools.get('oa_notices'), { category: '179577', keyword: '正文词', refresh: true });
+  assert.equal(result.structuredContent.items[0]?.id, '42');
+  assert.ok(requests.some(url => url.searchParams.get('searchId') === '正文词'));
+  assert.equal((await json(app, ['college', 'csw-xytz', '--refresh']))[0]?.title, '软件学院通知');
+  assert.deepEqual(app.state.get().prefs.noticeChannels, []);
+});
+
+test('R3-19、R3-20：订阅首轮建立基线，新命中通知并按命中时间查询', async () => {
+  const { makeHost, makeSchool } = await import('../app/fake.ts');
+  const { response } = await import('../network/fake.ts');
+  const { createSuperJLU } = await import('../../src/index.ts');
+  const { toolsFor, executeTool } = await import('../../src/mcp/tools.ts');
+  const { host } = makeHost();
+  const school = makeSchool();
+  let version = 1;
+  const shown: string[] = [];
+  host.notify.show = async n => { shown.push(n.body); };
+  school.client.request = async (_, url) => response(
+    `<div><a class=font14 href="getInformation.action?id=${version}">图书馆讲座 ${version}</a><a>教务处</a></div>`, url);
+  const opts = { client: school.client, now: () => new Date('2026-09-09T04:00:00Z') };
+  const app = createSuperJLU(host, opts);
+  const rule = await json(app, ['oa', 'subscribe', 'add', '-k', '讲座,奖学金', '--dept', '教务处']);
+  assert.deepEqual(rule.keywords, ['讲座', '奖学金']);
+  assert.deepEqual(rule.depts, ['教务处']);
+  assert.deepEqual(await json(app, ['oa', 'watch', '--once']), []);
+  version = 2;
+  const hits = await json(createSuperJLU(host, opts), ['oa', 'watch', '--once']);
+  assert.equal(hits[0]?.id, '2');
+  assert.equal(shown.length, 1);
+  const restored = createSuperJLU(host, opts);
+  await restored.init();
+  const result = await executeTool(toolsFor(restored).get('oa_new_matches'), { since: '2026-09-09T11:59:59' });
+  assert.equal(result.structuredContent.items[0]?.matchedAt, '2026-09-09T12:00:00');
+  assert.deepEqual(await json(restored, ['oa', 'watch', '--once']), []);
+});

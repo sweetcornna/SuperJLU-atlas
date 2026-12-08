@@ -16,6 +16,7 @@ import { createNetwork } from './net/index.ts';
 import type { NetworkChange, NetworkCommit } from './net/index.ts';
 import { normalizeUsername } from './auth/credentials.ts';
 import { emptySession } from './auth/sessions.ts';
+import { noticeMatchesText, noticeSource } from './notices/channels.ts';
 import { createNoticesModule } from './notices/index.ts';
 import { searchRooms } from './rooms/search.ts';
 import { createRoomsModule } from './rooms/index.ts';
@@ -1006,9 +1007,18 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
         }
         patch({ notices });
       },
-      subscribe: (keyword, sources) => noticeAction(async () => {
+      list: query => noticeAction(async () => {
+        const module = noticesModule();
+        if (!demo && module.list) return module.list(query);
+        if (!demo && (query.refresh || query.more)) await module.refresh({ more: query.more });
+        return store.get().notices.filter(item => item.source === noticeSource(query.channel) && noticeMatchesText(item, query.keyword ?? ''));
+      }),
+      catalog: () => noticesModule().catalog?.() ?? noticesModule().channels(),
+      watch: channel => noticeAction(async () => demo ? [] : await noticesModule().watch?.(channel) ?? []),
+      matches: since => noticeAction(async () => demo ? [] : await noticesModule().matches?.(since) ?? []),
+      subscribe: (keyword, sources, options) => noticeAction(async () => {
         if (demo) return pendingFeature();
-        const item = await noticesModule().subscribe(keyword, sources);
+        const item = await noticesModule().subscribe(keyword, sources, options);
         return item;
       }),
       unsubscribe: id => noticeAction(async () => {
