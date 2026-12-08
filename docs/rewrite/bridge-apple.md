@@ -86,3 +86,17 @@ uv tool run --from cryptography python apps/apple/tests/generate-vectors.py "$SC
 在单独终端用 `python3 apps/apple/tests/http-fixture.py` 启动回环样例。Debug App 加 `--bridge-test` 载入自测页，自动模式再加 `--automatic`，保存与打开面板按取消结束。通知未获授权时，测试页检查系统拒绝行为。外链操作使用非法地址验证拦截。正常样例不会访问学校。macOS 加环境变量 `SUPERJLU_TEST_CAPTURE` 可输出页面 PNG，iOS 用 `xcrun simctl io "$SIMULATOR_ID" screenshot "$SCRATCH/ios-testpage.png"`。CLI 自测在一次临时复制的 App 内装入合成核心，使用 `python3 apps/apple/tests/test-cli.py "$MAC_APP" "$SCRATCH"`。
 
 日志子系统是 `io.github.sweetcornna.superjlu`。在 macOS 用 `/usr/bin/log stream --predicate 'subsystem == "io.github.sweetcornna.superjlu"'`，在模拟器把同样的命令交给 `xcrun simctl spawn "$SIMULATOR_ID"`。启动消息 `ui.ready elapsed_ms=...` 计到首次就绪。优先取系统进程创建时间，系统不可读时从原生启动构造函数计时。自测结束另有 `Bridge complete` 日志。Release 采用 `-Osize`、全模块优化和链接裁剪。应用打包大小按包内文件字节之和计，IPA 报告压缩后的字节数。
+
+### 本机验收记录
+
+使用 Xcode 27.2、macOS 27.0.1 和 iPhone 17 Pro 的 iOS 27.2 模拟器。macOS 的 XCTest 共 10 项，iOS 共 9 项，全部通过。两端 WebView 自测均为 28/28。Python 与 CryptoKit 双向确认 3 条记录。CLI 合成核心通过回环 HTTP、提示、退出码与 MCP 标准输入输出检查。
+
+| Release 产物 | 字节 |
+| --- | ---: |
+| macOS 通用 `.app`，内含 arm64 与 x86_64 | 1,355,029 |
+| 内置通用 CLI，可执行文件 | 588,648 |
+| iOS 设备版 `.app` | 703,114 |
+| Widget 可执行文件 | 153,576 |
+| iOS 未签名 `.ipa` | 328,985 |
+
+以上构建打包的是占位 UI 和占位核心。各启动 5 个新进程，首次 `ui.ready` 的中位数为 macOS 323.9 ms，iOS 模拟器 1,624.4 ms。用同一套 Swift 代码解析 70 门模拟课程并生成 156 个时间点，本机中位数 0.407 ms，P95 0.544 ms。该项测量覆盖快照解析及时间点计算。正式 UI、核心和真机发布签名等待集成验收。
