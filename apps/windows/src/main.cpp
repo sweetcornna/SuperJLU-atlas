@@ -1075,6 +1075,7 @@ private:
         case WM_TIMER:
             if (wparam == tray_timer && tray_) {
                 tray_->refresh();
+                if (tray_refresh_due_ && tray_refresh_due_ <= utc_now()) refresh_tray();
                 finish_hidden_work();
             }
             if (wparam == notification_timer) send_due();

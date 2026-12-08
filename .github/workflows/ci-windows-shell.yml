@@ -93,7 +93,7 @@ jobs:
       - name: Prepare the uncompressed shell and official v1.3.4 for comparison
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          git fetch --depth=1 origin d84d9b3
+          git fetch --depth=1 origin d84d9b3749f6488cef087732925c33dceec39032
           git worktree add --detach .claude/worktrees/windows-before FETCH_HEAD
           cmake -S .claude/worktrees/windows-before/apps/windows -B build/windows-before -A x64 -DBUILD_TESTING=OFF
           cmake --build build/windows-before --config Release --parallel

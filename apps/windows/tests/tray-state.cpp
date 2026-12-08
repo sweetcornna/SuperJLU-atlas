@@ -61,6 +61,17 @@ void test_tray_state(const fs::path& dir) {
         }), L"R3W-2: good reminders not restored");
     }
     expect(read_file(snapshot_file) == corrupt, L"R3W-2: corrupt evidence changed");
+    cache.set(L"snapshot", snapshot, true);
+    const auto reminders_file = dir / L"tray-test/store/v-reminders.enc";
+    auto corrupt_reminders = read_file(reminders_file).value();
+    corrupt_reminders.back() ^= 1;
+    atomic_write(reminders_file, corrupt_reminders);
+    expect(!restore_tray_record(cache, L"reminders", [](const auto&) {}),
+           L"R3W-2: corrupt reminders restored");
+    expect(restore_tray_record(cache, L"snapshot", [&](const auto& value) {
+        expect(value.GetObject().GetNamedNumber(L"v") == 2, L"R3W-2: good snapshot lost");
+    }), L"R3W-2: good snapshot not restored");
+    cache.set(L"reminders", plan, true);
     std::cout << "R3W-2 corrupt tray cache recovery is independent and read only\n";
 
     expect(tray_refresh_time(snapshot) == notification_time(L"2026-01-12T00:00"),

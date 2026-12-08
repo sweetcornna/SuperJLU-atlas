@@ -86,7 +86,7 @@ async function run() {
     const head = await http('/inspect', [], 'HEAD');
     check(utf8(post.body) === 'atlas' && head.status === 200 && head.body === '', '请求方法或请求体错误');
   });
-  await test('REV2-9 解压后响应上限', async () => {
+  await test('REV2-9 / R3W-8 原生解压后响应上限', async () => {
     const args = { method: 'GET', url: local + '/gzip', headers: [], timeoutMs: 5000 };
     const response = await http('/gzip', [], 'GET', null, 65536);
     check(atob(response.body) === 'a'.repeat(65536), '刚好达到上限的 gzip 响应应完整解压');
