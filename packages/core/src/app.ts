@@ -23,8 +23,7 @@ import type { AcademicSession } from './academic/index.ts';
 import { createCampusModule } from './campus/index.ts';
 import { createNetworkModule } from './network/index.ts';
 import { createUpdateModule } from './update/index.ts';
-import { createMcpHandler } from './mcp/index.ts';
-import { runCli } from './cli/index.ts';
+import type { createMcpHandler } from './mcp/index.ts'; // MCP/CLI 按需加载：浏览器包不含（ESM 拆块，IIFE/CJS 内联）
 import { encodeVpnUrl } from './vpn/route.ts';
 import { classNotifications } from './notify/index.ts';
 import { blankSaved, createPersist, createState, createStateWriter, initialSession, moduleIds, normalizeSaved, restoreStatuses, STATE_KEY, waitForStateWrites } from './state.ts';
@@ -843,7 +842,7 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
     return result;
   }
 
-  let mcpHandler: ReturnType<typeof createMcpHandler> | undefined;
+  let mcpHandler: Promise<ReturnType<typeof createMcpHandler>> | undefined;
   const app: CoreApp = {
     state: store,
     init,
@@ -1050,11 +1049,11 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
     widgets: { publish: () => publish() },
     mcp: {
       handle(message) {
-        mcpHandler ??= createMcpHandler(app);
-        return mcpHandler(message);
+        mcpHandler ??= import('./mcp/index.ts').then(m => m.createMcpHandler(app));
+        return mcpHandler.then(handle => handle(message));
       },
     },
-    cli: { run: (argv, io) => runCli(app, argv, io) },
+    cli: { run: (argv, io) => import('./cli/index.ts').then(m => m.runCli(app, argv, io)) },
     syncDiagnostics: () => ({ http: { ...syncDiagnosticsValue.http }, emap: { ...syncDiagnosticsValue.emap } }),
   };
   return app;
