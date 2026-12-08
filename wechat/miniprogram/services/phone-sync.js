@@ -9,7 +9,7 @@ function num(v,min,max,nullable=false){if(nullable&&(v===null||v===undefined))re
 function int(v,min,max){num(v,min,max);if(!Number.isInteger(v))fail('同步结果的整数字段不符合要求');return v;}
 function list(v,max=2000){if(!Array.isArray(v)||v.length>max)fail('同步结果的记录数量异常');return v;}
 function record(v){if(!object(v))fail('同步记录格式不正确');return v;}
-function date(v){const value=text(v,10);if(value&&!validDay(value))fail('同步结果中的校历日期无效');return value;}
+function date(v,label='校历'){const value=text(v,10);if(value&&!validDay(value))fail('同步结果中的'+label+'日期无效');return value;}
 function course(v){record(v);const start=int(v.start,1,20),end=int(v.end,start,20),name=text(v.name);if(!name)fail('课程缺少名称');return {name,teacher:text(v.teacher,300),location:text(v.location),weekday:int(v.weekday,1,7),start,end,weeks:[...new Set(list(v.weeks,60).map(n=>int(n,1,60)))]};}
 function grade(v){
   record(v);
@@ -17,10 +17,15 @@ function grade(v){
   if(!name.trim()||!scoreText.trim())fail('成绩缺少课程或分数');
   const retake=v.retake??null;
   if(retake!==null && !['failed-retake','voluntary-retake'].includes(retake))fail('重修类型无效');
-  return {name,scoreText,credit:num(v.credit,0.01,100),term:text(v.term,40),nature:text(v.nature,80),
+  return {name,scoreText,credit:num(v.credit,0,100),term:text(v.term,40),nature:text(v.nature,80),
     code:text(v.code,80)||undefined,category:text(v.category,80),reportedPoint:num(v.jw_point,0,100,true),retake};
 }
-function exam(v){record(v);const timestamp=x=>{const s=text(x,16);if(s&&!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(s))fail('考试时间格式无效');if(s&&(!validDay(s.slice(0,10))||+s.slice(11,13)>23||+s.slice(14,16)>59))fail('考试时间无效');return s;};return {name:text(v.name),start:timestamp(v.start),end:timestamp(v.end),location:text(v.location),seat:text(v.seat,30),kind:text(v.kind,80),term:text(v.term,40)};}
+function exam(v){
+  record(v);
+  const timestamp=x=>{const s=text(x,16);if(s&&!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(s))fail('考试时间格式无效');if(s&&(!validDay(s.slice(0,10))||+s.slice(11,13)>23||+s.slice(14,16)>59))fail('考试时间无效');return s;};
+  return {name:text(v.name),date:date(v.date,'考试'),start:timestamp(v.start),end:timestamp(v.end),
+    location:text(v.location),seat:text(v.seat,30),kind:text(v.kind,80),term:text(v.term,40)};
+}
 function calendar(v){record(v);if(!Object.keys(v).length)return {};const monday=date(v.first_monday);if(monday&&weekdayOf(monday)!==1)fail('校历第一周起始日不是周一');return {term:text(v.term,40),start_date:date(v.start_date),first_monday:monday,total_weeks:int(v.total_weeks,0,60),teaching_weeks:int(v.teaching_weeks,0,60)};}
 function periods(v){record(v);const out={};if(Object.keys(v).length>20)fail('节次过多');for(const key of Object.keys(v)){if(!/^(?:[1-9]|1\d|20)$/.test(key))fail('节次序号无效');const pair=list(v[key],2);if(pair.length!==2||pair.some(x=>typeof x!=='string'||!/^([01]\d|2[0-3]):[0-5]\d$/.test(x)))fail('节次时间无效');out[key]=pair.slice();}return out;}
 function completion(v){if(v===null||v===undefined)return null;record(v);return {plan:text(v.plan),required:num(v.required,0,1000,true),earned:num(v.earned,0,1000,true),groups:list(v.groups,200).map(g=>{record(g);const required=num(g.required,0,1000,true),earned=num(g.earned,0,1000,true);return {name:text(g.name),required,earned,passed:g.passed===true,missing:required!==null&&earned!==null?Math.max(0,required-earned):null};})};}

@@ -41,12 +41,11 @@ export function parseCourse(row: Row): TimetableSlot | null {
     note: ['1', '是'].includes(s(row.ISTK)) || s(row.ISTK_DISPLAY) === '是' ? '教务标记有调课或停课' : undefined });
 }
 
-// The original WeChat snapshot reader requires positive credits. Atlas sync includes zero.
-export function parseGrades(rows: Row[], minimumCredit = Number.MIN_VALUE): Grade[] {
+export function parseGrades(rows: Row[]): Grade[] {
   return makeGrades(flatMap(rows, row => {
     const name = s(row.KCM), credit = finite(s(row.XF)), scoreText = first(row, 'ZCJ', 'XSZCJMC', 'DJCJMC');
     const reportedPoint = ['XFJD', 'JD', 'CJJD', 'KCJD'].map(key => finite(s(row[key]))).find(value => value !== null && value >= 0) ?? null;
-    if (!name || (!scoreText && reportedPoint === null) || credit === null || credit < minimumCredit) return [];
+    if (!name || (!scoreText && reportedPoint === null) || credit === null || credit < 0) return [];
     const attempts = ['CJLXDM_DISPLAY', 'CJLX_DISPLAY', 'CJLXMC', 'CXLB_DISPLAY', 'CXYY_DISPLAY', 'CXYYMC'].map(key => s(row[key]));
     const retake = attempts.some(label => /不及格重修|不通过重修|重修.*不及格/.test(label)) ? 'failed-retake' as const :
       attempts.some(label => /自愿重修|提高重修|刷分/.test(label)) ? 'voluntary-retake' as const : null;
