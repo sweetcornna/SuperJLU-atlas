@@ -16,6 +16,8 @@ const shared = buildSync({
       "export { addDays, localISO, validDay, weekdayOf } from './src/timetable/time.ts';",
       "export { mergePeriods } from './src/timetable/index.ts';",
       "export { parseExam, parseGrades } from './src/jwxt/rows.ts';",
+      "export { normalizePlan } from './src/jwxt/plan.ts';",
+      "export { resolvePlanCourses } from './src/jwxt/plan-matching.ts';",
       "export { inExamTermBoundary, precedingTerm } from './src/jwxt/exam-boundary.ts';",
       "export { examStatus, pendingExam } from './src/jwxt/exam-status.ts';"
     ].join('\n'),

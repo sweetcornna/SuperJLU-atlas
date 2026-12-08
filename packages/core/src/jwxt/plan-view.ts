@@ -1,10 +1,9 @@
 import { flatMap } from '../compat.ts';
 import type { Completion, CompletionGroup, Grade, PlanCourseQuery, PlanCourseView } from '../api.ts';
-import { parseScore } from '../grades/index.ts';
 import type { TimetableSlot } from '../timetable/index.ts';
+import { resolvePlanCourses } from './plan-matching.ts';
 import type { CompletionData, PlanData, PlanNode } from './plan.ts';
 
-const passed = (score: string) => /^(通过|合格)$/.test(score) || (parseScore(score) ?? 0) >= 60;
 export function renderCompletion(meta: CompletionData | null, plan: PlanData | null, grades: Grade[],
   slots: TimetableSlot[], includeScheduleOnly = true): Completion | null {
   if (!meta && !plan) return null;
@@ -35,28 +34,14 @@ export function renderCompletion(meta: CompletionData | null, plan: PlanData | n
       linked.set(node.code, parent.code);
     } else roots.push(group);
   }
-  const gradeByName = new Map<string, Grade>(), gradeByCode = new Map<string, Grade>();
-  for (const grade of grades) {
-    if (!gradeByName.has(grade.name)) gradeByName.set(grade.name, grade);
-    if (grade.code && !gradeByCode.has(grade.code)) gradeByCode.set(grade.code, grade);
-  }
-  const selected = new Set(slots.map(slot => slot.name));
   const extras: CompletionGroup = { code: 'unmatched', name: '其他课程', required: 0, earned: 0, inProgress: 0, courses: [], children: [] };
   const names = new Set<string>(), codes = new Set<string>();
-  for (const course of plan?.courses ?? []) {
+  for (const { course, score, term, status } of plan ? resolvePlanCourses(plan.courses, grades, slots) : []) {
     names.add(course.name);
     if (course.code) codes.add(course.code);
-    const grade = gradeByCode.get(course.code) ?? gradeByName.get(course.name);
-    const score = course.score || grade?.scoreText || '';
-    const raw = course.statusRaw;
-    const status = /在修|修读中/.test(raw) ? '在修' :
-      /未通过|不通过|不及格|未合格|不合格/.test(raw) ? '未通过' :
-        /^(?:已修|已修读|是|完成|已完成|通过|已通过|合格)$/.test(raw) ? '已修' :
-        score ? passed(score) ? '已修' : '未通过' :
-          /^(?:1|是|true)$/i.test(course.selected) || selected.has(course.name) ? '在修' : '未修';
     const group = groups.get(course.groupCode) ?? groupsByName.get(course.group) ?? extras;
     group.courses.push({ code: course.code, name: course.name, credit: course.credit, status,
-      score: score || undefined, term: course.term || grade?.term || undefined,
+      score: score || undefined, term: term || undefined,
       nature: course.nature, category: course.category, hours: course.hours, examType: course.examType,
       dept: course.dept, substituteFrom: course.substituteFrom, substituteTo: course.substituteTo });
   }

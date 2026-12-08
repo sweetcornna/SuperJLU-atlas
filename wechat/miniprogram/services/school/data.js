@@ -1,5 +1,5 @@
 // Field mappings and read-only endpoints ported from the pinned SuperJLU modules (MIT).
-const {parseScore,parseGrades,parseExam,validDay,addDays,weekdayOf,localISO,inExamTermBoundary,precedingTerm,examStatus,pendingExam}=require('../../vendor/offline');
+const {parseScore,parseGrades,parseExam,normalizePlan,resolvePlanCourses,validDay,addDays,weekdayOf,localISO,inExamTermBoundary,precedingTerm,examStatus,pendingExam}=require('../../vendor/offline');
 const {failure,resolveUrl,parseUrl}=require('./http'),{decode,attr}=require('./cas');
 const s=v=>v===null||v===undefined?'':String(v).trim().replace(/^(-?\d+)\.0$/,'$1');
 const number=v=>s(v)!==''&&Number.isFinite(Number(v))?Number(v):null;
@@ -34,15 +34,25 @@ function completion(summary,plan,rows) {
     const required=number(g.YQXF),earned=number(g.WCXF);return {name:s(g.KZM)||s(g.KCXZDM_DISPLAY)||'未命名课组',required,earned,passed:passed(g.SFTG),missing:required!==null&&earned!==null?Math.max(0,required-earned):null};
   })};
 }
-function planCourses(rows,gs,cs) {
-  const done={};gs.forEach(g=>{if(!done[g.name]||passed(g.score))done[g.name]=g;});const current=new Set(cs.map(c=>c.name)),seen=new Set();
-  return rows.map(r=>{
-    const name=pick(r,['KCM','KCMC']),code=pick(r,['KCH','KCDM']),group=pick(r,['KZM','KZMC']),key=code+'|'+name+'|'+group;
-    if(!name||seen.has(key))return null;seen.add(key);
-    const g=done[name],score=pick(r,['ZCJ','CJ','XSZCJMC','ZZCJ','ZSCJ'])||(g&&g.score)||'',raw=pick(r,['XDZTDM_DISPLAY','XDZT_DISPLAY','SFTG_DISPLAY','WCZT','TGZT','SFTG']);
-    const status=score?(passed(score)?'已修':'未通过'):passed(raw)?'已修':/在修|修读中/.test(raw)||s(r.SFXK)==='1'||current.has(name)?'在修':'未修';
-    return {name,code,credit:number(r.XF||r.KCXF),group,nature:pick(r,['KCXZDM_DISPLAY','KCXZ_DISPLAY','KCXZDM','KCXZ']),term:pick(r,['XNXQDM','JYXDXQ','XDXQ','KKXQ'])||(g&&g.term)||'',score,status};
-  }).filter(Boolean);
+function applyPlanCredits(groups, rows, courses) {
+  const byCode = new Map(), byName = new Map(), credits = new Map();
+  groups.forEach((group, i) => {
+    const code = s(rows[i].KZH);
+    if (code) byCode.set(code, group);
+    byName.set(group.name, byName.has(group.name) ? null : group);
+  });
+  for (const {course,status} of courses) {
+    if (status !== '已修') continue;
+    const group = byCode.get(course.groupCode) || byName.get(course.group);
+    if (group) credits.set(group, (credits.get(group) || 0) + course.credit);
+  }
+  for (const [group, earned] of credits) {
+    group.earned = Math.max(group.earned || 0, Math.round(earned * 100) / 100);
+    if (group.required !== null) {
+      group.missing = Math.max(0, group.required - group.earned);
+      group.passed = group.passed || group.missing === 0;
+    }
+  }
 }
 class SchoolData {
   constructor(client){this.client=client;this.context={};this.roomMeta=null;}
@@ -90,17 +100,22 @@ class SchoolData {
       const r=rows[0]||{},labels={ZGCJGPA:'官方GPA（最高成绩）',PJJD:'平均绩点',JQPJF:'加权平均分',GPA:'官方GPA',PPJDCX:'平均学分绩点（初修）',PPJDZG:'平均学分绩点（最高）'};
       const items=Object.keys(labels).filter(k=>s(r[k])).map(k=>({label:labels[k],value:s(r[k])}));if(!items.length)throw failure('学校未提供官方汇总绩点');return {items};
     });
-    let plan={},summary={};
+    let plan={},summary={},groupRows=[];
     await step('completion',async()=>{
       await c.enter('xsfacx');const p=await c.query('xsfacx','modules/pyfacxepg/grpyfacx.do',{},'grpyfacx');plan=p[0]||{};
       await c.enter('xywccx');const r=await c.query('xywccx','modules/xywccx/cxxsscfa.do',{SCLBDM:'04','*order':'-CZSJ'},'cxxsscfa');summary=r[0]||{};
       const context={XH:s(summary.XH||plan.XH),PYFADM:s(summary.PYFADM||plan.PYFADM),BYNJDM:s(summary.BYNJDM)||'-',SCLBDM:s(summary.SCLBDM)||'04'};
-      this.context=context;let groups=[];if(context.XH&&context.PYFADM)groups=await c.query('xywccx','modules/xywccx/cxscfakz.do',context,'cxscfakz');
-      if(!Object.keys(summary).length&&!Object.keys(plan).length)throw failure('学校未提供学业完成数据');return completion(summary,plan,groups);
+      this.context=context;if(context.XH&&context.PYFADM)groupRows=await c.query('xywccx','modules/xywccx/cxscfakz.do',context,'cxscfakz');
+      if(!Object.keys(summary).length&&!Object.keys(plan).length)throw failure('学校未提供学业完成数据');return completion(summary,plan,groupRows);
     });
     await step('plan_courses',async()=>{
       if(!this.context.XH||!this.context.PYFADM)throw failure('学校未提供个人培养方案参数');
-      await c.enter('xywccx');const rows=await c.query('xywccx','modules/xywccx/cxscfakzkc.do',this.context,'cxscfakzkc',true);return {courses:planCourses(rows,data.grades||[],data.courses||[])};
+      await c.enter('xywccx');
+      const rows=await c.query('xywccx','modules/xywccx/cxscfakzkc.do',this.context,'cxscfakzkc',true);
+      const planGrades=(data.grades||[]).map(({code,name,score,term})=>({code,name,scoreText:score,term}));
+      const courses=resolvePlanCourses(normalizePlan(rows),planGrades,data.courses||[]).filter(({course})=>course.name);
+      if(groupRows.length)applyPlanCredits(data.completion.groups,groupRows,courses);
+      return {courses:courses.map(({course:{name,code,credit,group,nature},term,score,status})=>({name,code,credit,group,nature,term,score,status}))};
     });
     if(!successes)throw failure('本次未能同步任何模块，请稍后重试');
     const year=/^(19\d{2}|20\d{2})\d+$/.exec(this.context.XH||studentId);
@@ -151,4 +166,4 @@ class SchoolData {
     return {rooms:rows.map(r=>({name:pick(r,['JASMC','JSMC','MC']),building:pick(r,['JXLDM_DISPLAY','JZWDM_DISPLAY','JXLMC']),campus:pick(r,['XXXQDM_DISPLAY','XXXQ_DISPLAY']),seats:pick(r,['SKZWS','ZWS','ZWS1','JASRL']),kind:pick(r,['JASLXDM_DISPLAY','JSLXDM_DISPLAY','JASLX']),free_periods:body.periods})).filter(r=>r.name&&(!minimum||number(r.seats)!==null&&number(r.seats)>=minimum))};
   }
 }
-module.exports={SchoolData,course,grades,calendar,periods,completion,planCourses};
+module.exports={SchoolData,course,grades,calendar,periods,completion};

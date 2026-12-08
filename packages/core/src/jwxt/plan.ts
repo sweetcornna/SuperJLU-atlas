@@ -17,7 +17,8 @@ export interface CompletionData {
 export function normalizePlan(rows: Row[]): PlanCourse[] {
   const known = new Set<string>();
   return flatMap(rows, row => {
-    const code = fields(row, 'KCH', 'KCDM'), name = fields(row, 'KCM', 'KCMC'), groupCode = fields(row, 'KZH', 'KZDM');
+    const code = first(row, 'KCH', 'KCDM') || fields(row, 'KCH', 'KCDM');
+    const name = fields(row, 'KCM', 'KCMC'), groupCode = fields(row, 'KZH', 'KZDM');
     if (!code && !name) return [];
     const group = fields(row, 'KZM', 'KZMC');
     const key = JSON.stringify([code || name, groupCode || group]);
@@ -27,8 +28,10 @@ export function normalizePlan(rows: Row[]): PlanCourse[] {
       hours: fields(row, 'XS', 'ZXS', 'KCZXS'), nature: fields(row, 'KCXZDM', 'KCXZ'), category: fields(row, 'KCLBDM', 'KCLB'),
       term: fields(row, 'XNXQDM', 'XNXQ', 'JYXDXQ', 'XDXQ', 'JYXDXNXQ', 'KKXQ'), examType: fields(row, 'KSLXDM', 'KSLX'),
       dept: fields(row, 'KKDWDM', 'KKYXDM', 'KKDW'), group, score: fields(row, 'ZCJ', 'CJ', 'XSZCJMC', 'ZZCJ', 'ZSCJ'),
-      selected: fields(row, 'SFXK'), substituteFrom: fields(row, 'RDKCH'), substituteTo: fields(row, 'TDKCH'),
-      statusRaw: fields(row, 'XDZTDM', 'XDZT', 'WCZT', 'TGZT', 'SFTG', 'SFWC', 'SFXD') }];
+      selected: fields(row, 'SFXK'), substituteFrom: first(row, 'RDKCH') || fields(row, 'RDKCH'),
+      substituteTo: first(row, 'TDKCH') || fields(row, 'TDKCH'),
+      statusRaw: first(row, 'XDZTDM_DISPLAY', 'XDZT_DISPLAY', 'XDZT', 'XDZTDM') ||
+        fields(row, 'WCZT', 'TGZT', 'SFTG', 'SFWC', 'SFXD') }];
   });
 }
 
