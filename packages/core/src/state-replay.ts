@@ -42,7 +42,8 @@ function replay(base: unknown, local: unknown, latest: unknown, path = ''): unkn
 }
 
 export function replayNoticeCache(base: NoticeCache, local: NoticeCache, latest: NoticeCache): NoticeCache {
-  return equal(base, latest) ? local : replay(base, local, latest, 'noticeCache') as NoticeCache;
+  const merged = replay(base, local, latest, 'noticeCache') as NoticeCache;
+  return { ...merged, matches: latest.matches, claimed: latest.claimed };
 }
 
 export function replaySession(base: SessionRecord | undefined, local: SessionRecord, latest: SessionRecord | undefined): SessionRecord {
@@ -54,7 +55,19 @@ function replayProfile(base: SavedState | undefined, local: SavedState, latest: 
   if (base && latest && local.term !== latest.term) {
     // Terms contain several coordinated fields. An old request may complete after another
     // instance switched semesters. Never apply that request to the new active term.
-    const chosen = local.term === base.term ? latest : local;
+    const chosen = latest.term === base.term ? local : latest;
+    if (chosen === latest && local.term) {
+      const refreshed = (key: 'schedule' | 'calendar' | 'adjustments' | 'exams', value: unknown) =>
+        local.sync[key].status === 'ok' && (local.sync[key] !== base.sync[key] || local.term !== base.term) && value != null;
+      const previous = next.history?.[local.term];
+      const archived = { ...previous,
+        ...(refreshed('schedule', local.schoolSlots) && { schedule: { term: local.term, slots: local.schoolSlots } }),
+        ...(refreshed('calendar', local.schoolCalendar) && { calendar: local.schoolCalendar! }),
+        ...(refreshed('adjustments', local.adjustments) && { adjustments: local.adjustments }),
+        ...(refreshed('exams', local.exams) && { exams: local.exams }),
+      };
+      if (Object.keys(archived).length) next.history = { ...next.history, [local.term]: archived };
+    }
     Object.assign(next, {
       term: chosen.term, schoolSlots: chosen.schoolSlots, schoolCalendar: chosen.schoolCalendar,
       adjustments: chosen.adjustments, exams: chosen.exams,

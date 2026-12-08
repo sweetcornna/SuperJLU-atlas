@@ -69,7 +69,7 @@ export function blankState(): AppState {
     notices: [], subscriptions: [], sync: initialStatuses(), update: null,
   };
 }
-export type CoreState = AppState & { persistence: { state: 'saved' | 'pending' | 'error'; message?: string } };
+export type CoreState = AppState & { persistence: NonNullable<AppState['persistence']> };
 
 export function createState() {
   let value: CoreState = { ...blankState(), persistence: { state: 'saved' } };
@@ -89,7 +89,7 @@ type HasCas = () => Promise<boolean>;
 
 class StorageConflict extends Error {
   readonly code = 'io';
-  constructor() { super('多个实例正在写入本地存储，改动尚未保存'); }
+  constructor() { super('本地存储发生写入冲突，改动尚未安全保存'); }
 }
 
 async function retryCas<T>(attempt: () => Promise<T | null>): Promise<T> {
@@ -142,6 +142,7 @@ export interface StateArchive {
   version: 2;
   rev?: number;
   writeId?: string;
+  parentWriteId?: string;
   active: SavedState;
   inactive: [string | null, SavedState][];
   migrationOwner?: string | null;
@@ -210,6 +211,12 @@ export function createStateWriter(storage: HostBridge['store'], hasCas: HasCas, 
   const id = stateWriterId();
   const failed = (message = '改动尚未保存，将在应用暂停时重试') => report({ state: 'error', message });
   const sameRead = (a: DiskRead, b: DiskRead) => a.rev === undefined ? sameWrite(a.value, b.value) : a.rev === b.rev;
+  function overwritten(latest: DiskRead) {
+    if (latest.rev !== undefined || sameRead(committed, latest)) return false;
+    const before = asArchive(committed.value), after = asArchive(latest.value);
+    return !!before.writeId && (after.rev === undefined || after.rev <= before.rev! ||
+      after.rev === before.rev! + 1 && !!after.parentWriteId && after.parentWriteId !== before.writeId);
+  }
 
   async function load(): Promise<DiskRead> {
     if (await hasCas()) return await storage.getVersioned!(STATE_KEY) as DiskRead;
@@ -241,20 +248,28 @@ export function createStateWriter(storage: HostBridge['store'], hasCas: HasCas, 
   }
 
   function observe(): Promise<boolean> {
-    return observing ??= load().then(merge).finally(() => { observing = undefined; });
+    return observing ??= load().then(async latest => {
+      const conflict = overwritten(latest);
+      const changed = await merge(latest);
+      if (conflict) failed(new StorageConflict().message);
+      return changed;
+    }).finally(() => { observing = undefined; });
   }
 
   async function write(snapshot: StateArchive, expected: DiskRead): Promise<boolean> {
-    const next = { ...snapshot, rev: (asArchive(expected.value).rev ?? 0) + 1, writeId: id + ':' + ++sequence };
+    const previous = asArchive(expected.value);
+    const next = { ...snapshot, rev: (previous.rev ?? 0) + 1, writeId: id + ':' + ++sequence,
+      parentWriteId: previous.writeId };
     if (expected.rev !== undefined) {
       const rev = await storage.compareAndSet!(STATE_KEY, expected.rev, next);
       if (rev === null) return false;
       committed = { value: next, rev };
       return true;
     }
+    if (!sameRead(expected, await load())) throw new StorageConflict();
     await storage.set(STATE_KEY, next);
     const actual = await storage.get(STATE_KEY) as DiskState;
-    if (!sameWrite(next, actual)) throw { code: 'io', message: '本地存储写入未通过核验，请重新操作' };
+    if (!sameWrite(next, actual)) throw new StorageConflict();
     committed = { value: next };
     return true;
   }
@@ -262,7 +277,9 @@ export function createStateWriter(storage: HostBridge['store'], hasCas: HasCas, 
   function update<T extends { snapshot: StateArchive }>(build: (latest: DiskRead) => T | false): Promise<T | false> {
     return retryCas(async () => {
       const latest = await load();
+      const conflict = overwritten(latest);
       await merge(latest);
+      if (conflict) throw new StorageConflict();
       const change = build(latest);
       if (!change) return false;
       return await write(change.snapshot, latest) ? change : null;
