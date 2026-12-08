@@ -62,6 +62,11 @@ for (const name of readdirSync(join(windows, 'headless'))) {
   embed(join(windows, 'headless', name), '/__atlas/headless/' + name);
 }
 embed(join(root, 'packages/core/dist/core.iife.js'), '/__atlas/headless/core.iife.js');
+const widgetStyle = join(output, 'widget-style.js');
+const theme = readFileSync(join(ROOT, 'generated/widget-theme.json'), 'utf8');
+const widgetStrings = readFileSync(join(ROOT, 'generated/widget-strings.json'), 'utf8');
+writeFileSync(widgetStyle, `globalThis.atlasWidgetStyle = { theme: ${theme}, strings: ${widgetStrings} };\n`);
+embed(widgetStyle, '/__atlas/headless/widget-style.js');
 if (debug) {
   for (const name of readdirSync(join(windows, 'testpage'))) {
     embed(join(windows, 'testpage', name), '/__atlas/test/' + name);

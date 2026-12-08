@@ -228,6 +228,7 @@ public:
               options_.test_dir.empty() ? std::wstring(legacy_service) : root_.filename().wstring() + L".Legacy"),
           tray_storage_(root_ / L"tray", {}, options_.test_dir.empty() ? std::wstring(app_service) :
               root_.filename().wstring()),
+          reminders_(tray_storage_), tray_only_(options_.start_in_tray),
           system_dark_(system_dark()), background_(system_dark_ ? dark_background : light_background),
           link_(options_.link), worker_replies_(std::make_shared<WorkerReplies>()) {
         FILETIME start{}, exit{}, kernel{}, user{};
@@ -287,10 +288,13 @@ public:
         if (!options_.headless) {
             tray_ = std::make_unique<Tray>(window_, packaged_app());
             tray_->add();
-            if (const auto saved = tray_storage_.get(L"snapshot", true); saved.ValueType() == JsonValueType::Object)
-                tray_->publish(saved.GetObject());
-            if (const auto saved = tray_storage_.get(L"reminders", true); saved.ValueType() == JsonValueType::Array)
-                replace_notifications(saved.GetArray(), false);
+            restore_tray_record(tray_storage_, L"snapshot", [this](const auto& saved) {
+                publish_snapshot(saved.GetObject(), false);
+            });
+            restore_tray_record(tray_storage_, L"reminders", [this](const auto& saved) { reminders_.restore(saved); });
+            arm_notification();
+            if (!tray_refresh_due_) tray_refresh_due_ = utc_now();
+            arm_tray_refresh();
             SetTimer(window_, tray_timer, 15000, nullptr);
             network_token_ = NetworkInformation::NetworkStatusChanged(
                 NetworkStatusChangedEventHandler([target = window_](const auto&) {
@@ -469,7 +473,7 @@ private:
                     if (!source.starts_with(origin)) return S_OK;
                     auto path = std::wstring_view(source).substr(origin.size());
                     path = path.substr(0, path.find_first_of(L"?#"));
-                    const auto allowed = options_.headless ? path == L"__atlas/headless/index.html" :
+                    const auto allowed = options_.headless || tray_refreshing_ ? path == L"__atlas/headless/index.html" :
                         options_.test_page ? path == L"__atlas/test/index.html" : path.empty() || path == L"index.html";
                     if (!allowed) return S_OK;
                     LPWSTR raw = nullptr;
@@ -491,7 +495,7 @@ private:
                 return S_OK;
             }).Get(), &token));
         auto url = std::wstring(origin);
-        if (options_.headless) url += L"__atlas/headless/index.html";
+        if (options_.headless || tray_refreshing_) url += L"__atlas/headless/index.html";
         else if constexpr (debug_build) {
             if (options_.test_page) url += L"__atlas/test/index.html?port=" + std::to_wstring(*options_.simulator_port);
             else if (options_.simulator_port) {
@@ -510,6 +514,12 @@ private:
     }
 
     void launch_error() {
+        if (tray_refreshing_) {
+            OutputDebugStringW(L"Windows 托盘后台核心启动失败");
+            webview_starting_ = false;
+            finish_tray_refresh();
+            return;
+        }
         const auto missing = error_code_ == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) ||
                              error_code_ == HRESULT_FROM_WIN32(ERROR_PRODUCT_UNINSTALLED);
         const wchar_t* installer = L"https://go.microsoft.com/fwlink/p/?LinkId=2124703";
@@ -613,7 +623,7 @@ private:
     }
 
     void sync_visibility() {
-        if (!controller_ || options_.headless) return;
+        if (!controller_ || options_.headless || tray_refreshing_) return;
         const bool visible = IsWindowVisible(window_) && !IsIconic(window_);
         winrt::check_hresult(controller_->put_IsVisible(visible));
         if (visible == webview_visible_) return;
@@ -647,11 +657,19 @@ private:
             return;
         }
         release_requested_ = false;
+        tray_only_ = true;
         close_webview();
         ShowWindow(window_, SW_HIDE);
+        arm_tray_refresh();
     }
 
     void activate() {
+        if (tray_refreshing_) {
+            activate_after_refresh_ = true;
+            return;
+        }
+        tray_only_ = false;
+        KillTimer(window_, tray_refresh_timer);
         release_requested_ = false;
         ShowWindow(window_, IsIconic(window_) ? SW_RESTORE : SW_SHOW);
         SetForegroundWindow(window_);
@@ -688,48 +706,64 @@ private:
         if (taskbar_ready_ && badge_) set_badge(window_, *badge_);
     }
 
-    void replace_notifications(const JsonArray& values, bool persist = true) {
-        std::vector<std::pair<uint64_t, JsonObject>> next;
+    void publish_snapshot(const JsonObject& snapshot, bool persist = true) {
+        const auto next = tray_refresh_time(snapshot);
+        tray_->publish(snapshot);
+        if (persist) tray_storage_.set(L"snapshot", snapshot, true);
+        tray_refresh_due_ = next;
+        arm_tray_refresh();
+    }
+
+    void arm_at(UINT_PTR timer, uint64_t due, uint64_t now) {
+        KillTimer(window_, timer);
+        if (!due) return;
+        const auto delay = due > now ? (due - now + millis100ns - 1) / millis100ns : 0;
+        check_win(SetTimer(window_, timer, static_cast<UINT>(
+                    std::clamp<uint64_t>(delay, USER_TIMER_MINIMUM, USER_TIMER_MAXIMUM)), nullptr) != 0,
+                  L"io", L"登记托盘计时失败");
+    }
+
+    void arm_tray_refresh() {
+        if (tray_only_ && !tray_refreshing_) arm_at(tray_refresh_timer, tray_refresh_due_, utc_now());
+    }
+
+    void refresh_tray() {
         const auto now = utc_now();
-        for (const auto& value : values) {
-            const auto item = value.GetObject();
-            item.GetNamedString(L"id");
-            item.GetNamedString(L"title");
-            item.GetNamedString(L"body");
-            const auto due = notification_time(item.GetNamedString(L"at"));
-            if (due > now) next.emplace_back(due, item);
+        if (!tray_only_ || tray_refreshing_ || !tray_refresh_due_) return;
+        if (tray_refresh_due_ > now) {
+            arm_tray_refresh();
+            return;
         }
-        std::stable_sort(next.begin(), next.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-        if (persist) tray_storage_.set(L"reminders", values, true);
-        notifications_ = std::move(next);
-        arm_notification();
+        KillTimer(window_, tray_refresh_timer);
+        tray_refresh_due_ = 0;
+        tray_refreshing_ = true;
+        start_webview();
+    }
+
+    void finish_tray_refresh() {
+        close_webview();
+        tray_refreshing_ = false;
+        tray_refresh_done_ = false;
+        if (std::exchange(activate_after_refresh_, false)) activate();
+        else arm_tray_refresh();
     }
 
     void arm_notification() {
-        KillTimer(window_, notification_timer);
-        if (notifications_.empty()) return;
         const auto now = utc_now();
-        const auto due = notifications_.front().first;
-        const auto delay = due > now ? (due - now + millis100ns - 1) / millis100ns : 0;
-        check_win(SetTimer(window_, notification_timer, static_cast<UINT>(
-                    std::clamp<uint64_t>(delay, USER_TIMER_MINIMUM, USER_TIMER_MAXIMUM)), nullptr) != 0,
-                  L"io", L"登记通知失败");
+        arm_at(notification_timer, reminders_.next(now), now);
     }
 
     void send_due() {
-        const auto now = utc_now();
-        auto end = std::find_if(notifications_.begin(), notifications_.end(),
-                                [now](const auto& entry) { return entry.first > now; });
-        for (auto it = notifications_.begin(); it != end; ++it) {
+        reminders_.deliver(utc_now(), [this](const auto& item) {
             try {
-                if (tray_->available()) tray_->show(it->second);
+                return tray_->try_show(item);
             } catch (const HostError& error) {
                 OutputDebugStringW(windows_error(error).c_str());
             } catch (const winrt::hresult_error& error) {
                 OutputDebugStringW(error.message().c_str());
             }
-        }
-        notifications_.erase(notifications_.begin(), end);
+            return false;
+        });
         arm_notification();
     }
 
@@ -798,14 +832,18 @@ private:
         } else if (options_.headless) return headless_call(op, args);
         else if (op == L"file.save") return save_file(window_, args.GetObjectAt(0));
         else if (op == L"file.pick") return pick_file(window_, args.GetObjectAt(0));
-        else if (op == L"widget.publish") {
-            const auto snapshot = args.GetObjectAt(0);
-            tray_->publish(snapshot);
-            tray_storage_.set(L"snapshot", snapshot, true);
-        }
+        else if (op == L"widget.publish") publish_snapshot(args.GetObjectAt(0));
         else if (op == L"notify.permission") return str(tray_->notification_allowed() ? L"granted" : L"denied");
         else if (op == L"notify.show") tray_->show(args.GetObjectAt(0));
-        else if (op == L"notify.schedule") replace_notifications(args.GetArrayAt(0));
+        else if (op == L"notify.schedule") {
+            reminders_.replace(args.GetArrayAt(0));
+            arm_notification();
+        } else if (tray_refreshing_ && op == L"stdio.args") return object({{L"tray", boolean(true)}});
+        else if (tray_refreshing_ && op == L"tray.refresh.complete") {
+            if (arg(args, 0).ValueType() == JsonValueType::String)
+                OutputDebugStringW(args.GetStringAt(0).c_str());
+            tray_refresh_done_ = true;
+        }
         else if (op == L"ui.setBadge") {
             const auto count = args.GetNumberAt(0);
             require(count >= 0 && count <= INT_MAX && std::trunc(count) == count, L"denied", L"无效的角标数量");
@@ -861,6 +899,7 @@ private:
                         test_info_.Append(id);
                 }
                 if (op == L"http.request") {
+                    require(!tray_refreshing_, L"denied", L"托盘续排只读取本地数据");
                     const auto start = SteadyClock::now();
                     const auto request = std::wstring(args.GetObjectAt(0).Stringify());
                     const auto port = debug_build ? options_.simulator_port : std::nullopt;
@@ -896,7 +935,8 @@ private:
 
     void finish_hidden_work() {
         if (dispatching_ || pending_workers_ || !requests_.empty()) return;
-        if (release_requested_) release_to_tray();
+        if (tray_refresh_done_) finish_tray_refresh();
+        else if (release_requested_) release_to_tray();
         else if (!options_.headless && !options_.test_page && !IsWindowVisible(window_)) suspend_webview();
     }
 
@@ -1003,10 +1043,12 @@ private:
             if (wparam == tray_timer && tray_) tray_->refresh();
             if (wparam == notification_timer) send_due();
             if (wparam == clipboard_timer) expire_clipboard();
+            if (wparam == tray_refresh_timer) refresh_tray();
             return 0;
         case WM_TIMECHANGE:
             if (tray_) tray_->refresh();
             arm_notification();
+            arm_tray_refresh();
             return 0;
         case WM_MEASUREITEM:
             if (tray_ && tray_->measure(*reinterpret_cast<MEASUREITEMSTRUCT*>(lparam))) return TRUE;
@@ -1025,10 +1067,15 @@ private:
                 }
             }
             if (LOWORD(lparam) == NIN_SELECT || LOWORD(lparam) == NIN_KEYSELECT) activate();
-            if (LOWORD(lparam) == NIN_BALLOONUSERCLICK) {
-                activate();
-                link_ = tray_->take_link();
-                emit_link();
+            if (LOWORD(lparam) == NIN_BALLOONSHOW || LOWORD(lparam) == NIN_BALLOONHIDE ||
+                LOWORD(lparam) == NIN_BALLOONTIMEOUT || LOWORD(lparam) == NIN_BALLOONUSERCLICK) {
+                auto clicked = tray_->balloon_event(LOWORD(lparam));
+                if (LOWORD(lparam) == NIN_BALLOONUSERCLICK) {
+                    link_ = std::move(clicked);
+                    activate();
+                    emit_link();
+                }
+                if (LOWORD(lparam) != NIN_BALLOONSHOW) send_due();
             }
             return 0;
         case wake_requests: drain_requests(); return 0;
@@ -1061,7 +1108,10 @@ private:
             else quit(static_cast<int>(wparam));
             return 0;
         default:
-            if (message == taskbar_created_ && tray_) tray_->add();
+            if (message == taskbar_created_ && tray_) {
+                tray_->add();
+                send_due();
+            }
             if (message == taskbar_button_created_) {
                 taskbar_ready_ = true;
                 update_badge();
@@ -1112,6 +1162,12 @@ private:
     fs::path root_;
     Storage storage_;
     Storage tray_storage_;
+    ReminderPlan reminders_;
+    bool tray_only_;
+    bool tray_refreshing_ = false;
+    bool tray_refresh_done_ = false;
+    bool activate_after_refresh_ = false;
+    uint64_t tray_refresh_due_ = 0;
     HWND window_ = nullptr;
     HWND mask_ = nullptr;
     bool system_dark_;
@@ -1139,7 +1195,6 @@ private:
     std::optional<int> badge_;
     std::optional<std::wstring> stdin_reading_;
     std::optional<std::pair<uint64_t, DWORD>> clipboard_expiry_;
-    std::vector<std::pair<uint64_t, JsonObject>> notifications_;
     winrt::event_token network_token_{};
     winrt::handle window_created_;
     winrt::handle instance_;

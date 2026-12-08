@@ -106,27 +106,6 @@ std::wstring file_pattern(std::wstring_view accept) {
     return L"*" + std::wstring(accept);
 }
 
-uint64_t as_ticks(const FILETIME& time) {
-    return (uint64_t(time.dwHighDateTime) << 32) | time.dwLowDateTime;
-}
-
-uint64_t as_ticks(const SYSTEMTIME& time) {
-    FILETIME file{};
-    check_win(SystemTimeToFileTime(&time, &file), L"denied", L"日期时间无效");
-    return as_ticks(file);
-}
-
-constexpr int64_t minute = 60LL * 10'000'000;
-
-int digits(std::wstring_view s, size_t start, size_t count) {
-    int value = 0;
-    for (const auto c : s.substr(start, count)) {
-        require(c >= L'0' && c <= L'9', L"denied", L"日期时间无效");
-        value = 10 * value + c - L'0';
-    }
-    return value;
-}
-
 NOTIFYICONDATAW tray_data(HWND window) {
     NOTIFYICONDATAW data{};
     data.cbSize = sizeof(data);
@@ -363,58 +342,6 @@ void set_badge(HWND owner, int count) {
     winrt::check_hresult(result);
 }
 
-uint64_t utc_now() {
-    FILETIME now{};
-    GetSystemTimePreciseAsFileTime(&now);
-    return as_ticks(now);
-}
-
-uint64_t notification_time(std::wstring_view value) {
-    require(value.size() >= 16 && value[4] == L'-' && value[7] == L'-' &&
-            (value[10] == L'T' || value[10] == L' ') && value[13] == L':', L"denied", L"日期时间无效");
-    SYSTEMTIME time{};
-    time.wYear = static_cast<WORD>(digits(value, 0, 4));
-    time.wMonth = static_cast<WORD>(digits(value, 5, 2));
-    time.wDay = static_cast<WORD>(digits(value, 8, 2));
-    time.wHour = static_cast<WORD>(digits(value, 11, 2));
-    time.wMinute = static_cast<WORD>(digits(value, 14, 2));
-    size_t end = 16;
-    if (value.size() >= 19 && value[16] == L':') {
-        time.wSecond = static_cast<WORD>(digits(value, 17, 2));
-        end = 19;
-    }
-    if (end < value.size() && value[end] == L'.') {
-        const auto start = ++end;
-        while (end < value.size() && value[end] >= L'0' && value[end] <= L'9') ++end;
-        require(end > start, L"denied", L"日期时间无效");
-        const auto length = std::min<size_t>(3, end - start);
-        const auto fraction = digits(value, start, length);
-        time.wMilliseconds = static_cast<WORD>(fraction * (length == 3 ? 1 : length == 2 ? 10 : 100));
-    }
-    const auto suffix = value.substr(end);
-    // The shared core emits local Shanghai times without a suffix.
-    if (suffix.empty()) return as_ticks(time) - 480 * minute;
-    if (suffix == L"Z") return as_ticks(time);
-    require(suffix.size() == 6 && (suffix[0] == L'+' || suffix[0] == L'-') && suffix[3] == L':',
-            L"denied", L"日期时区无效");
-    const auto hours = digits(suffix, 1, 2);
-    const auto minutes = digits(suffix, 4, 2);
-    require(hours < 24 && minutes < 60, L"denied", L"日期时区无效");
-    const auto offset = ((hours * 60) + minutes) * minute;
-    return as_ticks(time) + (suffix[0] == L'+' ? -offset : offset);
-}
-
-std::wstring shanghai_now() {
-    const uint64_t wall = utc_now() + 480 * minute;
-    const FILETIME file{static_cast<DWORD>(wall), static_cast<DWORD>(wall >> 32)};
-    SYSTEMTIME time{};
-    FileTimeToSystemTime(&file, &time);
-    wchar_t iso[24]{};
-    swprintf_s(iso, L"%04u-%02u-%02uT%02u:%02u:%02u", time.wYear, time.wMonth, time.wDay,
-               time.wHour, time.wMinute, time.wSecond);
-    return iso;
-}
-
 Tray::Tray(HWND window, bool packaged) : window_(window), packaged_(packaged) {}
 
 Tray::~Tray() {
@@ -423,6 +350,7 @@ Tray::~Tray() {
 }
 
 void Tray::add() {
+    balloon_.closed();
     auto data = tray_data(window_);
     data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
     data.uCallbackMessage = tray_message;
@@ -433,6 +361,7 @@ void Tray::add() {
         data.uVersion = NOTIFYICON_VERSION_4;
         Shell_NotifyIconW(NIM_SETVERSION, &data);
         refresh();
+        advance_balloons();
     }
 }
 
@@ -483,6 +412,18 @@ bool Tray::notification_allowed() const {
 }
 
 void Tray::show(const JsonObject& item) {
+    require(notification_allowed(), L"io", L"Windows 通知暂不可用");
+    item.GetNamedString(L"title");
+    item.GetNamedString(L"body");
+    if (!packaged_ && balloon_.busy()) {
+        balloons_.push_back(item);
+        return;
+    }
+    require(try_show(item), L"io", L"显示 Windows 通知失败");
+}
+
+bool Tray::try_show(const JsonObject& item) {
+    if (!notification_allowed()) return false;
     const auto link = item.GetNamedString(L"deepLink", L"");
     if (packaged_) {
         XmlDocument xml;
@@ -495,15 +436,35 @@ void Tray::show(const JsonObject& item) {
         texts.Item(0).InnerText(item.GetNamedString(L"title"));
         texts.Item(1).InnerText(item.GetNamedString(L"body"));
         ToastNotificationManager::CreateToastNotifier().Show(ToastNotification(xml));
-        return;
+        return true;
     }
+    if (balloon_.busy()) return false;
     auto data = tray_data(window_);
     data.uFlags = NIF_INFO;
     data.dwInfoFlags = NIIF_INFO;
     copy_label(data.szInfoTitle, item.GetNamedString(L"title"));
     copy_label(data.szInfo, item.GetNamedString(L"body"));
-    check_win(added_ && Shell_NotifyIconW(NIM_MODIFY, &data), L"io", L"显示 Windows 通知失败");
-    deep_link_ = std::wstring_view(link).starts_with(L"superjlu://") ? std::wstring(link) : L"";
+    if (!Shell_NotifyIconW(NIM_MODIFY, &data)) return false;
+    balloon_.submitted(std::wstring_view(link).starts_with(L"superjlu://") ? std::wstring(link) : L"");
+    return true;
+}
+
+void Tray::advance_balloons() {
+    if (!balloons_.empty() && try_show(balloons_.front())) balloons_.pop_front();
+}
+
+std::wstring Tray::balloon_event(UINT message) {
+    if (message == NIN_BALLOONSHOW) balloon_.shown();
+    if (message == NIN_BALLOONUSERCLICK) {
+        auto link = balloon_.clicked();
+        advance_balloons();
+        return link;
+    }
+    if (message == NIN_BALLOONHIDE || message == NIN_BALLOONTIMEOUT) {
+        balloon_.closed();
+        advance_balloons();
+    }
+    return {};
 }
 
 void Tray::toggle_startup() {
@@ -528,9 +489,6 @@ void Tray::toggle_startup() {
         reinterpret_cast<const BYTE*>(command.c_str()), static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t)))));
 }
 
-std::wstring Tray::take_link() {
-    return std::exchange(deep_link_, {});
-}
 #include "../res/ui/tray_menu.inc"
 
 }  // namespace atlas

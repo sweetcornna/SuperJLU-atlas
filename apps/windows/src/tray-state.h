@@ -1,0 +1,58 @@
+#pragma once
+#include "storage.h"
+
+#include <functional>
+#include <set>
+
+namespace atlas {
+uint64_t utc_now();
+uint64_t notification_time(std::wstring_view value);
+std::wstring shanghai_now();
+uint64_t tray_refresh_time(const JsonObject& snapshot);
+bool restore_tray_record(Storage& cache, std::wstring_view name,
+                         const std::function<void(const IJsonValue&)>& restore);
+
+class ReminderPlan {
+public:
+    explicit ReminderPlan(Storage& cache) : cache_(cache) {}
+    void restore(const IJsonValue& saved);
+    void replace(const JsonArray& values);
+    void deliver(uint64_t now, const std::function<bool(const JsonObject&)>& send);
+    uint64_t next(uint64_t now) const;
+
+private:
+    struct Entry {
+        uint64_t due;
+        std::wstring id;
+        JsonObject item;
+    };
+
+    static std::vector<Entry> parse_plan(const JsonArray& values, const std::set<std::wstring>& delivered);
+    void save(const std::vector<Entry>& pending);
+    Storage& cache_;
+    std::vector<Entry> pending_;
+    std::set<std::wstring> delivered_;
+    uint64_t retry_at_ = 0;
+};
+
+class BalloonSlot {
+public:
+    bool busy() const { return link_.has_value(); }
+    bool submitted(std::wstring link) {
+        if (busy()) return false;
+        link_ = std::move(link);
+        return true;
+    }
+    void shown() { visible_ = busy(); }
+    void closed() { link_.reset(); visible_ = false; }
+    std::wstring clicked() {
+        auto link = visible_ ? std::move(*link_) : std::wstring{};
+        closed();
+        return link;
+    }
+
+private:
+    std::optional<std::wstring> link_;
+    bool visible_ = false;
+};
+}  // namespace atlas
