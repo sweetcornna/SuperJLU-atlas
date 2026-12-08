@@ -149,25 +149,36 @@ final class StorageTests: XCTestCase {
 
     func testIsolationReplaysRealIntentBeforeAndAfterMovingTheArchive() async throws {
         struct InjectedExit: Error {}
-        for stage in ["intent", "snapshot-invalidated", "snapshot", "isolation", "notifications"] {
+        #if os(iOS)
+        let snapshotStage = "snapshot-delete"
+        #else
+        let snapshotStage = "snapshot-invalidated"
+        #endif
+        for stage in ["intent", snapshotStage, "snapshot", "isolation", "notifications"] {
             let fixture = try IsolatedStorage()
             defer { fixture.remove() }
             let first = DiskStore(root: fixture.root, keys: fixture.keys, cleanupStep: {
                 if $0 == stage { throw InjectedExit() }
             })
             try await first.set("core_state", "old", encrypted: true)
+            _ = try await first.publishSnapshot(["v": 2, "timezone": "Asia/Shanghai", "sessions": [],
+                                                  "strings": [:], "theme": [:]], basis: 1)
             let active = first.directory.appendingPathComponent("core_state.enc")
             var ciphertext = try Data(contentsOf: active)
             ciphertext[ciphertext.count - 1] ^= 1
             try ciphertext.write(to: active, options: .atomic)
             do {
                 _ = try await first.getVersioned("core_state")
-                XCTFail("Missed isolation crash point")
+                XCTFail("Missed isolation crash point: \(stage)")
             } catch is InjectedExit {}
             let reopened = DiskStore(root: fixture.root, keys: fixture.keys)
             let result = try await reopened.getVersioned("core_state")
             XCTAssertTrue(result["value"] is NSNull, stage)
             XCTAssertEqual(result["rev"] as? Int, 1 << 32, stage)
+            #if os(iOS)
+            await reopened.maintainSnapshot()
+            #endif
+            XCTAssertNil(reopened.snapshots.read(), stage)
             let notice = try await reopened.pendingReset()
             XCTAssertEqual(notice?.reason, .corrupt, stage)
             let target = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: fixture.root, includingPropertiesForKeys: nil)

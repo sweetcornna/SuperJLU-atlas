@@ -7,9 +7,14 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         controller = PhoneController()
+        controller.maintainSnapshot()
         controller.connectNotifications()
         controller.notifications.registerBackgroundRefresh()
         return true
+    }
+
+    func applicationProtectedDataDidBecomeAvailable(_ application: UIApplication) {
+        controller?.maintainSnapshot()
     }
 
     func application(_ application: UIApplication, configurationForConnecting session: UISceneSession,

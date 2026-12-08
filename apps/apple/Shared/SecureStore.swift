@@ -83,6 +83,7 @@ private struct ArchiveCleanup: Codable {
     var notifications: [String] = []
     var coreRecord: Data?
     var emptyPlan: Data?
+    var snapshotOnly: Bool?
 }
 
 struct GenerationWatermark {
@@ -139,6 +140,11 @@ private struct DiskRecord {
 }
 
 actor DiskStore {
+    struct CleanupSequence: Equatable {
+        let id: UUID
+        let snapshotPending: Bool
+    }
+
     struct Stamp: Codable, Equatable {
         let inode: UInt64
         let seconds: Int
@@ -183,7 +189,7 @@ actor DiskStore {
         self.keys = keys
         self.recoverOnRead = recoverOnRead
         #if os(iOS)
-        self.snapshots = snapshots ?? SnapshotStore(root: root, service: keys.service)
+        self.snapshots = snapshots ?? SnapshotStore(service: keys.service)
         #else
         self.snapshots = snapshots ?? SnapshotStore(root: root)
         #endif
@@ -194,7 +200,7 @@ actor DiskStore {
     }
 
     func pendingReset() throws -> ResetNotice? {
-        guard try pendingCleanup() == nil else { return nil }
+        guard try pendingArchiveCleanup() == nil else { return nil }
         let state = try archiveState()
         guard let pending = state.pending, state.movingTo == nil else { return nil }
         // A crash can occur after core_state is committed and before the native marker is cleared.
@@ -208,7 +214,7 @@ actor DiskStore {
     }
 
     func changedNamesIfReady() throws -> [String]? {
-        guard try pendingCleanup() == nil else { return nil }
+        guard try pendingArchiveCleanup() == nil else { return nil }
         return try changedNames()
     }
 
@@ -267,7 +273,7 @@ actor DiskStore {
     func clearAll() throws {
         try withArchiveLock {
             // A new explicit reset also supersedes an interrupted forget or isolation.
-            if let intent = try? pendingCleanup(), intent.clear {
+            if let intent = try? pendingArchiveCleanup(), intent.clear {
                 try finishCleanup(intent)
                 return
             }
@@ -278,9 +284,11 @@ actor DiskStore {
         }
     }
 
-    func changeSequence() throws -> UUID? {
-        guard try pendingCleanup() == nil else { return nil }
-        return try archiveState().completedCleanup
+    func changeSequence() throws -> CleanupSequence? {
+        let intent = try pendingCleanup()
+        guard intent == nil || intent?.snapshotOnly == true,
+              let id = try archiveState().completedCleanup else { return nil }
+        return CleanupSequence(id: id, snapshotPending: intent != nil)
     }
 
     func generation() throws -> Int { try withWriteLock { try archiveState().generation } }
@@ -299,12 +307,36 @@ actor DiskStore {
     func reloadWidget(generation: Int) throws {
         try withGeneration(generation) { WidgetCenter.shared.reloadAllTimelines() }
     }
+
+    func maintainSnapshot() {
+        do {
+            try withArchiveLock {
+                if let intent = try pendingCleanup() {
+                    if intent.snapshotOnly == true { try finishSnapshotCleanup() }
+                    else {
+                        try finishCleanup(intent)
+                        if try pendingCleanup() != nil { return }
+                    }
+                } else {
+                    let generation = try archiveState().generation
+                    guard let snapshot = snapshots.read(), (snapshot.archiveGeneration ?? 0) < generation else { return }
+                    try snapshots.clear()
+                }
+                WidgetCenter.shared.reloadAllTimelines()
+            }
+        } catch {
+            logger.error("Could not maintain widget snapshot: \(error.localizedDescription, privacy: .public)")
+        }
+    }
     #endif
 
     func publishSnapshot(_ data: [String: Any], basis: Int?) throws -> Int {
         try withWriteLock {
             let generation = try archiveState().generation
             try checkBasis(basis, generation: generation)
+            #if os(iOS)
+            if try pendingCleanup()?.snapshotOnly == true { try finishSnapshotCleanup() }
+            #endif
             var snapshot = data
             snapshot["archiveGeneration"] = generation
             snapshot["basis"] = basis
@@ -537,6 +569,11 @@ actor DiskStore {
         return intent
     }
 
+    private func pendingArchiveCleanup() throws -> ArchiveCleanup? {
+        let intent = try pendingCleanup()
+        return intent?.snapshotOnly == true ? nil : intent
+    }
+
     private func validQuarantineName(_ name: String) -> Bool {
         name.hasPrefix("quarantine-") && !name.contains("/")
     }
@@ -584,6 +621,12 @@ actor DiskStore {
             try quarantineMetadata(archiveStateURL, intent)
             try cleanupStep("metadata")
         }
+        #if os(iOS)
+        if intent.coreRecord != nil {
+            try snapshots.clear()
+            try cleanupStep("snapshot")
+        }
+        #else
         try snapshots.invalidate(intent.id)
         try cleanupStep("snapshot-invalidated")
         do { try snapshots.removeInvalidated() }
@@ -592,6 +635,7 @@ actor DiskStore {
             logger.error("Could not remove invalidated snapshot: \(error.localizedDescription, privacy: .public)")
         }
         try cleanupStep("snapshot")
+        #endif
         if intent.clear {
             try removeIfPresent(directory)
             try cleanupStep("archive")
@@ -641,9 +685,33 @@ actor DiskStore {
         state.movingTo = nil
         state.completedCleanup = intent.id
         try save(state)
+        #if os(iOS)
+        if intent.coreRecord == nil {
+            // After this commit, a retry may only touch the shared snapshot.
+            var deferred = intent
+            deferred.snapshotOnly = true
+            try JSONEncoder().encode(deferred).write(to: cleanupURL, options: .atomic)
+            do { try finishSnapshotCleanup() }
+            catch let error as KeychainFailure {
+                logger.error("Deferred widget snapshot deletion: \(error.localizedDescription, privacy: .public)")
+                notify_post(changeNotification)
+            }
+            return
+        }
+        #endif
         try removeIfPresent(cleanupURL)
         notify_post(changeNotification)
     }
+
+    #if os(iOS)
+    private func finishSnapshotCleanup() throws {
+        try cleanupStep("snapshot-delete")
+        try snapshots.clear()
+        try cleanupStep("snapshot")
+        try removeIfPresent(cleanupURL)
+        notify_post(changeNotification)
+    }
+    #endif
 
     private func quarantineMetadata(_ source: URL, _ intent: ArchiveCleanup) throws {
         let folder = root.appendingPathComponent("quarantine-metadata-\(intent.id.uuidString)")
@@ -652,7 +720,7 @@ actor DiskStore {
     }
 
     private func resumeCleanup() throws {
-        if let intent = try pendingCleanup() {
+        if let intent = try pendingArchiveCleanup() {
             try finishCleanup(intent)
             return
         }
@@ -684,7 +752,7 @@ actor DiskStore {
     private func read<T>(_ body: (Bool) throws -> T) throws -> T {
         if recoverOnRead { try observeRecords() }
         while true {
-            if try pendingCleanup() != nil {
+            if try pendingArchiveCleanup() != nil {
                 guard recoverOnRead else { throw HostFailure("crypto", "Storage reset is in progress") }
                 return try withStorageLock { try body(true) }
             }
@@ -713,7 +781,8 @@ actor DiskStore {
                 #endif
                 let result = try body(false)
                 let after = try archiveState()
-                if before.generation == after.generation, before.completedCleanup == after.completedCleanup, try pendingCleanup() == nil { return result }
+                if before.generation == after.generation, before.completedCleanup == after.completedCleanup,
+                   try pendingArchiveCleanup() == nil { return result }
             } catch is KeychainRebinding {
                 return try withStorageLock { try body(true) }
             } catch let reason as StorageReset {

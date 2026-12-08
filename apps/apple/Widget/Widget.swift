@@ -15,23 +15,19 @@ struct ScheduleEntry: TimelineEntry {
 }
 
 struct ScheduleProvider: TimelineProvider {
-    private let snapshots = try? SnapshotStore.shared()
+    private let snapshots = SnapshotStore()
 
     func placeholder(in context: Context) -> ScheduleEntry {
         ScheduleEntry(date: .now, snapshot: nil)
     }
 
     func getSnapshot(in context: Context, completion: @escaping (ScheduleEntry) -> Void) {
-        guard let snapshots else { return completion(placeholder(in: context)) }
         snapshots.withAvailability { completion(ScheduleEntry(date: .now, snapshot: $0.snapshot)) }
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<ScheduleEntry>) -> Void) {
         let started = ProcessInfo.processInfo.systemUptime
         let now = Date()
-        guard let snapshots else {
-            return completion(Timeline(entries: [placeholder(in: context)], policy: .after(now.addingTimeInterval(900))))
-        }
         snapshots.withAvailability { availability in
             let snapshot = availability.snapshot
             let dates = snapshot?.timelineDates(from: now) ?? [now]

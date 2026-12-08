@@ -12,6 +12,7 @@ struct ScheduleSnapshot: Decodable {
 
     let v: Int
     let timezone: String
+    let archiveGeneration: Int?
     let archiveCleanup: String?
     let termStart: Date?
     let generatedAt: Date?
@@ -21,11 +22,15 @@ struct ScheduleSnapshot: Decodable {
     let strings: [String: String]
     let theme: [String: [String: String]]
 
-    private enum CodingKeys: String, CodingKey { case v, timezone, termStart, generatedAt, sessions, strings, theme, termBoundary, coveredThrough, archiveCleanup }
+    private enum CodingKeys: String, CodingKey {
+        case v, timezone, termStart, generatedAt, sessions, strings, theme, termBoundary, coveredThrough
+        case archiveGeneration, archiveCleanup
+    }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         v = try container.decode(Int.self, forKey: .v)
+        archiveGeneration = try container.decodeIfPresent(Int.self, forKey: .archiveGeneration)
         archiveCleanup = try container.decodeIfPresent(String.self, forKey: .archiveCleanup)
         timezone = try container.decode(String.self, forKey: .timezone)
         guard v == 2, timezone == "Asia/Shanghai" else { throw HostFailure.invalid("WidgetSnapshot v2") }

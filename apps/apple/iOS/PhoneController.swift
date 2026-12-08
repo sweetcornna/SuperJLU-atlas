@@ -86,11 +86,16 @@ final class PhoneController: UIViewController, HostUI, UIDocumentPickerDelegate 
     }
 
     func resume() {
+        maintainSnapshot()
         shell.event(["type": "resume"])
         Task {
             do { try await notifications.resumeSchedule() }
             catch { Logger(subsystem: appID, category: "reminders").info("Could not refill reminders: \(error.localizedDescription, privacy: .public)") }
         }
+    }
+
+    func maintainSnapshot() {
+        Task { await bridge.store.maintainSnapshot() }
     }
 
     func perform(_ op: String, _ args: Arguments) async throws -> Any {

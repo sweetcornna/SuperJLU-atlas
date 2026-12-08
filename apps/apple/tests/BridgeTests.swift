@@ -16,7 +16,7 @@ final class BridgeTests: XCTestCase {
         let fixture = try IsolatedStorage()
         defer { fixture.remove() }
         #if os(iOS)
-        let snapshots = SnapshotStore(root: fixture.root, service: fixture.keys.service)
+        let snapshots = SnapshotStore(service: fixture.keys.service)
         #else
         let snapshots = SnapshotStore(root: fixture.root)
         #endif
@@ -105,11 +105,11 @@ final class BridgeTests: XCTestCase {
     func testClearAllResumesAfterEveryDestructiveStep() async throws {
         let firstArchive = "quarantine-1-corrupt-first"
         let secondArchive = "quarantine-2-corrupt-second"
-        var steps = ["intent", "metadata", "snapshot-invalidated", "snapshot", "archive", firstArchive, secondArchive, "notifications"]
+        var steps = ["intent", "metadata", "snapshot", "archive", firstArchive, secondArchive, "notifications"]
         #if os(macOS)
-        steps.append("binding")
+        steps += ["snapshot-invalidated", "binding"]
         #else
-        steps.append("shared-key-marker")
+        steps += ["shared-key-marker", "snapshot-delete"]
         #endif
         let started = ContinuousClock.now
         for step in steps {
@@ -144,6 +144,9 @@ final class BridgeTests: XCTestCase {
             let after = try await reopened.getVersioned("core_state")
             XCTAssertTrue(after["value"] is NSNull, step)
             XCTAssertGreaterThan(try XCTUnwrap(after["rev"] as? Int), try XCTUnwrap(before["rev"] as? Int), step)
+            #if os(iOS)
+            await reopened.maintainSnapshot()
+            #endif
             XCTAssertNil(reopened.snapshots.read(), step)
             XCTAssertFalse(FileManager.default.fileExists(atPath: intent.path), step)
             for folder in [firstArchive, secondArchive] {
@@ -306,7 +309,7 @@ final class BridgeTests: XCTestCase {
         let fixture = try IsolatedStorage()
         defer { fixture.remove() }
         #if os(iOS)
-        let snapshots = SnapshotStore(root: fixture.root, service: fixture.keys.service)
+        let snapshots = SnapshotStore(service: fixture.keys.service)
         #else
         let snapshots = SnapshotStore(root: fixture.root)
         #endif
@@ -394,7 +397,7 @@ final class BridgeTests: XCTestCase {
         let server = try await LocalHTTP.start()
         defer { server.stop() }
         #if os(iOS)
-        let snapshots = SnapshotStore(root: fixture.root, service: fixture.keys.service)
+        let snapshots = SnapshotStore(service: fixture.keys.service)
         #else
         let snapshots = SnapshotStore(root: fixture.root)
         #endif
@@ -450,10 +453,10 @@ final class BridgeTests: XCTestCase {
         var largeSnapshot = snapshot
         largeSnapshot["strings"] = ["fixture": large]
         _ = await invoke("widget.publish", [largeSnapshot])
-        let stored = try XCTUnwrap(readIfPresent(snapshots.url))
+        let stored = try XCTUnwrap(snapshots.item.read())
         XCTAssertLessThan(stored.count, SnapshotRecord.compressionThreshold)
         XCTAssertEqual(snapshots.read()?.strings, ["fixture": large])
-        XCTAssertNil(try snapshots.legacy.read())
+        try fixture.assertItem(account: snapshots.item.account, shared: true)
         #else
         let stored = try Data(contentsOf: snapshots.url)
         #endif
@@ -462,10 +465,10 @@ final class BridgeTests: XCTestCase {
             _ = await invoke("widget.publish", [snapshot.merging(["v": version]) { _, new in new }], code: "denied")
         }
         #if os(iOS)
-        XCTAssertEqual(try readIfPresent(snapshots.url), stored)
-        try Data("LZFSE".utf8).write(to: snapshots.url)
+        XCTAssertEqual(try snapshots.item.read(), stored)
+        try snapshots.item.replace(Data("LZFSE".utf8))
         XCTAssertNil(snapshots.read())
-        try encodedJSON(snapshot.merging(["v": 99]) { _, new in new }).write(to: snapshots.url)
+        try snapshots.item.replace(encodedJSON(snapshot.merging(["v": 99]) { _, new in new }))
         XCTAssertNil(snapshots.read())
         #else
         XCTAssertEqual(try Data(contentsOf: snapshots.url), stored)
@@ -571,21 +574,102 @@ final class BridgeTests: XCTestCase {
     }
 
     #if os(iOS)
-    func testRetiredLegacyWidgetSnapshotStaysInvisible() async throws {
+    @MainActor
+    func testClearAllCompletesWhileSnapshotKeychainIsUnavailable() async throws {
+        let fixture = try IsolatedStorage()
+        defer { fixture.remove() }
+        let system = FixtureNotificationCenter()
+        let store = DiskStore(root: fixture.root, keys: fixture.keys, withdraw: system.delivery.remove, cleanupStep: {
+            if $0 == "snapshot-delete" { throw KeychainFailure(status: errSecInteractionNotAllowed) }
+        })
+        let host = AppleHost(platform: "headless", store: store)
+        try await store.set("core_state", "old", encrypted: true)
+        let before = try await store.getVersioned("core_state")
+        let basis = try XCTUnwrap(before["rev"] as? Int)
+        let snapshot: [String: Any] = ["v": 2, "timezone": "Asia/Shanghai", "sessions": [], "strings": [:], "theme": [:]]
+        _ = try await host.call("widget.publish", [snapshot, basis])
+        let quarantine = fixture.root.appendingPathComponent("quarantine-1-corrupt-old")
+        try privateDirectory(quarantine)
+        try encodedJSON(["generation": 0, "pending": ["generation": 0, "reason": "corrupt"]])
+            .write(to: fixture.root.appendingPathComponent("store-state.json"))
+        let publisher = Notifications(store: store, test: true, center: system.delivery)
+        let future = Date.now.addingTimeInterval(3600).ISO8601Format()
+        _ = try await publisher.schedule([["id": "old", "at": future, "title": "Old reminder", "body": "Fixture"]], basis: basis)
+        let identifier = try XCTUnwrap(system.requests.first?.identifier)
+        let observerStore = DiskStore(root: fixture.root, keys: fixture.keys)
+        let observer = AppleHost(platform: "test", store: observerStore)
+        let archiveChanged = expectation(description: "The archive commits while snapshot deletion is pending")
+        let snapshotChanged = expectation(description: "The snapshot deletion completion notifies the observer")
+        var observedPhases = Set<Bool>()
+        observer.event = { payload in
+            guard (payload["names"] as? [String])?.contains("core_state") == true,
+                  let sequence = try await observerStore.changeSequence(),
+                  observedPhases.insert(sequence.snapshotPending).inserted else { return }
+            if sequence.snapshotPending { archiveChanged.fulfill() }
+            else { snapshotChanged.fulfill() }
+        }
+
+        let start = ContinuousClock.now
+        let cleared = await host.reply(["id": 1, "op": "store.clearAll", "args": []])
+        XCTAssertEqual(cleared["ok"] as? Bool, true, "\(cleared)")
+        print("iOS clearAll with unavailable snapshot Keychain: \(start.duration(to: .now))")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.directory.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: quarantine.path))
+        XCTAssertEqual(store.snapshots.read()?.archiveGeneration, 0)
+        let intent = fixture.root.appendingPathComponent("store-cleanup.json")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: intent.path))
+        let notice = try await store.pendingReset()
+        XCTAssertNil(notice)
+        XCTAssertTrue(system.requests.isEmpty)
+        XCTAssertTrue(system.removed.contains(identifier))
+        await fulfillment(of: [archiveChanged], timeout: 5)
+
+        let empty = try await store.getVersioned("core_state")
+        XCTAssertTrue(empty["value"] is NSNull)
+        let revision = try XCTUnwrap(empty["rev"] as? Int)
+        XCTAssertGreaterThan(revision, basis)
+        let stale = try await store.compareAndSet("core_state", basis, "stale")
+        XCTAssertNil(stale)
+        let fresh = try await store.compareAndSet("core_state", revision, "fresh")
+        XCTAssertEqual(fresh, revision + 1)
+        let pending = try await store.changeSequence()
+        XCTAssertEqual(pending?.snapshotPending, true)
+
+        let reopened = DiskStore(root: fixture.root, keys: fixture.keys)
+        await reopened.maintainSnapshot()
+        XCTAssertNil(reopened.snapshots.read())
+        XCTAssertFalse(FileManager.default.fileExists(atPath: intent.path))
+        await fulfillment(of: [snapshotChanged], timeout: 5)
+        let finished = try await reopened.changeSequence()
+        XCTAssertEqual(finished?.id, pending?.id)
+        XCTAssertEqual(finished?.snapshotPending, false)
+        let after = try await reopened.getVersioned("core_state")
+        XCTAssertEqual(after["value"] as? String, "fresh")
+        XCTAssertEqual(after["rev"] as? Int, fresh)
+    }
+
+    func testAppRemovesSnapshotFromOlderArchiveGeneration() async throws {
         let fixture = try IsolatedStorage()
         defer { fixture.remove() }
         let disk = DiskStore(root: fixture.root, keys: fixture.keys)
         let snapshots = disk.snapshots
         let old: [String: Any] = ["v": 2, "timezone": "Asia/Shanghai", "sessions": [], "strings": [:], "theme": [:]]
-        try snapshots.legacy.add(encodedJSON(old))
-        XCTAssertNotNil(snapshots.read())
+        _ = try await disk.publishSnapshot(old, basis: nil)
+        let stored = try XCTUnwrap(snapshots.item.read())
+        XCTAssertEqual(snapshots.read()?.archiveGeneration, 0)
         try await disk.clearAll()
+        try snapshots.item.replace(stored)
+        await disk.maintainSnapshot()
         XCTAssertNil(snapshots.read())
-        // An old Keychain copy can still exist until maintenance runs.
-        XCTAssertNotNil(try snapshots.legacy.read())
-        snapshots.retireLegacySnapshot()
-        XCTAssertNil(try snapshots.legacy.read())
-        _ = try SnapshotStore.shared()
+
+        // Snapshots from before generation tagging are treated as generation zero.
+        try snapshots.item.replace(encodedJSON(old))
+        XCTAssertNotNil(snapshots.read())
+        await disk.maintainSnapshot()
+        XCTAssertNil(snapshots.read())
+        _ = try await disk.publishSnapshot(old, basis: nil)
+        await disk.maintainSnapshot()
+        XCTAssertEqual(snapshots.read()?.archiveGeneration, 1)
     }
 
     func testSnapshotRecordRoundTripsAcrossCompressionThreshold() throws {

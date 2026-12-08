@@ -28,7 +28,7 @@ final class AppleHost {
     private var directoryObservers: [URL: (inode: ino_t, source: DispatchSourceFileSystemObject)] = [:]
     private var canReceiveReset = false
     private var deliveredReset: ResetNotice?
-    private var observedCleanup: UUID?
+    private var observedCleanup: DiskStore.CleanupSequence?
     #if os(macOS)
     private let legacy: LegacyStore
     #endif
@@ -123,7 +123,7 @@ final class AppleHost {
         let service = profile == appID ? appID : appID + "." + profile
         #if os(iOS)
         let keys = Keychain(service: service)
-        let snapshots = test ? SnapshotStore(root: root, service: service) : try? SnapshotStore.shared()
+        let snapshots = SnapshotStore(service: test ? service : SnapshotStore.widgetService)
         #else
         let executables = bundle.executableURL.map {
             [$0, bundle.bundleURL.appendingPathComponent("Contents/Helpers/superjlu")]
@@ -167,12 +167,7 @@ final class AppleHost {
         }
         if op == "ui.ready", platform != "headless" {
             reconcileReminders()
-            Task {
-                await store.maintain()
-                #if os(iOS)
-                store.snapshots.retireLegacySnapshot()
-                #endif
-            }
+            Task { await store.maintain() }
         }
         if op.hasPrefix("store.") || op == "ui.ready" { try await deliverReset() }
         return result
