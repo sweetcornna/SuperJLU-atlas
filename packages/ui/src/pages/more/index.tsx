@@ -220,7 +220,7 @@ function ImportForm({ close }: { close(): void }) {
       const r = await ctx.app.schedule.importOverlay(t);
       if (r.applied && !r.issues.length) {
         close();
-        toast(`已导入 ${r.applied} 项课表修改`, { kind: 'ok', action: { label: '撤销', run: () => void ctx.app.schedule.overlay({ op: 'undo' }).then(() => toast('已撤销这次导入'), fail) } });
+        toast(`已导入 ${r.applied} 项课表修改`, { kind: 'ok', key: 'overlay-undo', action: { label: '撤销', run: () => void ctx.app.schedule.overlay({ op: 'undo' }).then(() => toast('已撤销这次导入'), fail) } });
         return;
       }
       setResult(r);

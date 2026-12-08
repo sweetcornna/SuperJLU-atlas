@@ -41,6 +41,26 @@ test('UI8-1 课表：提交新修改时替换旧提示与撤销按钮，撤销�
   await clean(diag, ctx);
 });
 
+test('UI8-1（导入）更多页导入课表修改后马上到课表改一项：屏上只剩新提示，撤销只还原新修改', async () => {
+  const { page, ctx, diag } = await open(browser, srv.url, { platform: 'macos' });
+  await page.locator('[data-tab="more"]').first().click();
+  await page.waitForSelector('.account-card');
+  await page.getByRole('button', { name: /导入课表修改/ }).click();
+  await page.locator('#import-text').fill(JSON.stringify({ ops: [{ id: 'a2', op: 'add', course: { name: '讨论课', teacher: '', location: '图书馆', weekday: 6, start: 3, end: 4, weeks: [9] } }] }));
+  await page.getByRole('button', { name: '导入 1 项' }).click();
+  await live(page).filter({ hasText: '已导入 1 项课表修改' }).waitFor();
+  await page.locator('[data-tab="schedule"]').first().click();
+  await page.locator('.course', { hasText: '操作系统' }).first().click();
+  await page.getByRole('button', { name: '本周不上' }).click();
+  // 修复前：新提示排在导入提示后面，屏上的「撤销」是导入那条，点下去还原的却是这次「本周不上」
+  await live(page).filter({ hasText: '「操作系统」已标记为不上' }).waitFor({ timeout: 2000 });
+  assert.equal(await page.getByRole('button', { name: '撤销', exact: true }).count(), 1, '导入的撤销按钮被新提示替换');
+  assert.equal(await live(page).filter({ hasText: '已导入' }).count(), 0);
+  await page.getByRole('button', { name: '撤销', exact: true }).click();
+  await page.locator('.course', { hasText: '操作系统' }).first().waitFor();
+  await clean(diag, ctx);
+});
+
 // ---------------- UI8-2 ----------------
 async function loginSaved(page) {
   // 已保存密码的账号：密码留空 → 微信验证码 → 完成登录
