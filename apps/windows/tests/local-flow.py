@@ -76,6 +76,9 @@ def generate_legacy():
 
 def read_record(file, key, name):
     data = file.read_bytes()
+    if data.startswith(b"SJW1"):
+        name += ":" + base64.b64encode(data[:17]).decode("ascii")
+        data = data[17:]
     assert data.startswith(b"JLUT1"), file
     return json.loads(AESGCM(key).decrypt(data[5:17], data[17:], f"jlu-toolkit:{name}".encode()))
 
@@ -188,6 +191,7 @@ def run(exe, base, backend):
         now = datetime.now(timezone(timedelta(hours=8)))
         stale["generatedAt"] = (now - timedelta(days=2 if mode == "term" else 15)).isoformat()
         stale["termBoundary"] = str(now.date()) if mode == "term" else None
+        stale["coveredThrough"] = str(now.date() - timedelta(days=1)) if mode == "coverage" else None
         write_record(snapshots, key, "snapshot", stale)
         if mode == "damaged":
             data = bytearray(snapshots.read_bytes())

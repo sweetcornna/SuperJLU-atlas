@@ -28,7 +28,7 @@
   const host = {
     info: () => call('info'),
     http: scope('http', ['request']),
-    store: scope('store', ['get', 'set', 'delete', 'list']),
+    store: scope('store', ['get', 'set', 'delete', 'list', 'getVersioned', 'compareAndSet']),
     prefs: scope('prefs', ['get', 'set']),
     legacy: scope('legacy', ['list', 'read']),
     image: scope('image', ['decodeGray']),
@@ -44,10 +44,12 @@
   globalThis.host = host;
 
   async function run() {
-    const { argv, tray } = await call('stdio.args');
+    const { argv, tray, csvEnv } = await call('stdio.args');
     const factory = globalThis.SuperJLUCore?.createSuperJLU ?? globalThis.SuperJLU?.createSuperJLU;
     if (!factory) throw new Error('Atlas 核心尚未打包（core.iife.js）');
-    const core = await factory(host, tray ? { widgetStyle: globalThis.atlasWidgetStyle } : undefined);
+    const readFile = path => call('stdio.readFile', path);
+    const core = await factory(host, tray ? { widgetStyle: globalThis.atlasWidgetStyle } :
+      argv[0] === 'mcp' ? { mcpFiles: { getEnv: name => csvEnv[name], readFile } } : undefined);
     if (tray) {
       try {
         await core.init();
@@ -66,6 +68,17 @@
       const status = await core.cli.run(argv, {
         out: value => write('stdio.out', value),
         err: value => write('stdio.err', value),
+        async readFile(path) {
+          if (path !== '-') return readFile(path);
+          const lines = [];
+          for (;;) {
+            const line = await call('stdio.read', false);
+            if (line === null) break;
+            lines.push(line);
+          }
+          return new TextEncoder().encode(lines.join('\n')).toBase64();
+        },
+        writeFile: (path, value) => call('stdio.writeFile', path, value),
         async prompt(question, secret) {
           await writes;
           await call('stdio.err', question);

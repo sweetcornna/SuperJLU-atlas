@@ -19,8 +19,10 @@ export function runLocalFlow(app: SuperJLU, mode: string) {
       const state = app.state.get();
       const subscriptions = state.subscriptions.map(sub => sub.keyword);
       if (mode === 'key-missing' || mode === 'corrupt') {
-        app.state.subscribe(current => {
-          if (current.storageReset?.reason === mode) {
+        const unlisten = app.state.subscribe((current, previous) => {
+          if (current.storageReset?.reason === mode &&
+              previous.persistence.state === 'pending' && current.persistence.state === 'saved') {
+            unlisten();
             call('test.complete', { ok: !current.account && !current.slots.length, results: current.storageReset });
           }
         });
