@@ -1,0 +1,37 @@
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import test from 'node:test';
+import type { Route } from '../../src/internal.ts';
+import { createNetworkModule } from '../../src/network/index.ts';
+import { decodeBase64, encodeBase64 } from '../../src/network/public-http.ts';
+import { fakeHost, now } from './fake.ts';
+
+const fc = createRequire(import.meta.url)('fast-check') as typeof import('fast-check');
+test('Base64 与 Node 字节编解码一致', () => {
+  fc.assert(fc.property(fc.uint8Array({ maxLength: 10_000 }), bytes => {
+    const encoded = Buffer.from(bytes).toString('base64');
+    assert.equal(encodeBase64(bytes), encoded);
+    assert.deepEqual(decodeBase64(encoded), bytes);
+  }), { numRuns: 400 });
+});
+
+test('连接检测直连、匿名且只读，CAS 跳转不携带 Cookie', async () => {
+  const requests: string[] = [];
+  let route: Route = 'direct';
+  const host = fakeHost(async r => {
+    assert.equal(r.method, 'GET');
+    assert.equal(r.body, undefined);
+    assert.deepEqual(r.headers, []);
+    requests.push(r.url);
+    const name = new URL(r.url).hostname;
+    if (name === 'oa.jlu.edu.cn') throw { code: 'timeout', message: 'mock' };
+    return { status: name === 'iedu.jlu.edu.cn' ? 302 : 200, url: r.url, body: '',
+      headers: name === 'iedu.jlu.edu.cn' ? [['location', 'https://cas.jlu.edu.cn/tpass/login'], ['set-cookie', 'A=mock']] : [] };
+  });
+  const net = createNetworkModule({ host, clock: { now }, async setRoute(value) { route = value; } });
+  await net.setRoute('webvpn');
+  const { items } = await net.check();
+  assert.equal(route, 'webvpn');
+  assert.equal(requests.filter(u => u.includes('cas.jlu.edu.cn')).length, 2);
+  assert.deepEqual(items.map(i => i.ok), [true, true, false, true]);
+});
