@@ -4,11 +4,11 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const platforms = [
-  ['macOS', ['.dmg'], 'MACOS_STATUS'],
-  ['Windows x64', ['.exe', '.msix'], 'WINDOWS_STATUS'],
-  ['Linux x64', ['.deb', '.rpm', '.AppImage', '.flatpak'], null],
-  ['Android', ['.apk'], 'ANDROID_STATUS'],
-  ['iOS', ['-iOS.ipa', '-iOS.xcarchive.zip'], 'IOS_STATUS'],
+  ['macOS', [/\.dmg$/], 'MACOS_STATUS'],
+  ['Windows x64', [/\.exe$/, /\.msix$/], 'WINDOWS_STATUS'],
+  ['Linux x64', [/\.deb$/, /\.rpm$/, /\.AppImage$/, /\.flatpak$/], null],
+  ['Android', [/\.apk$/], 'ANDROID_STATUS'],
+  ['iOS', [/-iOS\.(ipa|xcarchive\.zip)$/], 'IOS_STATUS'],
 ];
 
 export async function writeRelease(directory, notes, env) {
@@ -21,20 +21,15 @@ export async function writeRelease(directory, notes, env) {
   const checksums = [];
 
   for (const [platform, formats, statusKey] of platforms) {
-    const ios = platform === 'iOS';
-    const extensions = ios ? [files.some((file) => file.endsWith(formats[0])) ? formats[0] : formats[1]] : formats;
-    if (ios && files.filter((file) => formats.some((format) => file.endsWith(format))).length !== 1) {
-      throw new Error('iOS 必须有且只有一个 IPA 或未签名归档');
-    }
-    for (const extension of extensions) {
-      const matches = files.filter((file) => file.endsWith(extension));
-      if (matches.length !== 1) throw new Error(`${platform} 必须有且只有一个 ${extension} 产物`);
+    for (const format of formats) {
+      const matches = files.filter((file) => format.test(file));
+      if (matches.length !== 1) throw new Error(`${platform} 必须有且只有一个匹配 ${format} 的产物`);
       const [file] = matches;
       const bytes = await readFile(join(directory, file));
       const digest = createHash('sha256').update(bytes).digest('hex');
       const status = statusKey ? env[statusKey] : '请核对 SHA-256';
-      const asset = ios && !dryRun
-        ? `${file}（${extension === '-iOS.ipa' ? 'TestFlight · Public Beta' : '构建归档'}）`
+      const asset = platform === 'iOS' && !dryRun
+        ? `${file}（${file.endsWith('.ipa') ? 'TestFlight · Public Beta' : '构建归档'}）`
         : download(file);
       checksums.push(`${digest}  ${file}`);
       rows.push(`| ${platform} | ${asset} | ${bytes.length} | \`${digest}\` | ${status} |`);

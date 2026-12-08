@@ -5,7 +5,8 @@ out="$1"
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends \
   meson ninja-build libgtk-4-dev libwebkitgtk-6.0-dev libsoup-3.0-dev libsecret-1-dev \
-  libjson-glib-dev libgnutls28-dev glib-networking desktop-file-utils appstream rpm squashfs-tools +  librsvg2-common flatpak flatpak-builder
+  libjson-glib-dev libgnutls28-dev glib-networking desktop-file-utils appstream rpm squashfs-tools \
+  librsvg2-common flatpak flatpak-builder
 meson setup build-linux-release apps/linux --prefix=/usr
 meson compile -C build-linux-release
 desktop-file-validate apps/linux/data/*.desktop

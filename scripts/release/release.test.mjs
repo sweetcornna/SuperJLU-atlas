@@ -1,6 +1,6 @@
 import { deepStrictEqual, match, ok, strictEqual } from 'node:assert/strict';
 import { createHash, generateKeyPairSync, verify } from 'node:crypto';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -59,10 +59,11 @@ test('release assets have a checksum and a download row for each file', async ()
     const files = ['mac.dmg', 'win.exe', 'win.msix', 'linux.deb', 'linux.rpm', 'linux.AppImage', 'linux.flatpak', 'android.apk', 'SuperJLU-iOS.ipa'];
     await Promise.all(files.map((name) => writeFile(join(directory, name), name)));
     const notes = join(directory, 'notes.md');
-    await writeRelease(directory, notes, {
+    const env = {
       GITHUB_REPOSITORY: 'atlas/repo', GITHUB_REF_NAME: 'v2.0.0',
       IOS_STATUS: 'TestFlight', MACOS_STATUS: '公证', WINDOWS_STATUS: '未签名，请核对 sha256', ANDROID_STATUS: '签名',
-    });
+    };
+    await writeRelease(directory, notes, env);
     const checksums = await readFile(join(directory, 'SHA256SUMS'), 'utf8');
     const markdown = await readFile(notes, 'utf8');
     for (const file of files) {
@@ -76,6 +77,11 @@ test('release assets have a checksum and a download row for each file', async ()
     match(markdown, /TestFlight · Public Beta/);
     match(markdown, /SmartScreen/);
     match(markdown, /https:\/\/github\.com\/Runa-Asahi\/SuperJLU/);
+
+    await rename(join(directory, 'SuperJLU-iOS.ipa'), join(directory, 'SuperJLU-iOS.xcarchive.zip'));
+    await writeRelease(directory, notes, { ...env, DRY_RUN: 'true', IOS_STATUS: '未签名' });
+    match(await readFile(notes, 'utf8'), /\[SuperJLU-iOS\.xcarchive\.zip\]\(\.\/SuperJLU-iOS\.xcarchive\.zip\)/);
+    match(await readFile(join(directory, 'SHA256SUMS'), 'utf8'), /  SuperJLU-iOS\.xcarchive\.zip\n/);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
