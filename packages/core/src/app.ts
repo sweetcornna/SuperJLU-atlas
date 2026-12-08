@@ -307,9 +307,9 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
         return { ...saved.sync, ...Object.fromEntries(requested.map(key => [key, { status: 'stale', at }])) } as AppState['sync'];
       }
       const record = { ...saved, sync: { ...saved.sync } };
-      const currentTerm = (slots && 'value' in slots ? slots.value.term : '') ||
+      const currentTerm = (slots && 'value' in slots ? slots.value.term : '') || record.term ||
         (dates && 'value' in dates ? dates.value.termId : '') ||
-        (adjustments && 'value' in adjustments ? adjustments.value.term : '') || record.term;
+        (adjustments && 'value' in adjustments ? adjustments.value.term : '');
       if (record.term !== currentTerm) {
         setTerm(record, currentTerm);
         record.schoolSlots = [];
@@ -323,14 +323,17 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
         if ('error' in response) {
           record.sync[key] = { status: 'error', at, error: errorFor(response.error) };
           session = expiredSession(session, response.error, at);
-        } else record.sync[key] = { status: 'ok', at };
+        } else {
+          const actual = 'termId' in response.value ? response.value.termId : response.value.term;
+          record.sync[key] = { status: actual === currentTerm ? 'ok' : 'stale', at };
+        }
       }
       if (slots && 'value' in slots) {
         record.schoolSlots = slots.value.slots;
         if (currentTerm && termOverlay(record.overlay, '').length) record.overlay = readOverlay(JSON.stringify(record.overlay), currentTerm);
       }
-      if (dates && 'value' in dates) record.schoolCalendar = dates.value;
-      if (adjustments && 'value' in adjustments) record.adjustments = adjustments.value;
+      if (dates && 'value' in dates && dates.value.termId === currentTerm) record.schoolCalendar = dates.value;
+      if (adjustments && 'value' in adjustments && adjustments.value.term === currentTerm) record.adjustments = adjustments.value;
       const changes = { ...scheduleState(record), sync: record.sync, session,
         completion: renderCompletion(record.completion, record.plan, record.schoolGrades, record.schoolSlots) };
       const writing = commit(record, changes);
@@ -459,7 +462,9 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
       const next = profiles.get(username);
       profiles.delete(username);
       profiles.set(previous, saved);
-      saved = next ?? blankSaved({ ...saved.prefs, cohort: null, defaultScheme: 'comprehensive' });
+      const prefs = { ...saved.prefs, cohort: next?.prefs.cohort ?? null,
+        defaultScheme: next?.prefs.defaultScheme ?? 'comprehensive', gpaRule: next?.prefs.gpaRule ?? saved.prefs.gpaRule };
+      saved = next ? { ...next, prefs } : blankSaved(prefs);
     }
     if (migrationOwner === null && previous === null && !profiles.has(null)) migrationOwner = username;
     saved = { ...saved, account: username === null ? null : saved.account ?? { username, studentId: accountId(username) } };

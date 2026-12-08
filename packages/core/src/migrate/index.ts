@@ -234,7 +234,7 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
       if (channels.length) state.prefs.noticeChannels = [...new Set(channels)];
     }),
     dataJson('oa_subscriptions', row => {
-      state.subscriptions = arrayRows(row.rules).flatMap(rule => {
+      const introduced = arrayRows(row.rules).flatMap(rule => {
         if (stringList(rule.depts).length) {
           report.notes?.push(`带单位筛选的旧通知订阅 ${s(rule.id)} 保留在旧文件中。`);
           return [];
@@ -244,6 +244,9 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
           createdAt: s(rule.created) || at,
         }));
       });
+      const subscriptions = new Map(introduced.map(item => [item.id, item]));
+      for (const item of state.subscriptions) subscriptions.set(item.id, item);
+      state.subscriptions = [...subscriptions.values()];
     }),
     ...['oa_notices', 'college_news'].map(key => dataJson(key, async row => {
       if (key === 'oa_notices' && importLegacyOa) await importLegacyOa(row as LegacyOaFile);
@@ -264,7 +267,7 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
   if (schemeKeys || schemeRules) {
     const imported = restoreSchemes(schemeKeys as Parameters<typeof restoreSchemes>[0], schemeRules as Parameters<typeof restoreSchemes>[1]);
     const schemes = new Map(state.schemes.map(scheme => [scheme.id, scheme]));
-    for (const scheme of imported) if (!schemes.has(scheme.id) || !current?.schemes.some(item => item.id === scheme.id) && schemeRules?.[scheme.id]) schemes.set(scheme.id, scheme);
+    for (const scheme of imported) if (!schemes.has(scheme.id)) schemes.set(scheme.id, scheme);
     state.schemes = [...schemes.values()];
   }
   report.skipped = all.filter(path => !checked.has(path));

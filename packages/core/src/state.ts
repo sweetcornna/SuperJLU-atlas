@@ -95,7 +95,7 @@ export interface StateArchive {
 
 export function normalizeSaved(record: SavedState, at: string): SavedState {
   const { termStart, ...rest } = record;
-  return { ...blankSaved(), ...rest, prefs: { ...defaultPrefs(), ...record.prefs },
+  return { ...blankSaved(), ...rest, term: record.term || record.schoolCalendar?.termId || '', prefs: { ...defaultPrefs(), ...record.prefs },
     termStarts: { ...(termStart ? { [record.term || record.schoolCalendar?.termId || '']: termStart } : {}), ...record.termStarts },
     sync: restoreStatuses(record.sync, at) };
 }

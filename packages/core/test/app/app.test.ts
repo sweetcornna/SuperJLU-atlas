@@ -265,3 +265,50 @@ test('REV3-9：周日跨午夜课次可在周一查询并导出正确的结束�
   await app.widgets.publish();
   assert.equal(record.widgets.at(-1)?.sessions[0]?.end, '2026-09-14T00:30:00');
 });
+
+test('REV3-4：新学期课表失败时保留上次一致的离线课表', async () => {
+  const { host } = makeHost();
+  const school = makeSchool();
+  const emap = school.client.emap.bind(school.client);
+  school.client.emap = async (app, path, form) => {
+    if (path.endsWith('/cxxszhxqkb.do') && form?.XNXQDM === '2026-2027-2') throw new Error('本学期课表暂不可用');
+    return emap(app, path, form);
+  };
+  const app = createSuperJLU(host, { client: school.client });
+  await app.sync.all();
+  school.responses.dqxnxq = [{ DM: '2026-2027-2' }];
+  school.responses.cxxljc = [{ XQKSRQ: '2027-03-01', ZZC: 20 }];
+  const result = await app.sync.all();
+  assert.deepEqual([result.schedule.status, result.calendar.status, result.adjustments.status], ['error', 'stale', 'stale']);
+  assert.equal(app.state.get().calendar?.termId, '2026-2027-1');
+  assert.equal(app.schedule.week(1)[0]?.date, '2026-09-07');
+});
+
+test('REV3-18：超过 iOS 待排上限的第 65 条可在应用恢复后登记', async () => {
+  const { host, values, emit, record } = makeHost();
+  let date = new Date('2026-09-06T23:00:00Z');
+  const schoolSlots = Array.from({ length: 70 }, (_, i) => slotFrom({
+    ...personalSlot, name: '课程' + i, source: 'school', weekday: i < 64 ? 1 : 2,
+    periods: i < 64 ? [1, 1] : [2, 2],
+  }));
+  values.set('core_state', { ...blankSaved(), term: 'T', termStart: '2026-09-07',
+    prefs: { ...blankSaved().prefs, classReminderMinutes: 15 }, schoolSlots });
+  const info = host.info;
+  host.info = async () => ({ ...await info(), platform: 'ios' });
+  const schedule = host.notify.schedule;
+  const continued = Promise.withResolvers<void>();
+  host.notify.schedule = async list => {
+    await schedule(list.slice(0, 64));
+    if (list[0]?.title === '课程64') continued.resolve();
+  };
+  const app = createSuperJLU(host, { now: () => date });
+  await app.init();
+  await app.widgets.publish();
+  assert.equal(record.notifications.at(-1)?.length, 64);
+  assert.ok(record.notifications.at(-1)?.every(item => item.title !== '课程64'));
+  date = new Date('2026-09-07T01:00:00Z');
+  assert.ok(record.notifications.at(-1)?.every(item => item.title !== '课程64'));
+  emit({ type: 'resume' });
+  await continued.promise;
+  assert.equal(record.notifications.at(-1)?.[0]?.title, '课程64');
+});
