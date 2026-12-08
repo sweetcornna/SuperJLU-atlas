@@ -1,5 +1,6 @@
 #include "host.h"
 #include <glib/gstdio.h>
+#include <stdio.h>
 #include <string.h>
 
 static void increment(void)
@@ -7,7 +8,7 @@ static void increment(void)
     g_autoptr(JsonNode) name = json_from_string("[\"interleaved\"]", NULL);
     g_autoptr(JsonNode) args = json_from_string("[\"interleaved\",0,0]", NULL);
     gboolean checked = FALSE;
-    const char *reset = NULL;
+    StorageReset reset = {0};
     for (guint i = 0; i < 20;) {
         g_autoptr(GError) error = NULL;
         g_autoptr(JsonNode) result = storage_run("store.getVersioned", node_array(name), &checked, &reset, &error);
@@ -26,18 +27,33 @@ static void increment(void)
 
 int main(int argc, char **argv)
 {
+    if (argc == 4) {
+        gboolean checked = FALSE;
+        StorageReset reset = {0};
+        g_autoptr(GError) error = NULL;
+        g_autoptr(JsonNode) args = json_from_string(argv[3], NULL);
+        g_autoptr(JsonNode) value = storage_run(argv[2], node_array(args), &checked, &reset, &error);
+        JsonObject *reply = json_object_new();
+        json_object_set_string_member(reply, "reset", reset.pending ? reset.reason : NULL);
+        json_object_set_string_member(reply, "error", error ? error->message : NULL);
+        json_object_set_member(reply, "value", value ? g_steal_pointer(&value) : json_node_new(JSON_NODE_NULL));
+        g_autoptr(JsonNode) node = json_object_node(reply);
+        g_autofree char *json = json_to_string(node, FALSE);
+        puts(json);
+        return 0;
+    }
     if (argc > 1 && g_str_equal(argv[1], "--increment")) {
         increment();
         return 0;
     }
     if (argc > 1 && g_str_equal(argv[1], "--read-old-atlas")) {
         gboolean checked = FALSE;
-        const char *reset = NULL;
+        StorageReset reset = {0};
         g_autoptr(GError) error = NULL;
         g_autoptr(JsonNode) args = json_from_string("[\"old-atlas\",1,\"committed\"]", NULL);
         g_autoptr(JsonNode) read = storage_run("store.getVersioned", node_array(args), &checked, &reset, &error);
         g_assert_no_error(error);
-        g_assert_null(reset);
+        g_assert_null(reset.reason);
         g_assert_cmpint(node_int(member(node_object(read), "rev")), ==, 1);
         g_assert_cmpstr(node_string(member(node_object(read), "value")), ==, "previous");
         g_autoptr(JsonNode) rev = storage_run("store.compareAndSet", node_array(args), &checked, &reset, &error);
@@ -54,7 +70,7 @@ int main(int argc, char **argv)
     g_autoptr(JsonNode) node = json_from_string("[\"example\",42]", NULL);
     g_autoptr(GError) error = NULL;
     gboolean checked = FALSE;
-    const char *reset = NULL;
+    StorageReset reset = {0};
     g_autoptr(JsonNode) result = storage_run("store.set", node_array(node), &checked, &reset, &error);
     g_assert_null(result);
     g_assert_error(error, HOST_ERROR, CRYPTO);

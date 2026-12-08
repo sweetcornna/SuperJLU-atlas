@@ -188,6 +188,8 @@ jobs:
           node-version: '26'
           cache: npm
       - name: Build deb, rpm, AppImage and Flatpak
+        env:
+          RELEASE_VERSION: ${{ needs.version.outputs.version }}
         run: |
           time bash scripts/release/build-linux.sh dist/linux
           wc -c dist/linux/*
@@ -198,7 +200,7 @@ jobs:
           if-no-files-found: error
 
   assemble:
-    needs: [macos, ios, android, windows, linux]
+    needs: [version, macos, ios, android, windows, linux]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -210,6 +212,13 @@ jobs:
           pattern: atlas-package-*
           path: dist/release
           merge-multiple: true
+      - name: Verify Linux package versions
+        env:
+          RELEASE_VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends rpm flatpak ostree
+          bash scripts/release/build-linux.sh --verify dist/release "$RELEASE_VERSION"
       - name: Generate download notes and verify every package
         env:
           MACOS_STATUS: ${{ needs.macos.outputs.status }}

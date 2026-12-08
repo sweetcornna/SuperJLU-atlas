@@ -3,7 +3,7 @@
 
 int main(int argc, char **argv)
 {
-    Host host = {.started = g_get_monotonic_time()};
+    Host host = {.started = g_get_monotonic_time(), .seen_storage_generation = -1};
     if (argc == 2 && g_str_equal(argv[1], "--sandbox-help"))
         return desktop_sandbox_help();
 #if APP_DEBUG

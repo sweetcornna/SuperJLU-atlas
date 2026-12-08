@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import http.server
 import gzip
+import os
 from pathlib import Path
 import signal
 import sys
@@ -40,6 +41,18 @@ class HTTP(http.server.BaseHTTPRequestHandler):
         elif self.path.startswith('/gzip/'):
             size = int(self.path.rsplit('/', 1)[1])
             self.send(200, [('Content-Encoding', 'gzip')], gzip.compress(b'x' * size))
+        elif self.path in ('/fs-update', '/fs-clean'):
+            store = Path(os.environ['XDG_CONFIG_HOME']) / 'superjlu-atlas/store'
+            if self.path == '/fs-update':
+                pending = store / '.filesystem.tmp'
+                pending.write_bytes(b'test-only file, never opened by the bridge')
+                pending.rename(store / 'filesystem.enc')
+            else:
+                (store / 'filesystem.enc').unlink()
+            self.send(200, [])
+        elif self.path == '/portal-case':
+            case = root / 'portal-case'
+            self.send(200, [], case.read_bytes() if case.exists() else b'')
         elif self.path == '/tray':
             owner, item = (root / 'tray.txt').read_text().split()
             value = bus.call_sync(owner, item, 'org.freedesktop.DBus.Properties', 'Get',
@@ -83,6 +96,10 @@ interfaces = '''<node>
 <arg type="a{sv}" direction="in"/></method>
 <method name="RemoveNotification"><arg type="s" direction="in"/><arg type="s" direction="in"/></method>
 </interface>
+<interface name="org.freedesktop.impl.portal.PermissionStore">
+<method name="Lookup"><arg type="s" direction="in"/><arg type="s" direction="in"/>
+<arg type="a{sas}" direction="out"/><arg type="v" direction="out"/></method>
+</interface>
 <interface name="org.freedesktop.portal.Notification">
 <property name="version" type="u" access="read"/>
 <method name="AddNotification"><arg type="s" direction="in"/><arg type="a{sv}" direction="in"/></method>
@@ -123,7 +140,16 @@ def invoke(connection, sender, path, interface, method, args, invocation):
             invocation.return_value(None)
             return False
         GLib.timeout_add(1200, finish_register)
+    elif interface == 'org.freedesktop.impl.portal.PermissionStore':
+        assert args.unpack() == ('notifications', 'notification')
+        permission = (root / 'portal-case').read_text()
+        entries = {} if permission in ('unknown', 'rejected') else {'io.github.sweetcornna.SuperJLU': [permission]}
+        invocation.return_value(GLib.Variant('(a{sas}v)', (entries, GLib.Variant('y', 0))))
     elif method in ('AddNotification', 'RemoveNotification'):
+        case = root / 'portal-case'
+        if method == 'AddNotification' and case.exists() and case.read_text() in ('no', 'rejected'):
+            invocation.return_dbus_error('org.freedesktop.portal.Error.NotAllowed', 'Notifications disabled')
+            return
         with (root / 'notifications.txt').open('a') as log:
             key = args[0] if interface == 'org.freedesktop.portal.Notification' else args[1]
             log.write(f'{method} {key}\n')
@@ -167,6 +193,8 @@ def prop(*args):
 for iface in Gio.DBusNodeInfo.new_for_xml(interfaces).interfaces:
     if iface.name == 'org.kde.StatusNotifierWatcher':
         name, path = iface.name, '/StatusNotifierWatcher'
+    elif iface.name == 'org.freedesktop.impl.portal.PermissionStore':
+        name, path = iface.name, '/org/freedesktop/impl/portal/PermissionStore'
     elif iface.name == 'org.gtk.Notifications':
         name, path = iface.name, '/org/gtk/Notifications'
     else:

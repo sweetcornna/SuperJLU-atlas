@@ -53,6 +53,19 @@ const snapshot = { v: 2, generatedAt: new Date().toISOString(), timezone: 'Asia/
   sessions: [{ start: new Date(Date.now() + 60_000).toISOString(), end: new Date(Date.now() + 120_000).toISOString(), title: '示例课表', place: '教室',
     periods: [1, 2], color: '#ab5e46', week: 1 }], exams: [], theme: { light: {}, dark: {} }, strings: {} };
 
+const portalCase = atob((await request('/portal-case')).body);
+if (portalCase) {
+  await test('R5L-9 · portal permission and delivery', async () => {
+    equal(await host.notify.permission(true), { no: 'denied', unknown: 'default', yes: 'granted', rejected: 'default' }[portalCase]);
+    const show = host.notify.show({ id: 'portal-test', title: '测试门户通知', body: '' });
+    if (portalCase === 'no' || portalCase === 'rejected') {
+      await rejects(show, 'denied');
+      equal(await host.notify.permission(false), 'denied');
+    } else await show;
+  });
+  await webkit.messageHandlers.superjlu.postMessage({ id: 0, op: 'test.report',
+    args: ['R5L-9 ' + results.textContent] });
+}
 await test('L8 · first info waits for desktop capability probes', async () => {
   equal(config.platform, 'linux');
   equal(config.debug, true);
@@ -63,6 +76,11 @@ await test('L8 · first info waits for desktop capability probes', async () => {
   for (const cap of ['widgets', 'haptics', 'share', 'background-sync']) equal(capabilities.includes(cap), false);
 });
 await test('ui.setChrome', () => host.ui.setChrome({ colorScheme: config.colorScheme, background: '#262624' }));
+await host.store.get('early-reset');
+const earlyReset = events.find(event => event.type === 'storageReset');
+await webkit.messageHandlers.superjlu.postMessage({ id: 0, op: 'test.report',
+  args: ['R5L-3 before first read reply: ' + (earlyReset?.reason ?? 'none')] });
+if (earlyReset) await new Promise(() => {});
 await test('ui.ready', () => host.ui.ready());
 await test('v1.3 · store-cas revisions survive deletion and reject stale writers', async () => {
   equal(capabilities.includes('store-cas'), true);
@@ -151,6 +169,23 @@ await test('store.set', async () => {
   const get = host.store.get('cross');
   await set;
   equal(await get, { text: 'C → Python', n: 12 });
+});
+await test('R5L-7 · CAS null is a tombstone with a revision', async () => {
+  await host.store.set('cas-null', 1);
+  equal(await host.store.compareAndSet('cas-null', 1, null), 2);
+  equal(await host.store.getVersioned('cas-null'), { value: null, rev: 2 });
+  equal((await host.store.list()).includes('cas-null'), false);
+});
+await test('S7 · filesystem replacement emits storeChanged without D-Bus', async () => {
+  const before = events.length;
+  await request('/fs-update');
+  try {
+    const changed = () => events.slice(before).some(event => event.type === 'storeChanged' && event.names.includes('filesystem'));
+    for (let i = 0; i < 40 && !changed(); i++) await pause(25);
+    equal(changed(), true);
+  } finally {
+    await request('/fs-clean');
+  }
 });
 await test('store.list', async () => equal(await host.store.list(), ['cross']));
 await test('store.delete', async () => {
@@ -251,6 +286,21 @@ await test('v1.3 · coveredThrough distinguishes an expired snapshot from an emp
   await host.widget.publish({ ...snapshot, termStart: '2000-01-01', coveredThrough: '2000-01-02', sessions: [] });
   try {
     equal(decodeURIComponent(escape(atob((await request('/tray')).body))).includes('打开 SuperJLU 更新课表'), true);
+  } finally {
+    await host.widget.publish(snapshot);
+  }
+});
+await test('R5L-8 · null and missing coverage show an update prompt', async () => {
+  const { coveredThrough, ...base } = snapshot;
+  const empty = { ...base, termStart: '2026-01-01', sessions: [] };
+  const tooltip = async () => decodeURIComponent(escape(atob((await request('/tray')).body)));
+  try {
+    for (const unknown of [empty, { ...empty, coveredThrough: null }]) {
+      await host.widget.publish(unknown);
+      equal((await tooltip()).includes('打开 SuperJLU 更新课表'), true);
+    }
+    await host.widget.publish({ ...snapshot, coveredThrough: null });
+    equal((await tooltip()).includes('示例课表'), true);
   } finally {
     await host.widget.publish(snapshot);
   }

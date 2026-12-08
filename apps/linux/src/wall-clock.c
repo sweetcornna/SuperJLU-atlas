@@ -87,23 +87,18 @@ gint64 wall_clock_coverage_end(const char *covered_through)
     return expires ? g_date_time_to_unix_usec(expires) : 0;
 }
 
-gint64 wall_clock_refresh(gint64 now, const char *generated_at, const char *term_boundary,
+gint64 wall_clock_refresh(gint64 now, const char *term_boundary,
                           const char *covered_through)
 {
     g_autoptr(GTimeZone) zone = g_time_zone_new_identifier("Asia/Shanghai");
     g_autoptr(GDateTime) utc = g_date_time_new_from_unix_utc(now / G_USEC_PER_SEC);
     g_autoptr(GDateTime) local = g_date_time_to_timezone(utc, zone);
-    g_autoptr(GDateTime) generated = generated_at ? g_date_time_new_from_iso8601(generated_at, zone) : NULL;
-    g_autoptr(GDateTime) generated_local = generated ? g_date_time_to_timezone(generated, zone) : NULL;
     g_autoptr(GDateTime) today = midnight(local, zone);
-    g_autoptr(GDateTime) start = midnight(generated_local ? generated_local : local, zone);
-    /* Older snapshots lacked an explicit date and covered 14 calendar days. */
-    g_autoptr(GDateTime) renewal = g_date_time_add_days(start, 13);
     g_autoptr(GDateTime) tomorrow = g_date_time_add_days(today, 1);
-    gint64 refresh = MAX(g_date_time_to_unix_usec(tomorrow), g_date_time_to_unix_usec(renewal));
+    gint64 refresh = g_date_time_to_unix_usec(tomorrow);
     gint64 expires = wall_clock_coverage_end(covered_through);
-    if (expires)
-        refresh = expires > now ? expires : g_date_time_to_unix_usec(tomorrow);
+    if (expires > now)
+        refresh = expires;
     g_autoptr(GDateTime) date = shanghai_date(term_boundary, zone);
     gint64 boundary = date ? g_date_time_to_unix_usec(date) : 0;
     if (boundary > now)

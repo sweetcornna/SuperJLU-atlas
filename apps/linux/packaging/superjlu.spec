@@ -25,3 +25,4 @@ cp -a "%{stage_dir}/." "%{buildroot}/"
 /usr/share/applications/io.github.sweetcornna.SuperJLU.desktop
 /usr/share/metainfo/io.github.sweetcornna.SuperJLU.metainfo.xml
 /usr/share/icons/hicolor/256x256/apps/io.github.sweetcornna.SuperJLU.png
+/usr/share/superjlu/version

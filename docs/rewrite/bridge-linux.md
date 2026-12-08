@@ -14,13 +14,13 @@ if (!response.ok) throw Object.assign(new Error(response.error.message), respons
 - `id` 由调用者产生，回复原样带回。建议使用单调递增整数。
 - `op` 使用 `info` 或 `host.ts` 里的点分方法名。`args` 是方法的参数数组，无参传 `[]`，例如 `http.request` 的 `args` 为 `[request]`，`notify.schedule` 为 `[notifications]`。
 - 成功回复为 `{id, ok: true, result}`，空值和 `void` 用 `null`。失败回复为 `{id, ok: false, error: {code, message}}`。字节字段使用标准 base64。
-- `host.on` 在 `window` 上监听 `superjlu:host-event`，取事件的 `detail`。原生发送窗口、网络、主题、深链和存储事件。`ui.ready` 前缓存事件。网络、主题和窗口活动状态只保留最新值，深链和存储重置事件按序保留。
+- `host.on` 在 `window` 上监听 `superjlu:host-event`，取事件的 `detail`。原生发送窗口、网络、主题、深链和存储事件。首次 `store.getVersioned`、`store.get` 或 `store.list` 的回复携带待处理的 `storageReset`。WebView 桥先派发事件，再兑现读档 Promise。其他启动事件进入队列。网络、主题和窗口活动状态只保留最新值，深链按序保留。
 - `ui.ready` 隐藏原生遮罩并输出 `SuperJLU ui.ready N.NNN ms`。启动失败页绘制后，由前端调用 `ui.failed(code, reason?)` 撤下同一遮罩。日志只记录约定的失败阶段和短错误码。原生深浅色优先读 Settings portal，也监听 GNOME 的 `org.gnome.desktop.interface`。`ui.setChrome` 负责页面偏好覆盖。
 - `file.save`、`file.pick` 走 `GtkFileDialog`。取消分别返回 `"cancelled"`、`null`。`open.url` 将 HTTP(S) 链接交给系统默认浏览器。
 - CSP 拦截外部嵌入内容。对到达原生导航策略的请求，HTTP(S) 外链交给 `GtkUriLauncher`，其他外部协议被忽略。右键菜单保留文本复制及编辑区的剪切、粘贴和全选。重载或 Web 进程终止后，启动遮罩和事件队列由新页面的 `ui.ready` 接管。
 - `clipboard.write` 的 `sensitive` 会添加可被剪贴板管理器识别的提示。`expireSeconds` 到期时只清理自己的内容，提示是否被采纳取决于桌面环境。
-- 读取首份 `info` 前等待通知名称和托盘注册的首轮 D-Bus 探测。通知服务可用时公开 `notifications` 和 `schedule-notifications`。在有会话总线的桌面上，宿主可以提前接收提醒计划。服务出现或退出后触发 `resume`。核心重新读取能力，Linux 前端适配器刷新「更多」中的能力入口。`notify.permission` 反映当前服务状态。计划整体替换并返回实际登记数量与最晚提醒时间。
-- `widget.publish` 校验版本 `2`。StatusNotifierItem 显示正在上或下一节课，跨日课程显示日期。课前提醒、上课起止和跨日续排共享一个 `CLOCK_REALTIME` 计时器。覆盖日期按北京时间计算，包含 `coveredThrough` 当天。到次日零点或未来的 `termBoundary` 时通知核心刷新，先到的日期生效。覆盖过期时托盘显示「打开 SuperJLU 更新课表」。老快照省略覆盖日期时沿用原来的 14 天续排口径。
+- 读取首份 `info` 前等待通知名称和托盘注册的首轮 D-Bus 探测。通知服务可用时公开 `notifications` 和 `schedule-notifications`。在有会话总线的桌面上，宿主可以提前接收提醒计划。原生通知服务出现或退出后触发 `resume`。核心重新读取能力，Linux 前端适配器刷新「更多」中的能力入口。原生包的 `notify.permission` 反映桌面通知服务状态。Flatpak 查询通知门户的版本和通知权限表；得到明确的 `yes` 或 `no` 时返回相应权限。权限不可查时返回 `default`。投递通过门户方法返回结果，明确拒绝反馈给调用方。旧版门户可能先应答再静默丢弃，收到回执只表示门户收到了请求。计划整体替换并返回实际登记数量与最晚提醒时间。[通知权限表](https://github.com/flatpak/xdg-desktop-portal/wiki/The-Permission-Store#the-notifications-table) · [通知门户接口](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Notification.html)
+- `widget.publish` 校验版本 `2`。StatusNotifierItem 显示正在上或下一节课，跨日课程显示日期。课前提醒、上课起止和跨日续排共享一个 `CLOCK_REALTIME` 计时器。覆盖日期按北京时间计算，包含 `coveredThrough` 当天。到覆盖到期的零点或未来的 `termBoundary` 时通知核心刷新，先到的日期生效。覆盖过期、为 `null` 或缺省时，托盘显示「打开 SuperJLU 更新课表」。已知课次仍然显示。无覆盖日期时次日零点请求核心刷新。
 - 关闭窗口后应用驻留，提醒随应用运行。通过托盘、桌面启动器或 `Ctrl+,` 打开“后台设置”。原生包默认关闭登录时启动。开启后，通过 XDG autostart 启动隐藏窗口，恢复本地数据和课前提醒。AppImage 自动启动使用开启设置时的包路径。Flatpak 的后台权限由桌面管理。
 - 托盘退出与 `Ctrl+Q` 先发 `pause`，等页面完成存储操作，包括 CAS 所需的读取和提交，再撤回已送达的通知。待发送的提醒保存在应用进程里。`ui.haptic`、`ui.setBadge`、`back.handled` 返回 `unsupported`。
 
@@ -28,13 +28,21 @@ if (!response.ok) throw Object.assign(new Error(response.error.message), respons
 
 libsoup 会话没有 CookieJar 或缓存，禁用自动重定向。同一主机允许六条连接，会话允许十六条。原生用交给 libsoup 的同一个解析结果校验 `HOST_ALLOWLIST`。响应按解压后的字节流读取，超过 `maxBytes` 时返回 `io`。省略时上限为 24 MiB。头名转小写，重复项分开返回并保留同名项的次序。`image.decodeGray` 在工作线程处理 PNG 和 JPEG，解码前限制为 4,194,304 像素。默认输出灰度，`rgb-lt-50` 按原始 RGB 三通道判定阈值。[libsoup 3.4.4 源码](https://github.com/GNOME/libsoup/blob/3.4.4/libsoup/soup-message-headers.c)
 
-v1 的 Python keyring 默认 Secret Service 后端按 `service` 和 `username` 查询默认钥匙串，创建时附加 `application=Python keyring library`。GNOME Keyring 实测，v1 条目的 `xdg:schema` 是 `org.freedesktop.Secret.Generic`，Atlas 条目是 `io.github.sweetcornna.SuperJLU.Storage`。libsecret 的 `SECRET_SCHEMA_DONT_MATCH_NAME` 让两个条目都按 `service` 和 `username` 匹配。v1 密钥用 `jlu-toolkit/storage-key`，Atlas 用 `superjlu-atlas/storage-key`。两者的 Secret 值都是 32 字节随机密钥的 base64。工作线程负责密钥操作。使用加密存储需要可解锁的 Secret Service，缺少服务或默认钥匙串时，错误消息会提示如何恢复。[Python SecretService 后端](https://github.com/jaraco/keyring/blob/v25.7.0/keyring/backends/SecretService.py)
+v1 的 Python keyring 默认 Secret Service 后端按 `service` 和 `username` 查询默认钥匙串，创建时附加 `application=Python keyring library`。GNOME Keyring 实测，v1 条目的 `xdg:schema` 是 `org.freedesktop.Secret.Generic`，Atlas 条目是 `io.github.sweetcornna.SuperJLU.Storage`。libsecret 的 `SECRET_SCHEMA_DONT_MATCH_NAME` 让两个条目都按 `service` 和 `username` 匹配。v1 密钥用 `jlu-toolkit/storage-key`。旧 Atlas 密钥用 `superjlu-atlas/storage-key`。新 Atlas 条目带独立 `profile` 属性和 `storage-key-<档案标识>` 用户名。Secret 值是 32 字节随机密钥的 base64。工作线程负责密钥操作。使用加密存储需要可解锁的 Secret Service，缺少服务或默认钥匙串时，错误消息会提示如何恢复。[Python SecretService 后端](https://github.com/jaraco/keyring/blob/v25.7.0/keyring/backends/SecretService.py)
 
 GnuTLS 已随 WebKitGTK 使用，提供随机数和 AES-256-GCM。存储为 `JLUT1`、12 字节 nonce、密文、16 字节 tag。AAD 为 `jlu-toolkit:` 加记录名。旧版导入从 `$XDG_CONFIG_HOME/jlu-toolkit` 读取，默认 `~/.config/jlu-toolkit`，`.enc` 的 AAD 取文件名去掉后缀。迁移入口只读。配置中的旧版根目录可以是符号链接，根目录下按目录描述符读取，拒绝子路径中的符号链接和越界路径。GTK 与独立 CLI 使用同一 Atlas 数据目录与钥匙条目。
 
-GTK、CLI 和 MCP 共用 Atlas 目录下的 `.store-lock`，每次操作用 `flock` 串行化，锁在操作结束后释放。`store-cas` 的修订号和 JSON 放在同一个经认证的密文中，原子替换单个文件。删除保存无 JSON 的记录以保留修订号。旧 Atlas 文件从修订号 1 继续写入。提交后在同一 D-Bus 会话通知使用同一配置目录的其他进程，事件仅携带记录名。CLI 和 MCP 可以与 GUI 同时运行。
+GTK、CLI 和 MCP 共用 Atlas 目录下的 `.store-lock`。写操作持独占锁，读取和枚举持共享锁。空档案和旧档案的第一次读取可以没有锁文件。读完发现写方已创建锁时，在共享锁下重读。记录的序号和 JSON 经同一密文认证并原子替换。`store.delete` 和 CAS 写入 `null` 均保存无 JSON 的删除记录。读旧版 JSON `null` 也按删除记录处理。旧 Atlas 的无序号文件从序号 1 继续写入。
 
-有旧密文时，首次访问存储会查找密钥并检查记录。确认密钥缺失或现有密文损坏后，将原存储目录移到同目录的 `store-reset-<原因>-<唯一编号>`，随后使用空存储。宿主发出一次 `storageReset`，GUI 在 `ui.ready` 后派发给核心，提示由共享界面显示。密钥服务或默认钥匙串不可用时，界面显示启动失败，保留原目录。
+## 跨端存储和课表原则
+
+1. **S1**　只有在档案绑定的钥匙串中反复查无密钥，或密文认证标签校验失败时，才隔离旧档。Linux 按档案标识搜索全部集合。确认密钥缺失还需要原集合存在、创建时间相符且已解锁。服务不可用、集合变化、锁定和 IPC 失败经过有限退避后报 `crypto`，原目录保留。缺少绑定的旧档案无法确认密钥丢失时，提示恢复钥匙串。损坏的文件头和 JSON 报读取错误。
+2. **S2**　包装密钥始终保留。迁移到其他位置时，先用新位置的密钥验证现有密文，再考虑删除旧条目。Linux 首次写入旧 Atlas 档案时，先用旧条目验证现有记录，再创建带档案标识的独立条目并保存绑定。创建使用追加语义，旧条目继续保留。
+3. **S3**　隔离后旧 CAS 修订号全部失效。Linux 将档案代次放在存储目录外的 `.store-profile`，公开修订号由 13 位代次和 40 位序号组成，总长度在 JavaScript 安全整数范围内。代次 0 保持旧档常用的序号。新代次内不存在的键以该代次的序号 0 参与 CAS。
+4. **S4**　重置理由和目标目录先落盘，再移动旧密文到同目录下的 `store-reset-<原因>-<唯一编号>`。在移动或启动中途退出，下次打开继续完成。核心首次读档返回前收到重置事件。GUI 就绪后的确认或核心持久化的关闭提示动作会清除待提示状态。
+5. **S5**　隔离档案保留 30 天，在 GUI 就绪或下次写入核心档案时清理。用户忘记账号或显式清空档案时一并清理。Linux 在核心档案写入忘记账号变更或显式删除 `core_state` 时清理。
+6. **S6**　`coveredThrough` 缺省或为 `null` 时显示「打开 SuperJLU 更新课表」。已知的个人课程仍显示。只有已确认当天覆盖时，才可以显示当天无课。
+7. **S7**　接收方监视记录所在目录及其父目录，识别单条记录的原子替换、整档替换和隔离。Linux 的 `storeChanged` 携带相关记录名，GUI、CLI 和 MCP 共用同一机制。
 
 ## 构建与运行
 
@@ -47,7 +55,7 @@ apps/linux/tests/run.sh build-linux/superjlu /tmp/superjlu-linux-results
 
 构建需要 Node 24 或更新版本和 GdkPixbuf 的 SVG 构建加载器（Ubuntu 包 `librsvg2-common`）。首次构建及依赖锁文件变动后执行 `npm ci`。Meson 在各自的构建目录生成 UI 和独立 CLI 的 IIFE 资源。Linux 适配器为托盘提供小组件快照，并为调试版传递模拟器地址。构建日志报告 UI 的 Brotli 体积。图标在构建时转换为 PNG，运行期使用已有的 GdkPixbuf。
 
-`superjlu mcp` 使用换行分隔的 JSON-RPC，持续读取 stdin 以便转发取消通知。stdin 结束后等待已接收的结果，再退出。外壳把请求直接交给 `core.mcp.handle`。空档案首次读取仍会由原生存储创建 `.store-lock`。其他参数进入普通 CLI。无界面宿主使用 JavaScriptCore 和 GLib 定时器，交互输入 EOF 返回 130。CLI 能读取本地 CSV 文件或 `-` 标准输入，并以 UTF-8 写出 CSV 和 ICS。MCP 在启动处理器时读取 `JLU_SCHEDULE_CSV`、`JLU_GRADES_CSV` 和 `JLU_EXAMS_CSV` 指定的文件。登录和同步等持久化操作需要会话总线和已解锁的 Secret Service。
+`superjlu mcp` 使用换行分隔的 JSON-RPC，持续读取 stdin 以便转发取消通知。stdin 结束后等待已接收的结果，再退出。外壳把请求直接交给 `core.mcp.handle`。MCP 只读打开已有锁文件。空档案读取不会创建目录、锁文件或密钥。其他参数进入普通 CLI。无界面宿主使用 JavaScriptCore 和 GLib 定时器，交互输入 EOF 返回 130。CLI 能读取本地 CSV 文件或 `-` 标准输入，并以 UTF-8 写出 CSV 和 ICS。MCP 在启动处理器时读取 `JLU_SCHEDULE_CSV`、`JLU_GRADES_CSV` 和 `JLU_EXAMS_CSV` 指定的文件。登录和同步等持久化操作需要会话总线和已解锁的 Secret Service。
 
 ```sh
 apps/linux/tests/run.sh build-linux/superjlu /tmp/superjlu-online online
@@ -89,6 +97,8 @@ flatpak install --user linux-packages/SuperJLU-*.flatpak
 flatpak run --user io.github.sweetcornna.SuperJLU --version
 ```
 
+发布流程将标签版本通过 `-Drelease_version` 传给原生 Meson 构建和 Flatpak SDK 构建。四种包的文件名和包内 `share/superjlu/version` 使用完整版本。deb 和 RPM 的版本字段用原生的 `~` 表示预发布。汇总时用包管理器和解包工具核对这四种产物。
+
 ## 第四轮测量
 
 4090x2，Ubuntu 24.04，WebKitGTK 2.52.6，Xvfb 软件渲染。用 deb 安装 AppArmor 配置，系统的非特权用户命名空间限制保持启用。WebKit 内容进程有独立的 PID 命名空间，并启用 seccomp。界面验收在仅有回环接口的网络命名空间内完成，模拟器直连延迟为每请求 30 ms。
@@ -103,3 +113,18 @@ flatpak run --user io.github.sweetcornna.SuperJLU --version
 | 稳态内存 | 353,518 KiB PSS | 登录同步后走完七页，等待 2 秒，累加应用及子进程的 `smaps_rollup`。 |
 
 五轮各有 40–41 个回环请求，模拟器未记录未匹配路由。浅色和深色各七张截图。原生桥的交错计数测试完成 40 次提交，值和修订号都为 40。实际界面另用五个 CLI 并发添加订阅，同时从 GUI 更改主题，五条订阅在运行中的 GUI 可见。先启动的 MCP 保持运行，GUI 登录后同一 MCP 可以读取成绩。
+
+## 第五轮测量
+
+4090x2，Ubuntu 24.04，WebKitGTK 2.52.6，Xvfb 软件渲染。测试在仅有回环接口的网络命名空间内运行。Meson 6 项、默认桥接、在线、五轮 GUI 验收及 MCP 只读均通过。
+
+| 项目 | 五次中位数 |
+|---|---:|
+| 正式原生构建冷启动至 `ui.ready` | 481.273 ms |
+| 调试界面两步登录 | 578 ms |
+| 调试界面全量同步 | 567 ms |
+| 七页切换一轮 | 365.156 ms |
+| 托盘更新 | 0.224 ms |
+| GUI 稳态进程树 PSS | 354,555 KiB |
+
+测试标签为 `v2.0.1-rc.1`。deb 535,030 B、RPM 551,992 B、AppImage 1,485,304 B、Flatpak 561,744 B。汇总校验通过，四个包的 SHA-256 均匹配。Flatpak 图形启动实测一次，719.580 ms 到达 `ui.ready`。

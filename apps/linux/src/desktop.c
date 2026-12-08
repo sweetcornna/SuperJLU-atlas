@@ -11,6 +11,8 @@
 #define PORTAL "org.freedesktop.portal.Desktop"
 #define PORTAL_PATH "/org/freedesktop/portal/desktop"
 #define SETTINGS "org.freedesktop.portal.Settings"
+#define NOTIFICATION "org.freedesktop.portal.Notification"
+#define PERMISSION_STORE "org.freedesktop.impl.portal.PermissionStore"
 #define APPEARANCE "org.freedesktop.appearance"
 #define CHANNEL "superjlu"
 #define BRIDGE_WORLD "superjlu-native"
@@ -57,11 +59,13 @@ struct Desktop {
     GQueue info_requests;
     GdkContentProvider *clipboard_content;
     GCancellable *portal_cancel;
-    guint portal_sub, notifications_watch, gtk_notifications_watch, clipboard_timer, storage_watch_id;
+    guint portal_sub, notifications_watch, gtk_notifications_watch, clipboard_timer;
+    StorageWatch *storage_watch;
     gint64 tray_change, refresh_at;
     guint portal_scheme;
     guint probes;
     gboolean notifications, gtk_notifications, tray_capability, ready, core_ready;
+    gboolean flatpak, portal_notifications, portal_denied;
     gboolean ui_dark, user_chrome;
     gboolean quitting;
 };
@@ -191,10 +195,10 @@ static void portal_changed(GDBusConnection *bus G_GNUC_UNUSED, const char *sende
 
 static gboolean notifications_available(Desktop *desktop)
 {
-    return desktop->notifications || desktop->gtk_notifications || g_getenv("FLATPAK_ID") != NULL;
+    return desktop->flatpak ? desktop->portal_notifications : desktop->notifications || desktop->gtk_notifications;
 }
 
-enum { PROBE_GTK = 1, PROBE_FREEDESKTOP = 2, PROBE_TRAY = 4, PROBE_ALL = 7 };
+enum { PROBE_GTK = 1, PROBE_FREEDESKTOP = 2, PROBE_TRAY = 4, PROBE_PORTAL = 8, PROBE_ALL = 15 };
 typedef struct { HostReply reply; gpointer data; } InfoRequest;
 
 gboolean desktop_defer_info(Desktop *desktop, HostReply reply, gpointer data)
@@ -251,22 +255,122 @@ static void notify_gone(GDBusConnection *connection G_GNUC_UNUSED, const char *n
     notification_status(data, name, FALSE);
 }
 
-static void show_notification(Desktop *desktop, JsonObject *spec)
+typedef struct {
+    Desktop *desktop;
+    GCancellable *cancel;
+    HostReply reply;
+    gpointer data;
+    char *id;
+    GVariant *payload;
+} PortalNotice;
+
+static void portal_notice_free(PortalNotice *call)
+{
+    g_object_unref(call->cancel);
+    g_free(call->id);
+    g_clear_pointer(&call->payload, g_variant_unref);
+    g_free(call);
+}
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(PortalNotice, portal_notice_free)
+
+static void portal_delivery(GObject *source, GAsyncResult *result, gpointer data)
+{
+    g_autoptr(PortalNotice) call = data;
+    g_autoptr(GError) error = NULL;
+    g_autoptr(GVariant) response = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), result, &error);
+    if (g_cancellable_is_cancelled(call->cancel))
+        return;
+    if (response) {
+        call->desktop->portal_denied = FALSE;
+        g_hash_table_add(call->desktop->sent, g_steal_pointer(&call->id));
+        if (call->reply)
+            call->reply(NULL, NULL, call->data);
+    } else {
+        g_autofree char *name = g_dbus_error_get_remote_error(error);
+        gboolean denied = g_strcmp0(name, "org.freedesktop.portal.Error.NotAllowed") == 0 ||
+            g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_ACCESS_DENIED);
+        call->desktop->portal_denied = denied;
+        if (call->reply)
+            host_fail(call->reply, call->data, denied ? DENIED : IO, error->message);
+    }
+}
+
+static void portal_permission_result(GObject *source, GAsyncResult *result, gpointer data)
+{
+    g_autoptr(PortalNotice) call = data;
+    g_autoptr(GVariant) response = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), result, NULL);
+    if (g_cancellable_is_cancelled(call->cancel))
+        return;
+    g_autoptr(GVariant) entries = response ? g_variant_get_child_value(response, 0) : NULL;
+    g_autoptr(GVariant) app = entries ? g_variant_lookup_value(entries, APP_ID, G_VARIANT_TYPE_STRING_ARRAY) : NULL;
+    g_autoptr(GVariant) entry = app && g_variant_n_children(app) == 1 ? g_variant_get_child_value(app, 0) : NULL;
+    const char *policy = entry ? g_variant_get_string(entry, NULL) : NULL;
+    gboolean allowed = g_strcmp0(policy, "yes") == 0;
+    gboolean denied = g_strcmp0(policy, "no") == 0;
+    if (!call->id) {
+        reply_string(call->reply, call->data, allowed ? "granted" :
+            denied || call->desktop->portal_denied ? "denied" : "default");
+    } else if (denied) {
+        if (call->reply)
+            host_fail(call->reply, call->data, DENIED, "通知已被系统禁用");
+    } else {
+        PortalNotice *delivery = g_steal_pointer(&call);
+        g_dbus_connection_call(delivery->desktop->bus, PORTAL, PORTAL_PATH, NOTIFICATION, "AddNotification",
+            g_variant_new("(s@a{sv})", delivery->id, g_steal_pointer(&delivery->payload)), G_VARIANT_TYPE_UNIT,
+            G_DBUS_CALL_FLAGS_NONE, 3000, delivery->cancel, portal_delivery, delivery);
+    }
+}
+
+static void portal_notification(Desktop *desktop, const char *id, GVariant *payload, HostReply reply, gpointer data)
+{
+    PortalNotice *call = g_new0(PortalNotice, 1);
+    *call = (PortalNotice){desktop, g_object_ref(desktop->portal_cancel), reply, data,
+        g_strdup(id), payload ? g_variant_ref_sink(payload) : NULL};
+    g_dbus_connection_call(desktop->bus, PERMISSION_STORE, "/org/freedesktop/impl/portal/PermissionStore",
+        PERMISSION_STORE, "Lookup", g_variant_new("(ss)", "notifications", "notification"),
+        G_VARIANT_TYPE("(a{sas}v)"), G_DBUS_CALL_FLAGS_NONE, 1500, call->cancel, portal_permission_result, call);
+}
+
+static void portal_notification_probe(GObject *source, GAsyncResult *result, gpointer data)
+{
+    g_autofree PortalRead *probe = data;
+    g_autoptr(GCancellable) cancel = probe->cancel;
+    g_autoptr(GVariant) response = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), result, NULL);
+    if (!g_cancellable_is_cancelled(cancel)) {
+        probe->desktop->portal_notifications = response != NULL;
+        capability_probed(probe->desktop, PROBE_PORTAL);
+    }
+}
+
+static void show_notification(Desktop *desktop, JsonObject *spec, HostReply reply, gpointer data)
 {
     const char *id = node_string(member(spec, "id"));
     const char *title = node_string(member(spec, "title"));
     const char *body = node_string(member(spec, "body"));
     const char *link = node_string(member(spec, "deepLink"));
     g_autofree char *default_title = g_key_file_get_string(desktop->labels, "Notification", "DefaultTitle", NULL);
+    const char *target = link && g_str_has_prefix(link, "superjlu://") ? link : "";
+    if (desktop->flatpak) {
+        GVariantBuilder fields;
+        g_variant_builder_init(&fields, G_VARIANT_TYPE_VARDICT);
+        g_variant_builder_add(&fields, "{sv}", "title", g_variant_new_string(title ? title : default_title));
+        if (body)
+            g_variant_builder_add(&fields, "{sv}", "body", g_variant_new_string(body));
+        g_variant_builder_add(&fields, "{sv}", "default-action", g_variant_new_string("app.open-link"));
+        g_variant_builder_add(&fields, "{sv}", "default-action-target", g_variant_new_string(target));
+        portal_notification(desktop, id, g_variant_builder_end(&fields), reply, data);
+        return;
+    }
     g_autoptr(GNotification) notification = g_notification_new(title ? title : default_title);
     g_autoptr(GIcon) icon = g_themed_icon_new(APP_ID);
     g_notification_set_icon(notification, icon);
     if (body)
         g_notification_set_body(notification, body);
-    g_notification_set_default_action_and_target(notification, "app.open-link", "s",
-        link && g_str_has_prefix(link, "superjlu://") ? link : "");
+    g_notification_set_default_action_and_target(notification, "app.open-link", "s", target);
     g_application_send_notification(G_APPLICATION(desktop->app), id, notification);
     g_hash_table_add(desktop->sent, g_strdup(id));
+    if (reply)
+        reply(NULL, NULL, data);
 }
 
 typedef struct { JsonObject *spec; gint64 when; } Notice;
@@ -585,10 +689,6 @@ static void update_tray(Desktop *desktop, gint64 now)
     desktop->tray_change = 0;
     const char *covered = node_string(member(desktop->snapshot, "coveredThrough"));
     gint64 expires = wall_clock_coverage_end(covered);
-    if (expires && expires <= now) {
-        tray_publish(desktop->tray, "打开 SuperJLU 更新课表");
-        return;
-    }
     g_autoptr(GTimeZone) zone = g_time_zone_new_identifier("Asia/Shanghai");
     JsonArray *sessions = node_array(member(desktop->snapshot, "sessions"));
     for (guint i = 0; sessions && i < json_array_get_length(sessions); i++) {
@@ -612,9 +712,14 @@ static void update_tray(Desktop *desktop, gint64 now)
              g_date_time_get_day_of_year(local_now) != g_date_time_get_day_of_year(local_start)) ?
             g_date_time_format(local_start, "%m-%d ") : NULL;
         g_autofree char *summary = g_strconcat(label, " · ", day ? day : "", title,
-            place && *place ? " · " : "", place ? place : "", NULL);
+            place && *place ? " · " : "", place ? place : "",
+            expires <= now ? "\n打开 SuperJLU 更新课表" : "", NULL);
         tray_publish(desktop->tray, summary);
         desktop->tray_change = current ? g_date_time_to_unix_usec(ends) : begins_at;
+        return;
+    }
+    if (desktop->snapshot && expires <= now) {
+        tray_publish(desktop->tray, "打开 SuperJLU 更新课表");
         return;
     }
     const char *empty_key = node_string(member(desktop->snapshot, "termStart")) ? "noClassToday" : "empty";
@@ -624,7 +729,7 @@ static void update_tray(Desktop *desktop, gint64 now)
 
 static gint64 refresh_at(Desktop *desktop, gint64 now)
 {
-    return wall_clock_refresh(now, node_string(member(desktop->snapshot, "generatedAt")),
+    return wall_clock_refresh(now,
         node_string(member(desktop->snapshot, "termBoundary")),
         node_string(member(desktop->snapshot, "coveredThrough")));
 }
@@ -637,7 +742,7 @@ static void clock_tick(gboolean changed, gpointer data)
         Notice *notice = desktop->scheduled->pdata[i - 1];
         if (notice->when <= now) {
             if (notifications_available(desktop))
-                show_notification(desktop, notice->spec);
+                show_notification(desktop, notice->spec, NULL, NULL);
             g_ptr_array_remove_index_fast(desktop->scheduled, i - 1);
         }
     }
@@ -701,7 +806,7 @@ void desktop_dispatch(Host *host, const char *op, JsonArray *args, HostReply rep
             }
 #endif
         }
-        reply(NULL, NULL, data);
+        host_ack_storage_reset(host, reply, data);
     } else if (g_str_equal(op, "ui.failed")) {
         static const char *const phases[] = {"host", "core-load", "init", "render", NULL};
         const char *code = node_string(arg(args, 0));
@@ -750,15 +855,18 @@ void desktop_dispatch(Host *host, const char *op, JsonArray *args, HostReply rep
         *action = (Action){reply, data};
         gdk_clipboard_read_text_async(clipboard, NULL, clipboard_read, action);
     } else if (g_str_equal(op, "notify.permission")) {
-        reply_string(reply, data, notifications_available(desktop) ? "granted" : "denied");
+        if (desktop->flatpak && desktop->bus)
+            portal_notification(desktop, NULL, NULL, reply, data);
+        else
+            reply_string(reply, data, desktop->flatpak ? "default" :
+                notifications_available(desktop) ? "granted" : "denied");
     } else if (notifications_available(desktop) && g_str_equal(op, "notify.show")) {
         const char *id = node_string(member(opts, "id"));
         if (!id || !*id) {
             host_fail(reply, data, DENIED, "A notification requires an id");
             return;
         }
-        show_notification(desktop, opts);
-        reply(NULL, NULL, data);
+        show_notification(desktop, opts, reply, data);
     } else if (desktop->bus && g_str_equal(op, "notify.schedule")) {
         schedule(desktop, node_array(arg(args, 0)), reply, data);
     } else if (g_str_equal(op, "widget.publish")) {
@@ -866,6 +974,9 @@ static void load_changed(WebKitWebView *web G_GNUC_UNUSED, WebKitLoadEvent stage
     if (stage == WEBKIT_LOAD_STARTED) {
         desktop->ready = FALSE;
         desktop->core_ready = FALSE;
+        desktop->host->storage_page++;
+        desktop->host->seen_storage_generation = -1;
+        desktop->host->reset_needs_ack = FALSE;
         gtk_widget_set_visible(desktop->cover, TRUE);
     }
 }
@@ -999,8 +1110,7 @@ static void startup(GApplication *app, gpointer data)
     desktop->bus = bus ? g_object_ref(bus) : NULL;
     desktop->host->storage_event = storage_event;
     desktop->host->storage_event_data = desktop;
-    if (bus)
-        desktop->storage_watch_id = storage_watch(bus, storage_event, desktop);
+    desktop->storage_watch = storage_watch(storage_event, desktop);
     desktop->labels = g_key_file_new();
     g_autoptr(GBytes) labels = g_resources_lookup_data(ASSETS "/desktop/desktop.ini", 0, NULL);
     g_key_file_load_from_bytes(desktop->labels, labels, G_KEY_FILE_NONE, NULL);
@@ -1012,6 +1122,15 @@ static void startup(GApplication *app, gpointer data)
     update_tray(desktop, g_get_real_time());
     if (desktop->bus) {
         desktop->portal_cancel = g_cancellable_new();
+        if (desktop->flatpak) {
+            PortalRead *probe = g_new(PortalRead, 1);
+            *probe = (PortalRead){desktop, g_object_ref(desktop->portal_cancel)};
+            g_dbus_connection_call(desktop->bus, PORTAL, PORTAL_PATH, "org.freedesktop.DBus.Properties", "Get",
+                g_variant_new("(ss)", NOTIFICATION, "version"), G_VARIANT_TYPE("(v)"),
+                G_DBUS_CALL_FLAGS_NONE, 3000, desktop->portal_cancel, portal_notification_probe, probe);
+        } else {
+            capability_probed(desktop, PROBE_PORTAL);
+        }
         desktop->portal_sub = g_dbus_connection_signal_subscribe(desktop->bus, PORTAL, SETTINGS,
             "SettingChanged", PORTAL_PATH, APPEARANCE, G_DBUS_SIGNAL_FLAGS_NONE, portal_changed, desktop, NULL);
         PortalRead *read = g_new(PortalRead, 1);
@@ -1112,8 +1231,13 @@ static void finish_quit(Desktop *desktop)
     GHashTableIter notices;
     gpointer id;
     g_hash_table_iter_init(&notices, desktop->sent);
-    while (g_hash_table_iter_next(&notices, &id, NULL))
-        g_application_withdraw_notification(app, id);
+    while (g_hash_table_iter_next(&notices, &id, NULL)) {
+        if (desktop->flatpak)
+            g_dbus_connection_call(desktop->bus, PORTAL, PORTAL_PATH, NOTIFICATION, "RemoveNotification",
+                g_variant_new("(s)", (char *)id), NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL, NULL);
+        else
+            g_application_withdraw_notification(app, id);
+    }
     if (desktop->bus)
         g_dbus_connection_flush_sync(desktop->bus, NULL, NULL);
     g_application_quit(app);
@@ -1142,7 +1266,7 @@ int desktop_run(Host *host, int argc, char **argv)
 {
     g_autoptr(GtkApplication) app = gtk_application_new(host->testpage ? APP_ID ".Test" : APP_ID,
         G_APPLICATION_HANDLES_OPEN | G_APPLICATION_HANDLES_COMMAND_LINE);
-    Desktop desktop = {.host = host, .app = app, .scheduled = g_ptr_array_new_with_free_func(notice_free),
+    Desktop desktop = {.host = host, .flatpak = g_getenv("FLATPAK_ID") != NULL, .app = app, .scheduled = g_ptr_array_new_with_free_func(notice_free),
         .sent = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL)};
     host->desktop = &desktop;
     g_signal_connect(app, "startup", G_CALLBACK(startup), &desktop);
@@ -1179,8 +1303,7 @@ int desktop_run(Host *host, int argc, char **argv)
     g_clear_handle_id(&desktop.notifications_watch, g_bus_unwatch_name);
     g_clear_handle_id(&desktop.gtk_notifications_watch, g_bus_unwatch_name);
     tray_free(desktop.tray);
-    if (desktop.storage_watch_id)
-        g_dbus_connection_signal_unsubscribe(desktop.bus, desktop.storage_watch_id);
+    g_clear_pointer(&desktop.storage_watch, storage_unwatch);
     g_clear_object(&desktop.bus);
     g_clear_pointer(&desktop.labels, g_key_file_unref);
     g_clear_pointer(&desktop.widget_strings, g_key_file_unref);

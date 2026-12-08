@@ -2,3 +2,5 @@ option('debug_bridge', type: 'boolean', value: false,
   description: 'Permit the loopback school simulator and build the host integration test page')
 option('prepared_assets', type: 'boolean', value: false,
   description: 'Build with the release resources staged by the Flatpak build script')
+option('release_version', type: 'string', value: '',
+  description: 'Package version resolved from the release tag')

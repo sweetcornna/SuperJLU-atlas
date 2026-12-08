@@ -4,7 +4,8 @@ build=$(realpath "$1")
 out=$(realpath -m "$2")
 here=$(dirname "$(realpath "$0")")
 app_id=io.github.sweetcornna.SuperJLU
-version=$(meson introspect --projectinfo "$build" | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')
+version=$(cat "$build/version")
+package_version=$(printf '%s' "$version" | sed 's/-/~/')
 arch=$(dpkg --print-architecture)
 mkdir -p "$out"
 work=$(mktemp -d)
@@ -19,7 +20,7 @@ install -m755 "$here/postinst" "$here/postrm" "$stage/DEBIAN/"
 printf '/etc/apparmor.d/superjlu\n' > "$stage/DEBIAN/conffiles"
 cat > "$stage/DEBIAN/control" <<CONTROL
 Package: superjlu-atlas
-Version: $version
+Version: $package_version
 Architecture: $arch
 Maintainer: SuperJLU contributors
 Installed-Size: $size
@@ -36,8 +37,8 @@ rm -r "$stage/DEBIAN" "$stage/etc"
 if command -v rpmbuild >/dev/null; then
     for dir in BUILD BUILDROOT RPMS SOURCES SPECS SRPMS; do mkdir -p "$work/rpm/$dir"; done
     rpmbuild -bb "$here/superjlu.spec" --define "_topdir $work/rpm" \
-        --define "stage_dir $stage" --define "app_version $version"
-    find "$work/rpm/RPMS" -name '*.rpm' -exec cp -t "$out" {} +
+        --define "stage_dir $stage" --define "app_version $package_version"
+    cp "$work/rpm/RPMS/$(uname -m)/"*.rpm "$out/superjlu-atlas-${version}-1.$(uname -m).rpm"
 fi
 
 if [ "${APPIMAGETOOL:-}" ]; then

@@ -4,7 +4,14 @@ project('superjlu-linux', 'c', version: '2.0.0', meson_version: '>=1.3',
 add_project_arguments('-D_GNU_SOURCE', '-ffunction-sections', '-fdata-sections', language: 'c')
 add_project_link_arguments('-Wl,--gc-sections', language: 'c')
 conf = configuration_data()
-conf.set_quoted('APP_VERSION', meson.project_version())
+version = get_option('release_version')
+if version == ''
+  version = meson.project_version()
+endif
+conf.set_quoted('APP_VERSION', version)
+package_conf = configuration_data({'PACKAGE_VERSION': version})
+configure_file(input: 'data/version.in', output: 'version', configuration: package_conf,
+  install_dir: get_option('datadir') / 'superjlu')
 conf.set10('APP_DEBUG', get_option('debug_bridge'))
 configure_file(output: 'config.h', configuration: conf)
 
