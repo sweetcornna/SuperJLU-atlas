@@ -1,7 +1,8 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import fc from 'fast-check';
-import { attendance, defaultPeriods, parseWeeks, sessionsForWeek, slotFrom } from '../../src/timetable/index.ts';
+import { exportIcs } from '../../src/ics/index.ts';
+import { applyAdjustments, attendance, defaultPeriods, parseWeeks, sessionsForWeek, slotFrom } from '../../src/timetable/index.ts';
 import { applyOverlay, changeOverlay, readOverlay } from '../../src/timetable/overlay.ts';
 
 test('core-B2：带周字的单双周仍按奇偶筛选', () => {
@@ -38,4 +39,22 @@ test('旧课表备份可合并显式与无学期修改，并保留按周隐藏',
   ops = changeOverlay(ops, result.slots, { op: 'edit', id: custom.id, patch: { place: '二教' } }, 'change01');
   assert.equal(ops.length, 2);
   assert.equal(applyOverlay([original], ops).slots[1]?.place, '二教');
+});
+
+test('REV3-5/10：倒序连调只保留最终课次，日历 UID 沿用原课', () => {
+  const original = slotFrom({ name: '数学', classId: 'A', teacher: '', place: '一教', weekday: 1, periods: [1, 2], weeks: [1, 2], source: 'school' });
+  const [first, second] = ([1, 3, 5] as const).slice(0, 2).map((_, i) => {
+    const day = [1, 3, 5] as const;
+    return { id: String(i), course: '数学', classId: 'A', label: '调课', appliedAt: `2026-09-0${i + 1}`,
+      old: { weekday: day[i]!, periods: original.periods, weeks: [1] },
+      replacement: { weekday: day[i + 1]!, periods: original.periods, weeks: [1] } };
+  });
+  const term = { termId: 'T', termName: 'T', termStart: '2026-09-07', weeks: 2, source: 'school' as const };
+  const uid = (slots: typeof original[]) => exportIcs(sessionsForWeek(slots, [], term, defaultPeriods, 1), new Date(), 0, 'T').match(/^UID:.+/m)?.[0];
+  const expected = uid([original]);
+  const edited = applyOverlay([original], changeOverlay([], [original], { op: 'edit', id: original.id, patch: { place: '三教' } }, 'edit')).slots;
+  const updated = slotFrom({ ...original, id: undefined, place: '二教', teacher: '不同教师' });
+  const adjusted = applyAdjustments([original], [second!, first!]).slots;
+  assert.deepEqual(adjusted.map(slot => [slot.weekday, slot.weeks]), [[1, [2]], [5, [1]]]);
+  assert.deepEqual([uid(edited), uid([updated]), uid(adjusted)], [expected, expected, expected]);
 });

@@ -5,6 +5,7 @@ export type TimetableSlot = CourseSlot & {
   classId?: string;
   code?: string;
   adjusted?: Session['adjusted'];
+  origins?: Record<number, string>;
 };
 export interface Pattern { weekday: CourseSlot['weekday']; periods: [number, number]; weeks: number[] }
 export interface TimetableAdjustment {
@@ -89,20 +90,35 @@ function detailOf(item: TimetableAdjustment, template?: TimetableSlot): string {
   return item.label + old + (from && template?.place ? ` · ${template.place}` : '') + (item.appliedAt ? `（${item.appliedAt.slice(0, 10)} 申请）` : '');
 }
 
+function occurrenceKey(slot: TimetableSlot, week: number): string {
+  return slot.origins?.[week] ?? JSON.stringify([slot.source === 'user' ? slot.id : slot.classId || slot.name,
+    slot.weekday, ...slot.periods, week]);
+}
+const sessionKeys = new WeakMap<Session, string>();
+export const sessionKey = (session: Session): string => sessionKeys.get(session) ?? JSON.stringify([session.slotId, session.week]);
+
+export function carryOccurrences(original: TimetableSlot, weeks: number[]): Record<number, string> {
+  return Object.fromEntries(weeks.map(week => [week, occurrenceKey(original, week)]));
+}
+
 export function applyAdjustments(slots: TimetableSlot[], adjustments: TimetableAdjustment[]) {
   let merged = slots;
   const cancelled: TimetableSlot[] = [];
-  for (const change of adjustments) {
+  // EMAP orders by descending application time, including ties.
+  const ordered = adjustments.slice().reverse().sort((a, b) => (a.appliedAt ?? '').localeCompare(b.appliedAt ?? ''));
+  for (const change of ordered) {
     const { old, replacement } = change;
     const same = (slot: TimetableSlot) => slot.classId && change.classId ? slot.classId === change.classId : slot.name === change.course;
     const template = merged.find(slot => same(slot) && old && slot.weekday === old.weekday &&
       overlaps(slot.periods, old.periods) && slot.weeks.some(week => old.weeks.includes(week))) ?? merged.find(same);
     const detail = detailOf(change, template);
+    const replaced = new Map<number, string>();
     if (old) {
       merged = merged.flatMap(slot => {
         if (!same(slot) || slot.weekday !== old.weekday || !overlaps(slot.periods, old.periods)) return [slot];
         const removed = slot.weeks.filter(week => old.weeks.includes(week));
         if (!removed.length) return [slot];
+        for (const week of removed) if (!replaced.has(week)) replaced.set(week, occurrenceKey(slot, week));
         if (!replacement) cancelled.push({ ...slot, weeks: removed, adjusted: { kind: 'cancelled', detail } });
         const weeks = slot.weeks.filter(week => !old.weeks.includes(week));
         return weeks.length ? [{ ...slot, weeks }] : [];
@@ -114,9 +130,13 @@ export function applyAdjustments(slots: TimetableSlot[], adjustments: TimetableA
     const weeks = replacement.weeks.filter(week => !merged.some(slot => same(slot) && slot.weekday === replacement.weekday &&
       slot.periods[0] === replacement.periods[0] && slot.periods[1] === replacement.periods[1] &&
       slot.place === place && slot.teacher === teacher && slot.weeks.includes(week)));
+    const origins = Object.fromEntries(replacement.weeks.flatMap((week, i) => {
+      const origin = old && replaced.get(old.weeks[i]!);
+      return origin ? [[week, origin]] : [];
+    }));
     if (weeks.length) merged = [...merged, slotFrom({
       ...replacement, id: `adjust:${change.id}`, name: change.course, source: 'school', place, teacher, weeks,
-      classId: change.classId || template?.classId, code: template?.code, note: detail,
+      classId: change.classId || template?.classId, code: template?.code, note: detail, origins,
       adjusted: { kind: old ? 'moved' : 'added', detail },
     })];
   }
@@ -145,22 +165,28 @@ export function sessionsForWeek(slots: TimetableSlot[], cancelled: TimetableSlot
     const date = addDays(start, (week - 1) * 7 + slot.weekday - 1);
     const first = times.get(slot.periods[0]);
     const last = times.get(slot.periods[1]);
-    return {
+    const endDate = first && last && last.end <= first.start ? addDays(date, 1) : date;
+    const session: Session = {
       slotId: slot.id, name: slot.name, place: slot.place, teacher: slot.teacher, periods: slot.periods,
       color: slot.color, date, start: first ? `${date}T${first.start}:00` : '',
-      end: last ? `${date}T${last.end}:00` : '', week, adjusted: slot.adjusted,
+      end: last ? `${endDate}T${last.end}:00` : '', week, adjusted: slot.adjusted,
     };
+    sessionKeys.set(session, occurrenceKey(slot, week));
+    return session;
   }).sort((a, b) => a.date.localeCompare(b.date) || a.periods[0] - b.periods[0]);
 }
 
 export const attendance = (sessions: Session[]): Session[] => sessions.filter(session => session.adjusted?.kind !== 'cancelled');
 export function sessionsForDay(slots: TimetableSlot[], cancelled: TimetableSlot[], calendar: Calendar | null, periods: Period[], date: string): Session[] {
   if (!validDay(date)) return [];
-  const weekday = weekdayOf(date);
-  return sessionsForWeek(slots.filter(slot => slot.weekday === weekday), cancelled.filter(slot => slot.weekday === weekday),
-    calendar, periods, weekOf(date, calendar?.termStart ?? null));
+  const sessions = (day: string) => {
+    const weekday = weekdayOf(day);
+    return sessionsForWeek(slots.filter(slot => slot.weekday === weekday), cancelled.filter(slot => slot.weekday === weekday),
+      calendar, periods, weekOf(day, calendar?.termStart ?? null));
+  };
+  return [...sessions(addDays(date, -1)).filter(item => item.end > date + 'T00:00:00'), ...sessions(date)];
 }
 export function termSessions(slots: TimetableSlot[], calendar: Calendar | null, periods: Period[]): Session[] {
   const weeks = [...new Set(slots.flatMap(slot => slot.weeks))].sort((a, b) => a - b);
-  return weeks.flatMap(week => sessionsForWeek(slots, [], calendar, periods, week));
+  return weeks.flatMap(week => sessionsForWeek(slots, [], calendar, periods, week)).sort((a, b) => a.start.localeCompare(b.start));
 }

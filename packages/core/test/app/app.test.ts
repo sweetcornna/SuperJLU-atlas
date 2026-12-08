@@ -6,6 +6,7 @@ import type { Site } from '../../src/internal.ts';
 import { createSuperJLU } from '../../src/index.ts';
 import { makeGrades, restoreSchemes } from '../../src/grades/index.ts';
 import { normalizePlan } from '../../src/jwxt/plan.ts';
+import { slotFrom } from '../../src/timetable/index.ts';
 import { blankSaved } from '../../src/state.ts';
 import { makeHost, makeSchool } from './fake.ts';
 
@@ -249,4 +250,18 @@ test('REV3-17/19：下午的快照保留早课，演示不会取消真实提醒'
   await app.demo.enter();
   assert.equal(record.notifications.length, count);
   assert.equal(record.notifications.at(-1)?.[0]?.title, '我的课');
+});
+
+test('REV3-9：周日跨午夜课次可在周一查询并导出正确的结束日', async () => {
+  const { host, record, values } = makeHost();
+  values.set('core_state', { ...blankSaved(), term: 'T', termStart: '2026-09-07',
+    periods: [{ n: 14, start: '23:30', end: '00:30' }],
+    schoolSlots: [slotFrom({ ...personalSlot, source: 'school', weekday: 7, periods: [14, 14] })] });
+  const app = createSuperJLU(host, { now: () => new Date('2026-09-13T16:15:00Z') });
+  await app.init();
+  assert.equal(app.schedule.next()?.end, '2026-09-14T00:30:00');
+  assert.deepEqual(app.schedule.day('2026-09-14').map(item => item.date), ['2026-09-13']);
+  assert.match(app.schedule.exportIcs(), /DTEND;TZID=Asia\/Shanghai:20260914T003000/);
+  await app.widgets.publish();
+  assert.equal(record.widgets.at(-1)?.sessions[0]?.end, '2026-09-14T00:30:00');
 });

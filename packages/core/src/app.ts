@@ -191,8 +191,9 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
       const capabilities = (await info()).capabilities;
       const current = store.get(), instant = clock.now();
       if (!capabilities.includes('widgets') && !capabilities.includes('schedule-notifications')) return;
-      const start = localISO(instant).slice(0, 10);
-      const sessions = Array.from({ length: 14 }, (_, i) => schedule.day(addDays(start, i))).flat();
+      const date = localISO(instant).slice(0, 10);
+      const from = date + 'T00:00:00', to = addDays(date, 14) + 'T00:00:00';
+      const sessions = allSessions().filter(item => item.start && item.start < to && item.end > from);
       await Promise.all([
         capabilities.includes('widgets') ? host.widget.publish(widgetSnapshot(instant, current.calendar, sessions,
           current.exams, options.widgetStyle)) : undefined,

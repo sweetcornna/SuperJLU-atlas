@@ -1,5 +1,5 @@
 import type { CourseSlot, OverlayOp } from '../api.ts';
-import { slotFrom } from './index.ts';
+import { carryOccurrences, slotFrom } from './index.ts';
 import type { TimetableSlot } from './index.ts';
 
 interface LegacyCourse {
@@ -14,7 +14,7 @@ interface Target {
 type LegacyOp =
   | { id: string; op: 'add'; course: LegacyCourse }
   | (Target & { op: 'hide' })
-  | (Target & { op: 'edit'; set: Partial<Omit<LegacyCourse, 'weeks' | 'jxbid' | 'kch'>> });
+  | (Target & { op: 'edit'; set: Partial<Omit<LegacyCourse, 'jxbid' | 'kch'>> });
 export interface OverlayDoc { version: 2; terms: Record<string, LegacyOp[]> }
 
 const keyFor = (slot: CourseSlot) => `${slot.name}|${slot.weekday}|${slot.periods.join('-')}`;
@@ -107,10 +107,10 @@ export function applyOverlay(base: TimetableSlot[], ops: LegacyOp[]) {
         const course = checked({
           ...row, name: patch.name ?? row.name, teacher: patch.teacher ?? row.teacher, location: patch.location ?? row.location,
           weekday: Number(patch.weekday ?? row.weekday) as CourseSlot['weekday'], start: Number(patch.start ?? row.start),
-          end: Number(patch.end ?? row.end), weeks: selected, color: patch.color ?? row.color, note: patch.note ?? row.note,
+          end: Number(patch.end ?? row.end), weeks: patch.weeks ?? selected, color: patch.color ?? row.color, note: patch.note ?? row.note,
         });
         const edited = fromLegacy(course, operation.id);
-        return [...unchanged, { ...edited, classId: slot.classId, code: slot.code, adjusted: slot.adjusted }];
+        return [...unchanged, { ...edited, classId: slot.classId, code: slot.code, adjusted: slot.adjusted, origins: carryOccurrences(slot, course.weeks) }];
       });
       slots = next;
       if (hits) applied++;
@@ -141,11 +141,8 @@ export function changeOverlay(ops: LegacyOp[], slots: TimetableSlot[], action: E
     return [...ops, { ...target, op: 'hide', weeks }];
   }
   const course = checked(toLegacy({ ...slot, ...action.patch }));
-  if (!datesEqual(slot.weeks, course.weeks)) {
-    return [...ops, { ...target, op: 'hide' }, { id: `${id}a`, op: 'add', course }];
-  }
   const prior = toLegacy(slot);
-  const set = Object.fromEntries(Object.entries(course).filter(([key, value]) => key !== 'weeks' && prior[key as keyof LegacyCourse] !== value));
+  const set = Object.fromEntries(Object.entries(course).filter(([key, value]) => key === 'weeks' ? !datesEqual(prior.weeks, course.weeks) : prior[key as keyof LegacyCourse] !== value));
   if (!Object.keys(set).length) throw new Error('没有要修改的内容');
   return [...ops, { ...target, op: 'edit', set }];
 }

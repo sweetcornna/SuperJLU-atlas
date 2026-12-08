@@ -1,5 +1,5 @@
 import type { Session } from '../api.ts';
-import { hashText } from '../timetable/index.ts';
+import { hashText, sessionKey } from '../timetable/index.ts';
 
 const escapeText = (text: string): string => text.replace(/[\\;,]/g, '\\$&').replace(/\r\n|[\r\n]/g, '\\n');
 const timestamp = (value: string): string => value.replace(/[:-]/g, '');
@@ -27,10 +27,14 @@ export function exportIcs(sessions: Session[], now: Date, reminderMinutes = 15, 
     'BEGIN:VTIMEZONE', 'TZID:Asia/Shanghai', 'BEGIN:STANDARD', 'DTSTART:19910915T020000', 'TZOFFSETFROM:+0900',
     'TZOFFSETTO:+0800', 'TZNAME:CST', 'END:STANDARD', 'END:VTIMEZONE',
   ];
+  const occurrences = new Map<string, number>();
   for (const session of sessions) {
     if (session.adjusted?.kind === 'cancelled') continue;
     if (!session.start || !session.end) throw new Error(`${session.name}缺少节次时间，无法导出课表`);
-    const key = JSON.stringify([term, session.slotId, session.week]);
+    const identity = sessionKey(session);
+    const ordinal = (occurrences.get(identity) ?? 0) + 1;
+    occurrences.set(identity, ordinal);
+    const key = JSON.stringify([term, identity, ordinal]);
     const localDate = (value: string) => timestamp(value.length === 16 ? value + ':00' : value);
     lines.push(
       'BEGIN:VEVENT', `UID:${hashText(key)}-${hashText([...key].reverse().join(''))}@jlu-toolkit`, `DTSTAMP:${stamp}`,
