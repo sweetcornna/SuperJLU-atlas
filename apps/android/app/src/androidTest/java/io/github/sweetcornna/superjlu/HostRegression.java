@@ -371,6 +371,13 @@ public final class HostRegression extends Instrumentation {
         check(!new File(fixture.getNoBackupFilesDir(), "storage-reset.pending").exists(), "transient reset marker");
         keys.presentButNull = false;
         check("original".equals(bridge(protocol, "store.get", "sample").getString("result")), "could not recover data");
+        var record = new File(fixture.getFilesDir(), "store/sample.enc");
+        byte[] original = Files.readAllBytes(record.toPath());
+        Files.write(record.toPath(), new byte[]{0});
+        error = bridge(protocol, "store.get", "sample");
+        check(error.has("error") && "crypto".equals(error.getJSONObject("error").getString("code")), error.toString());
+        check(record.isFile(), "invalid record format triggered quarantine");
+        Files.write(record.toPath(), original);
         keys.missing = true;
         app().store = new HostStore(fixture, keys);
         int before = keys.calls;
