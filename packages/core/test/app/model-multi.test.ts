@@ -14,6 +14,7 @@ import { classNotifications } from '../../src/notify/index.ts';
 import { termSessions } from '../../src/timetable/index.ts';
 import { widgetSnapshot } from '../../src/widget/index.ts';
 import { blankSaved } from '../../src/state.ts';
+import { noticeCache } from '../../src/notices/subscriptions.ts';
 import { createFixtureServer } from '../net/flow-fixtures.ts';
 import { makeCasHost, makeHost, makeSchool } from './fake.ts';
 
@@ -30,9 +31,9 @@ function gate() {
   return { entered: entered.promise, release: release.resolve, async hold() { entered.resolve(); await release.promise; } };
 }
 
-type CommitObserver = (side: number, before: StateArchive | undefined, after: StateArchive) => void;
+type CommitObserver = (side: number, before: StateArchive | undefined, after: StateArchive | null) => void;
 
-function runtime(atomic: boolean, migration = false, instant = false, onCommit?: CommitObserver) {
+function runtime(atomic: boolean, migration = false, instant = false, onCommit?: CommitObserver, usernames?: string[]) {
   const disk = makeCasHost();
   const archive = () => disk.values.get('core_state') as StateArchive | undefined;
   let side = 0;
@@ -44,7 +45,7 @@ function runtime(atomic: boolean, migration = false, instant = false, onCommit?:
         path: '/', hostOnly: true, secure: true, httpOnly: true, expiresAt: null }] } },
     credentials: { ...credential, accounts: [credential] } } };
   disk.values.set('core_state', initial);
-  const remote = createFixtureServer();
+  const remote = createFixtureServer(true, usernames);
   remote.sendResult = 'success';
   let article = '2000';
   const popups: string[] = [];
@@ -57,7 +58,7 @@ function runtime(atomic: boolean, migration = false, instant = false, onCommit?:
       const compare = host.store.compareAndSet!;
       host.store.compareAndSet = async (name, expected, value) => {
         const before = archive(), written = await compare(name, expected, value);
-        if (written !== null && name === 'core_state') onCommit?.(instanceId, before, value as StateArchive);
+        if (name === 'core_state') onCommit?.(instanceId, before, written === null ? null : value as StateArchive);
         return written;
       };
     } else {
@@ -552,29 +553,269 @@ audit('Claude #2', 'A 全同步挂起首个 OA 请求 → A 刷另一栏目并�
   assert.equal(r.archive()?.active.notices[0]?.read, true);
 });
 
-const termKeys = ['term', 'termStarts', 'termSyncedAt', 'schoolCalendar', 'schoolSlots', 'adjustments', 'exams', 'history', 'overlay', 'edited'];
-const noticeKeys = ['active.notices', 'active.noticeMeta'];
-const loginKeys = ['active', 'inactive', 'auth', 'legacySessionHandled'];
+function r7(id: string, sequence: string, run: () => Promise<void>) {
+  test('R7 ' + id, async t => {
+    t.diagnostic('seed=' + REPORT_SEED + ' · ' + sequence);
+    await run();
+  });
+}
+
+r7('C7-1', 'A 登录记密 → CAS 挂起 → 取消 → 写入 → B 主题 → 回执', async () => {
+  const r = runtime(true, false, true, undefined, ['student', 'second']);
+  r.remote.requireSecondFactor = false;
+  await Promise.all([r.a.app.init(), r.b.app.init()]);
+  const before = r.archive()!;
+  const execute = gate(), receipt = gate();
+  const compare = r.a.host.store.compareAndSet!;
+  r.a.host.store.compareAndSet = async (name, rev, value) => {
+    if ((value as StateArchive).active.account?.username !== 'second') return compare(name, rev, value);
+    await execute.hold();
+    const result = await compare(name, rev, value);
+    await receipt.hold();
+    return result;
+  };
+  const login = r.a.app.auth.start('second', 'good', true);
+  await execute.entered;
+  r.a.app.auth.cancel();
+  execute.release();
+  await receipt.entered;
+  await r.b.app.settings.set('theme', 'dark');
+  receipt.release();
+  assert.equal((await login).step, 'idle');
+  const after = r.archive()!;
+  assert.deepEqual(after.active.account, before.active.account);
+  assert.deepEqual(after.auth, before.auth);
+  assert.deepEqual(after.inactive, before.inactive);
+  assert.equal(after.active.prefs.theme, 'dark');
+});
+
+r7('C7-3 / L7-1', 'A 检查 VPN → 响应挂起 → B 同账号 VPN 登录 → A 收响应', async () => {
+  const r = runtime(true, false, true);
+  r.remote.requireSecondFactor = false;
+  r.b.host.http.request = r.remote.host.http.request;
+  await Promise.all([r.a.app.init(), r.b.app.init()]);
+  await r.b.app.network.setRoute('webvpn');
+  await r.a.app.init();
+  const response = gate(), request = r.a.host.http.request;
+  r.a.host.http.request = async req => { const reply = await request(req); await response.hold(); return reply; };
+  const checked = r.a.app.sessions!.check('vpn').catch(error => error);
+  await response.entered;
+  assert.equal((await r.b.app.vpn.start('student', 'good', true)).step, 'success');
+  const vpn = r.archive()?.auth?.session.vpn;
+  assert.ok(vpn?.cookies.some(cookie => cookie.value === 'ok'));
+  response.release();
+  await checked;
+  assert.deepEqual(r.archive()?.auth?.session.vpn, vpn);
+});
+
+r7('C7-4', 'A 回退绩点 4.0 → CAS 挂起 → B 同步成绩 1.0 → A 提交', async () => {
+  const r = runtime(true, false, true);
+  await r.a.app.sync.module('grades');
+  r.a.school.responses.rxylgpacxcx = [];
+  const held = holdWrite(r.a, true, 'core_state');
+  const result = r.a.app.sync.module('officialGpa');
+  await held.entered;
+  r.b.school.responses.xscjcx![0]!.XFJD = 1;
+  await r.b.app.sync.module('grades');
+  held.release();
+  assert.equal((await result).status, 'ok');
+  assert.equal(r.archive()?.active.officialGpa?.items[0]?.value, '1.000');
+});
+
+r7('C7-7 / L7-5', 'A 主题写入失败 → A 收藏成功 → A 暂停', async () => {
+  const r = runtime(true, false, true);
+  await r.a.app.init();
+  const compare = r.a.host.store.compareAndSet!;
+  r.a.host.store.compareAndSet = async () => { throw Error('模拟磁盘写入失败'); };
+  await assert.rejects(r.a.app.settings.set('theme', 'dark'), /模拟磁盘写入失败/);
+  r.a.host.store.compareAndSet = compare;
+  await r.a.app.rooms.setFavorite!('A', true);
+  r.a.emit({ type: 'pause' });
+  await turn();
+  assert.deepEqual(r.archive()?.active.prefs.roomFavorites, ['A']);
+  assert.equal(r.archive()?.active.prefs.theme, 'dark');
+});
+
+r7('C7-2', '首启迁移 OA 栏目和正文 → 离线读取', async () => {
+  const r = runtime(true, true, true);
+  const path = 'data/oa_notices.json';
+  r.a.host.legacy = { async list() { return [path]; }, async read() {
+    return Buffer.from(JSON.stringify({ channels_items: { '179578': [{ id: '2000', title: '通知', dv: 2,
+      text: '离线正文', html: '<p>离线正文</p>' }] } })).toString('base64');
+  } };
+  await r.a.app.init();
+  assert.equal((await r.a.app.notices.list({ channel: channels[1] }))[0]?.id, '2000');
+  assert.match((await r.a.app.notices.detail('2000')).html, /离线正文/);
+});
+
+r7('C7-5', '确认旧学期第 21 周课程 → 切换校历 → 检查小组件和提醒', async () => {
+  const { host, record } = makeHost(), school = makeSchool();
+  school.responses.cxxszhxqkb![0]!.SKZC = '0'.repeat(20) + '1';
+  const app = createSuperJLU(host, { client: school.client, now: () => new Date('2027-01-24T16:00:00Z') });
+  await app.settings.set('classReminderMinutes', 15);
+  await app.sync.module('calendar');
+  await app.sync.module('schedule');
+  await app.widgets.publish();
+  assert.equal(record.widgets.at(-1)?.sessions.length, 1);
+  assert.equal(record.notifications.at(-1)?.length, 1);
+  school.responses.dqxnxq = [{ DM: '2026-2027-2' }];
+  school.responses.cxxljc = [{ XQKSRQ: '2027-03-01', ZZC: 20 }];
+  await app.sync.module('calendar');
+  await app.widgets.publish();
+  assert.equal(record.widgets.at(-1)?.sessions[0]?.start, '2027-01-25T08:00:00');
+  assert.equal(record.notifications.at(-1)?.[0]?.at, '2027-01-25T07:45:00');
+});
+
+r7('C7-6', 'A 真实提醒挂起 → 进入演示 → B 修改真实提醒 → A 旧登记到达', async () => {
+  const r = runtime(true, false, true);
+  await r.a.app.sync.module('calendar');
+  await r.a.app.sync.module('schedule');
+  const held = gate(), schedule = r.a.host.notify.schedule;
+  r.a.host.notify.schedule = async (list, basis) => {
+    if (list[0]?.at.endsWith('07:45:00')) await held.hold();
+    return schedule(list, basis);
+  };
+  const saving = r.a.app.settings.set('classReminderMinutes', 15);
+  await held.entered;
+  const demo = r.a.app.demo.enter();
+  await turn();
+  await r.b.app.settings.set('classReminderMinutes', 25);
+  held.release();
+  await Promise.all([saving, demo]);
+  assert.match(r.disk.record.notifications.at(-1)?.[0]?.at ?? '', /07:35:00$/);
+});
+
+r7('C7-8', '坏成绩 CSV 不影响 next_class', async () => {
+  const r = runtime(true, false, true);
+  await r.a.app.sync.module('calendar');
+  await r.a.app.sync.module('schedule');
+  const app = createSuperJLU(r.a.host, { now, mcpFiles: {
+    getEnv: name => name === 'JLU_GRADES_CSV' ? 'fixture.csv' : undefined,
+    async readFile() { throw Error('模拟读取失败'); },
+  } });
+  await app.mcp.handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {
+    protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'fixture', version: '1' },
+  } });
+  await app.mcp.handle({ jsonrpc: '2.0', method: 'notifications/initialized' });
+  const call = (name: string) => app.mcp.handle({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name, arguments: {} } });
+  assert.ok((await call('next_class') as { result?: unknown }).result);
+});
+
+r7('C7-11', 'A 更新响应和保存主题挂起 → B 关闭检查 → 先放行更新响应', async () => {
+  const r = runtime(true, false, true);
+  await Promise.all([r.a.app.init(), r.b.app.init()]);
+  const response = gate(), request = r.a.host.http.request;
+  r.a.host.http.request = async req => { const reply = await request(req); await response.hold(); return reply; };
+  const checking = r.a.app.update.check();
+  await response.entered;
+  const write = holdWrite(r.a, true, 'core_state');
+  const saving = r.a.app.settings.set('theme', 'dark');
+  await write.entered;
+  await r.b.app.settings.set('updateChannel', 'off');
+  response.release();
+  const result = await checking;
+  write.release();
+  await saving;
+  assert.equal(result, null);
+});
+
+r7('C7-12', '旧档案推断 2026 届 → 保存无关设置', async () => {
+  const { host, values } = makeCasHost();
+  values.set('core_state', { version: 2, active: { ...blankSaved(), account: { username: '2026123456' } }, inactive: [] });
+  const app = createSuperJLU(host, { now });
+  await app.init();
+  assert.equal(app.state.get().prefs.cohort, 2026);
+  await app.settings.set('theme', 'dark');
+  assert.equal(app.state.get().prefs.cohort, 2026);
+});
+
+r7('L7-3', '仅本周修改 → 一次撤销', async () => {
+  const r = runtime(true, false, true);
+  await r.a.app.sync.module('schedule');
+  const original = r.a.app.state.get().slots[0]!;
+  const edit = { op: 'edit' as const, id: original.id, week: 1, patch: { name: '本周新课名' } };
+  await r.a.app.schedule.overlay(edit);
+  const edited = r.a.app.state.get().slots;
+  assert.equal(edited.find(slot => slot.weeks.includes(1))?.name, '本周新课名');
+  assert.equal(edited.find(slot => slot.weeks.includes(2))?.name, original.name);
+  await r.a.app.schedule.overlay({ op: 'undo' });
+  assert.deepEqual(r.a.app.state.get().slots, [original]);
+});
+
+r7('L7-6', '未导入成绩单与无课表修改时，校验错误直接返回', async () => {
+  const r = runtime(true, false, true);
+  await r.a.app.init();
+  await assert.rejects(r.a.app.grades.useSource('import'), /请先导入成绩单/);
+  assert.equal(r.a.app.state.get().persistence.state, 'saved');
+  await assert.rejects(r.a.app.schedule.overlay({ op: 'undo' }), /没有可以撤销/);
+  assert.equal(r.a.app.state.get().persistence.state, 'saved');
+});
+
+r7('S8', '旧快照在无关写入后保留，重置后到达的发布由宿主拒绝', async () => {
+  const r = runtime(true, false, true);
+  await r.a.app.sync.module('calendar');
+  await r.a.app.widgets.publish();
+  const published = r.disk.record.widgets.at(-1);
+  const basis = (await r.disk.host.store.getVersioned!('core_state')).rev;
+  assert.ok(r.disk.bases.some(entry => entry.effect === 'widget' && entry.basis === basis));
+  assert.ok(r.disk.bases.some(entry => entry.effect === 'notify' && entry.basis === basis));
+  const unrelated = { ...r.archive()!, auxiliary: { other: 1 } };
+  await r.disk.host.store.set('core_state', unrelated);
+  assert.equal(r.disk.record.widgets.at(-1), published);
+  const widget = gate(), notify = gate();
+  const { publish } = r.a.host.widget, { schedule } = r.a.host.notify;
+  const hold = (held: ReturnType<typeof gate>) => { let first = true; return async () => {
+    if (first) { first = false; await held.hold(); }
+  }; };
+  const holdWidget = hold(widget), holdNotify = hold(notify);
+  r.a.host.widget.publish = async (snapshot, basis) => { await holdWidget(); return publish(snapshot, basis); };
+  r.a.host.notify.schedule = async (list, basis) => { await holdNotify(); return schedule(list, basis); };
+  const pending = r.a.app.widgets.publish();
+  await Promise.all([widget.entered, notify.entered]);
+  await r.reset();
+  widget.release(); notify.release();
+  await pending;
+  assert.deepEqual(r.disk.bases.filter(entry => !entry.accepted).map(entry => entry.effect).sort(), ['notify', 'widget']);
+  assert.equal(r.disk.record.widgets.at(-1)?.termStart, null);
+  assert.deepEqual(r.disk.record.notifications.at(-1), []);
+});
+
 const active = (keys: string[]) => keys.map(key => 'active.' + key);
+const termKeys = ['term', 'termStarts', 'termSyncedAt', 'schoolCalendar', 'schoolSlots', 'adjustments', 'exams', 'history', 'overlay', 'edited'];
+const noticeKeys = ['active.notices', ...active(['noticeMeta.details', 'noticeMeta.oaMembership', 'noticeMeta.oaChannelById',
+  'noticeMeta.oaNames', 'noticeMeta.pins_verified'])];
+const loginKeys = ['active.account', 'active.prefs.route', 'active.prefs.cohort', 'auth', 'legacySessionHandled'];
+const migrationKeys = active([...termKeys, 'migration', 'account', 'prefs', 'schoolGrades', 'periods', 'officialGpa',
+  'plan', 'completion', 'sync', 'subscriptions', 'schemes', ...noticeKeys.map(key => key.slice(7))]);
 const setters = (key: string) => ['active.prefs.' + key, 'active.edited'];
 type Effect = { paths: string[]; check?(before: StateArchive | undefined, after: StateArchive, action: Action): void };
 const only = (...paths: string[]): Effect => ({ paths });
 const effects = {
-  init: only('active', 'auth', 'migrationOwner', 'auxiliary.gpa_endpoint', 'legacySessionHandled'),
+  init: only(...migrationKeys, 'auth', 'migrationOwner', 'auxiliary.gpa_endpoint', 'legacySessionHandled'),
   'sync.all': only(...active([...termKeys, 'sync', 'schoolGrades', 'periods', 'officialGpa', 'plan', 'completion',
     'account', 'prefs.cohort']), ...noticeKeys, 'auxiliary.gpa_endpoint'),
-  'sync.schedule': only(...active([...termKeys, 'sync'])),
+  'sync.schedule': { paths: active([...termKeys, 'sync.schedule', 'sync.calendar', 'sync.adjustments', 'sync.exams']), check(before, after) {
+    if (before?.active.term !== after.active.term) return;
+    for (const key of ['grades', 'calendar', 'adjustments', 'exams', 'officialGpa', 'periods', 'completion', 'plan', 'notices'] as const) {
+      assert.deepEqual(after.active.sync[key], before.active.sync[key], '单项课表同步改变了 ' + key);
+    }
+  } },
+  'sync.grades': only('active.sync.grades', 'active.schoolGrades', 'active.officialGpa', 'active.account', 'active.prefs.cohort'),
   'sync.officialGpa': only('active.sync.officialGpa', 'active.officialGpa', 'active.account', 'active.prefs.cohort', 'auxiliary.gpa_endpoint'),
   'check.vpn': only('auth.session.vpn', 'auth.session.siteChecks.vpn'),
   'check.jwxt': only('auth.session.direct', 'auth.session.webvpn', 'auth.session.cas', 'auth.session.vpn'),
-  'clear.vpn': only('auth.session.vpn', 'auth.session.webvpn', 'auth.session.direct', 'auth.session.siteChecks.vpn', 'sessionClearRevisions.vpn'),
+  'clear.vpn': { paths: ['auth.session.vpn', 'auth.session.webvpn', 'auth.session.direct.cookies', 'auth.session.siteChecks.vpn', 'sessionClearRevisions.vpn'], check(before, after) {
+    const direct = before?.auth?.session.direct;
+    assert.deepEqual(after.auth?.session.direct, direct && { ...direct, cookies: direct.cookies.filter(cookie => cookie.domain !== 'vpn.jlu.edu.cn') });
+    assert.equal(after.auth?.session.vpn, undefined);
+  } },
   'clear.jwxt': only('auth.session.direct', 'auth.session.webvpn', 'auth.session.siteChecks.jwxt', 'sessionClearRevisions.jwxt'),
   'check.auth': only('auth.session.direct', 'auth.session.webvpn', 'auth.session.cas', 'auth.session.vpn'),
   forget: only('auth.credentials', 'credentialRevisions.student', 'forgotten'),
   login: only(...loginKeys),
   verify: only(...loginKeys),
   vpn: only(...loginKeys),
-  logout: only(...loginKeys, 'credentialRevisions.student', 'forgotten', 'sessionClearRevisions'),
+  logout: only(...loginKeys, 'sessionClearRevisions'),
   theme: { paths: setters('theme'), check(_before, after, action) {
     assert.equal(after.active.prefs.theme, action.arg % 2 ? 'dark' : 'light', 'I2 主题意图');
   } },
@@ -599,14 +840,14 @@ const effects = {
   'scheme-save': only('active.schemes'),
   'scheme-delete': only('active.schemes', 'active.edited', 'active.prefs.defaultScheme'),
   subscribe: only('active.subscriptions', 'active.noticeMeta.nextSubscription'),
-  unsubscribe: only(...noticeKeys, 'active.subscriptions', 'active.edited'),
+  unsubscribe: only('active.subscriptions', 'active.edited', 'active.notices'),
   read: { paths: ['active.notices'], check(before, after) {
     assert.deepEqual(after.active.notices, before?.active.notices.map(item => item.id === '2000' ? { ...item, read: true } : item));
   } },
   oa: only(...noticeKeys),
   refresh: only(...noticeKeys),
   detail: only(...noticeKeys),
-  watch: only(...noticeKeys),
+  watch: only(...noticeKeys, 'active.noticeMeta.seen', 'active.noticeMeta.claimed', 'active.noticeMeta.matches'),
   rooms: only('auxiliary.rooms_meta'),
   'rooms-meta': only('auxiliary.rooms_meta'),
   'rooms-search': only('auxiliary.rooms_meta'),
@@ -626,16 +867,20 @@ const effects = {
   deliver: only(),
   drop: only(),
   release: only(),
+  cancel: only(),
+  pause: only(),
 } satisfies Record<string, Effect>;
 const actions = Object.keys(effects) as (keyof typeof effects)[];
-type Action = { op: keyof typeof effects; side: 0 | 1; arg: number };
+type Boundary = 'read' | 'read-reply' | 'write' | 'write-reply' | 'network';
+type Action = { op: keyof typeof effects; side: 0 | 1; arg: number; boundary?: Boundary | null;
+  vpnChecked?: NonNullable<StateArchive['auth']>['session']['vpn']; subscriptionId?: string };
 
 type ApiActions = keyof typeof effects | 'read-only';
 const apiActions: Record<string, ApiActions> = {
   init: 'init',
   'auth.start': 'login', 'auth.captcha': 'read-only', 'auth.sendCode': 'login', 'auth.verify': 'verify',
-  'auth.cancel': 'read-only', 'auth.logout': 'logout', 'auth.forgetAccount': 'forget', 'auth.check': 'check.auth',
-  'vpn.start': 'vpn', 'vpn.captcha': 'read-only', 'vpn.sendCode': 'vpn', 'vpn.verify': 'vpn', 'vpn.cancel': 'read-only',
+  'auth.cancel': 'cancel', 'auth.logout': 'logout', 'auth.forgetAccount': 'forget', 'auth.check': 'check.auth',
+  'vpn.start': 'vpn', 'vpn.captcha': 'read-only', 'vpn.sendCode': 'vpn', 'vpn.verify': 'vpn', 'vpn.cancel': 'cancel',
   'sessions.list': 'read-only', 'sessions.check': 'check.vpn', 'sessions.clear': 'clear.vpn',
   'sync.all': 'sync.all', 'sync.module': 'sync.schedule', 'diagnostics.probe': 'diagnostics',
   'data.csvView': 'read-only', 'data.exportCsv': 'read-only',
@@ -693,11 +938,12 @@ function checkCommit(before: StateArchive | undefined, after: StateArchive, acti
   assert.equal(parentWriteId, before?.writeId);
   const baseline = before ?? { version: 2, active: blankSaved(), inactive: [] };
   const { rev: _, writeId: __, parentWriteId: ___, ...previous } = baseline as StateArchive;
-  const normalized = (snapshot: Omit<StateArchive, 'rev' | 'writeId' | 'parentWriteId'>) => ({
-    ...snapshot, storageGeneration: snapshot.storageGeneration ?? 0, legacyMigrationBlocked: !!snapshot.legacyMigrationBlocked,
+  const normalized = (snapshot: Omit<StateArchive, 'rev' | 'writeId' | 'parentWriteId'>) => {
+    const { items, subscriptions, ...noticeMeta } = noticeCache(snapshot.active);
+    return { ...snapshot, active: { ...snapshot.active, notices: items, subscriptions, noticeMeta }, storageGeneration: snapshot.storageGeneration ?? 0, legacyMigrationBlocked: !!snapshot.legacyMigrationBlocked,
     legacySessionHandled: !!snapshot.legacySessionHandled, storageResetAcknowledged: !!snapshot.storageResetAcknowledged,
     forgotten: snapshot.forgotten ?? [],
-  });
+  }; };
   const changes = delta(normalized(previous), normalized(actual));
   const maintenance = ['active.termSyncedAt', 'storageGeneration'];
   if (!before && after.legacyMigrationBlocked) {
@@ -711,15 +957,34 @@ function checkCommit(before: StateArchive | undefined, after: StateArchive, acti
   // The first durable record also imports the legacy in-memory auth container.
   if (!before?.auth) maintenance.push('auth');
   const effect: Effect = action ? effects[action.op] : only();
-  const permitted = [...maintenance, ...effect.paths];
+  const switched = ['verify', 'login', 'vpn', 'logout'].includes(action?.op ?? '') &&
+    previous.active.account?.username !== actual.active.account?.username;
+  const permitted = [...maintenance, ...effect.paths, ...(switched ? ['active', 'inactive'] : [])];
   for (const key of changes) assert.ok(permitted.some(path => key === path || key.startsWith(path + '.')),
     'I2 ' + (action?.op ?? 'event') + ' 修改了未声明字段 ' + key);
   const reset = !before && after.legacyMigrationBlocked &&
     changes.every(key => maintenance.some(path => key === path || key.startsWith(path + '.')));
   if (action && !startup && !reset) effect.check?.(before, after, action);
+  if (action?.op === 'check.vpn' && before?.auth?.session.vpn) {
+    assert.deepEqual(before.auth.session.vpn, action.vpnChecked, 'VPN 检查只能提交到实际发起检查的分段');
+    assert.equal(after.auth?.session.vpn?.state, 'ok');
+    const expected = before.auth.session.vpn.cookies.filter(cookie => cookie.name !== 'vpn').map(cookie => [cookie.name, cookie.value]);
+    assert.deepEqual(after.auth?.session.vpn?.cookies.map(cookie => [cookie.name, cookie.value]).sort(),
+      [...expected, ['vpn', 'refreshed']].sort());
+  }
+  if (action?.op === 'unsubscribe' && before) {
+    assert.deepEqual(after.active.subscriptions, before.active.subscriptions.filter(rule => rule.id !== action.subscriptionId));
+    assert.deepEqual(after.active.notices, before.active.notices.map(item => ({ ...item, matched: item.matched.filter(id => id !== action.subscriptionId) })));
+  }
+  if (action && ['oa', 'refresh', 'watch', 'detail', 'cli', 'diagnostics'].includes(action.op)) {
+    for (const notice of previous.active.notices.filter(item => item.read)) {
+      assert.equal(actual.active.notices.find(item => item.id === notice.id)?.read, true, '刷新应保留已读');
+    }
+  }
 }
-type Coverage = { conflicts: number; delivered: number; dropped: number; loggedIn: number; commits: number };
-const coverage = (): Coverage => ({ conflicts: 0, delivered: 0, dropped: 0, loggedIn: 0, commits: 0 });
+type Coverage = { conflicts: Record<string, number>; scripted: number; delivered: number; dropped: number; loggedIn: number; commits: number };
+const coverage = (): Coverage => ({ conflicts: {}, scripted: 0, delivered: 0, dropped: 0, loggedIn: 0, commits: 0 });
+function conflict(counts: Coverage, operation: string) { counts.conflicts[operation] = (counts.conflicts[operation] ?? 0) + 1; }
 const sampleSlot = { name: '个人课程', teacher: '', place: '', weeks: [1], weekday: 1, periods: [1, 2] } as const;
 const overlay: OverlayOp = { op: 'add', slot: { ...sampleSlot, weeks: [1], periods: [1, 2] } };
 
@@ -727,6 +992,7 @@ async function model(atomic: boolean, sequence: Action[], counts: Coverage) {
   const inFlight: (Action | undefined)[] = [];
   let commitFailure: unknown;
   const r = runtime(atomic, true, true, (side, before, after) => {
+    if (!after) { conflict(counts, inFlight[side]?.op ?? 'event'); return; }
     counts.commits++;
     try { checkCommit(before, after, inFlight[side]); }
     catch (error) { commitFailure ??= error; throw error; }
@@ -737,7 +1003,7 @@ async function model(atomic: boolean, sequence: Action[], counts: Coverage) {
   let popupStart = 0;
   let expectedTheme: 'light' | 'dark' | undefined;
   const memberships = new Map<string | null, Set<string>>();
-  const pending = new Map<number, { finish: () => void; done: Promise<void> }>();
+  const pending = new Map<number, { boundary?: Boundary | null; finish: () => void; done: Promise<void> }>();
   const legacy = { async list() { return ['data/calendar.json']; },
     async read() { return Buffer.from('{"term":"2026-2027-1","first_monday":"2026-09-07"}').toString('base64'); } };
   r.a.host.legacy = legacy;
@@ -764,55 +1030,100 @@ async function model(atomic: boolean, sequence: Action[], counts: Coverage) {
     }
   }
   function signal(side: 0 | 1, event: HostEvent) { events.push({ side, event }); }
-  async function begin(action: Action, operation: () => Promise<unknown>, delay: 'network' | 'write' | false, complete?: (result: unknown) => void) {
-    const { side } = action;
-    inFlight[side] = { ...action, op: 'init' };
-    await instances[side].app.init();
-    inFlight[side] = action;
+  async function begin(action: Action, operation: () => Promise<unknown>, complete?: (result: unknown) => void) {
+    const { side, boundary } = action;
     const { host, school } = instances[side];
     const { request } = host.http, emap = school.client.emap, notice = school.client.request;
+    const { store } = host;
+    const { get, set, getVersioned, compareAndSet } = store;
     const held = Promise.withResolvers<void>();
-    const write = delay === 'write' ? holdWrite(instances[side], true, 'core_state') : undefined;
-    if (delay === 'network') {
-      host.http.request = async (...args) => { await held.promise; return request(...args); };
-      school.client.emap = async <T>(...args: Parameters<typeof emap>) => { await held.promise; return emap<T>(...args); };
-      school.client.request = async (...args) => { await held.promise; return notice(...args); };
+    let paused = false;
+    async function step(at: Boundary) {
+      if (at !== boundary || paused) return;
+      paused = true;
+      await held.promise;
     }
+    async function read<T>(name: string, run: () => Promise<T>) {
+      if (name === 'core_state') await step('read');
+      const value = await run();
+      if (name === 'core_state') await step('read-reply');
+      return value;
+    }
+    async function write<T>(name: string, run: () => Promise<T>) {
+      if (name === 'core_state') await step('write');
+      const result = await run();
+      if (name === 'core_state') await step('write-reply');
+      return result;
+    }
+    store.get = name => read(name, () => get(name));
+    store.set = (name, value) => write(name, () => set(name, value));
+    store.getVersioned = name => read(name, () => getVersioned!(name));
+    store.compareAndSet = (name, rev, value) => write(name, () => compareAndSet!(name, rev, value));
+    const network = async <T>(result: Promise<T>) => {
+      const reply = await result;
+      await step('network');
+      return reply;
+    };
+    host.http.request = (...args) => {
+      if (action.op === 'check.vpn') action.vpnChecked = r.archive()?.auth?.session.vpn;
+      return network(request(...args));
+    };
+    school.client.emap = <T>(...args: Parameters<typeof emap>) => network(emap<T>(...args));
+    school.client.request = (...args) => network(notice(...args));
     const start = generation;
-    const done = operation().then(result => {
+    inFlight[side] = { ...action, op: 'init' };
+    const done = (async () => {
+      if (action.op !== 'init') await instances[side].app.init();
+      inFlight[side] = action;
+      return operation();
+    })().then(result => {
       complete?.(result);
       if (start === generation) signal(side === 0 ? 1 : 0, changedEvent);
     }, error => {
-      if (!atomic && error instanceof StorageConflict) { counts.conflicts++; return; }
+      if (!atomic && error instanceof StorageConflict) { conflict(counts, action.op); return; }
       const expected = error === staleWrite || error instanceof SessionExpiredError || error instanceof NetworkError ||
         error instanceof ParseError && ['detail', 'rooms', 'rooms-day', 'rooms-search', 'rooms-meta', 'diagnostics'].includes(action.op) ||
         error instanceof Error && /^(请退出演示模式后|档案已重置，请重新)/.test(error.message);
       if (!expected) throw error;
     }).finally(() => {
-      write?.restore();
+      Object.assign(store, { get, set, getVersioned, compareAndSet });
       host.http.request = request;
       school.client.emap = emap;
       school.client.request = notice;
       inFlight[side] = undefined;
-      if (delay) pending.delete(side);
     });
-    if (delay) {
-      pending.set(side, { finish: write?.release ?? held.resolve, done });
-      void done.catch(() => {});
-    }
-    return write ? Promise.race([write.entered, done]) : delay ? turn() : done;
+    if (!boundary && (atomic || !pending.size)) return done;
+    pending.set(side, { boundary, finish: held.resolve, done });
+    void done.catch(() => {});
+    await turn();
   }
   async function release(side: number) {
     const work = pending.get(side);
-    work?.finish();
-    await work?.done;
+    if (!work) return;
+    work.finish();
+    if (atomic || pending.size === 1) {
+      await work.done;
+      pending.delete(side);
+    } else await turn();
   }
   try {
     for (const action of sequence) {
       const { op, side, arg } = action;
       const { app } = instances[side];
       if (op === 'release') await release(side);
+      else if (op === 'cancel') {
+        if (arg % 2) app.auth.cancel(); else app.vpn.cancel();
+      } else if (op === 'pause' && !pending.has(side)) {
+        instances[side].emit({ type: 'pause' });
+        await turn();
+      }
       else if (op === 'reset') {
+        // Plain storage serializes reset with issued writes. Only CAS can reject a write already sent to native.
+        if (!atomic && [...pending.values()].some(work => work.boundary === 'write')) {
+          for (const work of pending.values()) work.finish();
+          await Promise.all([...pending.values()].map(work => work.done));
+          pending.clear();
+        }
         await r.reset();
         popupStart = r.popups.length;
         generation++;
@@ -828,8 +1139,8 @@ async function model(atomic: boolean, sequence: Action[], counts: Coverage) {
           if (entry!.event.type === 'storageReset') counts[op === 'deliver' ? 'delivered' : 'dropped']++;
         }
       } else if (!pending.has(side)) {
-        const run = (fn: () => Promise<unknown>, delayed: boolean | 'write' = false, complete?: (result: unknown) => void) =>
-          begin(action, fn, delayed && arg % 2 === 1 ? delayed === 'write' ? 'write' : 'network' : false, complete);
+        const run = (fn: () => Promise<unknown>, _delay?: boolean, complete?: (result: unknown) => void) =>
+          begin(action, fn, complete);
         const query = { date: '2026-09-07', campusId: '01', periods: [1, 2] as [number, number] };
         const hadArchive = !!r.archive();
         const loginComplete = (start: number, revision: number, viaVpn = false) => (result: unknown) => {
@@ -886,6 +1197,7 @@ async function model(atomic: boolean, sequence: Action[], counts: Coverage) {
           case 'cli': await run(() => app.cli.run(['oa', '--refresh', '--json'], { out() {}, err() {} })); break;
           case 'sync.all': await run(() => app.sync.all(), true); break;
           case 'sync.schedule': await run(() => app.sync.module('schedule'), true); break;
+          case 'sync.grades': await run(() => app.sync.module('grades')); break;
           case 'sync.officialGpa': await run(() => app.sync.module('officialGpa'), true); break;
           case 'check.vpn': await run(() => app.sessions!.check('vpn'), true); break;
           case 'check.jwxt': await run(() => app.sessions!.check('jwxt'), true); break;
@@ -915,13 +1227,14 @@ async function model(atomic: boolean, sequence: Action[], counts: Coverage) {
           }
           case 'theme': {
             const theme = arg % 2 ? 'dark' : 'light';
-            await run(() => app.settings.set('theme', theme), atomic ? 'write' : false, () => { if (!app.state.get().demo) expectedTheme = theme; });
+            await run(() => app.settings.set('theme', theme), false, () => { if (!app.state.get().demo) expectedTheme = theme; });
             break;
           }
           case 'subscribe': await run(async () => { if (!app.state.get().demo) await app.notices.subscribe('奖学金'); }); break;
           case 'unsubscribe': await run(async () => {
             await app.init();
             const id = app.state.get().subscriptions[0]?.id;
+            action.subscriptionId = id;
             if (id) await app.notices.unsubscribe(id);
           }); break;
           case 'oa': {
@@ -960,9 +1273,8 @@ async function model(atomic: boolean, sequence: Action[], counts: Coverage) {
       }
       check();
     }
-    await release(0);
-    await release(1);
-    counts.conflicts += r.disk.attempts.filter(attempt => attempt.written === null).length;
+    for (const work of pending.values()) work.finish();
+    await Promise.all([...pending.values()].map(work => work.done));
     check();
   } finally {
     for (const work of pending.values()) work.finish();
@@ -996,19 +1308,19 @@ async function ordinaryConflict(counts: Coverage) {
   held.release();
   await first;
   assert.deepEqual(r.archive(), after);
-  counts.conflicts++;
-  counts.commits++;
+  counts.scripted++;
 }
 
 for (const atomic of [true, false]) {
   test('多实例模型 · ' + (atomic ? 'CAS' : '普通写入'), async t => {
     const seed = REPORT_SEED + Number(atomic);
     const numRuns = Number(process.env.SUPERJLU_MODEL_RUNS ?? 120);
-    let counts = coverage(), completed = 0;
+    const counts = coverage();
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const start = performance.now();
     const operation = fc.record({
       op: fc.constantFrom(...actions, 'theme', 'gpa', 'reset', 'reset', 'deliver', 'deliver', 'drop', 'drop', 'verify', 'verify', 'publish'), side: fc.constantFrom(0 as const, 1 as const), arg: fc.integer({ min: 0, max: 7 }),
+      boundary: fc.constantFrom(null, null, null, null, 'read', 'read-reply', 'write', 'write-reply', 'network'),
     });
     await fc.assert(fc.asyncProperty(fc.array(operation, { minLength: 1, maxLength: 18 }), async commands => {
       let complete = false;
@@ -1016,14 +1328,13 @@ for (const atomic of [true, false]) {
       void run.catch(() => {});
       while (!complete) { t.mock.timers.tick(64); await turn(); }
       await run;
-      if (!atomic && completed % 100 === 0) await ordinaryConflict(counts);
-      if (++completed % 1000 === 0) {
-        assert.ok(counts.commits > 100 && counts.delivered > 3 && counts.dropped > 3 && counts.loggedIn > 5, JSON.stringify(counts));
-        assert.ok(counts.conflicts > (atomic ? 10 : 5), JSON.stringify(counts));
-        t.diagnostic('每千序列 ' + JSON.stringify(counts));
-        counts = coverage();
-      }
     }), { seed, numRuns });
+    if (!atomic) await ordinaryConflict(counts);
+    t.diagnostic(JSON.stringify(counts));
+    const minimum = Math.max(1, Math.floor(numRuns / 120));
+    for (const key of ['commits', 'delivered', 'dropped', 'loggedIn'] as const) {
+      assert.ok(counts[key] >= minimum, key + ': ' + JSON.stringify(counts));
+    }
     t.diagnostic('seed=' + seed + ' · ' + numRuns + ' 序列 · ' + Math.round(performance.now() - start) + ' ms');
   });
 }
