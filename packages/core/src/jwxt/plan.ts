@@ -1,5 +1,6 @@
 import { flatMap } from '../compat.ts';
 import { finite } from '../grades/index.ts';
+import { displayedPlanStatus } from './plan-matching.ts';
 import { fields, first, s } from './rows.ts';
 import type { Row } from './rows.ts';
 
@@ -7,11 +8,22 @@ export interface PlanCourse {
   code: string; name: string; credit: number; hours: string; nature: string; category: string;
   term: string; examType: string; dept: string; group: string; groupCode: string;
   substituteFrom: string; substituteTo: string; score: string; statusRaw: string; selected: string;
+  flagStatus?: ReturnType<typeof displayedPlanStatus>;
 }
 export interface PlanNode { code: string; name: string; parent: string; required: number | null; earned: number | null; nature: string }
 export interface PlanData { courses: PlanCourse[]; nodes: PlanNode[]; fetchedAt: string }
 export interface CompletionData {
   plan: string; totalRequired: number; totalEarned: number; groups: PlanNode[]; fetchedAt: string;
+}
+
+function planFlagStatus(row: Row): PlanCourse['flagStatus'] {
+  for (const [field, negative] of [['SFTG', '未通过'], ['SFWC', '未修'], ['SFXD', '未修']] as const) {
+    const flag = fields(row, field);
+    if (/^(1|true)$/i.test(flag)) return '已修';
+    if (/^(0|否|false)$/i.test(flag)) return negative;
+    const status = displayedPlanStatus(flag);
+    if (status) return status;
+  }
 }
 
 export function normalizePlan(rows: Row[]): PlanCourse[] {
@@ -31,7 +43,7 @@ export function normalizePlan(rows: Row[]): PlanCourse[] {
       selected: fields(row, 'SFXK'), substituteFrom: first(row, 'RDKCH') || fields(row, 'RDKCH'),
       substituteTo: first(row, 'TDKCH') || fields(row, 'TDKCH'),
       statusRaw: first(row, 'XDZTDM_DISPLAY', 'XDZT_DISPLAY', 'XDZT', 'XDZTDM') ||
-        fields(row, 'WCZT', 'TGZT', 'SFTG', 'SFWC', 'SFXD') }];
+        fields(row, 'WCZT', 'TGZT'), flagStatus: planFlagStatus(row) }];
   });
 }
 

@@ -46,10 +46,10 @@ test('Safari bookmark refuses other origins and never exports a rejected school 
 test('a failed optional browser module is explicitly empty while successful courses remain importable',async()=>{
  const h=browserHarness({denyGrades:true});await h.run();const result=parse(h.all.find(e=>e.tag==='textarea').value);assert.equal(result.snapshot.courses.length,1);assert.equal(result.snapshot.grades.length,0);assert.ok(result.snapshot.failures.includes('grades'));
 });
-test('R14-1：随包书签读取与导入后，培养方案筛选和课组学分一致',async t=>{
+test('R14-1 / R15-2 / R15-4：随包书签读取与导入后，培养方案筛选和课组学分一致',async t=>{
  const {calls}=await boot('real');
  for(const entry of [...examples,...matrix])await t.test(entry.title,async()=>{
-  const h=browserHarness({schoolRows:{xscjcx:entry.grades,cxscfakzkc:entry.plan,cxscfakz:groupRows}});
+  const h=browserHarness({schoolRows:{xscjcx:entry.grades,cxscfakzkc:entry.plan,cxscfakz:groupRows,cxxszhxqkb:entry.slots??[]}});
   await h.run();
   const sync=page('browser-sync');
   wx.getClipboardData=o=>o.success({data:h.all.find(e=>e.tag==='textarea').value});
@@ -60,11 +60,44 @@ test('R14-1：随包书签读取与导入后，培养方案筛选和课组学分
   const plan=page('plan');
   await plan.onShow();
   assert.deepEqual(plan.data.courses.map(c=>[c.code,c.status,c.score]),entry.expected);
-  plan.filter(event({filter:'未修'}));
-  assert.deepEqual(plan.data.courses.map(c=>c.code),entry.expected.filter(([,status])=>status==='未修').map(([code])=>code));
+  for(const status of ['已修','未修']){
+   plan.filter(event({filter:status}));
+   assert.deepEqual(plan.data.courses.map(c=>c.code),entry.expected.filter(([,value])=>value===status).map(([code])=>code));
+  }
   const earned=entry.expected.filter(([,status])=>status==='已修').length*2,other=entry.otherEarned??0;
   assert.deepEqual(plan.data.groups.map(g=>[g.name,g.earned]),[['专业必修',earned-other],['公共必修',other]]);
  });
+});
+test('R15-1：回放同一份方案和课组，微信导入后与 App 各级已获学分一致',async()=>{
+ const {createSuperJLU}=await import('../../packages/core/src/index.ts');
+ const {makeHost,makeSchool}=await import('../../packages/core/test/app/fake.ts');
+ const {host}=makeHost(),{client,responses}=makeSchool();
+ const replay=require('../../tests/fixtures/replay/replay.json');
+ const recorded=Object.assign({},...Object.values(replay).map(({datas})=>datas));
+ const parents=recorded.kzcx.rows;
+ const schoolRows={grpyfacx:recorded.cxscfa.rows,cxxsscfa:recorded.cxscfa.rows,
+  kzcx:parents,cxscfakz:parents,cxscfakzkc:recorded.cxscfakzkc.rows,xscjcx:[]};
+ Object.assign(responses,schoolRows);
+ const app=createSuperJLU(host,{client});
+ const synced=await app.sync.all();
+ assert.deepEqual([synced.plan.status,synced.completion.status],['ok','ok']);
+ const allGroups=groups=>groups.flatMap(g=>[[g.name,g.earned],...allGroups(g.children)]);
+ const expected=[['通识教育',5],['思政类课程',5],['劳动教育',0],['专业核心',4],['核心-必修',4]];
+ const appGroups=allGroups(app.state.get().completion.groups).filter(([name])=>name!=='其他课程');
+ assert.deepEqual(appGroups,expected);
+
+ const {calls}=await boot('real');
+ const h=browserHarness({schoolRows});
+ await h.run();
+ const sync=page('browser-sync');
+ wx.getClipboardData=o=>o.success({data:h.all.find(e=>e.tag==='textarea').value});
+ await sync.paste();
+ sync.agree(event({},['local']));
+ sync.apply();
+ await calls.findLast(c=>c[0]==='modal')[1].success({confirm:true});
+ const plan=page('plan');
+ await plan.onShow();
+ assert.deepEqual(plan.data.groups.map(g=>[g.name,g.earned]),appGroups);
 });
 for(const calendar of ['可读','空','缺失'])test(`R12-3：校历${calendar} × 微信书签`,async t=>{
  const autumn='2026-2027-1',spring='2026-2027-2';

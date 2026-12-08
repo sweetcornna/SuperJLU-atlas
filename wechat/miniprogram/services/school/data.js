@@ -1,5 +1,5 @@
 // Field mappings and read-only endpoints ported from the pinned SuperJLU modules (MIT).
-const {parseScore,parseGrades,parseExam,normalizePlan,resolvePlanCourses,validDay,addDays,weekdayOf,localISO,inExamTermBoundary,precedingTerm,examStatus,pendingExam}=require('../../vendor/offline');
+const {parseScore,parseGrades,parseExam,normalizePlan,planNodes,renderPlanGroups,resolvePlanCourses,validDay,addDays,weekdayOf,localISO,inExamTermBoundary,precedingTerm,examStatus,pendingExam}=require('../../vendor/offline');
 const {failure,resolveUrl,parseUrl}=require('./http'),{decode,attr}=require('./cas');
 const s=v=>v===null||v===undefined?'':String(v).trim().replace(/^(-?\d+)\.0$/,'$1');
 const number=v=>s(v)!==''&&Number.isFinite(Number(v))?Number(v):null;
@@ -9,7 +9,7 @@ function course(r){
   const name=s(r.KCM),weekday=Number(r.SKXQ),start=Number(r.KSJC),end=Number(r.JSJC),weeks=[];
   [...s(r.SKZC)].forEach((x,i)=>{if(x==='1')weeks.push(i+1);});
   if(!name||!weeks.length||!Number.isInteger(weekday)||weekday<1||weekday>7||!Number.isInteger(start)||!Number.isInteger(end)||start<1||end<start||end>20)return null;
-  return {name,teacher:[...new Set(s(r.SKJS).split(',').map(x=>x.split('/')[0].trim()).filter(Boolean))].join(','),location:s(r.JASMC)||'待定',weekday,start,end,weeks};
+  return {name,code:s(r.KCH)||undefined,teacher:[...new Set(s(r.SKJS).split(',').map(x=>x.split('/')[0].trim()).filter(Boolean))].join(','),location:s(r.JASMC)||'待定',weekday,start,end,weeks};
 }
 function grades(rows) {
   return parseGrades(rows).map(g=>({
@@ -35,24 +35,17 @@ function completion(summary,plan,rows) {
   })};
 }
 function applyPlanCredits(groups, rows, courses) {
-  const byCode = new Map(), byName = new Map(), credits = new Map();
+  const namedRows = rows.map((row, i) => ({...row, KZH: s(row.KZH) || `wechat:${i}`, KZM: groups[i].name}));
+  const {groups: byCode} = renderPlanGroups(planNodes(namedRows), courses);
   groups.forEach((group, i) => {
-    const code = s(rows[i].KZH);
-    if (code) byCode.set(code, group);
-    byName.set(group.name, byName.has(group.name) ? null : group);
-  });
-  for (const {course,status} of courses) {
-    if (status !== '已修') continue;
-    const group = byCode.get(course.groupCode) || byName.get(course.group);
-    if (group) credits.set(group, (credits.get(group) || 0) + course.credit);
-  }
-  for (const [group, earned] of credits) {
-    group.earned = Math.max(group.earned || 0, Math.round(earned * 100) / 100);
+    const {earned} = byCode.get(namedRows[i].KZH);
+    if (group.earned === null && earned === 0) return;
+    group.earned = earned;
     if (group.required !== null) {
       group.missing = Math.max(0, group.required - group.earned);
       group.passed = group.passed || group.missing === 0;
     }
-  }
+  });
 }
 class SchoolData {
   constructor(client){this.client=client;this.context={};this.roomMeta=null;}
