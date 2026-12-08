@@ -101,6 +101,9 @@ export interface SyncDiagnostics {
 export type CoreApp = Omit<GradeApp, 'state'> & { state: Store<CoreState>; syncDiagnostics(): SyncDiagnostics };
 
 const termModules = ['schedule', 'calendar', 'adjustments', 'exams'] as const;
+const legacyMigrationDone = 'legacy_migration_done';
+// A preference per account makes concurrent forgets additive with the frozen prefs API.
+const legacyForgottenKey = (username: string) => 'legacy_forgotten_' + hashText(username) + '_' + hashText([...username].reverse().join(''));
 type TermModule = typeof termModules[number];
 const isTermModule = (module: ModuleId): module is TermModule => termModules.some(id => id === module);
 
@@ -892,6 +895,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     const generation = epoch, diskGeneration = storageGeneration;
     const priorCredentials = authRecords?.credentials;
     const priorSession = authRecords?.session;
+    if (host.legacy && change.forgotten) await host.prefs.set(legacyForgottenKey(change.forgotten), true);
     const forgottenRevision = change.forgotten && stateWriterId();
     const owner = change.session?.owner;
     const credentialsCurrent = () => change.action !== 'login' || !owner || credentialRevision(owner) === change.credentialRevision;
@@ -1042,10 +1046,18 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
       writer.restore(loaded, archive());
       return;
     }
+    const migrationDone = host.legacy && await host.prefs.get(legacyMigrationDone) === true;
+    requireStartup();
+    if (host.legacy) await Promise.all(forgotten.map(username => host.prefs.set(legacyForgottenKey(username), true)));
+    requireStartup();
+    if (migrationDone && !prior) {
+      legacyMigrationBlocked = legacySessionHandled = true;
+      writer.restore(loaded, archive());
+    }
     let migrated = false;
     const generation = storageGeneration;
     const startupPersist = scopedPersist(generation, requireStartup);
-    if (host.legacy && !legacyMigrationBlocked) {
+    if (host.legacy && !legacyMigrationBlocked && !migrationDone) {
       const { migrateLegacy } = await import('./migrate/index.ts');
       requireStartup();
       const active = saved.account?.username ?? null;
@@ -1089,7 +1101,9 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
           profiles.delete(owner);
           profiles.set(migrationOwner, normalizeSaved(state, now()));
         }
-      }, { sessionHandled: legacySessionHandled, forgotten });
+      }, { sessionHandled: legacySessionHandled, async wasForgotten(username) {
+        return forgotten.includes(username) || await host.prefs.get(legacyForgottenKey(username)) === true;
+      } });
     }
 
     await network?.restore(saved.prefs.route, saved.account?.username ?? (legacySessionHandled ? null : undefined));
@@ -1107,6 +1121,10 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
       await writer.refresh();
     }
     requireStartup();
+    const migratedProfile = migrationOwner === undefined || migrationOwner === (saved.account?.username ?? null) ? saved : profiles.get(migrationOwner);
+    if (host.legacy && !migrationDone && (legacyMigrationBlocked || migratedProfile?.migration?.complete)) {
+      await host.prefs.set(legacyMigrationDone, true);
+    }
     if (upgrading) {
       const old = (await host.store.list()).filter(name => name === 'credentials' || legacySessionKeys.has(name));
       await Promise.all(old.map(name => disk.delete(name)));
@@ -1153,6 +1171,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
 
   async function resetStorage(notice: NonNullable<AppState['storageReset']>) {
     await writer.reset(notice);
+    if (host.legacy) await host.prefs.set(legacyMigrationDone, true);
     const generation = storageGeneration;
     const needsNotice = () => generation === storageGeneration && legacyMigrationBlocked && !storageReset && !storageResetAcknowledged;
     if (needsNotice()) await writer.transaction(() => ({ ...archive(), storageReset: notice }), needsNotice, acceptExternal);
