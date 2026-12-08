@@ -30,6 +30,7 @@ final class BridgeTests: XCTestCase {
 
         let info = await invoke("info") as? [String: Any]
         XCTAssertEqual(info?["platform"] as? String, "test")
+        XCTAssertTrue((info?["capabilities"] as? [String])?.contains("store-cas") == true)
         _ = await invoke("store.set", ["bridge", ["a", true, 1]])
         let record = await invoke("store.get", ["bridge"]) as? [NSObject]
         XCTAssertEqual(record?.count, 3)
@@ -115,6 +116,79 @@ final class BridgeTests: XCTestCase {
         let malformed = await host.reply(["id": 42, "op": "info", "args": "not an array"])
         XCTAssertEqual(malformed["id"] as? Int, 42)
         XCTAssertEqual((malformed["error"] as? [String: String])?["code"], "denied")
+    }
+
+    @MainActor
+    func testVersionedStoreKeepsRevisionsAcrossLegacySetDeleteAndReopen() async throws {
+        let fixture = try IsolatedStorage()
+        defer { fixture.remove() }
+        let directory = fixture.root.appendingPathComponent("store")
+        try privateDirectory(directory)
+        let key = try fixture.keys.storageKey(create: true)
+        try JLUT1.seal(Data("42".utf8), name: "record", key: key)
+            .write(to: directory.appendingPathComponent("record.enc"))
+        #if os(iOS)
+        let snapshots = SnapshotStore(service: fixture.keys.service)
+        #else
+        let snapshots = SnapshotStore(root: fixture.root)
+        #endif
+        func makeHost() -> AppleHost {
+            AppleHost(platform: "headless", store: DiskStore(root: fixture.root, keys: fixture.keys), snapshots: snapshots)
+        }
+        let first = makeHost()
+        let second = makeHost()
+        let initial = try await first.call("store.getVersioned", ["record"]) as? [String: Any]
+        let legacy = try XCTUnwrap(initial?["rev"] as? Int)
+        XCTAssertEqual(initial?["value"] as? Int, 42)
+        let set = try await second.call("store.compareAndSet", ["record", legacy, "new"])
+        XCTAssertEqual(set as? Int, legacy + 1)
+        let stale = try await first.call("store.compareAndSet", ["record", legacy, "stale"])
+        XCTAssertTrue(stale is NSNull)
+        let value = try await first.call("store.get", ["record"])
+        XCTAssertEqual(value as? String, "new")
+        _ = try await first.call("store.delete", ["record"])
+        let list = try await second.call("store.list", [])
+        XCTAssertEqual(list as? [String], [])
+        let reopened = makeHost()
+        let deleted = try await reopened.call("store.getVersioned", ["record"]) as? [String: Any]
+        XCTAssertEqual(deleted?["rev"] as? Int, legacy + 2)
+        XCTAssertTrue(deleted?["value"] is NSNull)
+        _ = try await second.call("store.set", ["record", ["next": true]])
+        let restored = try await reopened.call("store.getVersioned", ["record"]) as? [String: Any]
+        XCTAssertEqual(restored?["rev"] as? Int, legacy + 3)
+        XCTAssertEqual(restored?["value"] as? [String: Bool], ["next": true])
+        let missing = try await second.call("store.getVersioned", ["missing"]) as? [String: Any]
+        XCTAssertEqual(missing?["rev"] as? Int, 0)
+    }
+
+    @MainActor
+    func testMissingAndCorruptCiphertextStartEmpty() async throws {
+        for missingKey in [true, false] {
+            let fixture = try IsolatedStorage()
+            defer { fixture.remove() }
+            if !missingKey { _ = try fixture.keys.storageKey(create: true) }
+            let directory = fixture.root.appendingPathComponent("store")
+            try privateDirectory(directory)
+            let record = try JLUT1.seal(Data("42".utf8), name: "record", key: Data(0..<32))
+            try record.write(to: directory.appendingPathComponent("record.enc"))
+            let disk = DiskStore(root: fixture.root, keys: fixture.keys)
+            #if os(iOS)
+            let snapshots = SnapshotStore(service: fixture.keys.service)
+            #else
+            let snapshots = SnapshotStore(root: fixture.root)
+            #endif
+            let host = AppleHost(platform: "headless", store: disk, snapshots: snapshots)
+            var events: [[String: String]] = []
+            host.event = { if let event = $0 as? [String: String] { events.append(event) } }
+            let result = try await host.call("store.get", ["record"])
+            XCTAssertTrue(result is NSNull)
+            let records = try await disk.list()
+            XCTAssertEqual(records, [])
+            XCTAssertEqual(events, [["type": "storageReset", "reason": missingKey ? "key-missing" : "corrupt"]])
+            let quarantine = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: fixture.root,
+                includingPropertiesForKeys: nil).first { $0.lastPathComponent.hasPrefix("quarantine-") })
+            XCTAssertEqual(try Data(contentsOf: quarantine.appendingPathComponent("record.enc")), record)
+        }
     }
 
     #if os(iOS)

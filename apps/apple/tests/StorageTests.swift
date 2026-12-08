@@ -64,13 +64,49 @@ final class StorageTests: XCTestCase {
         XCTAssertTrue(first is NSNull)
         try await disk.set("sample", ["课程": "微积分"], encrypted: true)
         let encrypted = try Data(contentsOf: fixture.root.appendingPathComponent("store/sample.enc"))
-        XCTAssertTrue(encrypted.starts(with: JLUT1.magic))
+        XCTAssertNil(encrypted.range(of: Data("微积分".utf8)))
         let result = try await disk.get("sample", encrypted: true) as? [String: String]
         XCTAssertEqual(result, ["课程": "微积分"])
         try await disk.delete("sample")
         try await disk.delete("sample")
         let records = try await disk.list()
         XCTAssertEqual(records, [])
+    }
+
+    func testVersionHeaderIsAuthenticated() async throws {
+        let fixture = try IsolatedStorage()
+        defer { fixture.remove() }
+        let disk = DiskStore(root: fixture.root, keys: fixture.keys)
+        let url = fixture.root.appendingPathComponent("store/record.enc")
+        for offset in 0..<13 {
+            try await disk.set("record", "fixture", encrypted: true)
+            var record = try Data(contentsOf: url)
+            record[offset] ^= 1
+            try record.write(to: url, options: .atomic)
+            let result = try await disk.getVersioned("record")
+            XCTAssertTrue(result["value"] is NSNull, "Header byte \(offset)")
+            let reset = await disk.takeReset()
+            XCTAssertEqual(reset, .corrupt)
+        }
+    }
+
+    func testQuarantineInvalidatesARevisionAlreadyReadByAnotherProcess() async throws {
+        let fixture = try IsolatedStorage()
+        defer { fixture.remove() }
+        let disk = DiskStore(root: fixture.root, keys: fixture.keys)
+        try await disk.set("record", "fixture", encrypted: true)
+        let url = fixture.root.appendingPathComponent("store/record.enc")
+        var data = try Data(contentsOf: url)
+        data[data.count - 1] ^= 1
+        try data.write(to: url, options: .atomic)
+        let reopened = DiskStore(root: fixture.root, keys: fixture.keys)
+        let stale = try await reopened.compareAndSet("record", 1, "stale")
+        XCTAssertNil(stale)
+        let quarantined = try await disk.getVersioned("record")
+        XCTAssertTrue(quarantined["value"] is NSNull)
+        XCTAssertEqual(quarantined["rev"] as? Int, 2)
+        let saved = try await disk.compareAndSet("record", 2, "fresh")
+        XCTAssertEqual(saved, 3)
     }
 
     #if os(macOS)
@@ -167,7 +203,7 @@ extension StorageTests {
         let state = try await disk.get("state", encrypted: true)
         XCTAssertTrue(state is NSNull)
         let didReset = await disk.takeReset()
-        XCTAssertTrue(didReset)
+        XCTAssertEqual(didReset, .keyMissing)
         let records = try await disk.list()
         XCTAssertEqual(records, [])
         let quarantine = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: fixture.root,
@@ -193,16 +229,6 @@ extension StorageTests {
         XCTAssertEqual(value, true)
         try fixture.assertItem(account: "storage-key", shared: false)
         XCTAssertNil(try old.read())
-    }
-    #else
-    func testAppAndCLIUseTheSameExclusiveLock() throws {
-        let fixture = try IsolatedStorage()
-        defer { fixture.remove() }
-        let app = try XCTUnwrap(AppDataLock.acquire(fixture.root))
-        XCTAssertNil(try AppDataLock.acquire(fixture.root))
-        app.release()
-        let cli = try XCTUnwrap(AppDataLock.acquire(fixture.root))
-        cli.release()
     }
     #endif
 }

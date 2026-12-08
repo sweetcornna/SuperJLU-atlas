@@ -1,12 +1,35 @@
 // A synthetic implementation of the frozen Core API for testing the CLI host.
 globalThis.SuperJLUCore = {
-  createSuperJLU(host) {
+  createSuperJLU(host, options) {
+    async function increment(name, count) {
+      let conflicts = 0;
+      for (let i = 0; i < count;) {
+        const {value, rev} = await host.store.getVersioned(name);
+        const next = await host.store.compareAndSet(name, rev, (value ?? 0) + 1);
+        if (next === null) conflicts++;
+        else i++;
+      }
+      return conflicts;
+    }
     return {
       async init() {
         if ((await host.info()).platform !== 'headless') throw new Error('Expected a headless host');
       },
       cli: {
         async run(args, io) {
+          if (args[0] === 'files') {
+            const contents = await io.readFile(args[1]);
+            await io.writeFile(args[2], new TextDecoder().decode(Uint8Array.from(atob(contents), c => c.charCodeAt(0))));
+            return 0;
+          }
+          if (args[0] === 'increment') {
+            io.out(JSON.stringify(await increment(args[1], Number(args[2]))) + '\n');
+            return 0;
+          }
+          if (args[0] === 'version') {
+            io.out(JSON.stringify(await host.store.getVersioned(args[1])) + '\n');
+            return 0;
+          }
           if (args[0] === 'prompt') {
             io.out(await io.prompt('fixture? ') + '\n');
             return 0;
@@ -33,6 +56,15 @@ globalThis.SuperJLUCore = {
       mcp: {
         async handle(request) {
           if (request.id === undefined) return;
+          if (request.method === 'increment') {
+            const result = await increment(request.params.name, request.params.count);
+            return {jsonrpc: '2.0', id: request.id, result};
+          }
+          if (request.method === 'files') {
+            const path = options.mcpFiles.getEnv('JLU_SCHEDULE_CSV');
+            const result = await options.mcpFiles.readFile(path);
+            return {jsonrpc: '2.0', id: request.id, result};
+          }
           if (request.method === 'delayed') await new Promise(resolve => setTimeout(resolve, 75));
           if (request.method === 'unsupported') {
             try { await host.file.pick({accept: [], maxBytes: 20}); }

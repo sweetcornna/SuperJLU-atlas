@@ -30,8 +30,11 @@ final class CoreRuntime {
         try evaluate("""
             const factory = globalThis.SuperJLUCore?.createSuperJLU;
             if (typeof factory !== 'function') throw new Error('core.iife.js must export createSuperJLU');
-            globalThis.core = factory(HostBridge, \(argument));
+            globalThis.core = factory(HostBridge, {...\(argument), mcpFiles});
             """, url: nil)
+        host.event = { [weak self] event in
+            self?.context.objectForKeyedSubscript("__emitHostEvent").call(withArguments: [event])
+        }
     }
 
     @discardableResult
@@ -86,6 +89,34 @@ final class CoreRuntime {
                 done.call(withArguments: [answer as Any? ?? null])
             }
         }
+        let readFile: @convention(block) (String, Bool, JSValue) -> Void = { path, stdin, done in
+            Task {
+                do {
+                    let data = if stdin && path == "-" {
+                        try await Stdio.readToEnd()
+                    } else {
+                        try await Task.detached { try CliFiles.read(path) }.value
+                    }
+                    done.call(withArguments: [data.base64EncodedString(), null])
+                } catch {
+                    done.call(withArguments: [null, (error as? HostFailure)?.message ?? error.localizedDescription])
+                }
+            }
+        }
+        let writeFile: @convention(block) (String, String, JSValue) -> Void = { path, text, done in
+            Task {
+                do {
+                    try await Task.detached { try CliFiles.write(path, text: text) }.value
+                    done.call(withArguments: [null])
+                } catch {
+                    done.call(withArguments: [(error as? HostFailure)?.message ?? error.localizedDescription])
+                }
+            }
+        }
+        let env: @convention(block) (String) -> String? = { name in
+            guard ["JLU_SCHEDULE_CSV", "JLU_GRADES_CSV", "JLU_EXAMS_CSV"].contains(name) else { return nil }
+            return ProcessInfo.processInfo.environment[name]
+        }
         let encode: @convention(block) (String) -> [UInt8] = { Array($0.utf8) }
         let parseURL: @convention(block) (String, JSValue) -> [String: String]? = { input, base in
             BrowserURL.parse(input, base: base.isNull || base.isUndefined ? nil : base.toString())
@@ -130,13 +161,15 @@ final class CoreRuntime {
 
         for (name, value) in [
             "__host": invoke, "__output": output, "__prompt": prompt, "__encode": encode, "__decode": decode,
-            "__b64": b64, "__random": random, "__timer": timer, "__now": now, "__parseURL": parseURL, "__encodingFor": encodingFor
+            "__b64": b64, "__random": random, "__timer": timer, "__now": now, "__parseURL": parseURL, "__encodingFor": encodingFor,
+            "__readFile": readFile, "__writeFile": writeFile, "__env": env
         ] as [String: Any] { context.setObject(value, forKeyedSubscript: name as NSString) }
     }
 
     private static let bootstrap = """
     (() => {
-        const {__host, __output, __prompt, __encode, __decode, __b64, __random, __timer, __now, __encodingFor} = globalThis;
+        const {__host, __output, __prompt, __encode, __decode, __b64, __random, __timer, __now, __encodingFor,
+            __readFile, __writeFile, __env} = globalThis;
         const native = op => (...args) => new Promise((resolve, reject) => __host(op, args, reply => {
             if (reply.ok) resolve(reply.result === null && (
                 op.endsWith('.set') || op.endsWith('.delete') || op === 'widget.publish' || op === 'ui.ready'
@@ -144,10 +177,12 @@ final class CoreRuntime {
             else reject(Object.assign(new Error(reply.error.message), {code: reply.error.code}));
         }));
         const group = (name, keys) => Object.fromEntries(keys.map(key => [key, native(name + '.' + key)]));
+        const hostEvents = new Set();
+        globalThis.__emitHostEvent = event => { for (const listener of hostEvents) listener(event); };
         globalThis.HostBridge = {
             info: native('info'),
             http: group('http', ['request']),
-            store: group('store', ['get', 'set', 'delete', 'list']),
+            store: group('store', ['get', 'set', 'delete', 'list', 'getVersioned', 'compareAndSet']),
             prefs: group('prefs', ['get', 'set']),
             legacy: group('legacy', ['list', 'read']),
             image: group('image', ['decodeGray']),
@@ -156,15 +191,24 @@ final class CoreRuntime {
             clipboard: group('clipboard', ['write', 'read', 'clear']),
             notify: group('notify', ['permission', 'schedule', 'show']),
             widget: group('widget', ['publish']),
-            ui: group('ui', ['setChrome', 'haptic', 'setBadge', 'ready']),
-            on: () => () => {},
+            ui: group('ui', ['setChrome', 'haptic', 'setBadge', 'ready', 'failed']),
+            on(listener) { hostEvents.add(listener); return () => hostEvents.delete(listener); },
             back: {handled: native('back.handled')},
         };
+        const readFile = (path, stdin) => new Promise((resolve, reject) =>
+            __readFile(path, stdin, (data, error) => error === null ? resolve(data) : reject(new Error(error))));
         globalThis.io = {
             out: value => __output(String(value), false),
             err: value => __output(String(value), true),
             prompt: (question, secret = false) => new Promise((resolve, reject) =>
                 __prompt(question, secret, answer => answer === null ? reject(new Error('Input closed')) : resolve(answer))),
+            readFile: path => readFile(path, true),
+            writeFile: (path, text) => new Promise((resolve, reject) =>
+                __writeFile(path, text, error => error === null ? resolve() : reject(new Error(error)))),
+        };
+        globalThis.mcpFiles = {
+            getEnv: name => __env(name) ?? undefined,
+            readFile: path => readFile(path, false),
         };
         globalThis.TextEncoder ??= class {
             encode(value = '') { return Uint8Array.from(__encode(String(value))); }

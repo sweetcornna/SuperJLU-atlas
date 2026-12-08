@@ -14,6 +14,14 @@ enum Stdio {
         }
     }
 
+    static func readToEnd() async throws -> Data {
+        try await withCheckedThrowingContinuation { reply in
+            input.async {
+                reply.resume(with: Result { try FileHandle.standardInput.readToEnd() ?? Data() })
+            }
+        }
+    }
+
     static func prompt(_ question: String, secret: Bool) async -> String? {
         await withCheckedContinuation { reply in
             input.async {

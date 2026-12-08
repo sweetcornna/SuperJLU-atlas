@@ -3,24 +3,9 @@ import AppKit
 @MainActor
 final class DesktopApp: NSObject, NSApplicationDelegate {
     private var controller: DesktopController?
-    private var lock: AppDataLock?
     private var pendingLinks: [URL] = []
 
     func applicationWillFinishLaunching(_ notification: Notification) {
-        let root = appDataDirectory(test: BridgeTestMode.active)
-        do {
-            lock = try AppDataLock.acquire(root)
-            if lock == nil {
-                DistributedNotificationCenter.default().postNotificationName(.init(appID + ".activate"), object: nil)
-                NSApplication.shared.terminate(nil)
-                return
-            }
-        } catch {
-            let alert = NSAlert(error: error)
-            alert.runModal()
-            NSApplication.shared.terminate(nil)
-            return
-        }
         controller = DesktopController()
     }
 
@@ -34,7 +19,6 @@ final class DesktopApp: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         controller?.clearSensitiveClipboard()
-        lock?.release()
     }
 
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
