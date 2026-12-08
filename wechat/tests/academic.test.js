@@ -56,11 +56,11 @@ test('core calculation counts failing zero and estimates a missing reported poin
 test('levels, point boundaries, invalid values and built-in selections use core rules', () => {
   const make = (score, name='课程', nature='必修') => fromV1([{ name, score, nature, credit: 2 }])[0];
   assert.equal(make('优秀').score, 95);
-  assert.equal(rules.pointOf(make('良好'), 'jlu-2016'), 3.7);
+  assert.equal(rules.pointOf(make('良好'), 'jlu-2016'), 3.5); // 旧版规则与 v1 逐课一致（REV3-21）
   assert.equal(rules.pointOf(make('60'), 'jlu-2016'), 1);
   assert.equal(rules.pointOf(make('100'), 'jlu-2016'), 4);
   assert.equal(rules.pointOf(make('59'), 'jlu-2016'), 0);
-  assert.equal(rules.pointOf(make('不通过'), 'jlu-2016'), null);
+  assert.equal(rules.pointOf(make('不通过'), 'jlu-2016'), 0); // v1 LEVEL：不通过 → 0
   assert.equal(make('101').score, null);
   assert.equal(make('90','体育Ⅰ').builtin.postgraduate, false);
   assert.equal(make('90','大学英语').builtin.scholarship, false);
