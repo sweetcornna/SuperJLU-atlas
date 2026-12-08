@@ -25,9 +25,16 @@ struct Notice {
 
 @MainActor
 final class Notifications: NSObject, UNUserNotificationCenterDelegate {
-    private static let prefix = "superjlu.schedule."
+    nonisolated private static let prefix = "superjlu.schedule."
+    private let test: Bool
+    private var schedulePrefix: String { test ? "superjlu.test.schedule." : Self.prefix }
     var event: (([String: Any]) -> Void)?
     private var replacement: Task<Void, Error>?
+
+    init(test: Bool = false) {
+        self.test = test
+        super.init()
+    }
 
     func connect() {
         UNUserNotificationCenter.current().delegate = self
@@ -43,7 +50,7 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    static func scheduleRequests(_ list: [[String: Any]], now: Date) throws -> [UNNotificationRequest] {
+    static func scheduleRequests(_ list: [[String: Any]], now: Date, prefix: String = prefix) throws -> [UNNotificationRequest] {
         var seen = Set<String>()
         return try list.compactMap { values -> (Date, Notice)? in
             guard let timestamp = values["at"] as? String, let date = SchoolTime.parse(timestamp) else {
@@ -60,18 +67,28 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func schedule(_ list: [[String: Any]]) async throws {
-        let requests = try Self.scheduleRequests(list, now: .now)
+        let prefix = schedulePrefix
+        let requests = try Self.scheduleRequests(list, now: .now, prefix: prefix)
         let previous = replacement
         let task = Task {
             _ = await previous?.result
             let center = UNUserNotificationCenter.current()
-            let ids = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix(Self.prefix) }
+            let ids = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix(prefix) }
             center.removePendingNotificationRequests(withIdentifiers: ids)
             for request in requests { try await center.add(request) }
         }
         replacement = task
         try await task.value
     }
+
+    #if os(iOS)
+    func badge(_ count: Int) async throws {
+        do { try await UNUserNotificationCenter.current().setBadgeCount(count) }
+        catch let error as UNError where error.code == .notificationsNotAllowed {
+            throw HostFailure("denied", error.localizedDescription)
+        }
+    }
+    #endif
 
     func show(_ notice: Notice) async throws {
         do {

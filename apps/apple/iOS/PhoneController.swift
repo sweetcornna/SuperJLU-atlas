@@ -10,7 +10,7 @@ final class PhoneController: UIViewController, HostUI, UIDocumentPickerDelegate 
     let shell = WebShell(bridge: .standard(platform: "ios", test: BridgeTestMode.active), directory: appPageDirectory(),
                          elapsed: superjlu_launch_elapsed_ms)
     private let launchCover = UIView()
-    private let notifications = Notifications()
+    private let notifications = Notifications(test: BridgeTestMode.active)
     private var pickerReply: CheckedContinuation<URL?, Never>?
     private var statusStyle: UIStatusBarStyle = .default
     private lazy var pasteboard = BridgeTestMode.active ? UIPasteboard.withUniqueName() : .general
@@ -111,7 +111,7 @@ final class PhoneController: UIViewController, HostUI, UIDocumentPickerDelegate 
             try haptic(args.require(0))
         case "ui.setBadge":
             let count: Int = try args.require(0)
-            try await UNUserNotificationCenter.current().setBadgeCount(count)
+            try await notifications.badge(count)
         case "ui.ready":
             shell.ready()
         default:

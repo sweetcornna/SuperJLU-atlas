@@ -34,7 +34,10 @@ struct Keychain {
     var service: String
     var account = "storage-key"
     var accessGroup: String? = nil
-    var keychain: SecKeychainReference? = nil
+    #if os(macOS)
+    var keychain: SecKeychain? = nil
+    var trustedExecutables: [URL] = []
+    #endif
 
     private var query: [String: Any] {
         var result: [String: Any] = [
@@ -69,6 +72,18 @@ struct Keychain {
         #else
         attributes.removeValue(forKey: kSecMatchSearchList as String)
         attributes[kSecUseKeychain as String] = keychain
+        if !trustedExecutables.isEmpty {
+            let trusted = try trustedExecutables.map { url in
+                var app: SecTrustedApplication?
+                let status = SecTrustedApplicationCreateFromPath(url.path, &app)
+                guard status == errSecSuccess, let app else { throw failure(status) }
+                return app
+            }
+            var access: SecAccess?
+            let status = SecAccessCreate("SuperJLU storage" as CFString, trusted as CFArray, &access)
+            guard status == errSecSuccess, let access else { throw failure(status) }
+            attributes[kSecAttrAccess as String] = access
+        }
         #endif
         let status = SecItemAdd(attributes as CFDictionary, nil)
         if status == errSecDuplicateItem { return false }
@@ -89,12 +104,6 @@ struct Keychain {
         HostFailure("crypto", "Keychain: \(SecCopyErrorMessageString(status, nil) as String? ?? String(status))")
     }
 }
-
-#if os(macOS)
-typealias SecKeychainReference = SecKeychain
-#else
-enum SecKeychainReference {}
-#endif
 
 actor DiskStore {
     let root: URL

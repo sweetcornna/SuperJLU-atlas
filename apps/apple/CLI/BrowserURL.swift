@@ -39,7 +39,7 @@ enum BrowserURL {
 
     static let bootstrap = """
     ((parse) => {
-        
+
         const formEncode = value => encodeURIComponent(String(value))
             .replace(/[!'()~]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase()).replace(/%20/g, '+');
         function formDecode(value) {

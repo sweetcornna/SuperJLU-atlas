@@ -1,0 +1,7 @@
+:root{color-scheme:light dark;background:light-dark(#faf9f5,#262624);font:15px system-ui}
+main{max-width:820px;margin:auto;padding:calc(1.2rem + env(safe-area-inset-top)) 1.5rem 1rem}
+h1{margin:0;font-size:1.5rem}
+ol{padding-left:1.5rem;column-width:230px;column-gap:2rem}
+li{padding:.2em 0;break-inside:avoid}
+.pass{color:light-dark(#14613e,#9fdfb7)}
+.fail{color:light-dark(#a33024,#ffada2)}

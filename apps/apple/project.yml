@@ -43,7 +43,7 @@ targetTemplates:
       - path: Shared
         excludes: [Web, Theme]
       - path: tests
-        excludes: [vectors, generate-vectors.py, http-fixture.py]
+        excludes: [vectors, generate-vectors.py, http-fixture.py, core-fixture.js, test-cli.py]
       - path: tests/vectors
         type: folder
         buildPhase: resources

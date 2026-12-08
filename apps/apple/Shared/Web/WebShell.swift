@@ -11,6 +11,7 @@ final class WebShell: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWith
     let bridge: AppleHost
 
     private var revealed = false
+    private var loggedLaunch = false
     private var pending: [(String, [String: Any])] = []
     private let monitor = NWPathMonitor()
     #if DEBUG
@@ -74,7 +75,10 @@ final class WebShell: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWith
         guard !revealed else { return }
         revealed = true
         placeholderChanged?(false)
-        startup.notice("ui.ready elapsed_ms=\(self.elapsed(), privacy: .public)")
+        if !loggedLaunch {
+            loggedLaunch = true
+            startup.notice("ui.ready elapsed_ms=\(self.elapsed(), privacy: .public)")
+        }
         let events = pending
         pending.removeAll()
         for (name, payload) in events { dispatch(name, payload) }

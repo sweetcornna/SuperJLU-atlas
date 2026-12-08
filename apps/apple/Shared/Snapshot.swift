@@ -15,6 +15,19 @@ struct ScheduleSnapshot: Decodable {
     let strings: [String: String]
     let theme: [String: [String: String]]
 
+    private enum CodingKeys: String, CodingKey { case v, timezone, sessions, strings, theme }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        v = try container.decode(Int.self, forKey: .v)
+        timezone = try container.decode(String.self, forKey: .timezone)
+        guard v == 2, timezone == "Asia/Shanghai" else { throw HostFailure.invalid("WidgetSnapshot v2") }
+        sessions = try container.decode([Session].self, forKey: .sessions)
+        strings = try container.decode([String: String].self, forKey: .strings)
+        theme = try container.decode([String: [String: String]].self, forKey: .theme)
+        guard sessions.allSatisfy({ $0.start < $0.end }) else { throw HostFailure.invalid("snapshot session dates") }
+    }
+
     static func decode(_ data: Data) throws -> Self {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .custom { decoder in
@@ -22,12 +35,7 @@ struct ScheduleSnapshot: Decodable {
             guard let date = SchoolTime.parse(timestamp) else { throw HostFailure.invalid("snapshot date") }
             return date
         }
-        let snapshot = try decoder.decode(Self.self, from: data)
-        guard snapshot.v == 2, snapshot.timezone == "Asia/Shanghai",
-              snapshot.sessions.allSatisfy({ $0.start < $0.end }) else {
-            throw HostFailure.invalid("WidgetSnapshot v2")
-        }
-        return snapshot
+        return try decoder.decode(Self.self, from: data)
     }
 
     static func read(at url: URL) -> Self? {
@@ -48,12 +56,26 @@ struct ScheduleSnapshot: Decodable {
         Set(sessions.flatMap { [$0.start, $0.end] }.filter { $0 > date }).sorted()
     }
 
+    func timelineDates(from date: Date) -> [Date] {
+        let calendar = SchoolTime.calendar
+        var boundaries = Set(nodes(after: date))
+        let today = calendar.startOfDay(for: date)
+        for session in sessions where session.end > today {
+            let firstDay = calendar.startOfDay(for: session.start)
+            let lastDay = calendar.startOfDay(for: session.end.addingTimeInterval(-0.001))
+            let followingDay = calendar.date(byAdding: .day, value: 1, to: lastDay)!
+            if firstDay > date { boundaries.insert(firstDay) }
+            if followingDay > date { boundaries.insert(followingDay) }
+        }
+        return [date] + boundaries.sorted()
+    }
+
     static func location() -> URL? {
         #if os(iOS)
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup)?
             .appendingPathComponent("widget-snapshot.json")
         #else
-        hostDataDirectory().appendingPathComponent("widget-snapshot.json")
+        appDataDirectory().appendingPathComponent("widget-snapshot.json")
         #endif
     }
 }

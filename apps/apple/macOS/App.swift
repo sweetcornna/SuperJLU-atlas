@@ -7,7 +7,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate {
     private var pendingLinks: [URL] = []
 
     func applicationWillFinishLaunching(_ notification: Notification) {
-        let root = hostDataDirectory()
+        let root = appDataDirectory(test: BridgeTestMode.active)
         do {
             try privateDirectory(root)
             lock = Darwin.open(root.appendingPathComponent("app.lock").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)

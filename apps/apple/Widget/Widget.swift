@@ -21,7 +21,7 @@ struct ScheduleProvider: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping (Timeline<ScheduleEntry>) -> Void) {
         let now = Date()
         let snapshot = read()
-        let entries = ([now] + (snapshot?.nodes(after: now) ?? [])).map { ScheduleEntry(date: $0, snapshot: snapshot) }
+        let entries = (snapshot?.timelineDates(from: now) ?? [now]).map { ScheduleEntry(date: $0, snapshot: snapshot) }
         completion(Timeline(entries: entries, policy: .never))
     }
 

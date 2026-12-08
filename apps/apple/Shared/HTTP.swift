@@ -99,9 +99,6 @@ struct WireRequest {
         }
         let port = parts.port ?? (scheme == "https" ? 443 : 80)
         guard (1...65535).contains(port) else { throw HostFailure.invalid("HTTP port") }
-        guard scheme == "https" || host == "127.0.0.1" else {
-            throw HostFailure("denied", "HTTPS is required")
-        }
         guard let method = values["method"] as? String, ["GET", "POST", "HEAD"].contains(method),
               let timeoutValue = values["timeoutMs"] as? NSNumber,
               timeoutValue.doubleValue.isFinite, timeoutValue.doubleValue > 0,
@@ -188,7 +185,7 @@ struct WireResponse {
     private mutating func consume(eof: Bool) throws -> Bool {
         switch state {
         case .headers:
-            guard let bytes = try takeLine(through: Self.headerEnd) else { return false }
+            guard let bytes = takeLine(through: Self.headerEnd) else { return false }
             try readHeaders(bytes)
         case .fixed(let length):
             let count = min(length, buffer.count)
@@ -200,7 +197,7 @@ struct WireResponse {
             if eof { state = .done }
             return false
         case .chunkSize:
-            guard let bytes = try takeLine(through: Self.lineEnd) else { return false }
+            guard let bytes = takeLine(through: Self.lineEnd) else { return false }
             let size = Self.latin1(bytes).prefix(while: { $0 != ";" })
             guard !size.isEmpty, size.utf8.allSatisfy({
                 (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0)
@@ -216,7 +213,7 @@ struct WireResponse {
             guard take(2) == Self.lineEnd else { throw Self.malformed }
             state = .chunkSize
         case .trailers:
-            guard let bytes = try takeLine(through: Self.lineEnd) else { return false }
+            guard let bytes = takeLine(through: Self.lineEnd) else { return false }
             if bytes.isEmpty { state = .done }
             else { headers.append(try Self.field(Self.latin1(bytes))) }
         case .done:
@@ -270,12 +267,8 @@ struct WireResponse {
         String(String.UnicodeScalarView(data.map { UnicodeScalar($0) }))
     }
 
-    private mutating func takeLine(through delimiter: Data) throws -> Data? {
-        guard let end = buffer.range(of: delimiter) else {
-            if buffer.count > 65_536 { throw Self.malformed }
-            return nil
-        }
-        guard end.lowerBound - buffer.startIndex <= 65_536 else { throw Self.malformed }
+    private mutating func takeLine(through delimiter: Data) -> Data? {
+        guard let end = buffer.range(of: delimiter) else { return nil }
         let line = Data(buffer[..<end.lowerBound])
         buffer.removeFirst(end.upperBound - buffer.startIndex)
         return line

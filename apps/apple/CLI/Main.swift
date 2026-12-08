@@ -31,24 +31,33 @@ struct CLI {
 
     @MainActor
     private static func serve(_ runtime: CoreRuntime) async throws {
-        while let line = await Stdio.line() {
-            let message: Any
-            do { message = try decodedJSON(Data(line.utf8)) }
-            catch {
-                try send(["jsonrpc": "2.0", "id": null, "error": ["code": -32700, "message": "Parse error"]])
-                continue
+        try await withThrowingTaskGroup(of: Void.self) { requests in
+            while let line = await Stdio.line() {
+                if line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continue }
+                requests.addTask { @MainActor in try await handle(line, runtime: runtime) }
             }
-            do {
-                let response = try await runtime.run("return await core.mcp.handle(request)", arguments: ["request": message])
-                if !response.isUndefined && !response.isNull, let value = response.toObject() {
-                    try send(value)
-                }
-            } catch {
-                if let id = (message as? [String: Any])?["id"] {
-                    try send(["jsonrpc": "2.0", "id": id, "error": ["code": -32603, "message": "Internal error"]])
-                }
-                Stdio.write("superjlu mcp: \(error.localizedDescription)\n", to: .standardError)
+            try await requests.waitForAll()
+        }
+    }
+
+    @MainActor
+    private static func handle(_ line: String, runtime: CoreRuntime) async throws {
+        let message: Any
+        do { message = try decodedJSON(Data(line.utf8)) }
+        catch {
+            try send(["jsonrpc": "2.0", "id": null, "error": ["code": -32700, "message": "Parse error"]])
+            return
+        }
+        do {
+            let response = try await runtime.run("return await core.mcp.handle(request)", arguments: ["request": message])
+            if !response.isUndefined && !response.isNull, let value = response.toObject() {
+                try send(value)
             }
+        } catch {
+            if let id = (message as? [String: Any])?["id"] {
+                try send(["jsonrpc": "2.0", "id": id, "error": ["code": -32603, "message": "Internal error"]])
+            }
+            Stdio.write("superjlu mcp: \(error.localizedDescription)\n", to: .standardError)
         }
     }
 

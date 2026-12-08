@@ -8,7 +8,7 @@ final class DesktopController: NSObject, HostUI, NSWindowDelegate {
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 980, height: 690),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
     private let launchCover = NSView()
-    private let notifications = Notifications()
+    private let notifications = Notifications(test: BridgeTestMode.active)
     private lazy var status = StatusMenu(target: self)
     private var appearanceObservation: NSKeyValueObservation?
     private var pasteboardExpiry: Timer?

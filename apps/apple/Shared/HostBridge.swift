@@ -36,12 +36,16 @@ final class AppleHost {
 
     static func standard(platform: String, bundle: Bundle = .main, test: Bool = false) -> AppleHost {
         let service = test ? appID + ".bridge-test" : appID
-        let root = test ? hostDataDirectory().appendingPathComponent("bridge-test") : hostDataDirectory()
-        let snapshot = test ? { root.appendingPathComponent("widget-snapshot.json") } : ScheduleSnapshot.location
+        let root = appDataDirectory(test: test)
         #if os(iOS)
         let keys = Keychain(service: service, accessGroup: appGroup)
+        let snapshot = ScheduleSnapshot.location
         #else
-        let keys = Keychain(service: service)
+        let executables = bundle.executableURL.map {
+            [$0, bundle.bundleURL.appendingPathComponent("Contents/Helpers/superjlu")]
+        } ?? []
+        let keys = Keychain(service: service, trustedExecutables: executables)
+        let snapshot: () -> URL? = { root.appendingPathComponent("widget-snapshot.json") }
         #endif
         return AppleHost(platform: platform, store: DiskStore(root: root, keys: keys), bundle: bundle, snapshotURL: snapshot)
     }

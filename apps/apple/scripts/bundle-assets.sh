@@ -7,15 +7,17 @@ resources="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"
 ui="$repo/packages/ui/dist"
 core="$repo/packages/core/dist/core.iife.js"
 
+ui_flags=()
 if [[ ! -f "$ui/index.html" ]]; then
   ui="$apple/placeholder"
+  ui_flags+=(--exclude=/core.iife.js)
 fi
 if [[ ! -f "$core" ]]; then
   core="$apple/placeholder/core.iife.js"
 fi
 
 mkdir -p "$resources/ui"
-/usr/bin/rsync -r --delete --exclude=/core.iife.js "$ui/" "$resources/ui/"
+/usr/bin/rsync -r --delete ${ui_flags[@]+"${ui_flags[@]}"} "$ui/" "$resources/ui/"
 cp "$core" "$resources/core.iife.js"
 if [[ "$CONFIGURATION" == Debug ]]; then
   mkdir -p "$resources/testpage"
