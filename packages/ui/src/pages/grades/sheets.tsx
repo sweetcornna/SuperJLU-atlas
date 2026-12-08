@@ -5,7 +5,7 @@ import { toast, errorText } from '../../app/toast.ts';
 import type { GpaRuleId, Grade, GradeTotals, Prefs, Scheme } from '../../types.ts';
 import { Badge, Button, Icon, Segmented, Spinner, Switch, TextField, confirmDialog, openSheet } from '../../components/index.ts';
 import { REASON, autoRule, cohortText, delta, excludedGroups, fmtGpa, fmtPoint, fmtScore, ruleDiff, ruleState, schemeNameError, termLabel, type Preview, type RuleState } from './logic.ts';
-import { editing, termSel, RULE_SHORT } from './store.ts';
+import { editing, termOf, RULE_SHORT } from './store.ts';
 const app = () => ctx.app;
 
 export async function setSource(s: 'school' | 'import') {
@@ -32,7 +32,7 @@ function RuleSheet() {
   const [other, setOther] = useState<GpaRuleId | undefined>(others[0]);
   const cmp = other && others.includes(other) ? other : others[0];
   const scheme = st.schemes.find(s => s.id === st.prefs.defaultScheme)?.id ?? 'comprehensive';
-  const terms = termSel.value === 'all' ? undefined : [termSel.value];
+  const term = termOf(st.grades), terms = term === 'all' ? undefined : [term];
 
   const setRule = async (v: Prefs['gpaRule']) => {
     try { await a.settings.set('gpaRule', v); } catch (e) { toast(errorText(e), { kind: 'error' }); }

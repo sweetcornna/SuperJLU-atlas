@@ -63,7 +63,8 @@ export interface WidgetGuide { title: string; steps: string[] }
 export function widgetGuide(p: Platform, caps: readonly Capability[]): WidgetGuide | null {
   if (p === 'ios') return { title: 'iPhone 主屏幕小组件', steps: ['在主屏幕空白处长按，直到图标开始晃动。', '点左上角的「编辑」→「添加小组件」。', '搜索「SuperJLU」，选择尺寸后点「添加小组件」。'] };
   if (p === 'android') return { title: 'Android 桌面小组件', steps: ['在桌面空白处长按，选择「小组件」或「窗口小工具」。', '找到「SuperJLU」，按住拖到桌面上。', '小组件会显示今天的课程，并在课表变化后自动更新。'] };
-  if (p === 'macos') return { title: 'macOS 小组件与菜单栏', steps: ['点屏幕右上角的日期时间打开通知中心，滚到底部点「编辑小组件」。', '搜索「SuperJLU」，把小组件拖到通知中心或桌面。', caps.includes('menu-bar') ? '菜单栏图标也会显示下一节课，点它可以快速打开课表。' : '也可以从程序坞打开 SuperJLU 查看课表。'] };
+  // macOS 没有打包小组件扩展（只有 iOS 有），入口是菜单栏（apps/apple/macOS/StatusMenu.swift）
+  if (p === 'macos') return caps.includes('menu-bar') ? { title: 'macOS 菜单栏', steps: ['SuperJLU 运行时，屏幕顶部的菜单栏会显示日历图标和下一节课的课程名。', '点菜单栏图标可以查看今天的课程，也可以打开课表、同步或进入设置。', '程序坞图标上的数字是今天还没上完的课数。'] } : null;
   if (caps.includes('tray')) return { title: p === 'windows' ? 'Windows 托盘' : '系统托盘', steps: ['SuperJLU 运行时会在系统托盘显示图标，悬停可以看到下一节课。', '右键托盘图标可以同步、打开设置或退出。', p === 'windows' ? '图标被收起时，点任务栏右侧的「^」把它拖到常显区域。' : '如果看不到托盘图标，请确认桌面环境支持 StatusNotifier 托盘。'] };
   return null;
 }

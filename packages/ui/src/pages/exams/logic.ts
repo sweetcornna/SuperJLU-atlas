@@ -54,6 +54,9 @@ export function examView(exam: Exam, now: Date): ExamView {
   return { ...base, phase: 'upcoming', big, unit, aria: `${exam.name}，${spoken}`, soon: days <= 3 };
 }
 
+/** 待考（开考前 + 进行中）：按「现在」判定，与考试页「N 场待考」同口径（UI8-6：「更多」不读核心快照里的 status）。 */
+export const pendingExams = (exams: readonly Exam[], now: Date): Exam[] => exams.filter(e => { const t = examTimes(e); return !!t && now.getTime() < t.end; });
+
 const ORDER: Record<ExamPhase, number> = { ongoing: 0, upcoming: 1, unscheduled: 2, finished: 3 };
 /** 进行中 → 即将（按开始时间升序）→ 待定（按名称）→ 已结束（最近的在前）。 */
 export function sortExams(views: ExamView[]): ExamView[] {

@@ -4,9 +4,10 @@
 // 任何方式关闭（取消、遮罩、Esc、Android 返回、下拉）都会调用对应流程的 cancel()（ui-B18：取消立即生效，不等进行中的请求）。
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { LoginStep } from '../../types.ts';
-import { ctx, state } from '../../app/context.ts';
+import { ctx, state, loginDone } from '../../app/context.ts';
 import { goTab, push } from '../../app/nav.ts';
 import { toast } from '../../app/toast.ts';
+import { SYNC_TOAST, syncToast } from '../../app/syncResult.ts';
 import { Banner, Button, IconButton, Icon, Progress, Segmented, Switch, TextField, openSheet, confirmDialog } from '../../components/index.ts';
 import { adoptCss } from './css.ts';
 import { classify, TITLES } from './errors.ts';
@@ -94,8 +95,9 @@ function LoginForm({ opts, close, onRoute }: { opts: LoginOptions; close(v?: 'su
 
   function finish() {
     close('success');
-    toast(route === 'webvpn' ? '已通过 WebVPN 登录，正在同步…' : '登录成功，正在同步…', { kind: 'ok' });
-    ctx.app.sync.all().then(() => toast('同步完成', { kind: 'ok' }), e => toast('登录成功，但同步未完成：' + classify(e).text, { kind: 'error' }));
+    loginDone.value++;
+    toast(route === 'webvpn' ? '已通过 WebVPN 登录，正在同步…' : '登录成功，正在同步…', { kind: 'ok', key: SYNC_TOAST });
+    ctx.app.sync.all().then(r => syncToast(r, true), e => toast('登录成功，但同步未完成：' + classify(e).text, { kind: 'error', key: SYNC_TOAST }));
   }
 
   function start(r: LoginRoute = route) {

@@ -144,7 +144,7 @@ export default function SchedulePage({ active }: PageProps) {
     else if (v === 'adj') { const on = !st.prefs.applyAdjustments; await app.settings.set('applyAdjustments', on); toast(on ? '已开启，调课会显示在课表上' : '已关闭，课表按教务原始安排显示'); }
     else if (v === 'ics') {
       try {
-        const ics = app.schedule.exportIcs({ reminderMinutes: st.prefs.classReminderMinutes ?? undefined });
+        const ics = app.schedule.exportIcs({ reminderMinutes: st.prefs.classReminderMinutes ?? 0 }); // 关 = 0（省略时核心默认 15 分钟，C8-6）
         const r = await ctx.host.file.save({ name: safeFileName('SuperJLU-' + (cal?.termId ?? '课表'), 'ics'), mime: 'text/calendar', data: btoa(unescape(encodeURIComponent(ics))) });
         if (r !== 'cancelled') toast(r === 'shared' ? '已打开分享' : '已导出日历文件', { kind: 'ok' });
       } catch (e) { toast(errorText(e), { kind: 'error' }); }

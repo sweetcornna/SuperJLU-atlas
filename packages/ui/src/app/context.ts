@@ -7,6 +7,8 @@ import { layout } from '../tokens.ts';
 export const ctx = { host: null as unknown as HostBridge, app: null as unknown as SuperJLU };
 export const info = signal<AppInfo>({ platform: 'web-dev', osVersion: '', appVersion: '', build: '', locale: 'zh-CN', colorScheme: 'light', reduceMotion: false, safeArea: { top: 0, right: 0, bottom: 0, left: 0 }, capabilities: [], debug: false });
 export const state = signal<AppState>(null as unknown as AppState);
+/** 登录浮层每成功一次 +1：页面据此丢掉之前的「登录已过期」并重读（UI8-2；核心不会因为某个页面的请求过期而改 session）。 */
+export const loginDone = signal(0);
 
 /** 绑定核心：state 是不可变快照，按切片 computed 订阅（切片引用不变时不会重渲染）。 */
 export function bindApp(host: HostBridge, app: SuperJLU) {

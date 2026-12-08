@@ -3,7 +3,7 @@
 // 进入本页不发任何网络请求；所有联网动作都由用户点击触发，失败只给出提示、不抛到外层。
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { CampusLink, Prefs } from '../../types.ts';
-import { state, ctx, navMode, info, hasCap, today } from '../../app/context.ts';
+import { state, ctx, navMode, info, hasCap, today, clock } from '../../app/context.ts';
 import { goTab, push, intent } from '../../app/nav.ts';
 import { lookupRoute } from '../../app/router.ts';
 import { textSize, setTextSize } from '../../app/fontScale.ts';
@@ -15,6 +15,7 @@ import { adoptCss } from '../login/css.ts';
 import { classify } from '../login/errors.ts';
 import sharedCss from '../login/shared.css' with { type: 'text' };
 import css from './more.css' with { type: 'text' };
+import { pendingExams } from '../exams/logic.ts';
 import { accountLine, reminderCoverage, b64ToUtf8, fileName, networkVerdict, overlayCount, previewBackup, REMINDER_OPTIONS, reminderLabel, utf8ToB64, widgetGuide, type BackupTerm, type NetItem } from './logic.ts';
 
 adoptCss('pages-b', sharedCss as string);
@@ -186,7 +187,7 @@ function exportIcs() {
   const st = state.value;
   if (!st.slots.length) { toast('还没有课表：先登录同步，或手动添加课程'); return; }
   try {
-    const ics = ctx.app.schedule.exportIcs(st.prefs.classReminderMinutes ? { reminderMinutes: st.prefs.classReminderMinutes } : {});
+    const ics = ctx.app.schedule.exportIcs({ reminderMinutes: st.prefs.classReminderMinutes ?? 0 }); // 关 = 0：省略时核心默认带 15 分钟闹钟（C8-6）
     void saveText(fileName('课表', today.value, 'ics'), 'text/calendar', ics);
   } catch (e) { fail(e); }
 }
@@ -287,6 +288,12 @@ function UpdateGroup() {
   );
 }
 
+/** 手机「学习」里的考试入口：待考数随分钟时钟重算（UI8-6，与考试页同口径）；只有这一行订阅时钟。 */
+function ExamsRow() {
+  const n = pendingExams(state.value.exams, clock.value).length;
+  return <ListRow icon="exams" title="考试" value={n || undefined} chevron onClick={() => goTab('exams')} />;
+}
+
 // ---------- 根页 ----------
 function MorePage(_: PageProps) {
   const st = state.value, i = info.value;
@@ -310,7 +317,7 @@ function MorePage(_: PageProps) {
       <AccountCard />
       {mobile && (
         <ListGroup header="学习">
-          <ListRow icon="exams" title="考试" value={st.exams.filter(e => e.status === 'upcoming').length || undefined} chevron onClick={() => goTab('exams')} />
+          <ExamsRow />
           <ListRow icon="academic" title="学业" chevron onClick={() => goTab('academic')} />
         </ListGroup>
       )}
@@ -331,7 +338,7 @@ function MorePage(_: PageProps) {
         )}
         {androidSettings
           ? <ListRow icon="sliders" title="小组件与后台设置" subtitle="添加桌面小组件；允许自启动与后台运行，提醒才能准时" chevron onClick={() => void openAndroidSettings()} />
-          : guide && <ListRow icon="schedule" title={i.platform === 'windows' || i.platform === 'linux' ? '托盘与常驻入口' : '小组件'} subtitle={guide.title} chevron onClick={() => push({ name: 'widgets' })} />}
+          : guide && <ListRow icon="schedule" title={i.platform === 'macos' ? '菜单栏入口' : i.platform === 'windows' || i.platform === 'linux' ? '托盘与常驻入口' : '小组件'} subtitle={guide.title} chevron onClick={() => push({ name: 'widgets' })} />}
         {!hasCap('schedule-notifications') && !guide && !androidSettings && <div class="row-pad note">这个平台暂不支持上课提醒和小组件。</div>}
       </ListGroup>
       <ListGroup header="外观" footer="跟随系统时，会随系统的浅色/深色自动切换。字号在系统字号设置的基础上再放大或缩小，只影响 SuperJLU。">

@@ -8,10 +8,10 @@ import { toast, errorText } from '../../app/toast.ts';
 import type { PageProps } from '../../app/tabs.tsx';
 import type { GpaRuleId, Grade, GradeTotals, Scheme } from '../../types.ts';
 import { PageHeader, IconButton, Button, Card, EmptyState, Skeleton, Banner, Badge, Icon, SearchField, Spinner, confirmDialog, openMenu } from '../../components/index.ts';
-import { REASON, excludedGroups, filterGrades, fmtCredit, fmtGpa, fmtPoint, fmtScore, groupByTerm, isFail, previewTotals, retakeLabel, ruleState, selectedBy, sortTerms, termLabel, type ExcludeReason, type Preview } from './logic.ts';
+import { REASON, excludedGroups, filterGrades, fmtCredit, fmtGpa, fmtPoint, fmtScore, groupByTerm, isFail, isRequired, previewTotals, retakeLabel, ruleState, selectedBy, sortTerms, termLabel, type ExcludeReason, type Preview } from './logic.ts';
 import { openExcluded, openImport, openRules, openSaveScheme, setSource } from './sheets.tsx';
 import { SyncBanner } from '../_shared/SyncBanner.tsx';
-import { editing, ownerOf, query, termSel, RULE_SHORT } from './store.ts';
+import { editing, ownerOf, query, termOf, termSel, RULE_SHORT } from './store.ts';
 
 const app = () => ctx.app;
 
@@ -62,8 +62,8 @@ async function schemeMenu(el: Element) {
   }
 }
 
-async function termMenu(el: Element, terms: string[]) {
-  const v = await openMenu<string>(el, [{ value: 'all', label: '全部学期', checked: termSel.value === 'all' }, ...terms.map(t => ({ value: t, label: termLabel(t), checked: termSel.value === t }))], '选择学期');
+async function termMenu(el: Element, terms: string[], cur: string) {
+  const v = await openMenu<string>(el, [{ value: 'all', label: '全部学期', checked: cur === 'all' }, ...terms.map(t => ({ value: t, label: termLabel(t), checked: cur === t }))], '选择学期');
   if (v !== undefined) termSel.value = v;
 }
 
@@ -97,7 +97,7 @@ function Stat({ label, value, sub, big }: { label: string; value: string; sub?: 
   return <div class={'gr-stat' + (big ? ' big' : '')}><dt class="t-footnote ink2">{label}</dt><dd class="num">{value}{sub && <span class="gr-stat-sub t-caption ink3">{sub}</span>}</dd></div>;
 }
 
-function Summary({ t, preview, scheme, rule, terms, gradeCount }: { t: GradeTotals | null; preview: Preview | null; scheme: Scheme; rule: GpaRuleId; terms: string[]; gradeCount: number }) {
+function Summary({ t, preview, scheme, rule, terms, term, gradeCount }: { t: GradeTotals | null; preview: Preview | null; scheme: Scheme; rule: GpaRuleId; terms: string[]; term: string; gradeCount: number }) {
   const st = state.value, infos = app().grades.rules();
   const info = infos.find(r => r.id === rule)!;
   const rs = ruleState(info, st.grades, app().grades.pointOf);
@@ -122,8 +122,8 @@ function Summary({ t, preview, scheme, rule, terms, gradeCount }: { t: GradeTota
           </button>
         )}
         {terms.length > 1 && (
-          <button type="button" class="gr-chip" aria-haspopup="menu" onClick={e => termMenu(e.currentTarget, terms)}>
-            <span class="ink3">学期</span><span class="gr-chip-v">{termSel.value === 'all' ? '全部' : termLabel(termSel.value, true)}</span><Icon name="chevron-down" size="sm" />
+          <button type="button" class="gr-chip" aria-haspopup="menu" onClick={e => termMenu(e.currentTarget, terms, term)}>
+            <span class="ink3">学期</span><span class="gr-chip-v">{term === 'all' ? '全部' : termLabel(term, true)}</span><Icon name="chevron-down" size="sm" />
           </button>
         )}
       </div>
@@ -240,7 +240,7 @@ function EditBar({ visible }: { visible: Grade[] }) {
       <div class="gr-editbar-bulk">
         <Button size="sm" variant="plain" onClick={() => setMany(() => true)}>全选</Button>
         <Button size="sm" variant="plain" onClick={() => setMany(() => false)}>全不选</Button>
-        <Button size="sm" variant="plain" onClick={() => setMany(g => g.category === '必修')}>只选必修</Button>
+        <Button size="sm" variant="plain" onClick={() => setMany(isRequired)}>只选必修</Button>
         <Button size="sm" variant="plain" onClick={() => setMany(g => ed.initial.has(g.key))}>恢复</Button>
       </div>
       <div class="gr-editbar-main">
@@ -269,7 +269,9 @@ function Body() {
   const scheme = currentScheme(st.schemes, st.prefs.defaultScheme);
   const rule = useMemo(() => a.grades.effectiveRule(), [st.prefs.gpaRule, st.prefs.cohort, a]);
   const terms = useMemo(() => sortTerms(grades.map(g => g.term)), [grades]);
-  const term = termSel.value !== 'all' && !terms.includes(termSel.value) ? 'all' : termSel.value;
+  const term = termOf(grades);
+  // UI8-5：新数据里没有所选学期 → 回到「全部」（提交后再写回，渲染期间先用校验后的值）
+  useEffect(() => { if (termSel.value !== term) termSel.value = term; }, [term]);
   const termArg = term === 'all' ? undefined : [term];
   const totals = useMemo(() => {
     if (!grades.length) return null;
@@ -329,7 +331,7 @@ function Body() {
         </Card>
       ) : (
         <>
-          <Summary t={totals} preview={preview} scheme={scheme} rule={rule} terms={terms} gradeCount={visible.length === grades.length ? grades.length : 0} />
+          <Summary t={totals} preview={preview} scheme={scheme} rule={rule} terms={terms} term={term} gradeCount={visible.length === grades.length ? grades.length : 0} />
           <div class="gr-tools">
             <SearchField value={q} onInput={v => { query.value = v; }} placeholder="搜索课程、课程号、性质" label="搜索成绩" />
           </div>
