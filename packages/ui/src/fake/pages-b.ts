@@ -286,7 +286,7 @@ export function createPagesB(c: Ctx) {
         savedAccounts: remember ? [...new Set([...st.savedAccounts, user])] : st.savedAccounts,
         session: { jwxt: 'ok', vpn: vpnRoute ? 'ok' : st.session.vpn, checkedAt: c.nowIso() },
         prefs: { ...st.prefs, route: vpnRoute ? 'webvpn' : 'direct' },
-        legacyLoginNeedsConfirmation: undefined, // 与核心一致：有账号后不再提示
+        legacyLoginNeedsConfirmation: undefined, // 核心只在旧版课表无法并入当前账号时继续提示；fake 视为已并入
       });
       void persistPrefs();
     }

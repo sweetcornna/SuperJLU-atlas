@@ -51,6 +51,15 @@ export function accountLine(st: Pick<AppState, 'account' | 'session' | 'demo' | 
   return `${st.account.username} · ${label}`;
 }
 
+/** 「数据与备份」脚注里的旧版资料提示；没有要提示的返回 undefined。
+ *  已登录仍为真 = 旧版个人课表无法确认属于当前账号（旧版没记账号或账号不同），核心把它留在退出登录后的本地档案里。 */
+export function legacyNote(st: Pick<AppState, 'account' | 'demo' | 'legacyLoginNeedsConfirmation'>): string | undefined {
+  if (!st.legacyLoginNeedsConfirmation || st.demo) return undefined;
+  return st.account
+    ? '旧版的个人课表修改无法确认属于当前账号，没有自动并入。需要的话：退出登录后「导出课表修改」，再登录本账号「导入课表修改」。'
+    : '已自动导入旧版的本地资料。旧版的登录不能沿用，请在上方「登录」重新完成一次。';
+}
+
 /** 宿主实际登记到的最晚提醒日期（核心 classReminderCoveredThrough，YYYY-MM-DD）→ 行副标题；没有信息时返回 undefined。 */
 export function reminderCoverage(minutes: number | null, through: string | null | undefined): string | undefined {
   if (!minutes || typeof through !== 'string') return undefined;

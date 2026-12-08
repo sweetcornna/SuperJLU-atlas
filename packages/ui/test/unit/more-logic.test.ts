@@ -1,7 +1,7 @@
 // 更多页纯逻辑（node --test）。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { accountLine, b64ToUtf8, fileName, networkVerdict, reminderCoverage, reminderLabel, utf8ToB64, widgetGuide, previewBackup, overlayCount } from '../../src/pages/more/logic.ts';
+import { accountLine, legacyNote, b64ToUtf8, fileName, networkVerdict, reminderCoverage, reminderLabel, utf8ToB64, widgetGuide, previewBackup, overlayCount } from '../../src/pages/more/logic.ts';
 import { rng } from './prng.ts';
 
 test('UTF-8 ↔ base64 往返：中文、emoji、超长文本（分块不爆栈）', () => {
@@ -78,4 +78,13 @@ test('课表修改备份预览：v1 / Atlas 两种形状、按学期统计、已
   assert.equal(overlayCount(mine), 3);
   assert.equal(overlayCount('{}'), 0);
   assert.equal(overlayCount('garbage'), 0);
+});
+
+// C8-1 界面：旧版个人课表无法确认属于当前账号时（核心在已登录时仍置 legacyLoginNeedsConfirmation），告诉用户怎么取回
+test('legacyNote：未登录提示重新登录；已登录但旧课表未并入时说明导出再导入；演示/无标记不提示', () => {
+  const s = (o: object) => ({ account: { username: 'zs' }, demo: false, legacyLoginNeedsConfirmation: undefined, ...o }) as Parameters<typeof legacyNote>[0];
+  assert.match(legacyNote(s({ account: null, legacyLoginNeedsConfirmation: true }))!, /重新完成一次/);
+  assert.match(legacyNote(s({ legacyLoginNeedsConfirmation: true }))!, /没有自动并入.*退出登录后「导出课表修改」.*「导入课表修改」/);
+  assert.equal(legacyNote(s({})), undefined);
+  assert.equal(legacyNote(s({ demo: true, legacyLoginNeedsConfirmation: true })), undefined);
 });
