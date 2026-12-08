@@ -58,3 +58,17 @@ Android 与 WebView2 也可以走消息通道发 `{ event: HostEvent }`。
   `.js` 必须以 `text/javascript` MIME 返回（ES 模块）。
 - CSP 由 `index.html` 的 meta 声明；原生若再加响应头 CSP，不得比它宽。
 - 原生在 `ui.ready` 前显示与 `tokens.json` `color.<scheme>.bg` 同色的背景占位；UI 首帧后调用 `ui.ready`，之后用 `ui.setChrome` 同步主题色。
+- **导航策略（必需）**：WebView 只允许加载应用自身来源；主框或任何子框（含 `<SafeHtml>` 的 srcdoc iframe）要导航到别处时一律拦截——
+  http(s) 交给 `open.url` 的同一逻辑（系统浏览器 / 应用内浏览器），其它 scheme 直接丢弃。
+  Apple：`WKNavigationDelegate.decidePolicyFor`（`navigationAction.targetFrame` 非主框也要判）；Windows：`NavigationStarting` + `FrameNavigationStarting`；
+  Android：`shouldOverrideUrlLoading` 对子框不可靠，需配合 `shouldInterceptRequest` 拒绝非本地请求。
+  UI 侧已保证 SafeHtml 框内没有可导航的 href（链接改为 `data-href` + 框外「文中链接」按钮），这一条是纵深防御。
+- 不要打开 WKWebView 的 `allowsBackForwardNavigationGestures`：iOS 左边缘右滑返回由 UI 实现（单页应用没有浏览历史）。
+
+## 6. 命令名（`{type:'command', name}`，菜单栏 / 托盘 / 全局快捷键）
+
+| name | 作用 |
+|---|---|
+| `sync` | 同步全部教务数据（等同 ⌘R / Ctrl+R） |
+| `settings` | 打开「更多」（等同 ⌘, / Ctrl+,） |
+| `open-tab:<id>` | 切到某个 tab（id 见 §4） |
