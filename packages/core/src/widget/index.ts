@@ -15,21 +15,21 @@ export const defaultWidgetStyle: WidgetStyle = {
 export function widgetSnapshot(now: Date, calendar: Calendar | null, sessions: Session[], exams: Exam[],
   confirmedWeeks?: number, style = defaultWidgetStyle): WidgetSnapshot {
   const start = localISO(now);
-  const today = start.slice(0, 10) + 'T00:00:00';
+  const day = start.slice(0, 10), today = day + 'T00:00:00';
   const termBoundary = calendar?.termStart && calendar.weeks ? addDays(calendar.termStart, calendar.weeks * 7) : null;
   const end = termBoundary && termBoundary + 'T00:00:00';
   let coveredThrough = calendar?.termStart && confirmedWeeks ? addDays(calendar.termStart, confirmedWeeks * 7 - 1) : null;
   if (coveredThrough) {
     for (const session of sessions) {
       const date = session.date;
-      if ((!session.start || !session.end) && date >= today.slice(0, 10) && date <= coveredThrough) {
+      if ((!session.start || !session.end) && date >= day && date <= coveredThrough) {
         coveredThrough = addDays(date, -1);
       }
     }
   }
   const snapshot: WidgetSnapshot = {
     v: 2, generatedAt: start, timezone: 'Asia/Shanghai', termStart: calendar?.termStart ?? null,
-    termBoundary, coveredThrough: coveredThrough && coveredThrough >= today.slice(0, 10) ? coveredThrough : null,
+    termBoundary, coveredThrough: coveredThrough && coveredThrough >= day ? coveredThrough : null,
     sessions: sessions.filter(session => session.start && session.end > today && (!end || session.start < end) &&
       session.adjusted?.kind !== 'cancelled').map(session => ({
       start: session.start, end: session.end, title: session.name, place: session.place, teacher: session.teacher || undefined,
