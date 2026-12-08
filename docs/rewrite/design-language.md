@@ -2,7 +2,7 @@
 
 > 适用范围：五端统一 Web UI（`packages/ui`）与各原生宿主的原生部件（小组件、托盘/菜单栏、通知、启动遮罩）。
 > 唯一来源：`packages/design/tokens.json`。本文的数值都由它生成；改数值只改 tokens.json，再跑 `npm run gen -w packages/design`。
-> 截图：`docs/rewrite/shots/fe1/`（新）与 `docs/rewrite/shots/v1/`（旧，对照）。
+> 截图：`docs/rewrite/shots/final/`（新）与 `docs/rewrite/shots/v1/`（旧，对照）。
 
 ## 1. 原则
 
