@@ -5,6 +5,7 @@ out=$(realpath -m "$2")
 here=$(dirname "$(realpath "$0")")
 app_id=io.github.sweetcornna.SuperJLU
 version=$(cat "$build/version")
+# 与 scripts/release/build-linux.sh --verify 同一换算（scripts/build-common/version.mjs）；标签已在 release.yml 校验
 package_version=$(printf '%s' "$version" | sed 's/-/~/')
 arch=$(dpkg --print-architecture)
 mkdir -p "$out"

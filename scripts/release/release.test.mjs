@@ -9,6 +9,26 @@ import { createAscClient } from './asc.mjs';
 import { configureBuild, findBuild } from './asc-build.mjs';
 import { writeRelease } from './release-notes.mjs';
 
+test('R7 Windows #7 / Linux #7: one release-tag grammar gates every platform mapping', async () => {
+  const { parseRelease } = await import('../build-common/version.mjs');
+  for (const bad of ['2.0.1-preview.1', '2.0.1-beta.10001', '2.0.1-rc-test.1', '0.1.0', '2.0.01', '2.0.1-rc.01', '2.0', '2.0.1+build.1']) {
+    let threw = false;
+    try { parseRelease(bad); } catch { threw = true; }
+    ok(threw, bad + ' must be rejected before any platform build');
+  }
+  deepStrictEqual(parseRelease('v2.0.1-rc.1'), { version: '2.0.1-rc.1', base: '2.0.1', stage: 'rc', sequence: 1, deb: '2.0.1~rc.1', msix: '2.0.1.20001' });
+  deepStrictEqual(parseRelease('2.0.1'), { version: '2.0.1', base: '2.0.1', stage: null, sequence: 0, deb: '2.0.1', msix: '2.0.1.65535' });
+  const cli = spawnSync(process.execPath, [new URL('../build-common/version.mjs', import.meta.url).pathname, '2.0.1-beta.2'], { encoding: 'utf8' });
+  strictEqual(cli.status, 0);
+  strictEqual(cli.stdout, 'version=2.0.1-beta.2\napple_version=2.0.1\ndeb_version=2.0.1~beta.2\nmsix_version=2.0.1.10002\n');
+  const badCli = spawnSync(process.execPath, [new URL('../build-common/version.mjs', import.meta.url).pathname, '2.0.1-preview.1'], { encoding: 'utf8' });
+  strictEqual(badCli.status, 1);
+  const workflow = await readFile(new URL('../../.github/workflows/release.yml', import.meta.url), 'utf8');
+  match(workflow, /node scripts\/build-common\/version\.mjs "\$version" >> "\$GITHUB_OUTPUT"/);
+  const linux = await readFile(new URL('./build-linux.sh', import.meta.url), 'utf8');
+  match(linux, /build-common\/version\.mjs" "\$version" \| sed -n 's\/\^deb_version=\/\/p'/);
+});
+
 test('R5W-12 / R6W-8: Windows packages upgrade through alpha, beta and RC to stable', async () => {
   const { msixVersion } = await import('../build-windows/msix-version.mjs');
   const tags = ['v2.0.0-alpha.0', 'v2.0.0-alpha.9999', 'v2.0.0-beta.0',

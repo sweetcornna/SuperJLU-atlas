@@ -38,12 +38,8 @@ jobs:
             echo "::error::正式发布请将工作流运行在已有的 v* 标签上"
             exit 1
           fi
-          if [[ ! "$version" =~ ^([0-9]+\.[0-9]+\.[0-9]+)(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::标签须包含三段数字版本号，可带预发布后缀"
-            exit 1
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "apple_version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+          # 唯一语法与各端换算：scripts/build-common/version.mjs（非法标签在这里就失败，不会拖到某一端构建）
+          node scripts/build-common/version.mjs "$version" >> "$GITHUB_OUTPUT"
 
   macos:
     needs: version
