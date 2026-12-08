@@ -226,6 +226,11 @@ export type StateReduction = (latest: StateArchive, context: {
   empty: boolean;
   cancelIf(predicate: () => boolean, rollback: Rollback): void;
 }) => StateArchive | typeof abort;
+class InvalidReduction {
+  readonly error: unknown;
+  constructor(error: unknown) { this.error = error; }
+}
+type Retry = boolean | string;
 
 export function createStateWriter(storage: HostBridge['store'], hasCas: HasCas, normalize: (archive: StateArchive) => StateArchive,
   report: (status: CoreState['persistence']) => void, adopt: (snapshot: StateArchive, external: boolean) => Promise<void>) {
@@ -233,7 +238,7 @@ export function createStateWriter(storage: HostBridge['store'], hasCas: HasCas, 
   let current: StateArchive | undefined;
   let observing: Promise<boolean> | undefined;
   let writing = false, tail = Promise.resolve(), sequence = 0;
-  let failed: StateReduction[] = [];
+  let failed: { op: StateReduction; retry: Retry }[] = [];
   const id = stateWriterId();
   const firstGeneration = Date.now() * 1024 + Math.floor(Math.random() * 1024);
   const sameRead = (a: DiskRead, b: DiskRead) => a.rev === b.rev && sameWrite(a.value, b.value);
@@ -272,7 +277,8 @@ export function createStateWriter(storage: HostBridge['store'], hasCas: HasCas, 
     if (current && sameRead(committed, latest)) return false;
     const next = archiveAt(latest);
     const conflict = overwritten(latest);
-    if (current && next.storageGeneration !== current.storageGeneration) failed = [];
+    // 代次缺省与 0 是同一代（旧档案、不认识这个字段的写入方）；只有真的清盘才丢弃待重试的改动。
+    if (current && (next.storageGeneration ?? 0) !== (current.storageGeneration ?? 0)) failed = [];
     committed = latest;
     current = next;
     await adopt(next, true);
@@ -302,7 +308,10 @@ export function createStateWriter(storage: HostBridge['store'], hasCas: HasCas, 
       if (conflict) throw new StorageConflict();
       const original = current!;
       let cancellation: { predicate: () => boolean; rollback: Rollback } | undefined;
-      const change = op(original, { empty: latest.value === null, cancelIf: (predicate, rollback) => { cancellation = { predicate, rollback }; } });
+      let change: StateArchive | typeof abort;
+      try {
+        change = op(original, { empty: latest.value === null, cancelIf: (predicate, rollback) => { cancellation = { predicate, rollback }; } });
+      } catch (error) { throw new InvalidReduction(error); }
       if (change === abort || change === original) return change === abort ? undefined : original;
       const written = await write(change, latest);
       if (!written) return null;
@@ -333,18 +342,29 @@ export function createStateWriter(storage: HostBridge['store'], hasCas: HasCas, 
     });
   }
 
-  function commit(op: StateReduction, retryOnPause = false) {
+  function reportSaved() {
+    report(failed.length ? { state: 'error', message: '改动尚未保存，将在应用暂停时重试' } : { state: 'saved' });
+  }
+
+  function commit(op: StateReduction, retry: Retry = false) {
     return enqueue(async () => {
       report({ state: 'pending' });
+      const supersede = () => {
+        if (typeof retry === 'string') failed = failed.filter(item => item.retry !== retry);
+      };
       try {
         const result = await apply(op);
-        if (result) failed = [];
-        report({ state: 'saved' });
+        if (result) supersede();
+        reportSaved();
         return result;
       } catch (error) {
-        if (retryOnPause && !(error instanceof StorageConflict)) failed.push(op);
+        if (error instanceof InvalidReduction) { reportSaved(); throw error.error; }
+        if (retry && !(error instanceof StorageConflict)) {
+          supersede();
+          failed.push({ op, retry });
+        }
         report({ state: 'error', message: error instanceof StorageConflict ? error.message :
-          retryOnPause ? '改动尚未保存，将在应用暂停时重试' : '改动尚未保存' });
+          retry ? '改动尚未保存，将在应用暂停时重试' : '改动尚未保存' });
         throw error;
       }
     });
@@ -353,13 +373,13 @@ export function createStateWriter(storage: HostBridge['store'], hasCas: HasCas, 
   return { commit, load, archiveAt, sameRead,
     async flush() {
       await enqueue(async () => {
-        const pending = failed;
-        failed = [];
-        for (const op of pending) {
-          try { await apply(op); }
-          catch (error) { failed.push(op); throw error; }
+        if (!failed.length) return;
+        for (const entry of failed) {
+          try { await apply(entry.op); }
+          catch (error) { if (!(error instanceof InvalidReduction)) throw error; }
+          failed = failed.filter(item => item !== entry);
         }
-        if (pending.length) report({ state: 'saved' });
+        reportSaved();
       });
     },
     async requireGeneration(expected: number, guard?: StateGuard) {

@@ -369,7 +369,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     if (external && !readOnly && store.get().ready) void writer.afterWrites().then(() => automaticPublish(true));
   }
 
-  function editProfile(reduce: (record: SavedState, latest: StateArchive) => SavedState, guard?: StateGuard) {
+  function editProfile(reduce: (record: SavedState, latest: StateArchive) => SavedState, guard?: StateGuard, retry: boolean | string = true) {
     const original = archive(), mode = demo;
     if (mode || readOnly) {
       const record = reduce({ ...source() }, original);
@@ -381,7 +381,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     return writer.commit(latest => {
       if (demo !== mode || !sameProfile(original, latest) || guard && !guard(latest)) return abort;
       return { ...latest, active: reduce({ ...latest.active }, latest) };
-    }, true).then(result => { if (!result) throw staleWrite; });
+    }, retry).then(result => { if (!result) throw staleWrite; });
   }
   function sameProfile(a: StateArchive, b: StateArchive) {
     return (a.storageGeneration ?? 0) === (b.storageGeneration ?? 0) &&
@@ -437,7 +437,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
         if (!record.explicitCohort) record.prefs.cohort = inferredCohort(record.account?.studentId ?? record.account?.username);
       }
       return record;
-    });
+    }, undefined, key);
     if (scheduleChanged || key === 'classReminderMinutes' || key === 'lockscreenNextClass' || key === 'theme') await publishAfter(writing);
     else await writing;
   }
@@ -641,6 +641,8 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
       };
       if (revision !== epoch) return staleSync(requested);
       let result = staleSync(requested);
+      // 同步结果写盘失败仍在暂停时重试（R2-12），但带重试键（课表类批次共用 term，其余用模块名 / 学期号，均与设置键不重名）：
+      // 之后再次同步成功时取代旧条目，不会再用失败当时抓到的旧数据盖掉新结果（startModule、archiveTerm 同理）。
       const writing = editProfile(record => {
         if ('value' in term && record.term !== term.value &&
             (record.term !== initialTerm || selectedTerm?.term !== term.value && (selectedTerm?.order ?? 0) > order)) {
@@ -698,7 +700,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
         });
         result = record.sync;
         return record;
-      }, batch.guard);
+      }, batch.guard, 'term');
       try { await (syncing ? writing : publishAfter(writing)); }
       catch (error) { staleSyncWrite(error); return staleSync(requested); }
       if (revision === epoch) {
@@ -744,7 +746,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
         }
         record.sync = { ...record.sync, [module]: status };
         return record;
-      }, guard);
+      }, guard, module);
       try { await (!syncing && module === 'periods' ? publishAfter(writing) : writing); }
       catch (error) { staleSyncWrite(error); return staleStatus(); }
       if (failure) patch({ session: expiredSession(store.get().session, failure, status.at!) });
@@ -776,7 +778,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
           record.sync = { ...record.sync, ...statuses };
         } else saveTermHistory(record, term, updates, syncedAt);
         return record;
-      }, batch.guard);
+      }, batch.guard, term);
       try { await publishAfter(writing); }
       catch (error) { staleSyncWrite(error); return staleSync(requested); }
     }
@@ -1266,7 +1268,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
       await init();
       if (value !== null && !validDay(value)) throw new Error('请输入有效的开学日期');
       const term = source().term, date = value === null ? null : mondayOf(value);
-      await publishAfter(editProfile(record => ({ ...record, termStarts: { ...record.termStarts, [term || record.term]: date } })));
+      await publishAfter(editProfile(record => ({ ...record, termStarts: { ...record.termStarts, [term || record.term]: date } }), undefined, 'termStart:' + term));
     },
     exportIcs(opts) {
       const active = store.get();
@@ -1436,8 +1438,9 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
         const { importBase64Grades } = await import('./import/index.ts');
         if (revision !== epoch) throw new Error('账号或模式已变更，请重新导入成绩单');
         const { grades, notes } = importBase64Grades(name, base64);
+        // 与 useSource 同一重试键：之后改用教务成绩时，失败待重试的导入不再被重放。
         await editProfile(record => ({ ...record, gradeSource: 'import', imported: { name, notes, grades } }),
-          (latest = archive()) => sameProfile(original, latest));
+          (latest = archive()) => sameProfile(original, latest), 'gradeSource');
         return { count: grades.length, notes };
       },
       async useSource(gradeSource) {
@@ -1445,7 +1448,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
         await editProfile(record => {
           if (gradeSource === 'import' && !record.imported) throw new Error('请先导入成绩单');
           return { ...record, gradeSource };
-        });
+        }, undefined, 'gradeSource');
       },
     },
     rooms: {
@@ -1457,7 +1460,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
           else favorites.delete(id);
           return { ...record, prefs: { ...record.prefs, roomFavorites: [...favorites] },
             edited: [...new Set([...record.edited ?? [], 'roomFavorites'])] };
-        });
+        }, undefined, 'roomFavorite:' + id);
       },
       search: query => live(async () => {
         const { searchRooms } = await import('./rooms/search.ts');
