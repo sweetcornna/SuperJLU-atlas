@@ -224,11 +224,8 @@ std::wstring resource_source(ICoreWebView2WebMessageReceivedEventArgs* args) {
 JsonObject csv_environment() {
     JsonObject result;
     for (const auto name : {L"JLU_SCHEDULE_CSV", L"JLU_GRADES_CSV", L"JLU_EXAMS_CSV"}) {
-        const auto size = GetEnvironmentVariableW(name, nullptr, 0);
-        if (!size) continue;
-        std::wstring value(size, L'\0');
-        value.resize(GetEnvironmentVariableW(name, value.data(), size));
-        result.Insert(name, str(value));
+        const auto value = get_env(name);
+        if (!value.empty()) result.Insert(name, str(value));
     }
     return result;
 }
