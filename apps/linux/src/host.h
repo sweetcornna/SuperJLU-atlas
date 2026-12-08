@@ -44,6 +44,7 @@ JsonNode *member(JsonObject *, const char *);
 JsonNode *arg(JsonArray *, guint);
 void reply_string(HostReply, gpointer, const char *);
 void reply_bytes(HostReply, gpointer, GBytes *);
+GUri *http_request_uri(Host *, const char *);
 void http_request(Host *, JsonObject *, HostReply, gpointer);
 JsonNode *storage_run(const char *, JsonArray *, GError **);
 void desktop_info(Desktop *, JsonArray *capabilities, JsonObject *info);

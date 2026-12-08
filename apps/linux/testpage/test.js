@@ -86,6 +86,10 @@ await test('REV2-9 · decompressed maxBytes', async () => {
   await rejects(request('/gzip/64', { maxBytes: 63 }), 'io');
   await rejects(request(`/gzip/${24 * 1024 * 1024 + 1}`), 'io');
 });
+await test('L9 · four parallel requests on one host', async () => {
+  const results = await Promise.all(Array.from({ length: 4 }, () => request('/slow', { timeoutMs: 1050 })));
+  equal(results.map(result => result.status), [200, 200, 200, 200]);
+});
 await test('store.get', async () => equal(await host.store.get('absent'), null));
 await test('store.set', async () => {
   const set = host.store.set('cross', { text: 'C → Python', n: 12 });
@@ -101,8 +105,8 @@ await test('store.delete', async () => {
 });
 await test('prefs.set', () => host.prefs.set('appearance', 'dark'));
 await test('prefs.get', async () => equal(await host.prefs.get('appearance'), 'dark'));
-await test('legacy.list', async () => equal(await host.legacy.list(), ['data/cache.json', 'session-jwxt.enc']));
-await test('legacy.read', async () => {
+await test('L10 · legacy.list through a symlinked root', async () => equal(await host.legacy.list(), ['data/cache.json', 'session-jwxt.enc']));
+await test('L10 · legacy.read through a symlinked root', async () => {
   equal(atob(await host.legacy.read('data/cache.json')), '{"legacy":true}');
   equal(atob(await host.legacy.read('session-jwxt.enc')), '{"from":"Python"}');
   equal(await host.legacy.read('missing'), null);

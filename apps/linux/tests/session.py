@@ -18,7 +18,9 @@ config = Path(os.environ['XDG_CONFIG_HOME'])
 assert (config.parent / 'private-test-session').is_file()
 assert 'DBUS_SESSION_BUS_ADDRESS' in os.environ
 legacy = config / 'jlu-toolkit'
-(legacy / 'data').mkdir(parents=True)
+old_data = config.parent / 'old-data'
+(old_data / 'data').mkdir(parents=True)
+legacy.symlink_to(old_data, target_is_directory=True)
 (legacy / 'data/cache.json').write_text('{"legacy":true}')
 (output / 'pick.txt').write_text('pick')
 (legacy / 'outside').symlink_to(output / 'pick.txt')
