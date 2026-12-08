@@ -68,7 +68,7 @@ macOS 在钥匙串条目中保存档案 ID，并在 `store-keychain` 中记录�
 
 iOS 整档重置先提交新代次，清除活动档案、隔离归档、待送达提示和提醒计划。快照删除失败时，`store-cleanup.json` 保留待删除步骤，其他清理和正常读写照常完成。App 下次启动、回到前台或收到受保护数据可用的通知时续跑删除。App 维护快照时发现代次落后会立即删除，未标记代次的旧版快照按第 0 代处理。新快照发布前也会处理待删除步骤，再写入本代快照。极少数情况下，如果重置时钥匙串不可用，App 随后退出，小组件可能短暂显示仍在钥匙串里的旧快照，直到 App 恢复清理并请求刷新。
 
-快照使用 v2 和上海时区。iOS 对大于 32 KiB 的 JSON 使用 LZFSE。已确认覆盖持续到 `coveredThrough` 当天结束，同时受 `termBoundary` 限制。覆盖缺省、为 `null` 或到期时，空状态提示“打开 SuperJLU 更新课表”，已知课程照常显示。锁屏圆形组件用“待更新”。WidgetKit 在首次解锁前暂不可读时请求 15 分钟后刷新。
+快照使用 v2 和上海时区。iOS 对大于 32 KiB 的 JSON 使用 LZFSE。`coveredThrough` 当天结束后，或该字段缺省、为 `null` 时，空状态提示“打开 SuperJLU 更新课表”。锁屏圆形组件用“待更新”。iOS 小组件和 macOS 菜单栏按快照中的实际课次和学期边界选课与刷新，假期之后已经同步的新学期课程照常显示。WidgetKit 在首次解锁前暂不可读时请求 15 分钟后刷新。
 
 提醒计划保存在加密档案。宿主按可用名额登记最早的提醒，最多 64 条，先保存系统 ID，再提交登记。登记返回后复核计划，撤回已被取代的登记并重放当前计划。启动、回到前台、档案变化、后台唤醒及桌面时钟变化都会续排。返回的 `{coveredThrough, scheduled, remaining}` 来自系统确认的请求，时间使用上海时区。图形进程在清理时向系统撤回；CLI 保存撤回清单，运行中的 App 收到变更后继续清理，App 退出时留给下一次启动。系统已接管的后台通知和 WidgetKit 缓存受操作系统调度。 [Apple 后台任务文档](https://developer.apple.com/documentation/uikit/using-background-tasks-to-update-your-app)
 
@@ -92,7 +92,8 @@ iOS App、Widget 和 macOS App 各自打包隐私清单。三者用系统单调�
 - S12 临时文件、坏快照和过期隔离归档属于维护。维护错误记日志，后续启动或正常维护时重试。用户主动重置或忘记账号时，删除失败经桥返回给用户。iOS 整档重置中的共享钥匙串快照删除按上文续跑。
 - S13 提交系统通知、处理通知回调和请求小组件刷新时核对当前档案代次，计划提醒也核对当前计划。托盘和 WidgetKit 提供时间线时重新读取快照。iOS App 按档案代次清理旧快照，钥匙串不可用时按上文续跑。
 - S14 XCTest 通过正式 WebKit 桥加载构建出的正式界面，触发不可解密时的启动失败，点击“确认重置”，确认旧资料与提醒清除并打开新页面。
-- S15 核心用下课时间填入课程提醒的 `expiresAt`。macOS 的本地通知请求没有系统过期字段，宿主将下课时间存入 `userInfo`。应用启动和收到 `NSWorkspace.didWakeNotification` 时撤下已到期的待投递与已投递提醒，保留仍有效的迟到请求。应用在前台收到到期提醒时抑制展示。iOS 本地通知由系统定时投递，无需额外处理。 [Apple 本地通知请求](https://developer.apple.com/documentation/usernotifications/unnotificationrequest)
+- S15 核心用下课时间填入课程提醒的 `expiresAt`。Apple 宿主将下课时间存入 `userInfo`，在对账时撤下已到期的待投递和已投递提醒。应用在前台收到到期提醒时抑制展示。 [Apple 本地通知请求](https://developer.apple.com/documentation/usernotifications/unnotificationrequest)
+- S16 课程提醒以 `NotificationSpec.id` 登记。重发计划时，已到点但仍有效的提醒只有同时出现在磁盘登记记录和系统待投递列表，才会继续由系统投递。已显示且仍在新计划内的有效提醒留在通知中心。取消课程、关闭提醒或到期的请求会被撤下。较早构建登记的有效请求保留原系统 ID，仍未到点的请求按新 ID 登记。
 
 
 ## CLI 与 MCP
