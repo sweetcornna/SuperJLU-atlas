@@ -3,7 +3,6 @@ name: Atlas Release
 on:
   push:
     tags: ['v*']
-    branches: [ops-ci]
   workflow_dispatch:
     inputs:
       dry_run:
@@ -27,7 +26,6 @@ env:
 
 jobs:
   web:
-    if: github.ref_type == 'tag' || inputs.dry_run
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -152,7 +150,9 @@ jobs:
           java-version: '17'
           cache: gradle
           cache-dependency-path: apps/android/**/*.gradle*
-      - run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-36 build-tools;36.0.0'
       - name: Build release APK
         working-directory: apps/android
         env:

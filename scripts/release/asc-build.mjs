@@ -12,13 +12,11 @@ async function readApp(request) {
 }
 
 export async function findBuild(request, app, version, number) {
-  const { data, included = [] } = await request(ascQuery('/v1/builds', {
-    'filter[app]': app.id, 'filter[version]': number, include: 'preReleaseVersion',
+  const { data } = await request(ascQuery('/v1/builds', {
+    'filter[app]': app.id, 'filter[version]': number,
+    'filter[preReleaseVersion.version]': version, 'filter[preReleaseVersion.platform]': 'IOS',
   }));
-  return data.find((build) => included.some((release) =>
-    release.id === build.relationships.preReleaseVersion.data.id &&
-    release.attributes.version === version && release.attributes.platform === 'IOS',
-  ));
+  return data[0];
 }
 
 export async function configureBuild(request, app, build, usesNonExemptEncryption, declarationId) {
