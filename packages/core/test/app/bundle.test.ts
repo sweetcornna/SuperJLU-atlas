@@ -212,3 +212,21 @@ test('微信 CJS：关闭较新的 JavaScript API 后仍能初始化和计算绩
   })()`, context);
   assert.deepEqual([ready, score, grade], [true, 90, 4]);
 });
+
+test('R4-16：ESM 首屏静态图最多四份且合计不超过 40 KB Brotli', async t => {
+  const { brotliCompressSync } = await import('node:zlib');
+  const entry = new URL('dist/core.esm.js', workspace);
+  const visited = new Set<string>([entry.href]);
+  let bytes = 0;
+  for (const path of visited) {
+    const source = readFileSync(new URL(path), 'utf8');
+    assert.equal(/PortalInformation!getInformation|CounterClockwiseContourIntegral/.test(source), false, path);
+    bytes += brotliCompressSync(source).length;
+    for (const match of source.matchAll(/\b(?:from|import)\s*["'](\.[^"']+\.js)["']/g)) {
+      visited.add(new URL(match[1]!, path).href);
+    }
+  }
+  assert.ok(visited.size <= 4, `${visited.size} 份静态文件`);
+  assert.ok(bytes <= 40 * 1024, `${bytes} B Brotli`);
+  t.diagnostic(`${visited.size} 份静态文件，${bytes} B Brotli`);
+});
