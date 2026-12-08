@@ -1,7 +1,7 @@
 const ui=require('../../utils/ui'),api=require('../../services/api');
 Page({
  data:{sources:['软件学院 · 学院通知','计算机学院 · 学院通知','OA · 校内通知'],sourceIndex:0,keyword:'',items:[],busy:false,hint:''},
- onShow(){this.setData({mode:getApp().globalData.mode});this.query();},
+ async onShow(){await getApp().ready;this.setData({mode:getApp().globalData.mode});this.query();},
  source(e){this.setData({sourceIndex:Number(e.detail.value)});this.query();},
  keyword(e){this.setData({keyword:e.detail.value});},
  async query(){

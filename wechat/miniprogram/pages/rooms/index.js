@@ -2,7 +2,7 @@ const a=require('../../utils/academic'),ui=require('../../utils/ui'),api=require
 const campuses=['前卫校区','南岭校区','新民校区','朝阳校区','南湖校区','和平校区'];
 Page({
  data:{campuses,campusIndex:0,date:a.iso(),periods:['1-2','3-4','5-6','7-8','9-10','11'],periodIndex:0,seats:'',buildings:[{code:'',name:'全部教学楼'}],buildingIndex:0,rooms:[],queried:false,busy:false},
- onShow(){this.setData({mode:getApp().globalData.mode});},
+ async onShow(){await getApp().ready;this.setData({mode:getApp().globalData.mode});},
  async campus(e){
   const campusIndex=Number(e.detail.value);this.setData({campusIndex,buildings:[{code:'',name:'全部教学楼'}],buildingIndex:0,rooms:[],queried:false});
   if(this.data.mode==='real'){

@@ -112,27 +112,27 @@ test('partial school failures preserve the corresponding real cache',async()=>{
 });
 
 test('direct API never calls the cloud backend or wx.login and logout clears local cache',async()=>{
- const {storage}=boot('real'),config=require('../miniprogram/config'),api=require('../miniprogram/services/api');config.transport='direct';api.reset();
+ const {storage}=await boot('real'),config=require('../miniprogram/config'),api=require('../miniprogram/services/api');config.transport='direct';api.reset();
  try {
   await assert.rejects(api.request('/api/login/start','POST',{username:'student',password:'test-password'}),e=>e.code==='CONSENT_REQUIRED');
-  storage.set('superjlu.consent',true);storage.set('superjlu.cache.real',{grades:[{name:'old'}]});
+  await storage.set('consent',true);await storage.set('cache.real',{grades:[{name:'old'}]});
   wx.request=o=>{assert.ok(o.url.startsWith('https://cas.jlu.edu.cn/'));queueMicrotask(()=>o.success({statusCode:200,header:{},data:login}));return {};};
   // Password is rejected by the synthetic login page, while the prior account cache is removed.
   await assert.rejects(api.request('/api/login/start','POST',{username:'student',password:'test-password'}),e=>e.code==='SCHOOL_LOGIN_FAILED');
-  assert.equal(storage.has('superjlu.cache.real'),false);assert.equal((await api.request('/api/session','GET')).logged_in,false);
-  storage.set('superjlu.cache.real',{courses:[]});await api.request('/api/logout');assert.equal(storage.has('superjlu.cache.real'),false);assert.equal(api.hasSession(),false);
+  assert.equal(await storage.get('cache.real'),undefined);assert.equal((await api.request('/api/session','GET')).logged_in,false);
+  await storage.set('cache.real',{courses:[]});await api.request('/api/logout');assert.equal(await storage.get('cache.real'),undefined);assert.equal(api.hasSession(),false);
  } finally {api.reset();config.transport='http';}
 });
 
 test('authenticated binding stays usable when initial academic sync is temporarily unavailable',async()=>{
- const {app,calls}=boot('real'),p=require('./helpers').page('login'),api=require('../miniprogram/services/api'),original=api.request;
+ const {app,calls}=await boot('real'),p=require('./helpers').page('login'),api=require('../miniprogram/services/api'),original=api.request;
  api.request=async path=>{assert.equal(path,'/api/session');return {logged_in:true};};app.load=async()=>{throw new Error('temporary school outage');};
  try{await p.finish();assert.equal(app.globalData.schoolLoggedIn,true);assert.equal(p.data.step,'success');assert.equal(p.data.syncError,'temporary school outage');assert.equal(app.globalData.lastSyncError,'temporary school outage');}
  finally{api.request=original;}
 });
 
 test('a newer network check cannot be overwritten by an older failing check',async()=>{
- const {app}=boot('real'),direct=require('../miniprogram/services/direct'),original=direct.probe,pending=[],config=require('../miniprogram/config');
+ const {app}=await boot('real'),direct=require('../miniprogram/services/direct'),original=direct.probe,pending=[],config=require('../miniprogram/config');
  direct.probe=()=>new Promise((resolve,reject)=>pending.push({resolve,reject}));
  try{
   const older=app.checkSchoolNetwork(),newer=app.checkSchoolNetwork();

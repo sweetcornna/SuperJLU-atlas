@@ -1,4 +1,5 @@
 const config = require('../config');
+const storage = require('./storage');
 let token = '', expires = 0, pending, cloudInitialized = false;
 const localSchool=()=>['direct','hybrid'].includes(config.transport);
 function browserRequired() {
@@ -43,8 +44,8 @@ function send(path, method, data, authorization) {
 }
 async function login() {
   if (config.transport === 'browser') throw browserRequired();
-  if (!wx.getStorageSync('superjlu.consent')) throw new Error('请在绑定教务页面阅读并同意隐私说明');
-  if (config.transport==='hybrid'&&!wx.getStorageSync('superjlu.hybridConsent')) throw new Error('请在绑定页面同意云端认证隐私说明后再检测连接');
+  if (!await storage.get('consent')) throw new Error('请在绑定教务页面阅读并同意隐私说明');
+  if (config.transport==='hybrid'&&!await storage.get('hybridConsent')) throw new Error('请在绑定页面同意云端认证隐私说明后再检测连接');
   if (token && expires > Date.now() + 30000) return token;
   if (!pending) pending = (async () => {
     if (['cloudrun','hybrid'].includes(config.transport)) {
@@ -67,7 +68,7 @@ async function request(path, method = 'POST', data = {}) {
     const store = require('./store');
     if (path === '/api/data' && method === 'GET') return store.read('real');
     if (path === '/api/session' && method === 'GET') return { logged_in: false };
-    if (path === '/api/logout') { reset(); store.clear(); return { ok: true }; }
+    if (path === '/api/logout') { reset(); await store.clear(); return { ok: true }; }
     throw browserRequired();
   }
   if(localSchool())return require('./direct').request(path,method,data);

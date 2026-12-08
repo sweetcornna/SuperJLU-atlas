@@ -1,7 +1,7 @@
 const ui=require('../../utils/ui');
 Page({
  data:{links:require('../../data/links')},
- onShow(){this.setData({mode:getApp().globalData.mode});},
+ async onShow(){await getApp().ready;this.setData({mode:getApp().globalData.mode});},
  go:ui.go, copy:ui.copy,
  openLink(e){
    const link=this.data.links[Number(e.currentTarget.dataset.i)];

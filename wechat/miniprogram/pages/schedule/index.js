@@ -1,27 +1,31 @@
 const a = require('../../utils/academic');
 const ui = require('../../utils/ui');
+const storage = require('../../services/storage');
 Page({
   data: { week:1, layout:'week', days:[], courses:[], periods:[], conflicts:[] },
-  onShow() {
-    const s = getApp().globalData;
+  async onShow() {
+    const app = getApp();
+    await app.ready;
+    if(app.startupError)return;
+    const s = app.globalData;
     this.snapshot = s.snapshot || {};
-    const monday = a.firstMonday(this.snapshot, s.mode);
-    this.monday = monday;
-    const current = a.currentWeek(monday);
-    this.setData({ mode:s.mode, current, maxWeeks:(this.snapshot.calendar || {}).total_weeks || 20,
-      week:Math.max(1,Math.min(current,(this.snapshot.calendar || {}).total_weeks || 20)), hasMonday:!!monday });
+    const monday = a.firstMonday(this.snapshot, await storage.get('monday.'+s.mode));
+    this.timetable = a.schedule(this.snapshot, monday);
+    const current = this.timetable.weekOf(a.iso()), maxWeeks = this.timetable.weeks || 20;
+    this.setData({ mode:s.mode, current, maxWeeks, week:Math.max(1,Math.min(current,maxWeeks)), hasMonday:!!monday });
     this.render();
   },
   render() {
-    const d = this.snapshot, week=this.data.week;
-    const courses=(d.courses || []).filter(c => c.weeks.includes(week)).map((c,i)=>({
-      ...c, id:i, time:a.periodLabel(c,d.periods || {}), weekdayLabel:'周'+['','一','二','三','四','五','六','日'][c.weekday],
+    const week=this.data.week;
+    const courses=this.timetable.week(week).map((c,i)=>({
+      ...c, id:i, weekdayLabel:'周'+a.weekdays[c.weekday-1],
       style:'grid-column:'+(c.weekday+1)+';grid-row:'+c.start+'/span '+(c.end-c.start+1)+';',
       color:'tone'+(i%5)
     }));
     const conflicts=courses.filter((c,i)=>courses.some((b,j)=>i!==j && c.weekday===b.weekday && c.start<=b.end && b.start<=c.end)).map(c=>c.name);
-    this.setData({ days:a.weekDays(this.monday,week), courses,
-      periods:Array.from({length:Math.max(11,...courses.map(c=>c.end))},(_,i)=>({n:i+1,time:(d.periods || {})[i+1] ? d.periods[i+1][0] : ''})),
+    const starts = new Map(this.timetable.periods.map(p=>[p.n,p.start]));
+    this.setData({ days:this.timetable.days(week), courses,
+      periods:Array.from({length:Math.max(11,...courses.map(c=>c.end))},(_,i)=>({n:i+1,time:starts.get(i+1)||''})),
       conflicts:[...new Set(conflicts)], empty:!courses.length });
   },
   changeWeek(e) {

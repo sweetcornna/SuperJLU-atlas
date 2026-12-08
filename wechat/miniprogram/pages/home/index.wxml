@@ -7,6 +7,7 @@
   <view wx:if="{{browserSync}}" class="hint">数据由本人从手机学校网页读取，更新时间 {{updated}}。不会后台自动刷新。<button class="ghost" bindtap="go" data-page="browser-sync">重新读取学校数据 →</button></view>
   <view wx:if="{{offline}}" class="hint warning">网络暂不可用，正在显示上次缓存。</view>
   <view wx:if="{{network}}" class="hint" bindtap="go" data-page="login">{{network}}</view>
+  <view class="card" wx:if="{{nextCourse}}" bindtap="schedule"><view class="item-title">下一节 · {{nextCourse.name}}</view><view class="muted">{{nextCourse.when}} · {{nextCourse.location}}</view></view>
   <view class="hero" wx:if="{{nextExam}}" bindtap="go" data-page="exams">
     <view class="row"><text class="hero-tag">下一场考试</text><text class="hero-tag">{{nextExam.countdown}} ↗</text></view>
     <view class="hero-title">{{nextExam.name}}</view><view class="hero-meta">{{nextExam.dateLabel}}</view><view class="hero-meta">{{nextExam.location}} · 座位 {{nextExam.seat || '待定'}}</view>
