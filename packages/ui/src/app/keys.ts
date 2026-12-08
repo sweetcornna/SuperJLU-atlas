@@ -4,6 +4,7 @@ import { closeTop, anyOverlay } from './overlay.ts';
 import { TAB_IDS, type TabId } from './router.ts';
 import { ctx } from './context.ts';
 import { toast, errorText } from './toast.ts';
+import { SYNC_TOAST, syncToast } from './syncResult.ts';
 
 type Handler = (e: KeyboardEvent) => boolean | void;
 const pageKeys = new Map<TabId, Set<Handler>>();
@@ -18,8 +19,8 @@ const typing = (t: EventTarget | null) => t instanceof HTMLElement && (t.isConte
 
 export async function runCommand(name: string) {
   if (name === 'sync') {
-    toast('正在同步教务数据…');
-    try { await ctx.app.sync.all(); toast('同步完成', { kind: 'ok' }); } catch (e) { toast(errorText(e), { kind: 'error' }); }
+    toast('正在同步教务数据…', { key: SYNC_TOAST });
+    try { syncToast(await ctx.app.sync.all()); } catch (e) { toast(errorText(e), { kind: 'error', key: SYNC_TOAST }); }
   } else if (name === 'settings') goTab('more');
   else if (name.startsWith('open-tab:')) { const t = name.slice(9); if ((TAB_IDS as readonly string[]).includes(t)) goTab(t as TabId); }
 }
@@ -33,7 +34,10 @@ export function startKeys(isMac: boolean) {
     if (mod && (e.key === 'r' || e.key === 'R') && !e.shiftKey) { e.preventDefault(); void runCommand('sync'); return; }
     if (mod && e.key === ',') { e.preventDefault(); goTab('more'); return; }
     if ((mod && e.key === '[') || (e.altKey && e.key === 'ArrowLeft')) { if (!anyOverlay() && navBackFn()) e.preventDefault(); return; }
-    if (anyOverlay() || typing(e.target) || mod || e.altKey) return;
+    if (anyOverlay()) return;
+    // 页面的 ⌘/Ctrl+Enter（教室页提交查询）：焦点在输入框里也交给页面；其余带修饰键的组合不交给页面
+    const submit = mod && e.key === 'Enter' && !e.shiftKey && !e.altKey;
+    if (!submit && (typing(e.target) || mod || e.altKey)) return;
     for (const h of pageKeys.get(nav.value.tab) ?? []) if (h(e)) { e.preventDefault(); return; }
   };
   addEventListener('keydown', onKey);

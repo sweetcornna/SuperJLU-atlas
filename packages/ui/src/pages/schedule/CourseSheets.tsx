@@ -7,13 +7,22 @@ import { openSheet, confirmDialog, Button, Badge, Icon, TextField, Segmented } f
 import { weekdayLabel, weekdayOf, WEEKDAY_CN, monthDay, hm } from '../../app/time.ts';
 import { courseKey, periodsText, timeRange, weeksText } from './logic.ts';
 
+/**
+ * UI8-1：核心只保留最近一笔撤销记录。撤销提示用同一个 key 原位替换（旧提示连同撤销按钮一起换掉）；
+ * 按钮另按代次核对：新修改提交中旧按钮失效，提交失败才恢复（核心的撤销记录仍是旧的那笔）。
+ */
+let undoGen = 0;
 async function run(op: OverlayOp, done: string) {
+  const prev = undoGen, gen = ++undoGen;
   try {
     await ctx.app.schedule.overlay(op);
     haptic('success');
-    toast(done, { kind: 'ok', action: { label: '撤销', run: async () => { try { await ctx.app.schedule.overlay({ op: 'undo' }); toast('已撤销'); } catch (e) { toast(errorText(e), { kind: 'error' }); } } } });
+    toast(done, { kind: 'ok', key: 'overlay-undo', action: { label: '撤销', run: async () => {
+      if (gen !== undoGen) return;
+      try { await ctx.app.schedule.overlay({ op: 'undo' }); toast('已撤销'); } catch (e) { toast(errorText(e), { kind: 'error' }); }
+    } } });
     return true;
-  } catch (e) { haptic('error'); toast(errorText(e), { kind: 'error' }); return false; }
+  } catch (e) { if (undoGen === gen) undoGen = prev; haptic('error'); toast(errorText(e), { kind: 'error' }); return false; }
 }
 
 function Detail({ s, week, close }: { s: Session; week: number; close: () => void }) {

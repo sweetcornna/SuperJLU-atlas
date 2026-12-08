@@ -302,6 +302,13 @@ export function createSuperJLU(host: HostBridge, opts: FakeOptions = {}): SuperJ
       set({ sync: { ...state.get().sync, [m]: st } });
       return st;
     }
+    // 与真实核心一致：离线时每个模块都是 error/offline；失败也记 at（失败时刻）
+    const code = state.get().network.online ? (await B.faults()).sync?.[m] : 'offline';
+    if (code) {
+      const st: ModuleStatus = { status: 'error', at: nowIso(), error: err(code, code === 'offline' ? '网络不可用，请检查网络连接' : '教务暂时无法访问，请稍后重试') };
+      set({ sync: { ...state.get().sync, [m]: st } });
+      return st;
+    }
     const patch: Partial<AppState> = {};
     if (m === 'schedule' && !state.get().slots.length) patch.slots = [...schoolSlots, ...slotsFrom(D.USER_ROWS, 'user', 'u', colors)];
     if (m === 'calendar' && !state.get().calendar) patch.calendar = D.TERM;

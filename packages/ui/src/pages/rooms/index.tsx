@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { signal } from '@preact/signals';
 import type { Room, RoomDay, RoomMeta } from '../../types.ts';
-import { state, ctx, today, clock } from '../../app/context.ts';
+import { state, ctx, today, clock, loginDone } from '../../app/context.ts';
 import { push, intent } from '../../app/nav.ts';
 import { registerKeys } from '../../app/keys.ts';
 import { toast } from '../../app/toast.ts';
@@ -40,14 +40,17 @@ let seq = 0;
 const fail = (e: unknown) => { toast(classify(e).text, { kind: 'error' }); };
 const openLogin = (o?: { reason?: 'expired' }) => import('../login/index.tsx').then(m => m.openLogin(o)).catch(fail);
 
+let metaSeq = 0;
 async function loadMeta() {
+  const id = ++metaSeq; // 只认最后一次读取：先发出的请求晚到的失败（如登录切换时的「结果已过期」）不覆盖新结果
   metaErr.value = null;
   try {
     const m = await ctx.app.rooms.meta();
+    if (id !== metaSeq) return;
     meta.value = m;
     const f = form.value;
     if (f && !m.campuses.some(c => c.id === f.campusId)) form.value = { ...f, campusId: m.campuses[0]?.id ?? '', buildingIds: [] };
-  } catch (e) { metaErr.value = classify(e); }
+  } catch (e) { if (id === metaSeq) metaErr.value = classify(e); }
 }
 
 async function initForm() {
@@ -308,7 +311,11 @@ function RoomsPage({ active }: PageProps) {
   const day = today.value, nowMin = shMinutes(clock.value);
   const nextKey = defaultPeriods(st.periods, nowMin, true).join();
   useEffect(() => { rollForm(day, nowMin); }, [day, nextKey, !!form.value]);
-  useEffect(() => { if (canQuery && !meta.value && !metaErr.value) void loadMeta(); }, [canQuery]);
+  // UI8-2：之前读取校区遇到「登录已过期」——重新登录成功、换了账号或会话恢复有效之后重读，不一直停在错误上
+  const jwxtOk = st.session.jwxt === 'ok';
+  useEffect(() => {
+    if (canQuery && (!metaErr.value ? !meta.value : metaErr.value.kind === 'session-expired' && jwxtOk)) void loadMeta();
+  }, [canQuery, st.account?.username, jwxtOk, loginDone.value]);
   // 深链：superjlu://rooms/day/<buildingId>?d=YYYY-MM-DD
   const pending = intent.value;
   useEffect(() => {
@@ -318,12 +325,12 @@ function RoomsPage({ active }: PageProps) {
     const d = pending.query?.d;
     if (name === 'day' && b) push({ name: 'day', params: { b, d: d && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : today.value } });
   }, [pending]);
-  // 桌面键盘：Ctrl/⌘+Enter 查询
+  // 桌面键盘：Ctrl/⌘+Enter 查询（只在根页可见时；全天视图等子页里不在背后查询）
   useEffect(() => registerKeys('rooms', e => {
-    if (e.key !== 'Enter' || !(e.metaKey || e.ctrlKey)) return false;
+    if (!active || e.key !== 'Enter' || !(e.metaKey || e.ctrlKey)) return false;
     void searchRooms();
     return true;
-  }), []);
+  }), [active]);
   const f = form.value, m = meta.value;
   const expired = canQuery && st.session.jwxt === 'expired';
   let body;
@@ -341,7 +348,7 @@ function RoomsPage({ active }: PageProps) {
     <div class="rooms-layout">
       <Card>{metaErr.value ? (
         <EmptyState compact icon="alert" title={metaErr.value.kind === 'session-expired' ? '登录已过期' : '没能读取校区与楼宇'} actions={metaErr.value.kind === 'session-expired'
-          ? <Button variant="primary" onClick={() => void openLogin({ reason: 'expired' })}>重新登录</Button>
+          ? <><Button variant="primary" onClick={() => void openLogin({ reason: 'expired' })}>重新登录</Button><Button variant="plain" icon="sync" onClick={() => void loadMeta()}>重试</Button></>
           : <Button icon="sync" onClick={() => void loadMeta()}>重试</Button>}>{metaErr.value.text}</EmptyState>
       ) : f && m ? <QueryForm f={f} m={m} /> : <FormSkeleton />}</Card>
       <Results />

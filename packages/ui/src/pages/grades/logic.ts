@@ -1,6 +1,7 @@
 // 成绩页纯逻辑：学期标签与排序、筛选分组、排除原因文案、规则状态（未核实 / 未启用）、自定义方案的
 // 即时预览汇总（与核心 computeGrades 同口径，单测做差分对照）、两种规则逐课差异。
 import type { BuiltinSchemeId, GpaRuleId, GpaRuleInfo, Grade, GradeTotals, Scheme } from '../../types.ts';
+import { natureCategory } from '../../../../core/src/grades/index.ts';
 
 const TERM = /^(\d{4})-(\d{4})-(\d)$/;
 const NTH = ['', '第一学期', '第二学期', '第三学期（夏季）'];
@@ -52,6 +53,8 @@ export function excludedGroups(t: Pick<GradeTotals, 'excluded'>): { reason: Excl
   return order.map(reason => ({ reason, keys: t.excluded.filter(e => e.reason === reason).map(e => e.key) })).filter(x => x.keys.length);
 }
 
+/** 必修课（「只选必修」，UI8-3）：按课程性质归类（与核心内置方案同一个 natureCategory）；教务成绩的 category 是课程类别（理论课 / 实验课），不能用。 */
+export const isRequired = (g: Grade) => natureCategory(g.nature) === '必修';
 export const isFail = (g: Grade) => (g.score !== null && g.score < 60) || /^(?:不及格|不通过|未通过|不合格|fail)$/i.test(g.scoreText.trim());
 export const retakeLabel = (g: Grade) => (g.retake === 'failed-retake' ? '不及格重修' : g.retake === 'voluntary-retake' ? '主动重修' : null);
 

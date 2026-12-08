@@ -51,7 +51,7 @@ test('账号卡副标题：演示 / 未登录 / 各会话状态', () => {
   assert.match(accountLine(s({ session: { jwxt: 'expired', vpn: 'none', checkedAt: null } })), /登录已过期/);
 });
 
-test('小组件说明：移动端与 macOS 有小组件、Windows/Linux 走托盘、其余没有', () => {
+test('小组件说明：移动端有小组件、macOS 走菜单栏、Windows/Linux 走托盘、其余没有', () => {
   assert.match(widgetGuide('ios', [])!.steps.join(), /添加小组件/);
   assert.match(widgetGuide('android', [])!.title, /Android/);
   assert.match(widgetGuide('macos', ['menu-bar'])!.steps.join(), /菜单栏/);

@@ -3,7 +3,7 @@
 //   错误：UserError（LoginStep）、NetworkError 形 {kind,status}、SessionExpiredError 形 {site}、ParseError 形 {where}（真实核心对 rooms/notices/campus 抛的是这些原始错误）；
 //   演示模式：rooms / campus.jump 抛"请退出演示模式后使用这项服务"、network.check 返回空、update.check 返回 null、notices.refresh 什么都不做、订阅抛"本版本尚未装配此模块"（与 app.ts 一致）。
 // 故障注入：测试在运行时 window.__mockHost.prefs.set('fake_faults', {...})（见 Faults），无需改启动参数。
-import type { AppState, CampusLink, CaptchaChallenge, HostBridge, LoginStep, NoticeDetail, NoticeItem, NoticeSource, Prefs, Room, RoomDay, RoomMeta, Subscription, SuperJLU, UserError } from '../types.ts';
+import type { AppState, CampusLink, CaptchaChallenge, HostBridge, LoginStep, ModuleId, NoticeDetail, NoticeItem, NoticeSource, Prefs, Room, RoomDay, RoomMeta, Subscription, SuperJLU, UserError } from '../types.ts';
 import type { WritableStore } from './store.ts';
 import * as D from './data.ts';
 import { dayMs } from '../app/time.ts';
@@ -25,6 +25,8 @@ export interface Faults {
   legacyLogin?: boolean;
   /** 启动时（init）读取：宿主报告的提醒已登记到哪天（AppState.classReminderCoveredThrough） */
   reminderThrough?: string | null;
+  /** 同步时这些模块失败（ModuleStatus error，错误码为值） */
+  sync?: Partial<Record<ModuleId, UserError['code']>>;
 }
 
 export const netErr = (kind: 'offline' | 'timeout' | 'tls' | 'dns' | 'http' | 'need-vpn', message: string, status?: number) => Object.assign(new Error(message), { kind, ...(status ? { status } : {}) });

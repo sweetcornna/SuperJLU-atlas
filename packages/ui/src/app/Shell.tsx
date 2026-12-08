@@ -5,6 +5,7 @@ import { TABS, loadTab, type PageModule } from './tabs.tsx';
 import { navMode, sidebarCompact, state, ctx, platform } from './context.ts';
 import { scheme } from './theme.ts';
 import { SHORTCUT_ORDER, runCommand } from './keys.ts';
+import { lastSuccess, type OkMemo } from './syncResult.ts';
 import { lookupRoute, type Route, type TabId } from './router.ts';
 import { hm } from './time.ts';
 import { Sidebar, TabBar, OverlayHost, ToastHost, Banner, IconButton, Spinner, Skeleton, ErrorBoundary, openMenu, openSheet, type NavItem } from '../components/index.ts';
@@ -80,17 +81,20 @@ function TabView({ id, active, stack }: { id: TabId; active: boolean; stack: Rou
   );
 }
 
+let okMemo: OkMemo | null = null;
 function SyncFoot() {
   const st = state.value;
   const running = Object.values(st.sync).some(s => s.status === 'running');
-  const last = Object.values(st.sync).map(s => s.at).filter(Boolean).sort().pop();
+  // UI8-4：只认成功的时间（失败模块的 at 是失败时刻）；全部失败时仍显示上一次成功的时间，不知道时说「同步失败」
+  const last = (okMemo = lastSuccess(okMemo, st.demo ? '演示' : st.account?.username ?? '', st.sync)).at;
+  const failed = Object.values(st.sync).some(s => s.status === 'error');
   const t = scheme.value;
   const themeLabel = { system: '跟随系统', light: '浅色', dark: '深色' }[st.prefs.theme];
   return (
     <div class="side-sync">
       <button type="button" class="side-sync-btn t-footnote" onClick={() => runCommand('sync')} disabled={running || !st.account} title="同步教务数据（⌘R / Ctrl+R）">
         {running ? <Spinner size={14} /> : <svg class="icon sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-sync" /></svg>}
-        <span class="side-label">{running ? '正在同步…' : last ? '已同步 ' + hm(last) : st.account ? '尚未同步' : '未登录'}</span>
+        <span class="side-label">{running ? '正在同步…' : last ? '已同步 ' + hm(last) : !st.account ? '未登录' : failed ? '同步失败' : '尚未同步'}</span>
       </button>
       <IconButton icon={t === 'dark' ? 'moon' : 'sun'} label={'外观：' + themeLabel} size="sm" onClick={async e => {
         const v = await openMenu(e.currentTarget as Element, [

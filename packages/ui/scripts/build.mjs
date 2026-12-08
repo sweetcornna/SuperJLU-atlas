@@ -17,7 +17,9 @@ export const DIST = join(UI, 'dist');
 // total 120 → 122 KB（FE-R4）：课程详情 / 启动失败页拆成按需块，首屏与启动必需各省约 1.3–2.6 KB，代价是每块约 0.3 KB 的压缩开销；
 // 外加 FE-R4 的新功能（错误边界、写盘失败说明、文件名清洗、空教室跨午夜等）。真实核心的总计从 237.8 KB 降到约 211 KB（去掉 CLI / MCP / 实体全表；含 UI4-P2-5，HEAD 实测 211.1）。
 // 122 → 123 KB（UI4-P2-5）：字号设置 + 宿主倍率（fontScale / textScale，进首屏）、字号行高改 rem、7 个页面的大字号重排规则，合计约 +1.3 KB。
-export const BUDGET = { initial: 45 * 1024, total: 123 * 1024, startup: 100 * 1024, startupCeiling: 105 * 1024 };
+// 123 → 125 KB（R8 前端修复，实测 122.6 → 124.2）：同步结果按模块判定（app/syncResult.ts，首屏与登录共用，+0.6）；成绩页复用核心的课程性质归类，
+// 核心 grades/index.ts 从 FakeApp 块拆成共用块（+0.5，真实核心下本来就在核心里）；「更多」与考试页共用考试纯逻辑（+0.3）。
+export const BUDGET = { initial: 45 * 1024, total: 125 * 1024, startup: 100 * 1024, startupCeiling: 105 * 1024 };
 
 const args = process.argv.slice(2);
 const flag = n => args.includes('--' + n);
