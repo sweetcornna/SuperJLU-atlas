@@ -1,5 +1,6 @@
 import { CAS_ORIGIN } from '../net/sites.ts';
 import { parseUrl } from '../net/url.ts';
+import { ParseError } from '../internal.ts';
 
 const WRONG_PASSWORD = [
   '用户名密码错误', '用户名或密码错误', '账号或密码错误', '用户名或密码有误',
@@ -101,8 +102,8 @@ export function friendlyCasError(message: string, webvpn: boolean): string {
 }
 
 export function loginFormAction(page: LoginPage, fallback: string): string {
-  const action = page.action ? parseUrl(page.action, CAS_ORIGIN) : parseUrl(fallback);
+  const action = page.action ? parseUrl(page.action, fallback) : parseUrl(fallback);
   if (!action || action.origin !== CAS_ORIGIN || action.username || action.password ||
-      !action.pathname.startsWith('/tpass/')) throw new Error('统一认证表单提交地址无效');
+      !action.pathname.startsWith('/tpass/')) throw new ParseError('cas', '统一认证表单提交地址无效');
   return action.href;
 }

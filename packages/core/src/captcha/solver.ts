@@ -82,16 +82,18 @@ function splitFour(mask: Uint8Array, width: number, height: number): Box[] {
   return boxes;
 }
 
-function features(mask: Uint8Array, width: number, height: number, box: Box): Uint8Array {
+export function digitFeatures(mask: Uint8Array, width: number, height: number, box: Box): Uint8Array {
   const x0 = Math.max(0, box.x0 - 1);
   const y0 = Math.max(0, box.y0 - 1);
   const w = Math.min(width, box.x1 + 2) - x0;
   const h = Math.min(height, box.y1 + 2) - y0;
   const packed = new Uint8Array(tw * th / 8);
-  for (let y = 0; y < th; y++) {
-    const row = (y0 + Math.floor((y + 0.5) * h / th)) * width;
-    for (let x = 0; x < tw; x++) {
-      if (!mask[row + x0 + Math.floor((x + 0.5) * w / tw)]) continue;
+  const dx = w / tw, dy = h / th;
+  // Match Pillow's incremental coordinates, including its rounding at pixel boundaries.
+  for (let y = 0, yy = dy * 0.5; y < th; y++, yy += dy) {
+    const row = (y0 + Math.floor(yy)) * width;
+    for (let x = 0, xx = dx * 0.5; x < tw; x++, xx += dx) {
+      if (!mask[row + x0 + Math.floor(xx)]) continue;
       const i = y * tw + x;
       packed[i >> 3] = packed[i >> 3]! | (1 << (i & 7));
     }
@@ -128,5 +130,5 @@ export function solveGray(pixels: Uint8Array, width: number, height: number): st
   const mask = pixels.map(value => Number(value < 50));
   let boxes = components(mask, width, height);
   if (boxes.length !== 4) boxes = splitFour(mask, width, height);
-  return boxes.length === 4 ? boxes.map(box => predict(features(mask, width, height, box))).join('') : null;
+  return boxes.length === 4 ? boxes.map(box => predict(digitFeatures(mask, width, height, box))).join('') : null;
 }

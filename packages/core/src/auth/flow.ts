@@ -1,5 +1,5 @@
 import type { LoginStep, UserError } from '../api.ts';
-import type { HostBridge } from '../host.ts';
+import type { HostBridge, HostError } from '../host.ts';
 import { NetworkError, ParseError, SessionExpiredError } from '../internal.ts';
 import type { Route, Response } from '../internal.ts';
 import { solveImage } from '../captcha/image.ts';
@@ -23,7 +23,7 @@ interface Attempt {
   remember: boolean;
   pending?: Pending;
   imageCode?: string;
-  busy?: Promise<LoginStep>;
+  busy?: { step: LoginStep['step']; result: Promise<LoginStep> };
 }
 
 interface FlowOptions {
@@ -45,6 +45,11 @@ function rejected(code: UserError['code'], message: string): LoginStep {
   return { step: 'error', error: { code, message } };
 }
 
+function isHostError(error: unknown): error is HostError {
+  return error !== null && typeof error === 'object' && !(error instanceof Error) &&
+    'code' in error && typeof error.code === 'string' && 'message' in error && typeof error.message === 'string';
+}
+
 function errorStep(error: unknown): LoginStep {
   if (error instanceof SessionExpiredError) return rejected('session-expired', error.message);
   if (error instanceof ParseError) return rejected('parse', error.message);
@@ -54,7 +59,7 @@ function errorStep(error: unknown): LoginStep {
       (error.status ?? 0) >= 500 ? 'school-down' : 'internal';
     return rejected(code, error.message);
   }
-  throw error;
+  return rejected('internal', isHostError(error) && error.code === 'io' ? '登录数据保存失败，请检查存储空间后重试' : '登录未完成，请重试');
 }
 
 function landed(response: Response, route: Route): boolean {
@@ -110,9 +115,10 @@ export class LoginFlow {
   }
 
   #run(attempt: Attempt, step: LoginStep, operation: () => Promise<LoginStep>, clearOnError = false): Promise<LoginStep> {
-    const pending = (async () => {
-      this.#publish(step);
+    const pending = Promise.resolve().then(async () => {
       try {
+        if (this.#attempt !== attempt) return IDLE;
+        this.#publish(step);
         const result = await operation();
         if (this.#attempt !== attempt) return IDLE;
         if (result.step === 'success' || (result.step === 'error' && (clearOnError || !attempt.pending))) this.#attempt = undefined;
@@ -124,18 +130,20 @@ export class LoginFlow {
       } finally {
         attempt.busy = undefined;
       }
-    })();
-    attempt.busy = pending;
+    });
+    attempt.busy = { step: step.step, result: pending };
     return pending;
   }
 
   start(username: string, password: string, remember: boolean): Promise<LoginStep> {
-    if (this.#attempt?.busy) return this.#attempt.busy;
     username = normalizeUsername(username);
     password = password.trim();
     if (!password) {
       const saved = this.#options.credentials.get(username);
       if (saved) ({ username, password } = saved);
+    }
+    if (this.#attempt?.busy && this.#attempt.username === username) {
+      return Promise.resolve(rejected('internal', '上一步登录仍在进行'));
     }
     if (!username || !password) {
       this.#attempt = undefined;
@@ -195,7 +203,8 @@ export class LoginFlow {
 
   sendCode(): Promise<LoginStep> {
     const attempt = this.#attempt;
-    if (attempt?.busy) return attempt.busy;
+    if (attempt?.busy?.step === 'sending-code') return attempt.busy.result;
+    if (attempt?.busy) return Promise.resolve(rejected('internal', '上一步登录仍在进行'));
     if (!attempt?.pending) {
       return Promise.resolve(this.#publish(rejected('session-expired', '登录流程已失效，请重新输入账号密码')));
     }
@@ -219,7 +228,7 @@ export class LoginFlow {
         }
       } catch (error) {
         // A failed image fetch/decode may be followed by a new image.
-        if (!(error instanceof NetworkError) && !(error instanceof Error) && (typeof error !== 'object' || error === null)) throw error;
+        if (!(error instanceof NetworkError) && !isHostError(error)) throw error;
       }
       if (!code || performance.now() >= deadline || this.#attempt !== attempt) continue;
       const time = now();
@@ -252,7 +261,7 @@ export class LoginFlow {
 
   verify(code: string): Promise<LoginStep> {
     const attempt = this.#attempt;
-    if (attempt?.busy) return attempt.busy;
+    if (attempt?.busy) return Promise.resolve(rejected('internal', '上一步登录仍在进行'));
     code = code.trim();
     if (!code) return Promise.resolve(this.#publish(rejected('need-second-factor', '请输入微信验证码')));
     if (!attempt?.pending) {
