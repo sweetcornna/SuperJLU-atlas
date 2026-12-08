@@ -4,6 +4,9 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.system.OsConstants;
 import android.util.AtomicFile;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -11,6 +14,7 @@ import org.json.JSONTokener;
 
 import java.io.File;
 import java.io.FileNotFoundException;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
@@ -53,8 +57,11 @@ final class HostStore {
         set(publicDir, name(name), value);
     }
 
-    void delete(String name) throws HostFailure {
-        file(publicDir, name(name)).delete();
+    void delete(String name) throws HostFailure, IOException {
+        File target = file(publicDir, name(name));
+        unlink(sibling(target, ".new"));
+        unlink(sibling(target, ".bak"));
+        unlink(target);
     }
 
     JSONArray list() {
@@ -86,12 +93,12 @@ final class HostStore {
     }
 
     private Object get(File dir, String name) throws Exception {
-        AtomicFile file = file(dir, name);
+        File file = file(dir, name);
         byte[] blob;
         try {
-            blob = file.readFully();
+            blob = read(file);
         } catch (FileNotFoundException missing) {
-            if (file.getBaseFile().exists()) throw missing;
+            if (file.exists()) throw missing;
             return JSONObject.NULL;
         }
         byte[] payload = StoreCodec.open(master(false), name, blob);
@@ -105,21 +112,21 @@ final class HostStore {
         write(file(dir, name), StoreCodec.seal(master(true), name, nonce, payload));
     }
 
-    private static AtomicFile file(File dir, String name) {
-        return new AtomicFile(new File(dir, name + ".enc"));
+    private static File file(File dir, String name) {
+        return new File(dir, name + ".enc");
     }
 
     private SecretKey master(boolean create) throws Exception {
         if (master != null) return master;
-        var wrapped = new AtomicFile(new File(privateDir, "storage-key.wrapped"));
+        var wrapped = new File(privateDir, "storage-key.wrapped");
         KeyStore keyStore = KeyStore.getInstance("AndroidKeyStore");
         keyStore.load(null);
         var wrapping = (SecretKey) keyStore.getKey(ALIAS, null);
         byte[] raw;
         try {
-            raw = wrapped.readFully();
+            raw = read(wrapped);
         } catch (FileNotFoundException missing) {
-            if (wrapped.getBaseFile().exists()) throw missing;
+            if (wrapped.exists()) throw missing;
             raw = null;
         }
         if (raw != null && wrapping == null || raw == null && !create) {
@@ -149,14 +156,46 @@ final class HostStore {
         return master;
     }
 
-    private static void write(AtomicFile file, byte[] bytes) throws IOException {
-        var stream = file.startWrite();
+    private static File sibling(File file, String suffix) {
+        return new File(file.getPath() + suffix);
+    }
+
+    private static void recoverBackup(File file) throws IOException {
         try {
-            stream.write(bytes);
-            file.finishWrite(stream);
-        } catch (IOException e) {
-            file.failWrite(stream);
-            throw e;
+            Os.rename(sibling(file, ".bak").getPath(), file.getPath());
+        } catch (ErrnoException error) {
+            if (error.errno != OsConstants.ENOENT) throw new IOException(error);
+        }
+    }
+
+    private static byte[] read(File file) throws IOException {
+        recoverBackup(file);
+        return new AtomicFile(file).readFully();
+    }
+
+    private static void unlink(File file) throws IOException {
+        try {
+            Os.remove(file.getPath());
+        } catch (ErrnoException error) {
+            if (error.errno != OsConstants.ENOENT) throw new IOException(error);
+        }
+    }
+
+    private static void write(File file, byte[] bytes) throws IOException {
+        File dir = file.getParentFile();
+        if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("无法创建存储目录");
+        recoverBackup(file);
+        File staging = sibling(file, ".new");
+        try {
+            try (var stream = new FileOutputStream(staging)) {
+                stream.write(bytes);
+                stream.getFD().sync();
+            }
+            Os.rename(staging.getPath(), file.getPath());
+        } catch (IOException | ErrnoException error) {
+            try { unlink(staging); }
+            catch (IOException cleanup) { error.addSuppressed(cleanup); }
+            throw new IOException("无法提交存储文件", error);
         }
     }
 }

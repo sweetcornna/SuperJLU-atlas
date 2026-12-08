@@ -12,10 +12,11 @@ public final class WidgetReceiver extends BroadcastReceiver {
         var app = (ShellApp) context.getApplicationContext();
         String action = intent.getAction();
         enqueue(app, goAsync(), () -> {
-            Widgets.refresh(app);
-            if (!TICK.equals(action)) {
+            if (TICK.equals(action)) {
+                Widgets.refresh(app);
+            } else {
                 Widgets.scheduleMidnight(app);
-                Reminders.deliver(app);
+                Widgets.restore(app);
             }
             Log.i("SuperJLUWidget", "refresh " + action);
         });

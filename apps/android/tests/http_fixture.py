@@ -46,13 +46,14 @@ class Fixture(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Length", "8")
             self.end_headers()
-            self.wfile.write(b"a")
-            self.wfile.flush()
-            self.connection.settimeout(3)
             try:
+                self.wfile.write(b"a")
+                self.wfile.flush()
+                closures[key] = "body"
+                self.connection.settimeout(3)
                 self.connection.recv(1)
                 closures[key] = str(round((monotonic() - started) * 1000))
-            except ConnectionResetError:
+            except (BrokenPipeError, ConnectionResetError):
                 closures[key] = str(round((monotonic() - started) * 1000))
             except timeout:
                 closures[key] = "open"

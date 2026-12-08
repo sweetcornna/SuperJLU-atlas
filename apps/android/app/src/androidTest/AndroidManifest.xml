@@ -1,7 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
-        <provider android:name="io.github.sweetcornna.superjlu.FixtureDestination"
-            android:authorities="${applicationId}.fixture" android:exported="true" />
         <activity android:name="io.github.sweetcornna.superjlu.FixtureLink" android:exported="true">
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />

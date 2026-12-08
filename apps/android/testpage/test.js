@@ -19,6 +19,16 @@ for (const opaque of [false, true]) {
   frame.hidden = true;
   document.body.append(frame);
 }
+const externalFrame = 'http://127.0.0.1:18766/foreign-frame';
+const blockedFrame = new Promise(resolve => {
+  document.addEventListener('securitypolicyviolation', event => {
+    if (event.violatedDirective === 'frame-src' && event.blockedURI.startsWith('http://127.0.0.1:18766')) resolve(true);
+  });
+});
+const foreign = document.createElement('iframe');
+foreign.src = externalFrame;
+foreign.hidden = true;
+document.body.append(foreign);
 function log(text) {
   output.append(text + '\n');
   console.log('SJLU_TEST ' + text);
@@ -90,6 +100,7 @@ test('R3A-12 only the entry main frame receives the host port', async () => {
     JSON.stringify(frameMessages));
   expect(frameMessages.some(event => event.origin === 'null' && event.state === 'armed'),
     JSON.stringify(frameMessages));
+  expect(await Promise.race([blockedFrame, pause(500).then(() => false)]), 'Foreign document was not blocked');
   expect(!frameMessages.some(event => event.state === 'port'), JSON.stringify(frameMessages));
 });
 test('ui.ready + ui.setChrome + ui.haptic', async () => {
@@ -170,7 +181,7 @@ test('R3A-8 overall timeout closes a stalled response body', async () => {
   let close;
   for (let i = 0; i < 20; i++) {
     close = atob((await request('/closure/' + token)).body);
-    if (close !== 'waiting') break;
+    if (close !== 'waiting' && close !== 'body') break;
     await pause(5);
   }
   expect(Number(close) < 500, 'server socket closed at ' + close + ' ms');

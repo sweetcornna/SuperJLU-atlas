@@ -5,7 +5,6 @@ import android.app.Instrumentation;
 import android.app.Notification;
 import android.app.NotificationManager;
 import android.content.Intent;
-import android.net.Uri;
 import android.os.Bundle;
 import android.os.Debug;
 import android.os.SystemClock;
@@ -36,8 +35,10 @@ public final class HostRegression extends Instrumentation {
     @Override public void onStart() {
         var result = new Bundle();
         try {
+            waitForIdleSync();
             switch (name) {
                 case "R3A-3" -> startupFailureRevealsPage();
+                case "R3A-3-timeout" -> corruptCoreStateTimesOut();
                 case "R3A-4" -> corruptSnapshotDoesNotBlockReminder();
                 case "R3A-5" -> termBoundaryAndSnapshotSize();
                 case "R3A-6" -> bridgeReportsFailedRenameAndDelete();
@@ -58,7 +59,7 @@ public final class HostRegression extends Instrumentation {
     private MainActivity launch() {
         activity = (MainActivity) startActivitySync(new Intent(getTargetContext(), MainActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                .putExtra("superjlu.simulatorPort", 18767)
+                .putExtra("superjlu.simulatorPort", 18766)
                 .putExtra("superjlu.testCase", "quiet"));
         return activity;
     }
@@ -81,14 +82,37 @@ public final class HostRegression extends Instrumentation {
         launch();
         var protocol = new HostProtocol(activity, operations());
         check(bridge(protocol, "ui.failed").getBoolean("ok"), "ui.failed was rejected");
-        waitFor(() -> {
-            var result = new boolean[1];
-            runOnMainSync(() -> {
-                var splash = ((ViewGroup) activity.web.getParent()).getChildAt(1);
-                result[0] = splash.getVisibility() == View.GONE;
-            });
-            return result[0];
+        waitFor(this::pageVisible);
+    }
+
+    private boolean pageVisible() {
+        var result = new boolean[1];
+        runOnMainSync(() -> {
+            var splash = ((ViewGroup) activity.web.getParent()).getChildAt(1);
+            result[0] = splash.getVisibility() == View.GONE;
         });
+        return result[0];
+    }
+
+    private void corruptCoreStateTimesOut() throws Exception {
+        var record = new File(app().getFilesDir(), "store/core_state.enc");
+        byte[] previous = record.exists() ? java.nio.file.Files.readAllBytes(record.toPath()) : null;
+        try {
+            check(record.getParentFile().isDirectory() || record.getParentFile().mkdirs(), "store directory");
+            java.nio.file.Files.write(record.toPath(), new byte[]{0});
+            activity = (MainActivity) startActivitySync(new Intent(getTargetContext(), MainActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("superjlu.simulatorPort", 18767));
+            waitFor(8000, () -> pageVisible() && webValue("document.body.innerText").contains("SuperJLU 启动失败"));
+        } finally {
+            if (previous == null) check(record.delete(), "fixture cleanup");
+            else java.nio.file.Files.write(record.toPath(), previous);
+        }
+    }
+
+    private String webValue(String expression) throws Exception {
+        var result = new ArrayBlockingQueue<String>(1);
+        runOnMainSync(() -> activity.web.evaluateJavascript(expression, result::add));
+        return result.poll(3, TimeUnit.SECONDS);
     }
 
     private ShellApp app() {
@@ -98,6 +122,8 @@ public final class HostRegression extends Instrumentation {
     private void corruptSnapshotDoesNotBlockReminder() throws Exception {
         var app = app();
         var file = new File(app.getFilesDir(), "host/widget-snapshot.enc");
+        byte[] previous = file.exists() ? java.nio.file.Files.readAllBytes(file.toPath()) : null;
+        app.getSystemService(NotificationManager.class).cancel("restore", 1);
         app.state.submit(() -> {
             app.store.internal("reminders", new JSONArray().put(reminder("restore", -1)));
             try (var out = new FileOutputStream(file)) { out.write(0); }
@@ -107,7 +133,8 @@ public final class HostRegression extends Instrumentation {
             app.sendBroadcast(new Intent(app, WidgetReceiver.class).setAction("local-test-restore"));
             waitFor(() -> notification("restore") != null);
         } finally {
-            check(file.delete(), "failed to clean up test snapshot");
+            if (previous == null) check(file.delete(), "failed to clean up test snapshot");
+            else java.nio.file.Files.write(file.toPath(), previous);
         }
     }
 
@@ -149,11 +176,26 @@ public final class HostRegression extends Instrumentation {
                 + " allocated_per_read_bytes=" + allocated);
         check(snapshot.next(now) == null && snapshot.today(now).isEmpty(), "expired snapshot still displayed");
         waitFor(() -> notification(null) != null);
+        app.getSystemService(NotificationManager.class).cancel(3);
+        check(shell("cmd jobscheduler run -f " + app.getPackageName() + " 21322").contains("Running"),
+                "could not trigger midnight job");
+        waitFor(() -> notification(null) != null);
     }
 
     private void bridgeReportsFailedRenameAndDelete() throws Exception {
         launch();
         var protocol = new HostProtocol(activity, operations());
+        var sample = "regression-sync";
+        check(bridge(protocol, "store.set", sample, "old").getBoolean("ok"), "seed record");
+        var stage = new File(activity.getFilesDir(), "store/" + sample + ".enc.new");
+        android.system.Os.symlink("/dev/null", stage.getPath());
+        try {
+            var sync = bridge(protocol, "store.set", sample, "new");
+            check(!sync.getBoolean("ok") && "io".equals(sync.getJSONObject("error").getString("code")), sync.toString());
+            check("old".equals(bridge(protocol, "store.get", sample).getString("result")), "lost original");
+        } finally {
+            bridge(protocol, "store.delete", sample);
+        }
         var directory = new File(activity.getFilesDir(), "store/regression-io.enc");
         var child = new File(directory, "child");
         check(directory.mkdirs(), "test directory already exists");
@@ -171,13 +213,30 @@ public final class HostRegression extends Instrumentation {
     private void rendererCrashKeepsHost() throws Exception {
         launch();
         WebView old = activity.web;
+        waitFor(() -> "\"function\"".equals(webValue("typeof fixtureCall")));
+        String token = "renderer-" + SystemClock.elapsedRealtime();
+        webValue("void fixtureCall('http.request', {method:'GET', headers:[], timeoutMs:3000,"
+                + "url:'http://127.0.0.1:18766/stall/" + token + "'})");
+        waitFor(() -> "body".equals(socketState(token)));
         runOnMainSync(() -> old.loadUrl("chrome://crash"));
         waitFor(() -> activity.web != old);
-        waitFor(() -> {
-            var result = new boolean[1];
-            runOnMainSync(() -> result[0] = activity.web != null && activity.web.getTitle() != null);
-            return result[0];
-        });
+        long rebuilt = SystemClock.elapsedRealtime();
+        waitFor(350, () -> socketState(token).matches("\\d+"));
+        long afterRebuild = SystemClock.elapsedRealtime() - rebuilt;
+        waitFor(() -> "\"function\"".equals(webValue("typeof fixtureCall")));
+        webValue("void fixtureCall('info').then(info => window.platform = info.platform)");
+        waitFor(() -> "\"android\"".equals(webValue("window.platform")));
+        String closed = socketState(token);
+        check(Integer.parseInt(closed) < 2900, "renderer teardown waited for original deadline: " + closed);
+        android.util.Log.i("SuperJLURegression", "renderer socket closed after " + closed
+                + " ms from request, observed within " + afterRebuild + " ms of replacement");
+    }
+
+    private String socketState(String token) throws Exception {
+        var url = new java.net.URL("http://127.0.0.1:18766/closure/" + token);
+        try (var input = url.openConnection(java.net.Proxy.NO_PROXY).getInputStream()) {
+            return new String(input.readAllBytes(), StandardCharsets.UTF_8);
+        }
     }
 
     private JSONObject reminder(String id, long minutes) throws Exception {
@@ -198,6 +257,9 @@ public final class HostRegression extends Instrumentation {
 
     private void expiredRemindersAreDiscarded() throws Exception {
         var app = app();
+        var manager = app.getSystemService(NotificationManager.class);
+        manager.cancel("expired", 1);
+        manager.cancel("due", 1);
         app.state.submit(() -> {
             app.store.internal("reminders", new JSONArray().put(reminder("expired", -120)).put(reminder("due", -1)));
             Reminders.deliver(app);
@@ -219,35 +281,87 @@ public final class HostRegression extends Instrumentation {
                     getUiAutomation().executeShellCommand("dumpsys activity activities"))) {
                 var top = new String(file.readAllBytes(), StandardCharsets.UTF_8).lines()
                         .filter(line -> line.contains("topResumedActivity")).findFirst().orElse("");
-                return top.contains("browser") || top.contains("chrome");
+                return top.toLowerCase(java.util.Locale.ROOT).contains("browser") || top.contains("chrome");
             }
         });
     }
 
     private void exportSurvivesActivityRecreation() throws Exception {
-        launch();
-        var protocol = new HostProtocol(activity, operations());
-        var recreated = addMonitor(MainActivity.class.getName(), null, false);
-        byte[] payload = "回归测试\n".getBytes(StandardCharsets.UTF_8);
-        var request = WireJson.object("id", 13, "op", "file.save", "args", new JSONArray().put(
-                WireJson.object("name", "R3A-11.txt", "mime", "text/plain", "data", WireJson.base64(payload))));
-        runOnMainSync(() -> protocol.receive(request.toString(), ignored -> {}));
-        waitFor(() -> !activity.hasWindowFocus());
-        runOnMainSync(activity::recreate);
-        MainActivity fresh = (MainActivity) waitForMonitorWithTimeout(recreated, 5000);
-        check(fresh != null && activity != fresh, "Activity was not recreated");
-        // The instrumentation provider offers a writable destination inside Atlas's sandbox.
-        var target = Uri.parse("content://" + getContext().getPackageName() + ".fixture/output");
-        runOnMainSync(() -> fresh.onActivityResult(42, Activity.RESULT_OK, new Intent().setData(target)));
-        waitFor(() -> {
-            try (var input = app().getContentResolver().openInputStream(target)) {
-                return Arrays.equals(payload, input.readAllBytes());
+        String filename = "R3A-11-" + SystemClock.elapsedRealtime() + ".txt";
+        String payload = "回归测试\n";
+        try {
+            launch();
+            waitFor(activity::hasWindowFocus);
+            var request = WireJson.object("name", filename, "mime", "text/plain",
+                    "data", WireJson.base64(payload.getBytes(StandardCharsets.UTF_8)));
+            MainActivity previous = activity;
+            var recreated = addMonitor(MainActivity.class.getName(), null, false);
+            waitFor(() -> "\"function\"".equals(webValue("typeof fixtureCall")));
+            webValue("void fixtureCall('file.save', " + request + ")");
+            waitFor(() -> !previous.hasWindowFocus());
+            runOnMainSync(previous::recreate);
+            waitFor(previous::isDestroyed);
+            waitFor(() -> click("android:id/button1", null));
+            MainActivity fresh = (MainActivity) waitForMonitorWithTimeout(recreated, 5000);
+            check(fresh != null && previous != fresh, "Activity was not recreated");
+            waitFor(() -> shell("cat /sdcard/Download/" + filename).strip().equals(payload.strip()));
+            activity = fresh;
+            pickSurvivesActivityRecreation(filename, payload);
+        } finally {
+            shell("rm -f /sdcard/Download/" + filename);
+        }
+    }
+
+    private void pickSurvivesActivityRecreation(String filename, String payload) throws Exception {
+        MainActivity previous = activity;
+        waitFor(previous::hasWindowFocus);
+        waitFor(() -> "\"function\"".equals(webValue("typeof fixtureCall")));
+        var monitor = addMonitor(MainActivity.class.getName(), null, false);
+        String pick = "fixtureCall('file.pick', {accept:['.txt'], maxBytes:100})";
+        webValue("void " + pick);
+        waitFor(() -> !previous.hasWindowFocus());
+        runOnMainSync(previous::recreate);
+        waitFor(previous::isDestroyed);
+        waitFor(() -> click(null, filename));
+        activity = (MainActivity) waitForMonitorWithTimeout(monitor, 5000);
+        check(activity != null && activity != previous, "picker Activity was not recreated");
+        waitFor(activity::hasWindowFocus);
+        app().files.submit(() -> null).get();
+        waitForIdleSync();
+        waitFor(() -> "\"function\"".equals(webValue("typeof fixtureCall")));
+        webValue("void " + pick + ".then(file => window.picked = file)");
+        waitFor(() -> click("android:id/button1", "继续"));
+        String expected = JSONObject.quote(WireJson.base64(payload.getBytes(StandardCharsets.UTF_8)));
+        waitFor(() -> expected.equals(webValue("window.picked?.data")));
+    }
+
+    private boolean click(String id, String text) {
+        var root = getUiAutomation().getRootInActiveWindow();
+        if (root == null) return false;
+        var nodes = id == null ? root.findAccessibilityNodeInfosByText(text)
+                : root.findAccessibilityNodeInfosByViewId(id);
+        for (var node : nodes) {
+            if (text != null && !android.text.TextUtils.equals(text, node.getText())) continue;
+            for (var target = node; target != null; target = target.getParent()) {
+                if (target.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)) return true;
             }
-        });
+        }
+        return false;
+    }
+
+    private String shell(String command) throws Exception {
+        try (var file = new android.os.ParcelFileDescriptor.AutoCloseInputStream(
+                getUiAutomation().executeShellCommand(command))) {
+            return new String(file.readAllBytes(), StandardCharsets.UTF_8);
+        }
     }
 
     private void waitFor(Callable<Boolean> predicate) throws Exception {
-        long end = SystemClock.elapsedRealtime() + 5000;
+        waitFor(5000, predicate);
+    }
+
+    private void waitFor(int timeout, Callable<Boolean> predicate) throws Exception {
+        long end = SystemClock.elapsedRealtime() + timeout;
         do {
             if (predicate.call()) return;
             SystemClock.sleep(50);

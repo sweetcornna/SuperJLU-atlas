@@ -41,6 +41,7 @@ public final class WidgetRenderer {
             heading += " · " + WidgetSnapshot.date(now, "MM/dd") + "–"
                     + WidgetSnapshot.date(data.nextWeek(now) - 1, "MM/dd");
         }
+        if (data.needsUpdate(now)) empty = WidgetSnapshot.UPDATE_PROMPT;
         view.setTextViewText(R.id.widget_heading, heading);
         view.setTextViewText(R.id.widget_empty, empty);
         return view;
