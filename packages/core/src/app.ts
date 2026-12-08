@@ -5,7 +5,7 @@ import type { Clock, Persist, Route, SchoolClient } from './internal.ts';
 import { NetworkError, ParseError, SessionExpiredError } from './internal.ts';
 import type { createDemo } from './demo/index.ts';
 import { builtinSchemes, computeGrades, createGradeRules, fillGradeNatures, saveScheme } from './grades/index.ts';
-import type { NewGpaRule } from './grades/index.ts';
+import type { GradeApp, GradeQuery, NewGpaRule } from './grades/index.ts';
 import { exportIcs } from './ics/index.ts';
 import type { createJwxtBatch } from './jwxt/index.ts';
 import type { JwxtModule, JwxtResult, TermSelection } from './jwxt/index.ts';
@@ -98,7 +98,7 @@ export interface SyncDiagnostics {
   /** Calls to SchoolClient.emap per module; shared calls are attributed to their initiator. */
   emap: Partial<Record<ModuleId, number>>;
 }
-export type CoreApp = Omit<SuperJLU, 'state'> & { state: Store<CoreState>; syncDiagnostics(): SyncDiagnostics };
+export type CoreApp = Omit<GradeApp, 'state'> & { state: Store<CoreState>; syncDiagnostics(): SyncDiagnostics };
 
 const termModules = ['schedule', 'calendar', 'adjustments', 'exams'] as const;
 type TermModule = typeof termModules[number];
@@ -1205,11 +1205,13 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     return Object.keys(input).length ? view.data!.csvView(input) : view;
   }
 
-  function calculate(grades: AppState['grades'], opts: Parameters<SuperJLU['grades']['compute']>[0]) {
+  function calculate(grades: AppState['grades'], opts: GradeQuery) {
     const state = store.get();
     const scheme = state.schemes.find(item => item.id === opts.scheme);
     if (!scheme) throw new Error('找不到所选成绩方案');
-    return computeGrades(grades, scheme, opts.rule ?? app.grades.effectiveRule(), rules, state.prefs.cohort, opts.terms);
+    const { cohort, gpaRule } = state.prefs;
+    const rule = opts.rule && opts.rule !== 'auto' ? opts.rule : rules.effective(opts.rule ?? gpaRule, cohort);
+    return computeGrades(grades, scheme, rule, rules, cohort, opts.terms);
   }
   const app: CoreApp = {
     state: store,

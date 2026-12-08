@@ -77,7 +77,7 @@ export function fakeSuperJLU() {
     grades: {
       rules: () => [], effectiveRule: () => 'jlu-2016', pointOf: g => g.reportedPoint,
       compute: record('grades.compute', ({ scheme, rule, terms }) => ({
-        rule: rule ?? 'jlu-new', scheme, terms: terms ?? 'all', credits: 3, courses: 1,
+        rule: rule && rule !== 'auto' ? rule : 'jlu-new', scheme, terms: terms ?? 'all', credits: 3, courses: 1,
         weightedScore: 90, gpa: rule === 'reported' ? 3.9 : 4, estimatedPoints: 0, warnings: [],
         excluded: [{ key: 'pass', reason: 'pass-fail' }],
       })),

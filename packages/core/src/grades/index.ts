@@ -1,5 +1,8 @@
 import { fromEntries } from '../compat.ts';
-import type { BuiltinSchemeId, GpaRuleId, GpaRuleInfo, Grade, GradeTotals, Prefs, Scheme } from '../api.ts';
+import type { BuiltinSchemeId, GpaRuleId, GpaRuleInfo, Grade, GradeTotals, Prefs, Scheme, SuperJLU } from '../api.ts';
+
+export type GradeQuery = { scheme: string; rule?: Prefs['gpaRule']; terms?: string[] };
+export type GradeApp = SuperJLU & { grades: { compute(opts: GradeQuery): GradeTotals } };
 
 const levelScores: Record<string, number> = { 优: 95, 优秀: 95, 良: 85, 良好: 85, 中: 75, 中等: 75, 及格: 65, 不及格: 55 };
 const legacyScores: Record<string, number> = { 优秀: 95, 良好: 85, 中等: 75, 及格: 65, 不及格: 55, 不通过: 0 };
