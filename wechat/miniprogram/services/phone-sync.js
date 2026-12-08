@@ -1,6 +1,7 @@
 // Parse a user-pasted snapshot; never execute clipboard text or reuse credentials.
 const {makeGrades}=require('../vendor/core');
 const {validDay,weekdayOf,localISO}=require('../vendor/offline');
+const bookmarkVersion=require('../data/phone-bookmark-version');
 const MODULES={courses:'课表',grades:'成绩',exams:'考试',calendar:'校历',periods:'节次时间',official_gpa:'官方绩点',completion:'学业完成',plan_courses:'培养方案'};
 const fail=message=>{throw new Error(message);};
 const object=v=>!!v&&typeof v==='object'&&!Array.isArray(v);
@@ -54,6 +55,7 @@ function parse(raw,now=Date.now()){
   snapshot.first_monday=snapshot.calendar.first_monday||'';
   for(const key of Object.keys(MODULES))if(snapshot[key]&&Object.keys(snapshot[key]).length&&!updated[key])fail('存在未标明读取时间的记录');
   if(d.cohort!==undefined && d.cohort!==null)snapshot.cohort=int(d.cohort,1900,2099);
-  return {snapshot,preview:{courses:snapshot.courses.length,grades:snapshot.grades.length,exams:snapshot.exams.length,term:snapshot.calendar.term||'学校当前学期',captured:localISO(new Date(stamp)).replace('T',' '),failures:failures.map(k=>MODULES[k]).join('、'),names:snapshot.courses.slice(0,3).map(c=>c.name).join('、')}};
+  const bookmarkOutdated=!Number.isInteger(p.bookmarkVersion)||p.bookmarkVersion<bookmarkVersion;
+  return {snapshot,preview:{courses:snapshot.courses.length,grades:snapshot.grades.length,exams:snapshot.exams.length,term:snapshot.calendar.term||'学校当前学期',captured:localISO(new Date(stamp)).replace('T',' '),failures:failures.map(k=>MODULES[k]).join('、'),names:snapshot.courses.slice(0,3).map(c=>c.name).join('、'),bookmarkOutdated}};
 }
 module.exports={parse,captureTime,prefix,MODULES};

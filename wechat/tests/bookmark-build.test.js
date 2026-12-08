@@ -11,7 +11,8 @@ test('bookmark generation is reproducible across LF and CRLF source checkouts',(
    mkdirSync(){},
    writeFileSync(file,content){if(file===path.join(root,'miniprogram/data/phone-bookmark.js'))output=content;}
   };
-  const requireStub=name=>name==='node:fs'?fakeFs:name==='node:path'?path:{toString:()=>source.replace(/\r?\n/g,eol)};
+  const requireStub=name=>name==='node:fs'?fakeFs:name==='node:path'?path:name==='../phone-browser/sync'
+   ?{toString:()=>source.replace(/\r?\n/g,eol)}:require(name);
   vm.runInNewContext(script,{require:requireStub,__dirname:path.join(root,'scripts'),Buffer,console:{log(){}}});
   assert.ok(output);return output;
  }
