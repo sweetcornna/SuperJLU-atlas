@@ -53,7 +53,10 @@ static GBytes *transform(const guint8 key[KEY_SIZE], const char *name, GBytes *i
             aad, strlen(aad), TAG_SIZE, bytes + PREFIX, size - PREFIX, out, &length);
     gnutls_aead_cipher_deinit(cipher);
     if (status < 0) {
-        crypto_error(error, "JLUT1 authentication", status);
+        if (!encrypt && status == GNUTLS_E_DECRYPTION_FAILED)
+            g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "JLUT1 authentication failed");
+        else
+            crypto_error(error, "JLUT1 authentication", status);
         return NULL;
     }
     return g_bytes_new_take(g_steal_pointer(&out), length + (encrypt ? PREFIX : 0));

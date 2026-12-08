@@ -57,7 +57,8 @@ struct Desktop {
     GQueue info_requests;
     GdkContentProvider *clipboard_content;
     GCancellable *portal_cancel;
-    guint portal_sub, notifications_watch, gtk_notifications_watch, clipboard_timer, storage_watch_id;
+    guint portal_sub, notifications_watch, gtk_notifications_watch, clipboard_timer;
+    StorageWatch *storage_watch;
     gint64 tray_change, refresh_at;
     guint portal_scheme;
     guint probes;
@@ -701,7 +702,7 @@ void desktop_dispatch(Host *host, const char *op, JsonArray *args, HostReply rep
             }
 #endif
         }
-        reply(NULL, NULL, data);
+        host_ack_storage_reset(host, reply, data);
     } else if (g_str_equal(op, "ui.failed")) {
         static const char *const phases[] = {"host", "core-load", "init", "render", NULL};
         const char *code = node_string(arg(args, 0));
@@ -866,6 +867,9 @@ static void load_changed(WebKitWebView *web G_GNUC_UNUSED, WebKitLoadEvent stage
     if (stage == WEBKIT_LOAD_STARTED) {
         desktop->ready = FALSE;
         desktop->core_ready = FALSE;
+        desktop->host->storage_page++;
+        desktop->host->seen_storage_generation = -1;
+        desktop->host->reset_needs_ack = FALSE;
         gtk_widget_set_visible(desktop->cover, TRUE);
     }
 }
@@ -999,8 +1003,7 @@ static void startup(GApplication *app, gpointer data)
     desktop->bus = bus ? g_object_ref(bus) : NULL;
     desktop->host->storage_event = storage_event;
     desktop->host->storage_event_data = desktop;
-    if (bus)
-        desktop->storage_watch_id = storage_watch(bus, storage_event, desktop);
+    desktop->storage_watch = storage_watch(storage_event, desktop);
     desktop->labels = g_key_file_new();
     g_autoptr(GBytes) labels = g_resources_lookup_data(ASSETS "/desktop/desktop.ini", 0, NULL);
     g_key_file_load_from_bytes(desktop->labels, labels, G_KEY_FILE_NONE, NULL);
@@ -1179,8 +1182,7 @@ int desktop_run(Host *host, int argc, char **argv)
     g_clear_handle_id(&desktop.notifications_watch, g_bus_unwatch_name);
     g_clear_handle_id(&desktop.gtk_notifications_watch, g_bus_unwatch_name);
     tray_free(desktop.tray);
-    if (desktop.storage_watch_id)
-        g_dbus_connection_signal_unsubscribe(desktop.bus, desktop.storage_watch_id);
+    g_clear_pointer(&desktop.storage_watch, storage_unwatch);
     g_clear_object(&desktop.bus);
     g_clear_pointer(&desktop.labels, g_key_file_unref);
     g_clear_pointer(&desktop.widget_strings, g_key_file_unref);

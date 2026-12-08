@@ -18,6 +18,10 @@ typedef struct {
     gboolean testpage;
     gboolean mcp;
     gboolean storage_checked;
+    guint64 storage_page;
+    gint64 seen_storage_generation;
+    gboolean reset_needs_ack;
+    const char *reply_reset;
     HostEvent storage_event;
     gpointer storage_event_data;
     gint64 started;
@@ -52,9 +56,13 @@ void reply_string(HostReply, gpointer, const char *);
 void reply_bytes(HostReply, gpointer, GBytes *);
 GUri *http_request_uri(Host *, const char *);
 void http_request(Host *, JsonObject *, HostReply, gpointer);
+typedef struct { gint64 generation; const char *reason; gboolean pending; } StorageReset;
 /* Passing NULL for reset disables recovery during reads. */
-JsonNode *storage_run(const char *, JsonArray *, gboolean *checked, const char **reset, GError **);
-guint storage_watch(GDBusConnection *, HostEvent, gpointer);
+JsonNode *storage_run(const char *, JsonArray *, gboolean *checked, StorageReset *reset, GError **);
+void host_ack_storage_reset(Host *, HostReply, gpointer);
+typedef struct StorageWatch StorageWatch;
+StorageWatch *storage_watch(HostEvent, gpointer);
+void storage_unwatch(StorageWatch *);
 void desktop_info(Desktop *, JsonArray *capabilities, JsonObject *info);
 gboolean desktop_defer_info(Desktop *, HostReply, gpointer);
 void desktop_dispatch(Host *, const char *, JsonArray *, HostReply, gpointer);

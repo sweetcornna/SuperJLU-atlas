@@ -63,6 +63,11 @@ await test('L8 · first info waits for desktop capability probes', async () => {
   for (const cap of ['widgets', 'haptics', 'share', 'background-sync']) equal(capabilities.includes(cap), false);
 });
 await test('ui.setChrome', () => host.ui.setChrome({ colorScheme: config.colorScheme, background: '#262624' }));
+await host.store.get('early-reset');
+const earlyReset = events.find(event => event.type === 'storageReset');
+await webkit.messageHandlers.superjlu.postMessage({ id: 0, op: 'test.report',
+  args: ['R5L-3 before first read reply: ' + (earlyReset?.reason ?? 'none')] });
+if (earlyReset) await new Promise(() => {});
 await test('ui.ready', () => host.ui.ready());
 await test('v1.3 · store-cas revisions survive deletion and reject stale writers', async () => {
   equal(capabilities.includes('store-cas'), true);
@@ -151,6 +156,23 @@ await test('store.set', async () => {
   const get = host.store.get('cross');
   await set;
   equal(await get, { text: 'C → Python', n: 12 });
+});
+await test('R5L-7 · CAS null is a tombstone with a revision', async () => {
+  await host.store.set('cas-null', 1);
+  equal(await host.store.compareAndSet('cas-null', 1, null), 2);
+  equal(await host.store.getVersioned('cas-null'), { value: null, rev: 2 });
+  equal((await host.store.list()).includes('cas-null'), false);
+});
+await test('S7 · filesystem replacement emits storeChanged without D-Bus', async () => {
+  const before = events.length;
+  await request('/fs-update');
+  try {
+    const changed = () => events.slice(before).some(event => event.type === 'storeChanged' && event.names.includes('filesystem'));
+    for (let i = 0; i < 40 && !changed(); i++) await pause(25);
+    equal(changed(), true);
+  } finally {
+    await request('/fs-clean');
+  }
 });
 await test('store.list', async () => equal(await host.store.list(), ['cross']));
 await test('store.delete', async () => {

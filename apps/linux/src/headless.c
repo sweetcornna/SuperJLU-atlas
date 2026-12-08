@@ -254,15 +254,13 @@ int headless_run(Host *host, int argc, char **argv)
         return 1;
     host->storage_event = deliver_event;
     host->storage_event_data = &runner;
-    g_autoptr(GDBusConnection) bus = mcp ? g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL) : NULL;
-    guint watch = bus ? storage_watch(bus, deliver_event, &runner) : 0;
+    StorageWatch *watch = storage_watch(deliver_event, &runner);
     g_autoptr(JSCValue) start = jsc_context_get_value(context, "__start");
     g_autoptr(JSCValue) flag = jsc_value_new_boolean(context, mcp);
     g_autoptr(JSCValue) started = jsc_value_function_callv(start, 1, &flag);
     if (!runner.finished)
         g_main_loop_run(loop);
-    if (watch)
-        g_dbus_connection_signal_unsubscribe(bus, watch);
+    storage_unwatch(watch);
     host_drain_storage();
     g_clear_object(&host->session);
     return runner.exit_code;

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import http.server
 import gzip
+import os
 from pathlib import Path
 import signal
 import sys
@@ -40,6 +41,15 @@ class HTTP(http.server.BaseHTTPRequestHandler):
         elif self.path.startswith('/gzip/'):
             size = int(self.path.rsplit('/', 1)[1])
             self.send(200, [('Content-Encoding', 'gzip')], gzip.compress(b'x' * size))
+        elif self.path in ('/fs-update', '/fs-clean'):
+            store = Path(os.environ['XDG_CONFIG_HOME']) / 'superjlu-atlas/store'
+            if self.path == '/fs-update':
+                pending = store / '.filesystem.tmp'
+                pending.write_bytes(b'test-only file, never opened by the bridge')
+                pending.rename(store / 'filesystem.enc')
+            else:
+                (store / 'filesystem.enc').unlink()
+            self.send(200, [])
         elif self.path == '/tray':
             owner, item = (root / 'tray.txt').read_text().split()
             value = bus.call_sync(owner, item, 'org.freedesktop.DBus.Properties', 'Get',

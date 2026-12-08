@@ -16,9 +16,13 @@ function connectBridge(isolated) {
   const storage = new Set();
   addEventListener(replyEvent, event => {
     const { seq, reply } = JSON.parse(event.detail);
+    const { storageReset, ...response } = reply;
+    if (storageReset) {
+      dispatchEvent(new CustomEvent('superjlu:host-event', { detail: { type: 'storageReset', reason: storageReset } }));
+    }
     const resolve = calls.get(seq);
     calls.delete(seq);
-    resolve?.(reply);
+    resolve?.(response);
   });
   function postMessage(request) {
     const seq = ++next;

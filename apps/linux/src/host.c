@@ -113,7 +113,8 @@ typedef struct {
     JsonArray *args;
     HostReply reply;
     gpointer data;
-    const char *reset;
+    guint64 page;
+    StorageReset reset;
 } WorkCall;
 
 static GThreadPool *storage_pool;
@@ -140,7 +141,7 @@ static void storage_thread(gpointer data, gpointer unused G_GNUC_UNUSED)
     g_autoptr(GTask) task = data;
     WorkCall *call = g_task_get_task_data(task);
     GError *error = NULL;
-    const char **reset = call->host->mcp ? NULL : &call->reset;
+    StorageReset *reset = call->host->mcp ? NULL : &call->reset;
     JsonNode *result = storage_run(call->op, call->args, &call->host->storage_checked, reset, &error);
     finish_work(task, result, error);
 }
@@ -150,13 +151,25 @@ static void work_done(GObject *object G_GNUC_UNUSED, GAsyncResult *result, gpoin
     g_autofree WorkCall *call = data;
     g_autoptr(GError) error = NULL;
     g_autoptr(JsonNode) node = g_task_propagate_pointer(G_TASK(result), &error);
-    if (call->reset && call->host->storage_event) {
-        JsonObject *event = json_object_new();
-        json_object_set_string_member(event, "type", "storageReset");
-        json_object_set_string_member(event, "reason", call->reset);
-        call->host->storage_event(event, call->host->storage_event_data);
+    Host *host = call->host;
+    if (call->reset.generation >= 0 && call->page == host->storage_page) {
+        gint64 seen = host->seen_storage_generation;
+        if (call->reset.reason && call->reset.generation != seen &&
+            (seen >= 0 || call->reset.pending)) {
+            host->reset_needs_ack = call->reset.pending;
+            if (host->desktop) {
+                host->reply_reset = call->reset.reason;
+            } else if (host->storage_event) {
+                JsonObject *event = json_object_new();
+                json_object_set_string_member(event, "type", "storageReset");
+                json_object_set_string_member(event, "reason", call->reset.reason);
+                host->storage_event(event, host->storage_event_data);
+            }
+        }
+        host->seen_storage_generation = call->reset.generation;
     }
     call->reply(node, error, call->data);
+    host->reply_reset = NULL;
     g_clear_pointer(&call->args, json_array_unref);
     g_free(call->op);
 }
@@ -165,7 +178,7 @@ static void queue_work(Host *host, const char *op, JsonArray *args, HostReply re
 {
     WorkCall *call = g_new(WorkCall, 1);
     *call = (WorkCall){.host = host, .op = g_strdup(op), .args = args ? json_array_ref(args) : NULL,
-        .reply = reply, .data = data};
+        .reply = reply, .data = data, .page = host->storage_page, .reset = {.generation = -1}};
     GTask *task = g_task_new(NULL, NULL, work_done, call);
     g_task_set_task_data(task, call, NULL);
     if (image) {
@@ -176,6 +189,18 @@ static void queue_work(Host *host, const char *op, JsonArray *args, HostReply re
             storage_pool = g_thread_pool_new(storage_thread, NULL, 1, FALSE, NULL);
         g_thread_pool_push(storage_pool, task, NULL);
     }
+}
+
+void host_ack_storage_reset(Host *host, HostReply reply, gpointer data)
+{
+    if (host->testpage) {
+        reply(NULL, NULL, data);
+        return;
+    }
+    g_autoptr(JsonArray) args = json_array_new();
+    json_array_add_int_element(args, host->reset_needs_ack ? host->seen_storage_generation : -1);
+    queue_work(host, "store.ready", args, reply, data, FALSE);
+    host->reset_needs_ack = FALSE;
 }
 
 void host_drain_storage(void)
@@ -207,6 +232,7 @@ void host_dispatch(Host *host, const char *op, JsonArray *args, HostReply reply,
 }
 
 typedef struct {
+    Host *host;
     JsonNode *id;
     void (*send)(const char *, gpointer);
     gpointer data;
@@ -219,6 +245,8 @@ static void envelope_reply(JsonNode *value, const GError *error, gpointer data)
     g_autoptr(JsonNode) node = json_object_node(object);
     json_object_set_member(object, "id", call->id);
     json_object_set_boolean_member(object, "ok", !error);
+    if (call->host->reply_reset)
+        json_object_set_string_member(object, "storageReset", call->host->reply_reset);
     if (error) {
         JsonObject *details = json_object_new();
         HostCode code = error->domain == HOST_ERROR ? (HostCode)error->code : INTERNAL;
@@ -240,7 +268,7 @@ void host_envelope(Host *host, const char *message, void (*send)(const char *, g
     const char *op = node_string(member(object, "op"));
     JsonArray *args = node_array(member(object, "args"));
     Envelope *call = g_new0(Envelope, 1);
-    *call = (Envelope){id ? json_node_copy(id) : json_node_new(JSON_NODE_NULL), send, data};
+    *call = (Envelope){host, id ? json_node_copy(id) : json_node_new(JSON_NODE_NULL), send, data};
     if (!id || !op || !args) {
         host_fail(envelope_reply, call, DENIED, "Expected a request with id, op and an args array");
         return;

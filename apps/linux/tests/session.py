@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Native GTK/WebKit integration with private XDG directories and a private D-Bus session."""
 import base64
+from configparser import ConfigParser
 import json
 import os
 from pathlib import Path
@@ -20,6 +21,7 @@ output.mkdir(parents=True, exist_ok=True)
 config = Path(os.environ['XDG_CONFIG_HOME'])
 assert (config.parent / 'private-test-session').is_file()
 assert 'DBUS_SESSION_BUS_ADDRESS' in os.environ
+subprocess.run([sys.executable, str(Path(__file__).with_name('r5_storage.py')), exe, output], check=True)
 check_mcp_readonly(exe)
 legacy = config / 'jlu-toolkit'
 old_data = config.parent / 'old-data'
@@ -59,6 +61,19 @@ def until(check, label, seconds=15):
 
 def call(*args):
     return subprocess.check_output(args, text=True, stderr=subprocess.STDOUT)
+
+
+def atlas_item(profile, bus):
+    binding = ConfigParser()
+    binding.read(profile / 'superjlu-atlas/.store-profile')
+    profile_id = binding['Store']['key']
+    item, = get_default_collection(bus).search_items({'service': 'superjlu-atlas', 'profile': profile_id})
+    return item
+
+
+def atlas_key(profile):
+    with dbus_init() as bus:
+        return base64.b64decode(atlas_item(profile, bus).get_secret())
 
 
 def descendant(pid, command):
@@ -111,25 +126,30 @@ with (output / 'app.log').open('w') as log, (output / 'mock.log').open('w') as f
         assert not (output / 'unexpected-web-request').exists()
         assert (output / 'export.txt').read_bytes() == b'foo'
         assert (legacy / 'session-jwxt.enc').read_bytes() == sealed
-        key = base64.b64decode(keyring.get_password('superjlu-atlas', 'storage-key'))
+        key = atlas_key(config)
         assert len(key) == 32 and key != input_key
         written = (config / 'superjlu-atlas/store/cross.enc').read_bytes()
         assert written[:5] == b'JLUT1'
         clear = AESGCM(key).decrypt(written[5:17], written[17:], b'jlu-toolkit:cross')
         assert clear[:9] == b'\0' + (1).to_bytes(8, 'little')
         assert json.loads(clear[9:]) == {'text': 'C → Python', 'n': 12}
-        old_atlas = config / 'superjlu-atlas/store/old-atlas.enc'
+        old_profile = config.parent / 'old-atlas'
+        old_atlas = old_profile / 'superjlu-atlas/store/old-atlas.enc'
+        old_atlas.parent.mkdir(parents=True)
+        keyring.set_password('superjlu-atlas', 'storage-key', base64.b64encode(key).decode())
         nonce = os.urandom(12)
         old_atlas.write_bytes(b'JLUT1' + nonce + AESGCM(key).encrypt(nonce, b'"previous"', b'jlu-toolkit:old-atlas'))
-        subprocess.run([exe.with_name('storage-service-test'), '--read-old-atlas'], timeout=10, check=True)
-        print('v1.3 · existing unversioned Atlas storage starts at rev 1 and upgrades on write')
+        subprocess.run([exe.with_name('storage-service-test'), '--read-old-atlas'], timeout=10, check=True,
+                       env={**os.environ, 'XDG_CONFIG_HOME': str(old_profile)})
+        assert atlas_key(old_profile) == key
+        assert keyring.get_password('superjlu-atlas', 'storage-key') == base64.b64encode(key).decode()
+        print('v1.3 · existing unversioned Atlas storage starts at rev 1 and binds a key on write')
         print('SecretService: Python → C and C → Python; AES-GCM authenticated both ways')
         with dbus_init() as secret_bus:
             collection = get_default_collection(secret_bus)
-            for service, schema in [('jlu-toolkit', 'org.freedesktop.Secret.Generic'),
-                                    ('superjlu-atlas', 'io.github.sweetcornna.SuperJLU.Storage')]:
-                item, = collection.search_items({'service': service, 'username': 'storage-key'})
-                assert item.get_attributes()['xdg:schema'] == schema
+            legacy_item, = collection.search_items({'service': 'jlu-toolkit', 'username': 'storage-key'})
+            assert legacy_item.get_attributes()['xdg:schema'] == 'org.freedesktop.Secret.Generic'
+            assert atlas_item(config, secret_bus).get_attributes()['xdg:schema'] == 'io.github.sweetcornna.SuperJLU.Storage'
         print('L16 · v1 and Atlas Secret Service schema attributes')
         owner, item = (output / 'tray.txt').read_text().split()
         tooltip = call('gdbus', 'call', '--session', '--dest', owner, '--object-path', item,
@@ -168,35 +188,55 @@ with (output / 'app.log').open('w') as log, (output / 'mock.log').open('w') as f
         until(lambda: ready() > before + 1, 'ui.ready after WebKit content process termination')
         assert 'loading the interface again' in (output / 'app.log').read_text()
         print('L7 · hidden instance restored after WebKit content process termination')
+        app.terminate()
+        app.wait(timeout=10)
         subprocess.run(['dbus-run-session', '--', sys.executable,
                         str(Path(__file__).with_name('no-default-keyring.py')),
                         exe, config.parent / 'startup-keyring'], check=True)
         print('L11 · startup keyring error clears the native cover')
         for reason in ('corrupt', 'key-missing'):
-            if reason == 'key-missing':
-                keyring.delete_password('superjlu-atlas', 'storage-key')
             test_config = config.parent / reason
+            env = {**os.environ, 'XDG_CONFIG_HOME': str(test_config)}
+            subprocess.run([exe.with_name('storage-service-test'), '--call', 'store.set', '["core_state", {}]'],
+                           env=env, check=True, capture_output=True)
             state = test_config / 'superjlu-atlas/store/core_state.enc'
-            state.parent.mkdir(parents=True)
-            state.write_bytes(b'JLUT1' + bytes(28))
+            if reason == 'key-missing':
+                with dbus_init() as secret_bus:
+                    atlas_item(test_config, secret_bus).delete()
+            else:
+                raw = state.read_bytes()
+                state.write_bytes(raw[:-1] + bytes([raw[-1] ^ 1]))
+            damaged = state.read_bytes()
+            early_log = output / f'{reason}-early.log'
+            with early_log.open('w') as stream:
+                app = subprocess.Popen([exe, '--testpage'], env=env, stdout=stream, stderr=stream)
+                try:
+                    until(lambda: f'R5L-3 before first read reply: {reason}' in early_log.read_text(), reason)
+                    assert 'ui.ready' not in early_log.read_text()
+                finally:
+                    app.kill()
+                    app.wait(timeout=10)
+            print(f'R5L-3 · {reason} delivered before the first read reply; killed before ui.ready')
             with (output / f'{reason}.log').open('w') as reset_log:
-                app = subprocess.Popen([exe], env={**os.environ, 'XDG_CONFIG_HOME': str(test_config)},
-                                       stdout=reset_log, stderr=reset_log)
+                app = subprocess.Popen([exe], env=env, stdout=reset_log, stderr=reset_log)
                 try:
                     until(lambda: 'SuperJLU ui.ready' in (output / f'{reason}.log').read_text(), reason)
+
                     def reset_saved():
-                        current_key = keyring.get_password('superjlu-atlas', 'storage-key')
-                        if not current_key or not state.exists() or state.stat().st_size <= 33:
+                        if not state.exists():
                             return False
                         raw = state.read_bytes()
-                        clear = AESGCM(base64.b64decode(current_key)).decrypt(raw[5:17], raw[17:], b'jlu-toolkit:core_state')
-                        if clear.startswith(b'\0'):
-                            clear = clear[9:]
-                        return json.loads(clear).get('storageReset', {}).get('reason') == reason
-                    until(reset_saved, f'{reason} persisted by the real UI core')
+                        clear = AESGCM(atlas_key(test_config)).decrypt(raw[5:17], raw[17:], b'jlu-toolkit:core_state')
+                        binding = ConfigParser()
+                        binding.read(state.parents[1] / '.store-profile')
+                        archive = json.loads(clear[9:])
+                        return archive.get('storageReset', {}).get('reason') == reason and (
+                            archive.get('legacyMigrationBlocked') and not binding.getboolean('Store', 'pending'))
+
+                    until(reset_saved, f'{reason} persisted by the real UI core and acknowledged')
                     archived, = state.parents[1].glob(f'store-reset-{reason}-*/core_state.enc')
-                    assert archived.read_bytes() == b'JLUT1' + bytes(28)
-                    print(f'v1.3 · storageReset ({reason}) quarantines ciphertext and reaches the UI core')
+                    assert archived.read_bytes() == damaged
+                    print(f'R5L-3 · {reason} survives process death and is acknowledged after ui.ready')
                 finally:
                     app.terminate()
                     app.wait(timeout=10)
