@@ -16,6 +16,9 @@ test('R5W-12: Windows packages can upgrade through successive betas to stable', 
   deepStrictEqual(versions, ['2.0.0.1', '2.0.0.2', '2.0.0.65534', '2.0.0.65535',
     '2.0.1.1', '2.0.1.65535']);
   strictEqual(msixVersion('2.0.0-beta.2'), '2.0.0.2');
+  for (let beta = 1; beta < 65535; beta += 1) {
+    strictEqual(Number(msixVersion(`2.0.0-beta.${beta}`).split('.').at(-1)), beta);
+  }
   const pack = await readFile(new URL('./build-windows.ps1', import.meta.url), 'utf8');
   match(pack, /node scripts\/build-windows\/msix-version\.mjs \$Version/);
   match(pack, /Version = \$msixVersion/);
