@@ -1,11 +1,390 @@
-// 空教室（占位，由后续页面 Agent 实现）。
-import { PlaceholderPage } from '../_shared/Placeholder.tsx';
+// 空教室：日期、节次 1–14 多选（ui-B16）、校区（记住上次选择，ui-B10）、楼宇多选与收藏（prefs.roomFavorites，ui-B3）、最少座位、排除专用教室；
+// 结果按楼分组；全天视图（rooms.day，14 节）；分页不完整时显示「数据不完整」而不是残缺结果。
+// 核心 RoomQuery.periods 是 [起, 止]：不连续的多选拆成多个区间分别查询再取交集（教室须在每段都空闲）。
+import { useEffect, useMemo, useState } from 'preact/hooks';
+import { signal } from '@preact/signals';
+import type { Room, RoomDay, RoomMeta } from '../../types.ts';
+import { state, ctx, today, clock } from '../../app/context.ts';
+import { push, intent } from '../../app/nav.ts';
+import { registerKeys } from '../../app/keys.ts';
+import { toast } from '../../app/toast.ts';
+import { shMinutes, addDays } from '../../app/time.ts';
 import type { PageProps } from '../../app/tabs.tsx';
+import { PageHeader, IconButton, Button, Card, ListGroup, ListRow, EmptyState, Skeleton, Banner, Icon, Segmented, Switch, TextField, openSheet } from '../../components/index.ts';
+import { adoptCss } from '../login/css.ts';
+import { classify, type Friendly } from '../login/errors.ts';
+import sharedCss from '../login/shared.css' with { type: 'text' };
+import css from './rooms.css' with { type: 'text' };
+import { ALL_PERIODS, buildingsOf, dateText, dayRows, defaultPeriods, freeText, groupRooms, intersect, periodsText, presets, runs, toggleFav, type RoomSort } from './logic.ts';
 
-export default function RoomsPage(_: PageProps) {
+adoptCss('pages-b', sharedCss as string);
+adoptCss('rooms', css as string);
+
+// ---------- 页面级状态（切 tab 不丢） ----------
+interface Form { date: string; periods: number[]; campusId: string; buildingIds: string[]; minSeats: number; excludeSpecial: boolean }
+const PREF_KEY = 'ui_rooms_form'; // host.prefs：校区、楼宇、座位、排除专用（不记日期/节次）——ui-B10：v1 的校区记在不持久的 localStorage 键里
+const SEATS = [0, 50, 100, 150, 200];
+const form = signal<Form | null>(null);
+const meta = signal<RoomMeta | null>(null);
+const metaErr = signal<Friendly | null>(null);
+const busy = signal(false);
+const result = signal<{ rooms: Room[]; form: Form } | null>(null);
+const queryErr = signal<Friendly | null>(null);
+const sortBy = signal<RoomSort>('building');
+/** 最近查到的教室（id → Room），给全天视图取名称（RoomDay 只有 roomId）。 */
+const known = new Map<string, Room>();
+let seq = 0;
+
+const fail = (e: unknown) => { toast(classify(e).text, { kind: 'error' }); };
+const openLogin = (o?: { reason?: 'expired' }) => import('../login/index.tsx').then(m => m.openLogin(o)).catch(fail);
+
+async function loadMeta() {
+  metaErr.value = null;
+  try {
+    const m = await ctx.app.rooms.meta();
+    meta.value = m;
+    const f = form.value;
+    if (f && !m.campuses.some(c => c.id === f.campusId)) form.value = { ...f, campusId: m.campuses[0]?.id ?? '', buildingIds: [] };
+  } catch (e) { metaErr.value = classify(e); }
+}
+
+async function initForm() {
+  const day = today.value;
+  let saved: Partial<Form> = {};
+  try { const v = await ctx.host.prefs.get(PREF_KEY); if (v && typeof v === 'object') saved = v as Partial<Form>; } catch { /* 读不到就用默认 */ }
+  if (form.value) return;
+  form.value = {
+    date: day,
+    periods: defaultPeriods(state.value.periods, shMinutes(clock.value), true),
+    campusId: typeof saved.campusId === 'string' ? saved.campusId : '',
+    buildingIds: Array.isArray(saved.buildingIds) ? saved.buildingIds.filter(x => typeof x === 'string') : [],
+    minSeats: typeof saved.minSeats === 'number' && SEATS.includes(saved.minSeats) ? saved.minSeats : 0,
+    excludeSpecial: typeof saved.excludeSpecial === 'boolean' ? saved.excludeSpecial : true,
+  };
+}
+
+function update(p: Partial<Form>) {
+  const f = form.value;
+  if (!f) return;
+  const next = { ...f, ...p };
+  form.value = next;
+  if ('campusId' in p || 'buildingIds' in p || 'minSeats' in p || 'excludeSpecial' in p) {
+    const { campusId, buildingIds, minSeats, excludeSpecial } = next;
+    void ctx.host.prefs.set(PREF_KEY, { campusId, buildingIds, minSeats, excludeSpecial }).catch(() => { /* 记不住不影响查询 */ });
+  }
+}
+
+export async function searchRooms() {
+  const f = form.value, st = state.value;
+  if (!f || busy.value || st.demo || !st.account) return;
+  if (!f.periods.length) { toast('请至少选择一节'); return; }
+  if (!f.campusId) { toast('请选择校区'); return; }
+  const id = ++seq;
+  busy.value = true; queryErr.value = null;
+  const base = { date: f.date, campusId: f.campusId, ...(f.buildingIds.length ? { buildingIds: f.buildingIds } : {}), ...(f.minSeats ? { minSeats: f.minSeats } : {}), excludeSpecial: f.excludeSpecial };
+  try {
+    const lists: Room[][] = [];
+    for (const p of runs(f.periods)) lists.push(await ctx.app.rooms.query({ ...base, periods: p })); // 逐段查询，避免同时打满教务
+    if (id !== seq) return;
+    const rooms = intersect(lists);
+    for (const r of rooms) known.set(r.id, r);
+    result.value = { rooms, form: f };
+  } catch (e) {
+    if (id !== seq) return;
+    result.value = null; // 任何失败都不留旧结果：旧结果对应的是别的条件，尤其「数据不完整」时绝不能显示残缺列表
+    queryErr.value = classify(e);
+  } finally { if (id === seq) busy.value = false; }
+}
+
+// ---------- 表单 ----------
+function PeriodPicker({ f }: { f: Form }) {
+  const ps = state.value.periods;
+  const start = useMemo(() => new Map(ps.map(p => [p.n, p.start])), [ps]);
+  const pre = useMemo(() => presets(ps), [ps]);
+  const sel = new Set(f.periods);
+  const toggle = (n: number) => update({ periods: sel.has(n) ? f.periods.filter(x => x !== n) : [...f.periods, n].sort((a, b) => a - b) });
   return (
-    <PlaceholderPage title="教室" icon="rooms" heading="空教室查询即将上线">
-      按校区、楼宇、节次查询空教室，收藏常用教室，查看全天占用。
-    </PlaceholderPage>
+    <fieldset>
+      <legend><span>节次</span><span class="note" aria-live="polite">{periodsText(f.periods) || '未选择'}</span></legend>
+      <div class="pgrid" role="group" aria-label="节次，可多选">
+        {ALL_PERIODS.map(n => (
+          <button key={n} type="button" class="pcell" aria-pressed={sel.has(n) ? 'true' : 'false'} aria-label={`第 ${n} 节${start.get(n) ? ' ' + start.get(n) : ''}`} onClick={() => toggle(n)}>
+            <b>{n}</b>{start.get(n) && <small>{start.get(n)}</small>}
+          </button>
+        ))}
+      </div>
+      <div class="chips ppresets" role="group" aria-label="快速选择">
+        {pre.map(p => {
+          const on = p.periods.length === f.periods.length && p.periods.every(n => sel.has(n));
+          return <button key={p.id} type="button" class="chip" aria-pressed={on ? 'true' : 'false'} onClick={() => update({ periods: on ? [] : [...p.periods] })}>{p.label}</button>;
+        })}
+      </div>
+    </fieldset>
   );
 }
+
+function openFavorites(m: RoomMeta, campusId: string) {
+  openSheet({ title: '收藏楼宇', content: () => <FavSheet m={m} campusId={campusId} /> });
+}
+function FavSheet({ m, campusId }: { m: RoomMeta; campusId: string }) {
+  const favs = state.value.prefs.roomFavorites;
+  const [all, setAll] = useState(false);
+  const list = all ? m.buildings : m.buildings.filter(b => b.campusId === campusId);
+  const campusName = (id: string) => m.campuses.find(c => c.id === id)?.name ?? '';
+  return (
+    <div class="stack">
+      <p class="note">收藏的楼宇排在最前，并在结果里优先显示。收藏保存在本机设置里，数量不限。</p>
+      <Segmented label="范围" size="sm" value={all ? 'all' : 'campus'} onChange={v => setAll(v === 'all')} options={[{ value: 'campus', label: '当前校区' }, { value: 'all', label: '全部校区' }]} />
+      <div class="list fav-list">
+        {list.map(b => (
+          <div key={b.id} class="fav-row">
+            <label class="t-body" for={'fav-' + b.id}>{b.name}{all && <span class="note"> · {campusName(b.campusId)}</span>}</label>
+            <Switch id={'fav-' + b.id} label={'收藏 ' + b.name} checked={favs.includes(b.id)} onChange={() => void ctx.app.settings.set('roomFavorites', toggleFav(state.value.prefs.roomFavorites, b.id)).catch(fail)} />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function QueryForm({ f, m }: { f: Form; m: RoomMeta }) {
+  const favs = state.value.prefs.roomFavorites;
+  const day = today.value;
+  const bs = buildingsOf(m, f.campusId, favs);
+  const selB = new Set(f.buildingIds);
+  const dates = [0, 1, 2].map(i => addDays(day, i));
+  return (
+    <form class="rooms-form" onSubmit={e => { e.preventDefault(); void searchRooms(); }} aria-label="空教室查询条件">
+      <fieldset>
+        <legend><span>日期</span><span class="note">{dateText(f.date, day)}</span></legend>
+        <div class="rooms-date">
+          <div class="chips" role="radiogroup" aria-label="日期">
+            {dates.map((d, i) => <button key={d} type="button" role="radio" class="chip" aria-checked={f.date === d ? 'true' : 'false'} onClick={() => update({ date: d })}>{['今天', '明天', '后天'][i]}</button>)}
+          </div>
+          <TextField id="rooms-date" label="其他日期" hideLabel type="date" value={f.date} min={day} max={addDays(day, 180)} onInput={v => { if (/^\d{4}-\d\d-\d\d$/.test(v)) update({ date: v }); }} />
+        </div>
+      </fieldset>
+      <PeriodPicker f={f} />
+      <fieldset>
+        <legend><span>校区</span></legend>
+        <div class="chips" role="radiogroup" aria-label="校区">
+          {m.campuses.map(c => <button key={c.id} type="button" role="radio" class="chip" aria-checked={f.campusId === c.id ? 'true' : 'false'} onClick={() => update({ campusId: c.id, buildingIds: f.campusId === c.id ? f.buildingIds : [] })}>{c.name}</button>)}
+        </div>
+      </fieldset>
+      {f.campusId && (
+        <fieldset>
+          <legend><span>楼宇</span><button type="button" class="btn btn-plain btn-sm" onClick={() => openFavorites(m, f.campusId)}><Icon name="star" size="sm" />收藏楼宇</button></legend>
+          <div class="chips" role="group" aria-label="楼宇，可多选；不选为全部">
+            <button type="button" class="chip" aria-pressed={selB.size ? 'false' : 'true'} onClick={() => update({ buildingIds: [] })}>全部楼宇</button>
+            {bs.map(b => (
+              <button key={b.id} type="button" class="chip" aria-pressed={selB.has(b.id) ? 'true' : 'false'}
+                onClick={() => update({ buildingIds: selB.has(b.id) ? f.buildingIds.filter(x => x !== b.id) : [...f.buildingIds, b.id] })}>
+                {favs.includes(b.id) && <Icon name="star" size="sm" label="已收藏" />}{b.name}
+              </button>
+            ))}
+            {!bs.length && <span class="note">这个校区没有可选的楼宇</span>}
+          </div>
+        </fieldset>
+      )}
+      <fieldset>
+        <legend><span>最少座位</span></legend>
+        <div class="chips" role="radiogroup" aria-label="最少座位">
+          {SEATS.map(s => <button key={s} type="button" role="radio" class="chip" aria-checked={f.minSeats === s ? 'true' : 'false'} onClick={() => update({ minSeats: s })}>{s ? s + ' 座以上' : '不限'}</button>)}
+        </div>
+      </fieldset>
+      <div class="rooms-switch">
+        <label for="rooms-special" class="t-body">排除实验室、机房等专用教室</label>
+        <Switch id="rooms-special" label="排除专用教室" checked={f.excludeSpecial} onChange={v => update({ excludeSpecial: v })} />
+      </div>
+      <Button type="submit" variant="primary" icon="search" class="rooms-go" loading={busy.value} disabled={!state.value.network.online}>查询空教室</Button>
+    </form>
+  );
+}
+
+function FormSkeleton() {
+  return (
+    <div class="stack" aria-busy="true" aria-label="正在读取校区与楼宇">
+      <Skeleton h={14} w="30%" /><Skeleton h={36} w="70%" />
+      <Skeleton h={14} w="20%" /><Skeleton h={96} />
+      <Skeleton h={14} w="20%" /><Skeleton h={36} w="90%" />
+    </div>
+  );
+}
+
+// ---------- 结果 ----------
+function Results() {
+  const r = result.value, err = queryErr.value, m = meta.value;
+  const favs = state.value.prefs.roomFavorites;
+  const sort = sortBy.value;
+  const favNames = useMemo(() => new Set((m?.buildings ?? []).filter(b => favs.includes(b.id)).map(b => b.name)), [m, favs]);
+  const groups = useMemo(() => (r ? groupRooms(r.rooms, favNames, sort) : []), [r, favNames, sort]);
+  if (busy.value) return (
+    <div class="rooms-results" aria-busy="true" aria-label="正在查询空教室">
+      <div class="rooms-sum"><Skeleton h={22} w="40%" /></div>
+      <Card padded={false}>{[0, 1, 2, 3, 4].map(k => <div key={k} class="nskel card-pad stack"><Skeleton h={16} w="50%" /><Skeleton h={12} w="30%" /></div>)}</Card>
+    </div>
+  );
+  if (err) {
+    const retry = { label: '重试', run: () => void searchRooms() };
+    if (err.kind === 'incomplete') return <div class="rooms-results"><Banner kind="error" title="数据不完整" action={retry}>{err.text.includes('无法确认') ? '教务返回的教室记录缺页或重复，无法确认哪些教室空闲。为避免误导，这次不显示结果，请稍后重试。' : err.text}</Banner></div>;
+    if (err.kind === 'session-expired') return <div class="rooms-results"><Banner kind="warn" title="登录已过期" action={{ label: '重新登录', run: () => void openLogin({ reason: 'expired' }) }}>重新登录后再查询。</Banner></div>;
+    if (err.kind === 'need-vpn') return <div class="rooms-results"><Banner kind="warn" title={err.title} action={{ label: '检测连接', run: () => { push({ name: 'network' }, 'more'); } }}>{err.text}</Banner></div>;
+    return <div class="rooms-results"><Banner kind={err.kind === 'offline' ? 'offline' : 'error'} title={err.title} action={retry}>{err.text}</Banner></div>;
+  }
+  if (!r) return (
+    <div class="rooms-results">
+      <EmptyState compact icon="rooms" title="选好条件后查询">选择日期、节次和校区，点「查询空教室」。不选楼宇时查整个校区。</EmptyState>
+    </div>
+  );
+  const f = r.form;
+  const campus = m?.campuses.find(c => c.id === f.campusId)?.name ?? '';
+  const scope = [dateText(f.date, today.value), periodsText(f.periods), campus, f.buildingIds.length ? f.buildingIds.length + ' 栋楼' : '全部楼宇', f.minSeats ? f.minSeats + ' 座以上' : ''].filter(Boolean).join(' · ');
+  if (!r.rooms.length) return (
+    <div class="rooms-results">
+      <EmptyState compact icon="search" title="没有符合条件的空教室" actions={<>
+        {f.minSeats > 0 && <Button variant="plain" onClick={() => { update({ minSeats: 0 }); void searchRooms(); }}>不限座位再查</Button>}
+        {f.buildingIds.length > 0 && <Button variant="plain" onClick={() => { update({ buildingIds: [] }); void searchRooms(); }}>查整个校区</Button>}
+      </>}>{scope}。可以少选几节、放宽座位或换个楼宇试试。</EmptyState>
+    </div>
+  );
+  const bId = (name: string) => m?.buildings.find(b => b.name === name && b.campusId === f.campusId)?.id;
+  return (
+    <div class="rooms-results">
+      <div class="rooms-sum">
+        <div><h2 aria-live="polite">找到 {r.rooms.length} 间空教室</h2><span class="note">{scope}</span></div>
+        <Segmented label="排序" size="sm" value={sort} onChange={v => { sortBy.value = v as RoomSort; }} options={[{ value: 'building', label: '按楼宇' }, { value: 'seats', label: '座位多优先' }]} />
+      </div>
+      {groups.map(g => {
+        const id = bId(g.building);
+        return (
+          <ListGroup key={g.building} header={<span class="rgroup-head">{g.fav && <Icon name="star" size="sm" label="已收藏" />}{g.building} · {g.rooms.length} 间</span>}>
+            {g.rooms.map(room => (
+              <ListRow key={room.id} title={room.name} subtitle={[room.type, room.freeUntilPeriod ? `空闲到第 ${room.freeUntilPeriod} 节` : ''].filter(Boolean).join(' · ') || undefined}
+                value={room.seats !== null ? <span class="rseats">{room.seats} 座</span> : undefined} chevron={!!id}
+                onClick={id ? () => push({ name: 'day', params: { b: id, d: f.date, r: room.id } }) : undefined} />
+            ))}
+          </ListGroup>
+        );
+      })}
+      <p class="note">点教室查看所在楼宇的全天占用。</p>
+    </div>
+  );
+}
+
+// ---------- 根页 ----------
+function RoomsPage({ active }: PageProps) {
+  const st = state.value;
+  const canQuery = !!st.account && !st.demo;
+  useEffect(() => { void initForm(); }, []);
+  useEffect(() => { if (canQuery && !meta.value && !metaErr.value) void loadMeta(); }, [canQuery]);
+  // 深链：superjlu://rooms/day/<buildingId>?d=YYYY-MM-DD
+  const pending = intent.value;
+  useEffect(() => {
+    if (!pending || pending.tab !== 'rooms') return;
+    intent.value = null;
+    const [name, b] = pending.path;
+    if (name === 'day' && b) push({ name: 'day', params: { b, d: pending.query?.d ?? today.value } });
+  }, [pending]);
+  // 桌面键盘：Ctrl/⌘+Enter 查询
+  useEffect(() => registerKeys('rooms', e => {
+    if (e.key !== 'Enter' || !(e.metaKey || e.ctrlKey)) return false;
+    void searchRooms();
+    return true;
+  }), []);
+  const f = form.value, m = meta.value;
+  const expired = canQuery && st.session.jwxt === 'expired';
+  let body;
+  if (!st.account && !st.demo) body = (
+    <EmptyState icon="rooms" title="登录后查询空教室" actions={<><Button variant="primary" icon="user" onClick={() => void openLogin()}>登录</Button><Button variant="plain" onClick={() => void ctx.app.demo.enter().catch(fail)}>先看看演示</Button></>}>
+      空教室需要实时读取教务系统，登录统一身份认证后可用。
+    </EmptyState>
+  );
+  else if (st.demo) body = (
+    <EmptyState icon="rooms" title="演示模式不能查询空教室" actions={<Button onClick={() => void ctx.app.demo.exit().catch(fail)}>退出演示</Button>}>
+      空教室需要实时读取教务系统；退出演示并登录后可用。
+    </EmptyState>
+  );
+  else body = (
+    <div class="rooms-layout">
+      <Card>{metaErr.value ? (
+        <EmptyState compact icon="alert" title={metaErr.value.kind === 'session-expired' ? '登录已过期' : '没能读取校区与楼宇'} actions={metaErr.value.kind === 'session-expired'
+          ? <Button variant="primary" onClick={() => void openLogin({ reason: 'expired' })}>重新登录</Button>
+          : <Button icon="sync" onClick={() => void loadMeta()}>重试</Button>}>{metaErr.value.text}</EmptyState>
+      ) : f && m ? <QueryForm f={f} m={m} /> : <FormSkeleton />}</Card>
+      <Results />
+    </div>
+  );
+  return (
+    <div class="page rooms" data-active={active ? '' : undefined}>
+      <PageHeader title="教室" subtitle={st.demo ? '演示模式' : canQuery ? '查询空闲教室' : undefined} actions={canQuery && m ? <IconButton icon="sync" label="重新读取校区与楼宇" onClick={() => { meta.value = null; void loadMeta(); }} /> : undefined} />
+      {canQuery && !st.network.online && <Banner kind="offline" title="当前离线">空教室需要联网查询；联网后再试。</Banner>}
+      {expired && !queryErr.value && <Banner kind="warn" title="登录已过期" action={{ label: '重新登录', run: () => void openLogin({ reason: 'expired' }) }}>重新登录后才能查询空教室。</Banner>}
+      {body}
+    </div>
+  );
+}
+
+// ---------- 子页：全天视图 ----------
+function DayPage({ route }: PageProps) {
+  const b = route?.params?.b ?? '', focus = route?.params?.r;
+  const [date, setDate] = useState(route?.params?.d ?? today.value);
+  const [rows, setRows] = useState<RoomDay[] | null>(null);
+  const [err, setErr] = useState<Friendly | null>(null);
+  const [tries, setTries] = useState(0);
+  const m = meta.value;
+  const building = m?.buildings.find(x => x.id === b);
+  useEffect(() => {
+    if (!m && state.value.account && !state.value.demo) void loadMeta();
+  }, []);
+  useEffect(() => {
+    if (!b) return;
+    let dead = false;
+    setRows(null); setErr(null);
+    ctx.app.rooms.day(date, b).then(r => { if (!dead) setRows(r); }, e => { if (!dead) setErr(classify(e)); });
+    return () => { dead = true; };
+  }, [b, date, tries]);
+  const list = useMemo(() => (rows ? dayRows(rows, known, focus) : []), [rows, focus]);
+  const fr = focus ? list.find(x => x.id === focus) : undefined;
+  const day = today.value;
+  const sel = new Set(result.value?.form.date === date ? result.value.form.periods : []);
+  return (
+    <div class="page rooms rday-page">
+      <PageHeader title={building?.name ?? '全天占用'} subtitle={dateText(date, day) + ' · 第 1–14 节'} />
+      <div class="chips" role="radiogroup" aria-label="日期">
+        {[0, 1, 2].map(i => { const d = addDays(day, i); return <button key={d} type="button" role="radio" class="chip" aria-checked={date === d ? 'true' : 'false'} onClick={() => setDate(d)}>{['今天', '明天', '后天'][i]}</button>; })}
+        <IconButton icon="chevron-left" size="sm" label="前一天" disabled={date <= day} onClick={() => setDate(addDays(date, -1))} />
+        <IconButton icon="chevron-right" size="sm" label="后一天" onClick={() => setDate(addDays(date, 1))} />
+      </div>
+      {err && <Banner kind={err.kind === 'offline' ? 'offline' : 'error'} title={err.kind === 'incomplete' ? '数据不完整' : err.title}
+        action={err.kind === 'session-expired' ? { label: '重新登录', run: () => void openLogin({ reason: 'expired' }) } : { label: '重试', run: () => setTries(t => t + 1) }}>{err.text}</Banner>}
+      {!err && !rows && <div class="stack" aria-busy="true" aria-label="正在读取全天占用">{[0, 1, 2, 3, 4, 5].map(k => <Skeleton key={k} h={26} />)}</div>}
+      {rows && (
+        <>
+          {fr && <Card class="rday-focus"><strong>{fr.name}</strong><span class="note"> · {freeText([...fr.busy])}</span></Card>}
+          {focus && !fr && <Banner kind="info" title="这间教室当天全部占用">全天都没有空闲记录的教室不会出现在下表中。</Banner>}
+          <div class="rday-legend" aria-hidden="true"><span><i class="lf" />空闲</span><span><i class="lb" />占用</span>{sel.size > 0 && <span>描边：你查询的节次</span>}</div>
+          {list.length ? (
+            <div class="rday-wrap" tabIndex={0} role="region" aria-label="全天占用表，可横向滚动">
+              <table class="rday">
+                <caption class="vh">{(building?.name ?? '') + dateText(date, day)}各教室第 1 到 14 节的占用情况</caption>
+                <thead><tr><th scope="col"><span class="vh">教室</span></th>{ALL_PERIODS.map(n => <th key={n} scope="col">{n}</th>)}</tr></thead>
+                <tbody>
+                  {list.map(x => (
+                    <tr key={x.id} class={x.id === focus ? 'focus' : undefined}>
+                      <th scope="row" title={x.name}>{x.name}</th>
+                      {ALL_PERIODS.map(n => <td key={n} class={(x.busy.has(n) ? 'busy' : 'free') + (sel.has(n) ? ' sel' : '')}><span class="vh">{x.busy.has(n) ? '占用' : '空闲'}</span></td>)}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : <EmptyState compact icon="rooms" title="这一天没有空闲教室">这栋楼当天所有教室都被占用，或教务没有返回记录。</EmptyState>}
+          <p class="note">全天都被占用的教室不在表中。教室名称来自最近的查询结果，没查到过的显示教务编号。</p>
+        </>
+      )}
+    </div>
+  );
+}
+
+export default RoomsPage;
+export const routes = { day: DayPage };

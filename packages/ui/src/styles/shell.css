@@ -21,7 +21,7 @@ html[data-form=desktop] .back-btn{font-size:var(--fs-callout);top:calc(var(--top
 html[data-platform=macos] .back-btn{top:10px}
 .pushed .page-head{padding-top:calc(var(--safe-top) + var(--hit) + var(--sp-3))}
 html[data-form=desktop] .pushed .page-head{padding-top:calc(var(--top-inset) + 56px)}
-.pushed>.page{padding-top:calc(var(--safe-top) + var(--top-inset) + var(--hit) + var(--sp-4))}
+.pushed>.page:not(:has(>.page-head)){padding-top:calc(var(--safe-top) + var(--top-inset) + var(--hit) + var(--sp-4))} /* 有 PageHeader 的子页由 .pushed .page-head 让出返回栏，不再叠加 */
 
 .page{padding:0 calc(var(--pad) + var(--safe-right)) var(--sp-8) calc(var(--pad) + var(--safe-left));max-width:var(--l-content-max);margin:0 auto;min-height:100%}
 .nav-tabs .page{padding-bottom:calc(var(--tabbar-h) + var(--safe-bottom) + var(--sp-6))}
