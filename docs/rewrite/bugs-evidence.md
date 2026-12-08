@@ -9,7 +9,7 @@
 | ID | 基线条目 | 状态 | 证据与现状 |
 |---|---|---|---|
 | R1 | 应用内更新指向原仓库 | fixed | `packages/core/test/update/update.test.ts` 的「R1：安卓版只请求 Atlas 的公开正式发布」核对请求地址。`packages/ui/test/e2e/more.test.mjs` 的 R1 用例验证「检查更新」可打开 Atlas 发布页。iOS 由商店提供更新。 |
-| R2 | v1.2.0 错报无更新，用户需要手动升级入口 | open | R1 的核心测试以旧运行版本读出较新的 `2.0.0`。存量 v1.2.0 仍需手动升级。根 `README.md` 的「1.2.0」说明仍指向 Aohpup 发布页，尚未引导用户迁移到 Atlas。 |
+| R2 | v1.2.0 错报无更新，用户需要手动升级入口 | fixed | 已装的 v1.2.0 无法远程修正，改由文档引导：根 `README.md` 新增「从 v1 升级」一节（`64b6a0b`），写明旧版应用内检查更新只查原仓库、需要到 Atlas Releases 手动下载，以及桌面首启迁移与 Android 导出/导入课表修改的步骤。R1 的核心测试覆盖 Atlas 自身的版本比较。 |
 | R3 | 部分国产 ROM 上小组件停止刷新 | open | `apps/android/app/src/main/java/io/github/sweetcornna/superjlu/Widgets.java` 用课程边界闹钟重绘，清单登记开机、校时、时区改变等恢复事件。原生后台设置也已接通。`docs/rewrite/bridge-android.md` 记录 Android 15 模拟器验收，国产 ROM 的后台限制仍待对应真机验证。强行停止后须再打开应用。 |
 | R4 | 微信小程序业务缓存未加密 | fixed | `wechat/tests/storage.test.js` 的 5 个 R4 用例，验证新业务记录以 `encrypt: true` 写入、迁移旧明文、成功后删除旧键、低版本拒写和失败保留待迁数据。加密能力由微信提供，旧明文要等迁移成功才清除。 |
 | R5 | 微信小程序导入数据残留剪贴板 | open | `wechat/miniprogram/pages/browser-sync/index.js` 在导入成功、取消或离页时尝试清空。`wechat/tests/phone-sync.test.js` 的「R5: iOS refusal to write empty text leaves an actionable message」确认微信拒绝空写入时，应用只能提示手动覆盖，原文仍会留在剪贴板。 |
@@ -28,7 +28,7 @@
 | core-B3 | 可读百分成绩未计入 GPA | fixed | `639f7ac`。`packages/core/test/grades/grades.test.ts` 的「core-B3：同一门课的百分成绩带空格、全角数字和分字都计入旧版 GPA」也覆盖越界拒绝。 |
 | core-B4 | 重复导出课表会生成新日历 UID | fixed | `90639f6`。`packages/core/test/timetable/schedule.test.ts` 的「REV3-10：改周次沿用课次 UID，导出的修改仍使用 v1 能读取的操作」。 |
 | core-B5 | 日历缺时区、文本转义与折行 | fixed | `90639f6`、`fef5f05`。`packages/core/test/ics/export.test.ts` 的 core-B4/B5/B6 和 F-5 用例覆盖时区定义、内容转义、控制字符和 UTF-8 字节折行。 |
-| core-B6 | 缺节次时间的课程在日历中静默消失 | open | 有时间的高节次已可导出。`packages/core/test/ics/export.test.ts` 的「R3-14：缺节次时间只跳过该课次」验证核心回调，CLI 也会报告。图形端「课表」和「更多」导出均未传 `onSkipped`。本次用同样参数导出有正常课程与无节次时间课程的合成课表，日历只含前者，后者仅在传入回调时报告。 |
+| core-B6 | 缺节次时间的课程在日历中静默消失 | fixed | `84fc8d5`。「课表」和「更多」导出都传入 `onSkipped`，导出后提示「N 节课没有上课时间，未写入日历」并列出课名。`packages/ui/test/e2e/r10-ui-real.test.mjs` 用真实核心导出含第 15–16 节无时间课程的课表并断言提示；核心回调仍由 `packages/core/test/ics/export.test.ts` 的 R3-14 覆盖。 |
 | core-B7 | GBK 错误页按 UTF-8 解码 | fixed | `packages/core/test/net/regressions.test.ts` 的「core-B7 decodes a GBK error page using the response charset」。 |
 | core-B8 | 教务成功 JSON 应避开登录页判定 | wontfix | v1 `jlu_toolkit/jwxt.py::_post_form` 已避免这个误判。Atlas 保留行为，`packages/core/test/net/flow.e2e.test.ts` 的 core-B8 用例覆盖无 Content-Type 且含认证字样的业务 JSON。 |
 | core-B9 | 不知当前学期仍发送空学期考试请求 | fixed | `packages/core/test/jwxt/replay.test.ts` 的「core-B9/B35：查询学期不可用时先保留缓存，有学期才发考试请求」。 |
@@ -134,9 +134,9 @@
 | plat-7.2.5 | 旧 Android 文档的 SDK 安装步骤与工作流不同 | n/a | Atlas 的 `.github/workflows/release.yml` 与 `.github/workflows/ci.yml` 都在本项目工作流安装所需 Android SDK，旧发布脚本未沿用。 |
 | plat-7.2.6 | 旧 Android 已下线“每次询问”的文档与选择器不同 | n/a | Atlas 的 `apps/android/app/src/main/java/io/github/sweetcornna/superjlu/SystemOperations.java` 将外链交给系统浏览器路径，旧 ask 设置未移植。 |
 | plat-7.2.7 | 旧浏览器设置卡的开关与文档不一致 | n/a | Atlas 的共享「更多」页不含旧浏览器偏好卡及其功能标志，见 `packages/ui/src/pages/more/index.tsx`。 |
-| plat-7.2.8 | README 小组件数量、今日组件字段与实现不符 | open | `docs/rewrite/bridge-android.md` 和 Atlas 清单均为三种，根 `README.md` 仍只列两种并承诺节次和剩余数。当前 `WidgetRenderer.java::row` 写课程名、时间与地点。 |
+| plat-7.2.8 | README 小组件数量、今日组件字段与实现不符 | fixed | `64b6a0b`。根 `README.md` 按 `WidgetRenderer.java` 写三种 Android 小组件及其实际字段（课程名、「月/日 时:分 · 地点」、下一节倒计时），删去节次和剩余节数的承诺，并补充 iOS、macOS、Windows、Linux 的对应入口。 |
 | plat-7.2.9 | 安装包缺可公开校验的哈希 | fixed | `scripts/release/release.test.mjs` 的「release assets have a checksum and a download row for each file」核对每包哈希，`.github/workflows/release.yml` 验证并发布汇总 `SHA256SUMS`。 |
-| plat-7.2.10 | 文档把密钥存放位置写成业务档案位置 | open | `docs/rewrite/bridge-android.md`、`docs/rewrite/bridge-windows.md` 已分别说明密钥与密文档案，根 `README.md` 仍有旧描述。 |
+| plat-7.2.10 | 文档把密钥存放位置写成业务档案位置 | fixed | `64b6a0b`。根 `README.md`「隐私与数据」按平台分列主密钥位置、加密档案位置和其他本机文件；`docs/privacy.md` 同步改正退出登录与卸载后的数据去向。 |
 | plat-7.2.11 | Python 3.9 支持声明与项目要求冲突 | n/a | Atlas 发行版的 CLI 和图形入口均无需 Python，旧 CI 单列 Python 3.10 与 3.13。见 `.github/workflows/ci.yml`。 |
 | plat-7.2.12 | 旧通知文档说未实现内置 WebVPN | n/a | Atlas 自带 WebVPN 登录和路由，旧 Python 隧道文档描述的是 v1。`packages/ui/test/e2e/login.test.mjs` 验证从直连切到 WebVPN，`docs/cli-atlas.md` 记录新 CLI 入口。 |
 | plat-7.2.13 | 旧 CLI 文档说 OA 本地 HTTP API 尚未实现 | n/a | Atlas 通知由核心 `notices` 接口提供，旧 `/api/oa/*` 路由不属于 Atlas。见 `packages/core/src/api.ts`。 |
@@ -147,7 +147,7 @@
 | plat-7.3.2 | Android 小组件没有校验快照版本 | fixed | `a15da0a`。`apps/android/app/src/test/java/io/github/sweetcornna/superjlu/WidgetSnapshotTest.java::rejectsUnknownVersionBeforeReplacingLastGoodData` 核对拒绝未知版本。`Widgets.java` 先解析再替换快照。 |
 | plat-7.3.3 | 正式本地 UI 端口与长效令牌暴露给同机应用 | n/a | 正式应用由各原生宿主提供资源和桥接，界面不依赖回环 HTTP 或 URL 令牌。Windows 有 `apps/windows/tests/no_listener.ps1` 核对。 |
 | plat-7.3.4 | Windows 旧 UI 令牌和明文文件依赖 chmod | n/a | 旧令牌文件未沿用，Windows 敏感档案经系统凭据保护与加密文件存储。见 `apps/windows/src/storage.cpp`。 |
-| plat-7.3.5 | 同一标签重复编译 Windows 发布产物 | open | `.github/workflows/ci.yml` 的 `push` 含标签，会调用 Windows 打包冒烟。`.github/workflows/release.yml` 在 `v*` 标签另行构建 Windows 发布包。 |
+| plat-7.3.5 | 同一标签重复编译 Windows 发布产物 | fixed | `ee9c032`。`.github/workflows/ci.yml` 的 `push` 只匹配分支（`branches: ['**']`），标签只触发 `release.yml`。 |
 | plat-7.3.6 | `superjlu` 命令与图形入口行为不同 | wontfix | macOS 保留 App 和独立 CLI，Windows、Linux 的无参数入口进图形应用。三端的 CLI 路径是明确的产品入口，见 `docs/cli-atlas.md` 与 `apps/apple/project.yml`。 |
 | plat-7.3.7 | 长期不开 App 时课表快照停止跟进教务 | open | `c5bd890` 和 `887f67f` 支持在后台按实际课次重绘已同步内容，已知覆盖期结束后会提示打开 App。Android `WidgetReceiver.java` 和 Apple `Widget.swift` 只读本地快照，无法靠小组件取得学校后来公布的调课或课表。 |
 | plat-7.3.8 | 空白格双击失效，空课表提示重复 | fixed | ui-B1、ui-B9 的界面回归均通过。该行是平台盘点的交叉引用。 |

@@ -505,11 +505,11 @@ function AboutPage(_: PageProps) {
   );
 }
 
-// ---------- 子页：隐私说明（内容取自 docs/privacy.md；其中"退出登录会删除全部本地数据"一句未在核心 logout 里核实，暂只写"删除保存的密码"） ----------
+// ---------- 子页：隐私说明（与 docs/privacy.md 一致；退出登录与卸载的说法按核心 logout 与各端 bridge 文档核实过） ----------
 function PrivacyPage(_: PageProps) {
   return (
     <div class="page more privacy">
-      <PageHeader title="隐私说明" subtitle="更新日期：2026-12-07" />
+      <PageHeader title="隐私说明" subtitle="更新日期：2026-12-08" />
       <p>SuperJLU Atlas 是吉林大学学生自发开发的开源工具，<strong>不是吉林大学官方应用</strong>，与吉林大学及其任何部门无隶属或合作关系。</p>
       <h2>我们收集什么</h2>
       <p>本应用<strong>不收集、不上传任何个人数据</strong>，没有自建服务器、没有统计分析、没有广告、没有第三方 SDK。</p>
@@ -522,7 +522,8 @@ function PrivacyPage(_: PageProps) {
       </ul>
       <h2>你的控制</h2>
       <ul>
-        <li>在「更多 → 账号」中可以随时退出登录并删除保存的密码；卸载应用会删除全部数据。</li>
+        <li>在「更多 → 账号」中可以随时退出登录，并可同时删除保存的密码；已同步的数据仍加密留在本机。</li>
+        <li>手机上卸载应用会删除应用数据；电脑上卸载不会删除用户目录里的数据，需要时按 README「隐私与数据」列出的位置手动删除。</li>
         <li>演示模式使用内置示例数据，不访问任何网络。</li>
       </ul>
       <h2>联系</h2>

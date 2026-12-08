@@ -1,5 +1,7 @@
 # SuperJLU 命令行与开发者文档
 
+> 本页是 v1（Python 版）的命令行文档，仅供旧版用户参考。Atlas 的命令行与 MCP 见 [cli-atlas.md](cli-atlas.md)，下载与使用见根目录 README。
+
 > 普通同学直接下载 App 就行，不需要看这里。本页面向想用命令行、MCP 或参与开发的同学。
 
 ## 命令行与 MCP 快速上手

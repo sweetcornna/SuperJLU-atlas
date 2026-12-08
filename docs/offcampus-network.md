@@ -1,5 +1,7 @@
 # 校外连接、WebVPN 与浏览器选择
 
+> 本页是 v1 时期对校外连接问题的分析记录。Atlas 的连接方式（直连 / WebVPN 自动判断与切换建议）见 App「更多 → 网络」和 [docs/rewrite/network-policy.md](rewrite/network-policy.md)。
+
 ## 复现与判断
 
 用户反馈：手机家庭 Wi-Fi、移动流量，以及电脑连接手机热点时，课表、成绩、学业均无法同步；重新登录在 CAS 入口出现 `SSL: UNEXPECTED_EOF_WHILE_READING`。设置中的旧登录标记并不能证明当前网络可达。在外部浏览器登录 WebVPN 后，原程序同步仍未恢复。

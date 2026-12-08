@@ -84,11 +84,9 @@ superjlu route webvpn
 - 首次迁移会保留旧离线资料和可读的已保存凭据。旧会话和资料的账号归属需要确认，请重新登录。未确认归属的离线资料留在未登录的视图。
 - MCP 默认读取 App 数据。宿主接入核心的 `CoreOptions.mcpFiles` 后，`JLU_SCHEDULE_CSV`、`JLU_GRADES_CSV`、`JLU_EXAMS_CSV` 可分别覆盖该进程的数据源。现有原生宿主仍使用 App 数据。
 
-## 配置 Claude Desktop 与 Cursor
+## 配置 MCP 客户端
 
-Claude Desktop 在设置的开发者页打开配置文件。也可以编辑 macOS 的 `~/Library/Application Support/Claude/claude_desktop_config.json` 或 Windows 的 `%APPDATA%\Claude\claude_desktop_config.json`。保存后完全退出并重开 Claude Desktop。[MCP 本地服务配置指南](https://modelcontextprotocol.io/docs/develop/connect-local-servers)
-
-Cursor 可将相同的 `mcpServers` 配置放到项目的 `.cursor/mcp.json`，也可放到 `~/.cursor/mcp.json` 供本机各项目使用。保存后在客户端的 MCP 设置确认 `superjlu` 已连接。[Cursor MCP 配置文档](https://cursor.com/docs/mcp)
+在支持本地（stdio）MCP 服务的客户端里，把下面的 `superjlu` 条目加入它配置文件中的 `mcpServers`；配置文件的位置见各客户端文档。保存后重启客户端，在它的 MCP 设置里确认 `superjlu` 已连接。[MCP 本地服务配置指南](https://modelcontextprotocol.io/docs/develop/connect-local-servers)
 
 下面以 macOS 为例。Windows 将 `command` 换成例如 `"C:\\Tools\\SuperJLU\\superjlu.exe"`，Linux 换成 `"/usr/bin/superjlu"`。如果已有其他服务，将 `superjlu` 条目加进现有的 `mcpServers`。
 
