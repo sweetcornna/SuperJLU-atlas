@@ -194,6 +194,22 @@ with (output / 'app.log').open('w') as log, (output / 'mock.log').open('w') as f
                         str(Path(__file__).with_name('no-default-keyring.py')),
                         exe, config.parent / 'startup-keyring'], check=True)
         print('L11 · startup keyring error clears the native cover')
+        for permission in ('no', 'unknown', 'yes', 'rejected'):
+            (output / 'portal-case').write_text(permission)
+            portal_log = output / f'portal-{permission}.log'
+            with portal_log.open('w') as stream:
+                app = subprocess.Popen([exe, '--testpage'], env={**os.environ,
+                    'XDG_CONFIG_HOME': str(config.parent / f'portal-{permission}'),
+                    'FLATPAK_ID': 'io.github.sweetcornna.SuperJLU'}, stdout=stream, stderr=stream)
+                try:
+                    line = until(lambda: next((line for line in portal_log.read_text().splitlines()
+                        if line.startswith('R5L-9 ')), None), f'portal {permission}')
+                    assert line.endswith('✓'), line
+                finally:
+                    app.terminate()
+                    app.wait(timeout=10)
+        (output / 'portal-case').unlink()
+        print('R5L-9 · portal denied, unknown, granted and delivery rejection')
         for reason in ('corrupt', 'key-missing'):
             test_config = config.parent / reason
             env = {**os.environ, 'XDG_CONFIG_HOME': str(test_config)}

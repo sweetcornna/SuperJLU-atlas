@@ -53,6 +53,19 @@ const snapshot = { v: 2, generatedAt: new Date().toISOString(), timezone: 'Asia/
   sessions: [{ start: new Date(Date.now() + 60_000).toISOString(), end: new Date(Date.now() + 120_000).toISOString(), title: '示例课表', place: '教室',
     periods: [1, 2], color: '#ab5e46', week: 1 }], exams: [], theme: { light: {}, dark: {} }, strings: {} };
 
+const portalCase = atob((await request('/portal-case')).body);
+if (portalCase) {
+  await test('R5L-9 · portal permission and delivery', async () => {
+    equal(await host.notify.permission(true), { no: 'denied', unknown: 'default', yes: 'granted', rejected: 'default' }[portalCase]);
+    const show = host.notify.show({ id: 'portal-test', title: '测试门户通知', body: '' });
+    if (portalCase === 'no' || portalCase === 'rejected') {
+      await rejects(show, 'denied');
+      equal(await host.notify.permission(false), 'denied');
+    } else await show;
+  });
+  await webkit.messageHandlers.superjlu.postMessage({ id: 0, op: 'test.report',
+    args: ['R5L-9 ' + results.textContent] });
+}
 await test('L8 · first info waits for desktop capability probes', async () => {
   equal(config.platform, 'linux');
   equal(config.debug, true);
