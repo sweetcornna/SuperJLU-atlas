@@ -24,6 +24,8 @@ export interface MockHost extends HostBridge {
   emit(e: HostEvent): void;
   backHandled: boolean[];
   lastWidget: unknown;
+  /** e2e：改写之后 info() 返回的字段（模拟宿主能力迟到、系统字号变化等），配合 emit({type:'resume'}) 使用 */
+  setInfo(patch: Partial<AppInfo> & { textScale?: number }): void;
 }
 
 /** prefs 写穿到 sessionStorage：同一浏览器标签页刷新后保留（模拟宿主的持久偏好；新上下文/新标签页从空开始）。 */
@@ -54,6 +56,9 @@ export function createMockHost(params: URLSearchParams = new URLSearchParams(loc
   const reset = (globalThis as { __SJ_FAKE__?: { storageReset?: 'key-missing' | 'corrupt' } }).__SJ_FAKE__?.storageReset;
   const untilReady: HostEvent[] = reset ? [{ type: 'storageReset', reason: reset }] : [];
   const calls: MockHost['calls'] = [];
+  let infoPatch: Partial<AppInfo> & { textScale?: number } = {};
+  // ?textScale=2：模拟宿主下发的系统字号倍率（契约变更请求 AppInfo.textScale，v1.4 提议；见 app/textScale.ts）
+  const textScale = params.has('textScale') ? Number(params.get('textScale')) : undefined;
   const rec = (op: string, ...args: unknown[]) => { calls.push({ op, args, at: performance.now() }); };
   const clone = <T>(v: T): T => (v === undefined ? v : JSON.parse(JSON.stringify(v)));
   const NAME = /^[a-z0-9_-]{1,64}$/;
@@ -65,8 +70,9 @@ export function createMockHost(params: URLSearchParams = new URLSearchParams(loc
       rec('info');
       return { platform, osVersion: 'mock', appVersion: __SJ_VERSION__, build: 'dev', locale: 'zh-CN', colorScheme: scheme,
         reduceMotion: params.get('reduceMotion') === '1' || (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches),
-        safeArea, capabilities: caps, debug: true };
+        safeArea, capabilities: caps, debug: true, ...(textScale !== undefined ? { textScale } : {}), ...infoPatch };
     },
+    setInfo(patch) { infoPatch = { ...infoPatch, ...patch }; },
     http: { async request(req) { rec('http.request', req.url); throw new HostCallError('denied', '开发宿主不联网（mock）'); } },
     store: {
       async get(n) { rec('store.get', n); checkName(n); return store.has(n) ? clone(store.get(n)) : null; },

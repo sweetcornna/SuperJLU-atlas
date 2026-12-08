@@ -6,6 +6,7 @@ import { isMobile } from '../app/context.ts';
 import type { IconName } from '../tokens.ts';
 import { Icon } from './Icon.tsx';
 import { Button, IconButton } from './Button.tsx';
+import { ErrorBoundary } from './ErrorBoundary.tsx';
 
 const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
 
@@ -22,8 +23,9 @@ export async function confirmDialog(o: { title: string; message?: ComponentChild
       <>
         {o.message && <p class="dialog-msg t-callout">{o.message}</p>}
         <div class="dialog-actions">
-          <Button variant="secondary" onClick={() => close(false)}>{o.cancel ?? '取消'}</Button>
-          <Button variant={o.danger ? 'danger' : 'primary'} autoFocus onClick={() => close(true)}>{o.confirm ?? '确定'}</Button>
+          {/* UI4-P3-1：危险操作默认聚焦「取消」，连按 Enter 不会误删；其余确认框聚焦主按钮 */}
+          <Button variant="secondary" autoFocus={!!o.danger} onClick={() => close(false)}>{o.cancel ?? '取消'}</Button>
+          <Button variant={o.danger ? 'danger' : 'primary'} autoFocus={!o.danger} onClick={() => close(true)}>{o.confirm ?? '确定'}</Button>
         </div>
       </>
     ),
@@ -111,11 +113,14 @@ function Layer({ o, top }: { o: OverlayItem; top: boolean }) {
         {o.title && (o.kind === 'sheet'
           ? <header class="sheet-head" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}><h2 id={titleId} class="t-title2">{o.title}</h2>{o.dismissible && <IconButton icon="close" label="关闭" onClick={() => close()} />}</header>
           : <h2 id={titleId} class="dialog-title t-title3">{o.title}</h2>)}
-        <div class={o.kind === 'sheet' ? 'sheet-body' : o.kind === 'dialog' ? 'dialog-body' : ''}>{o.render(close)}</div>
+        <div class={o.kind === 'sheet' ? 'sheet-body' : o.kind === 'dialog' ? 'dialog-body' : ''}><ErrorBoundary compact where="这个窗口" {...(o.dismissible ? { exit: { label: '关闭', run: () => close() } } : {})}><OverlayBody o={o} close={close} /></ErrorBoundary></div>
       </div>
     </div>
   );
 }
+
+/** 浮层内容单独成一个组件：render() 里抛的异常才会落在上面的错误边界里（而不是 Layer 自己）。 */
+function OverlayBody({ o, close }: { o: OverlayItem; close(v?: unknown): void }) { return <>{o.render(close)}</>; }
 
 export function OverlayHost() {
   const list = overlays.value;

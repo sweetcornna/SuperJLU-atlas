@@ -5,6 +5,9 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { CampusLink, Prefs } from '../../types.ts';
 import { state, ctx, navMode, info, hasCap, today } from '../../app/context.ts';
 import { goTab, push, intent } from '../../app/nav.ts';
+import { lookupRoute } from '../../app/router.ts';
+import { textSize, setTextSize } from '../../app/fontScale.ts';
+import { TEXT_SIZES } from '../../app/textScale.ts';
 import { toast } from '../../app/toast.ts';
 import type { PageProps } from '../../app/tabs.tsx';
 import { PageHeader, ListGroup, ListRow, Segmented, Switch, Card, BrandMark, Button, Banner, Badge, EmptyState, Skeleton, Spinner, Icon, openSheet, openMenu } from '../../components/index.ts';
@@ -289,7 +292,7 @@ function MorePage(_: PageProps) {
     if (!pending || pending.tab !== 'more') return;
     intent.value = null;
     const name = pending.path[0];
-    if (name && name in routes) push({ name });
+    if (name && lookupRoute(routes, name)) push({ name }); // UI4-P2-3：不用 `in`（会命中 __proto__ / toString 等原型成员）；不认识的名字停在首页
   }, [pending]);
   const mobile = navMode.value === 'tabs';
   const guide = widgetGuide(i.platform, i.capabilities);
@@ -327,10 +330,13 @@ function MorePage(_: PageProps) {
           : guide && <ListRow icon="schedule" title={i.platform === 'windows' || i.platform === 'linux' ? '托盘与常驻入口' : '小组件'} subtitle={guide.title} chevron onClick={() => push({ name: 'widgets' })} />}
         {!hasCap('schedule-notifications') && !guide && !androidSettings && <div class="row-pad note">这个平台暂不支持上课提醒和小组件。</div>}
       </ListGroup>
-      <ListGroup header="外观" footer="跟随系统时，会随系统的浅色/深色自动切换。">
+      <ListGroup header="外观" footer="跟随系统时，会随系统的浅色/深色自动切换。字号在系统字号设置的基础上再放大或缩小，只影响 SuperJLU。">
         <div class="row row-pad">
           <Segmented label="外观" value={st.prefs.theme} onChange={v => void setPref('theme', v)}
             options={[{ value: 'system', label: '跟随系统', icon: 'monitor' }, { value: 'light', label: '浅色', icon: 'sun' }, { value: 'dark', label: '深色', icon: 'moon' }]} />
+        </div>
+        <div class="row row-pad">
+          <Segmented label="字号" value={textSize.value} onChange={setTextSize} options={TEXT_SIZES.map(s => ({ value: s.id, label: s.label }))} />
         </div>
       </ListGroup>
       <ListGroup header="数据与备份" footer={<>

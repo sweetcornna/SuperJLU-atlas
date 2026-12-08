@@ -8,5 +8,6 @@ export { OverlayHost, openSheet, confirmDialog, openMenu, type MenuItem } from '
 export { ToastHost } from './Toast.tsx';
 export { TabBar, Sidebar, type NavItem } from './Nav.tsx';
 export { PageHeader } from './PageHeader.tsx';
+export { ErrorBoundary } from './ErrorBoundary.tsx';
 // SafeHtml 只在懒加载页面（通知详情）用：请直接 import from './SafeHtml.tsx'。经这里再导出会被 esbuild 放进首屏共享块（约 +2 KB brotli）。
 export type { SafeHtmlProps } from './SafeHtml.tsx';

@@ -85,7 +85,7 @@ export const DROP_TAGS = ['script', 'style', 'link', 'meta', 'base', 'iframe', '
 /** 注入 iframe 的排版样式（颜色取父页 token 的当前值）。 */
 export function frameCss(v: Record<string, string>): string {
   return `:root{color-scheme:${v.scheme};--ink:${v.ink};--ink2:${v.ink2};--line:${v.line};--accent:${v.accent};--surface:${v.surface}}
-html{background:transparent}body{margin:0;color:var(--ink);font:15px/1.7 ${v.font};word-break:break-word;overflow-wrap:anywhere}
+html{background:transparent;overflow-y:hidden}body{display:flow-root;margin:0;color:var(--ink);font:${v.size ?? '15px'}/1.7 ${v.font};word-break:break-word;overflow-wrap:anywhere}
 h1,h2,h3,h4{font-family:${v.serif};font-weight:500;line-height:1.35;margin:1.2em 0 .5em}h1{font-size:1.4em}h2{font-size:1.25em}h3{font-size:1.1em}
 p,ul,ol,table,blockquote{margin:0 0 .9em}ul,ol{padding-left:1.4em}a{color:inherit}a[data-href]{color:var(--accent);text-decoration:underline;text-underline-offset:2px;cursor:pointer}
 img{max-width:100%;height:auto;border-radius:8px;display:block;margin:.6em 0}img[data-missing]{display:none}

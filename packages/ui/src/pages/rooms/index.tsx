@@ -31,6 +31,8 @@ const busy = signal(false);
 const result = signal<{ rooms: Room[]; form: Form } | null>(null);
 const queryErr = signal<Friendly | null>(null);
 const sortBy = signal<RoomSort>('building');
+/** 用户是否手动改过节次（UI4-P2-2）：没改过时，节次随当前时刻滚动到「下一节」；改过就不再覆盖。 */
+let periodsTouched = false;
 /** 最近查到的教室（id → Room），给全天视图取名称（RoomDay 只有 roomId）。 */
 const known = new Map<string, Room>();
 let seq = 0;
@@ -66,6 +68,7 @@ async function initForm() {
 function update(p: Partial<Form>) {
   const f = form.value;
   if (!f) return;
+  if ('periods' in p) periodsTouched = true;
   const next = { ...f, ...p };
   form.value = next;
   if ('campusId' in p || 'buildingIds' in p || 'minSeats' in p || 'excludeSpecial' in p) {
@@ -74,9 +77,29 @@ function update(p: Partial<Form>) {
   }
 }
 
+/**
+ * UI4-P2-2：表单的日期/默认节次不能只在第一次进页时定下来——桌面托盘常驻时窗口一开好几天。
+ * 跨过午夜：早于今天的日期跟到今天；没手动改过节次且查的是今天：按当前时刻重算默认节次。
+ */
+export function rollForm(day: string, nowMin: number) {
+  const f = form.value;
+  if (!f) return;
+  const patch: Partial<Form> = {};
+  if (f.date < day) patch.date = day;
+  if (!periodsTouched && (patch.date ?? f.date) === day) {
+    const p = defaultPeriods(state.value.periods, nowMin, true);
+    if (p.join() !== f.periods.join()) patch.periods = p;
+  }
+  if (Object.keys(patch).length) form.value = { ...f, ...patch };
+}
+
 export async function searchRooms() {
   const f = form.value, st = state.value;
   if (!f || busy.value || st.demo || !st.account) return;
+  // 表单 noValidate：日期合法性在这里用中文提示（浏览器原生气泡的文案跟系统语言走、样式不受控，隐藏标签的日期框也说不清原因）
+  const day = today.value;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date) || f.date < day) { update({ date: day }); toast('只能查询今天及以后的空教室，已改为今天'); return; }
+  if (f.date > addDays(day, 180)) { toast('只能查询半年以内的空教室'); return; }
   if (!f.periods.length) { toast('请至少选择一节'); return; }
   if (!f.campusId) { toast('请选择校区'); return; }
   const id = ++seq;
@@ -154,7 +177,7 @@ function QueryForm({ f, m }: { f: Form; m: RoomMeta }) {
   const selB = new Set(f.buildingIds);
   const dates = [0, 1, 2].map(i => addDays(day, i));
   return (
-    <form class="rooms-form" onSubmit={e => { e.preventDefault(); void searchRooms(); }} aria-label="空教室查询条件">
+    <form class="rooms-form" noValidate onSubmit={e => { e.preventDefault(); void searchRooms(); }} aria-label="空教室查询条件">
       <fieldset>
         <legend><span>日期</span><span class="note">{dateText(f.date, day)}</span></legend>
         <div class="rooms-date">
@@ -276,6 +299,10 @@ function RoomsPage({ active }: PageProps) {
   const st = state.value;
   const canQuery = !!st.account && !st.demo;
   useEffect(() => { void initForm(); }, []);
+  // UI4-P2-2：日期翻过午夜、或「下一节」变了（没手动选过节次时）→ 表单跟着走
+  const day = today.value, nowMin = shMinutes(clock.value);
+  const nextKey = defaultPeriods(st.periods, nowMin, true).join();
+  useEffect(() => { rollForm(day, nowMin); }, [day, nextKey, !!form.value]);
   useEffect(() => { if (canQuery && !meta.value && !metaErr.value) void loadMeta(); }, [canQuery]);
   // 深链：superjlu://rooms/day/<buildingId>?d=YYYY-MM-DD
   const pending = intent.value;
@@ -283,7 +310,8 @@ function RoomsPage({ active }: PageProps) {
     if (!pending || pending.tab !== 'rooms') return;
     intent.value = null;
     const [name, b] = pending.path;
-    if (name === 'day' && b) push({ name: 'day', params: { b, d: pending.query?.d ?? today.value } });
+    const d = pending.query?.d;
+    if (name === 'day' && b) push({ name: 'day', params: { b, d: d && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : today.value } });
   }, [pending]);
   // 桌面键盘：Ctrl/⌘+Enter 查询
   useEffect(() => registerKeys('rooms', e => {

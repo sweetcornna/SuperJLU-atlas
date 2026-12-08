@@ -15,8 +15,10 @@ import { startKeys, runCommand } from './app/keys.ts';
 import { back, nav, openDeepLink, currentHash, goTab } from './app/nav.ts';
 import { closeTop } from './app/overlay.ts';
 import { Shell } from './app/Shell.tsx';
-import { showBootError, type BootPhase } from './app/bootError.ts';
+import { ErrorBoundary } from './components/ErrorBoundary.tsx';
+import type { BootPhase } from './app/bootError.ts';
 import { noticeStorageReset } from './app/storageReset.ts';
+import { loadTextSize, startTextScale } from './app/fontScale.ts';
 
 const root = document.documentElement;
 
@@ -37,9 +39,24 @@ function onHostEvent(host: HostBridge, e: HostEvent, tick: () => void) {
     case 'deepLink': openDeepLink(e.url); break;
     case 'command': void runCommand(e.name); break;
     case 'colorScheme': systemScheme.value = e.value; break;
-    case 'resume': tick(); break;
+    case 'resume': tick(); void refreshInfo(host); break;
     default: break;
   }
+}
+
+/**
+ * 回到前台时重读 host.info()（FE2 遗留）：Linux 外壳的托盘/通知守护进程可能晚于界面就绪才探测到，能力在 resume 之后才齐；
+ * 系统字号、减少动态效果、安全区也可能在后台时被改。只在有变化时更新；读失败就沿用旧值（不影响使用）。
+ */
+async function refreshInfo(host: HostBridge) {
+  let next: AppInfo;
+  try { next = await host.info(); } catch { return; }
+  if (!next || typeof next !== 'object' || !Array.isArray(next.capabilities)) return;
+  const cur = info.value;
+  const key = (i: AppInfo) => JSON.stringify([i.capabilities, i.reduceMotion, i.safeArea, (i as { textScale?: unknown }).textScale]);
+  if (key(cur) === key(next)) return;
+  info.value = { ...cur, ...next, platform: cur.platform };
+  applyPlatform(info.value);
 }
 
 // 启动进度：失败时错误页据此说明原因，并决定能否通知宿主（ui.failed）与提供「重置本地数据」
@@ -55,6 +72,9 @@ async function boot() {
   bootInfo = i;
   info.value = i;
   applyPlatform(i);
+  // 字号档位与核心并行读取，首帧前生效（UI4-P2-5）
+  const textSizeLoaded = loadTextSize(host);
+  startTextScale();
   // 只有 mock 宿主（浏览器开发/测试）才传这些；seed/latency 是 FakeApp 专有，真实核心只认 now（多余字段被忽略）。
   // __SJ_MOCK__：packages/ui 自己的构建（npm run build/test/perf/smoke）为 true；平台发布构建（options() 默认）为 false，整段被剔除。
   let opts: { now?: () => Date; seed?: FakeSeed; latency?: number } = {};
@@ -70,7 +90,7 @@ async function boot() {
   const { createSuperJLU } = await corePromise;
   phase = 'init';
   const app = createSuperJLU(host, opts);
-  await app.init();
+  await Promise.all([app.init(), textSizeLoaded]);
   phase = 'render';
   bindApp(host, app);
   // 契约 v1.3：宿主重置了无法解密的本机数据 → 核心置 AppState.storageReset（持久，等确认）→ 一次性提示，看过后 dismissStorageReset
@@ -99,7 +119,8 @@ async function boot() {
   }
 
   const el = document.getElementById('app')!;
-  render(<Shell />, el);
+  // 根部兜底（UI4-P2-3）：各页/子页/浮层各有自己的错误边界；这里只接外壳本身的渲染异常，给一个能重新载入的卡片而不是白屏
+  render(<ErrorBoundary where="SuperJLU 界面" exit={{ label: '重新载入', run: () => location.reload() }}><Shell /></ErrorBoundary>, el);
   requestAnimationFrame(() => requestAnimationFrame(() => {
     root.dataset.ready = '1'; // bench 约定：首屏就绪 data-ready="1"（document.documentElement.dataset.ready === '1'）
     host.ui.ready().catch(() => {});
@@ -109,6 +130,11 @@ async function boot() {
 
 boot().catch(err => {
   console.error(err);
-  // 错误页带重新启动 / 导出诊断 / 重置本地数据（二次确认），画完后通知宿主 ui.failed 撤下启动遮罩
-  showBootError({ phase, err, host: bootHost, info: bootInfo });
+  // 错误页带重新启动 / 导出诊断 / 重置本地数据（二次确认），画完后通知宿主 ui.failed 撤下启动遮罩。
+  // 只有失败时才需要，按需加载（不进首屏）；连它也加载不了（资源整体损坏）时，退回一行纯文本并照样通知宿主。
+  import('./app/bootError.ts').then(m => m.showBootError({ phase, err, host: bootHost, info: bootInfo }), () => {
+    const app = document.getElementById('app');
+    if (app && !root.dataset.failed) { root.dataset.failed = phase; app.textContent = 'SuperJLU 没能启动：应用组件没有加载成功。请完全退出后重新打开；如果一直失败，请更新或重新安装 SuperJLU。'; }
+    bootHost?.ui.failed?.(phase).catch(() => {});
+  });
 });

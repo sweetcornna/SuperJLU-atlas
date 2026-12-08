@@ -1,7 +1,7 @@
 // 设计令牌测试：node --test test/
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -141,4 +141,106 @@ test('Android 资源是合法 XML，浅/深色名字一一对应', () => {
   assert.deepEqual(names(day), names(night));
   assert.ok(names(day).includes('sj_c11_bar'));
   if (has('xmllint')) execFileSync('xmllint', ['--noout', join(GEN, 'android/values/sj_colors.xml'), join(GEN, 'android/values-night/sj_colors.xml'), join(GEN, 'android/values/sj_dimens.xml')]);
+});
+
+
+// ---------- UI4-P3-2：页面 CSS 叠加 opacity 之后的真实对比度 ----------
+// 令牌对比度测试只看 tokens.json 里的颜色对；页面 CSS 里给文字再加 opacity 会把字色往底色拉，实际对比度掉到 4.5 以下也查不出来。
+// 这里读 packages/ui 的页面 CSS：(1) 每条带 opacity（0 < x < 1）的规则要么是豁免场景（disabled、关闭动画、遮罩），要么登记在
+// TEXT_RULES 里；(2) TEXT_RULES 按 CSS 里实际写的 opacity 把字色合成到底色上重算，12 门课程色 × 浅/深 都 ≥ 4.5。
+const UI_SRC = join(ROOT, '../ui/src');
+/** 极简 CSS 规则抽取：去注释，跳过 @keyframes，展开 @media / @supports；返回 [{ file, sels: string[], body }]。 */
+export function cssRules(css, file = '') {
+  css = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const out = [];
+  const walk = (s) => {
+    let i = 0;
+    while (i < s.length) {
+      const open = s.indexOf('{', i);
+      if (open < 0) break;
+      const prelude = s.slice(i, open).trim();
+      let depth = 1, j = open + 1;
+      for (; j < s.length && depth; j++) { if (s[j] === '{') depth++; else if (s[j] === '}') depth--; }
+      const body = s.slice(open + 1, j - 1);
+      if (/^@(media|supports|layer|container)\b/.test(prelude)) walk(body);
+      else if (!prelude.startsWith('@')) out.push({ file, sels: prelude.split(',').map(x => x.trim().replace(/\s+/g, ' ')), body });
+      i = j;
+    }
+  };
+  walk(css);
+  return out;
+}
+const uiCss = () => readdirSync(UI_SRC, { recursive: true }).map(String).filter(f => f.endsWith('.css')).flatMap(f => cssRules(readFileSync(join(UI_SRC, f), 'utf8'), f));
+const opacityOf = body => { const m = /(?:^|;)\s*opacity\s*:\s*([\d.]+)\s*(?:!important)?\s*(?:;|$)/.exec(body); return m ? +m[1] : null; };
+// 豁免：禁用态（WCAG 1.4.3 不要求）、关闭/离场动画、遮罩、悬停前完全隐藏（opacity 0）
+const EXEMPT = /:disabled|aria-disabled|\.closing|\.leaving|scrim/;
+
+const pal = mode => tokens.course[mode].map((k, i) => ({ name: 'c' + i, fg: k.ink, bg: k.bg }));
+const tok = (mode, fg, bg) => ({ name: fg + '/' + bg, fg: tokens.color[mode][fg], bg: tokens.color[mode][bg] });
+const cancelled = mode => [tok(mode, 'cancelledInk', 'cancelledBg')];
+/** 页面里的文字规则 → 它可能出现在哪些前景/背景组合上。base：同一元素的另一条规则（不声明 opacity 时沿用它的值）。 */
+const TEXT_RULES = [
+  { file: 'pages/schedule/schedule.css', sel: '.c-name', pairs: m => [...pal(m), ...cancelled(m)] },
+  { file: 'pages/schedule/schedule.css', sel: '.c-place', pairs: m => [...pal(m), ...cancelled(m)] },
+  { file: 'pages/schedule/schedule.css', sel: '.c-time', pairs: m => [...pal(m), ...cancelled(m)] },
+  { file: 'pages/schedule/schedule.css', sel: '.cd-rows dt', pairs: pal },
+  { file: 'pages/schedule/schedule.css', sel: '.cd-rows .ink2', pairs: pal },
+  { file: 'pages/rooms/rooms.css', sel: '.pcell small', pairs: m => [tok(m, 'ink3', 'surfaceRaised')] },
+  { file: 'pages/rooms/rooms.css', sel: '.pcell[aria-pressed=true] small', base: '.pcell small', pairs: m => [tok(m, 'onAccent', 'accentFill')] },
+  { file: 'pages/login/shared.css', sel: '.chip .chip-count', pairs: m => [tok(m, 'ink2', 'surfaceRaised'), tok(m, 'accent', 'accentSoft')] },
+];
+
+test('UI4-P3-2 页面 CSS：带 opacity 的规则要么豁免，要么登记为文字规则并重算对比度', () => {
+  const all = uiCss();
+  assert.ok(all.length > 300, 'CSS 规则抽取失败：' + all.length);
+  const known = new Set(TEXT_RULES.map(r => r.file + '|' + r.sel));
+  const stray = [];
+  for (const r of all) {
+    const op = opacityOf(r.body);
+    if (op === null || op === 0 || op >= 1) continue;
+    for (const s of r.sels) if (!EXEMPT.test(s) && !known.has(r.file + '|' + s)) stray.push(r.file + ' ' + s + ' opacity:' + op);
+  }
+  assert.deepEqual(stray, [], '给文字加 opacity 前先登记到 TEXT_RULES（或改用不透明的颜色令牌）');
+  for (const t of TEXT_RULES) assert.ok(all.some(r => r.file === t.file && r.sels.includes(t.sel)), 'TEXT_RULES 过时：' + t.file + ' ' + t.sel);
+});
+
+for (const mode of ['light', 'dark']) {
+  test(`UI4-P3-2 ${mode}：课表 / 课程详情 / 空教室 / 胶囊文字叠加页面 opacity 后对比度 ≥ 4.5（12 门课程色、停课态）`, () => {
+    const all = uiCss();
+    const declared = (file, sel) => { let v = null; for (const r of all) if (r.file === file && r.sels.includes(sel)) { const o = opacityOf(r.body); if (o !== null) v = o; } return v; };
+    const fails = [];
+    for (const t of TEXT_RULES) {
+      const op = declared(t.file, t.sel) ?? (t.base ? declared(t.file, t.base) : null) ?? 1;
+      for (const p of t.pairs(mode)) {
+        const fg = p.fg.slice(0, 7) + Math.round(op * 255).toString(16).padStart(2, '0').toUpperCase();
+        const r = contrast(over(fg, p.bg), p.bg);
+        if (r < 4.5) fails.push(`${t.sel} ${p.name} opacity ${op} → ${r.toFixed(2)}`);
+      }
+    }
+    assert.deepEqual(fails, []);
+  });
+}
+
+// ---------- UI4-P2-5：字号与行高用 rem（根字号 = 应用内字号档位 × 宿主系统倍率） ----------
+test('UI4-P2-5 tokens.css：--fs-* / --lh-* 与课表格子尺寸用 rem，跟根字号缩放', () => {
+  const css = readFileSync(join(GEN, 'tokens.css'), 'utf8');
+  const vars = [...css.matchAll(/--(fs|lh)-[a-z0-9-]+:([^;}]+)/g)];
+  assert.ok(vars.length >= 36, '字阶变量数量不对：' + vars.length);
+  for (const [, , v] of vars) assert.match(v, /^[\d.]+rem$/, v);
+  for (const k of ['grid-row', 'grid-row-compact', 'grid-header', 'grid-period-col']) assert.match(css, new RegExp('--l-' + k + ':[\\d.]+rem'), k);
+  // 1rem = 16px 时与 tokens.json 的 px 值一致（原生端的 Swift / Android / C 常量仍用 px）
+  const body = /--fs-body:([\d.]+)rem/.exec(css);
+  assert.equal(+body[1] * 16, tokens.type.mobile.body[0]);
+});
+
+test('UI4-P2-5 页面 CSS 不再写死 px 字号 / 行高（输入框用 max(16px, 1rem) 防 iOS 聚焦放大）', () => {
+  const bad = [];
+  for (const r of uiCss()) {
+    for (const m of r.body.matchAll(/(?:^|;)\s*(font-size|line-height|font)\s*:([^;]+)/g)) {
+      const [, prop, val] = m;
+      const px = prop === 'font' ? /(?:^|\s)([\d.]+)px(?:\/|\s)/.exec(val) : /^\s*([\d.]+)px\s*$/.exec(val);
+      if (px) bad.push(r.file + ' ' + r.sels.join(',') + ' ' + prop + ':' + val.trim());
+    }
+  }
+  assert.deepEqual(bad, []);
 });

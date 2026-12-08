@@ -1,4 +1,4 @@
-import { useRef } from 'preact/hooks';
+import { useId, useRef } from 'preact/hooks';
 import type { IconName } from '../tokens.ts';
 import { Icon } from './Icon.tsx';
 
@@ -43,7 +43,9 @@ export interface TextFieldProps {
 }
 /** 输入框：标签在上、说明/错误在下；错误时 aria-invalid 并关联说明。 */
 export function TextField({ label, value, onInput, hint, error, id, hideLabel, class: cls, type = 'text', required, name, autoFocus, maxLength, placeholder, autoComplete, inputMode, min, max, disabled }: TextFieldProps) {
-  const fid = id ?? 'f-' + label;
+  // UI4-P3-3：不再用 label 拼 id（label 带空格时 aria-describedby 的 IDREF 列表会被拆开，读屏关联不上错误说明）
+  const auto = useId();
+  const fid = id ?? 'f' + auto.replace(/[^a-zA-Z0-9_-]/g, '');
   const desc = error ? fid + '-err' : hint ? fid + '-hint' : undefined;
   return (
     <label class={'field' + (error ? ' field-error' : '') + (cls ? ' ' + cls : '')} for={fid}>

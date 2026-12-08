@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { readFileSync, readdirSync } from 'node:fs';
 import { build } from 'esbuild';
 import { serve } from './serve.mjs';
-import { UI, DIST, options } from './build.mjs';
+import { UI, DIST, BUDGET, options } from './build.mjs';
 
 const size = JSON.parse(readFileSync(join(UI, 'dist/size.json'), 'utf8'));
 if (size.coreKind !== 'real') { console.error('dist 不是用 --core=real 构建的'); process.exit(1); }
@@ -50,7 +50,12 @@ for (const [type, bname] of [[chromium, 'chromium'], [webkit, 'webkit']]) {
     }
     const broken = await page.evaluate(() => [...document.querySelectorAll('.tabview')].filter(t => t.querySelector('.banner:not(.banner-warn):not(.banner-info):not(.banner-offline)')).map(t => t.dataset.tab));
     await page.getByRole('button', { name: '先看看演示' }).click();
-    await page.waitForFunction(() => document.querySelectorAll('.course').length > 0, null, { timeout: 5000 }).catch(() => {});
+    // UI4-P3-11：课块是渐进画出来的（WebKit 第 0 秒 11 个、1.5 秒后 13 个），只等"> 0"会在没画完时计数。等数量连续 800ms 不变再数。
+    await page.waitForFunction(() => {
+      const n = document.querySelectorAll('.course').length, t = performance.now(), w = window;
+      if (n !== w.__smokeN) { w.__smokeN = n; w.__smokeT = t; return false; }
+      return n > 0 && t - w.__smokeT >= 800;
+    }, null, { timeout: 8000, polling: 100 }).catch(() => {});
     const demo = await page.evaluate(() => ({ courses: document.querySelectorAll('.course').length, colors: new Set([...document.querySelectorAll('.course')].map(e => e.dataset.c)).size, http: window.__mockHost.calls.filter(c => c.op === 'http.request').length, csp: window.__csp ?? [] }));
     const row = { tag, bootHttp: boot.http, empty: boot.empty, brokenTabs: broken, demoCourses: demo.courses, demoColors: demo.colors, httpAfterDemo: demo.http, csp: demo.csp.length, errors: errs.length, external: ext.length };
     rows.push(row);
@@ -68,6 +73,15 @@ for (const [type, bname] of [[chromium, 'chromium'], [webkit, 'webkit']]) {
   await browser.close();
 }
 await srv.close();
+// 同一外壳下两种内核画出的演示课块数必须一致（演示数据相同、视口相同；不一致说明计数时机或渲染有问题）
+for (const platform of ['ios', 'windows']) {
+  const n = rows.filter(r => typeof r === 'object' && r.tag.endsWith('/' + platform)).map(r => r.tag + '=' + r.demoCourses);
+  if (new Set(n.map(x => x.split('=')[1])).size > 1) problems.push(platform + ': 各内核演示课块数不一致 ' + n.join(' '));
+}
 for (const r of rows) console.log(typeof r === 'string' ? r : JSON.stringify(r));
-console.log(`核心块 ${(size.core / 1024).toFixed(1)} KB，首屏 ${(size.initial / 1024).toFixed(1)} KB，总计 ${(size.total / 1024).toFixed(1)} KB（brotli）`);
+const kb = n => (n / 1024).toFixed(1) + ' KB';
+console.log(`启动必需 ${kb(size.startup)}（不含 index.html ${kb(size.startupNoHtml)}；首屏 ${kb(size.initial)} + 核心·启动 ${kb(size.coreBoot)}），目标 ${kb(BUDGET.startup)}，回归上限 ${kb(BUDGET.startupCeiling)}；核心·按需 ${kb(size.coreLazy)}，总计 ${kb(size.total)}（brotli）`);
+// UI4-P2-4：启动必需字节 = 首屏 JS/CSS/HTML + #core 入口块及其静态闭包（真实核心）。超过回归上限即失败；超过目标只提示
+if (size.startup > BUDGET.startupCeiling) problems.push(`启动必需 ${kb(size.startup)} 超过回归上限 ${kb(BUDGET.startupCeiling)}`);
+else if (size.startup > BUDGET.startup) console.log(`注意：启动必需比目标多 ${kb(size.startup - BUDGET.startup)}（主要是核心启动闭包，见 FE-R4 核心请求）`);
 if (problems.length) { console.error('问题：\n  ' + problems.join('\n  ')); process.exitCode = 1; } else console.log('真实核心冒烟通过');

@@ -4,18 +4,21 @@
 .rooms-form legend{display:flex;align-items:center;justify-content:space-between;width:100%;margin-bottom:var(--sp-2);color:var(--ink2);font-weight:500;font-size:var(--fs-footnote)}
 .rooms-form legend .note{font-weight:400}
 .pgrid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
+html[data-big-text] .pgrid{grid-template-columns:repeat(auto-fill,minmax(3.5em,1fr))}
 .pcell{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:44px;padding:2px 0;border-radius:var(--r-md);background:var(--surface-raised);box-shadow:inset 0 0 0 1px var(--line-strong);color:var(--ink);font-variant-numeric:tabular-nums;transition:background-color var(--dur-fast)}
 .pcell b{font-size:var(--fs-callout);font-weight:600;line-height:1.1}
-.pcell small{font-size:var(--fs-caption2,10px);color:var(--ink3);line-height:1.2}
+.pcell small{font-size:var(--fs-caption);color:var(--ink3);line-height:1.2}
 .pcell:hover{background:color-mix(in srgb,var(--surface-raised),var(--ink) 4%)}
+.pcell:hover:not([aria-pressed=true]) small{color:var(--ink2)} /* UI4-P3-2：深色下悬停底色变亮，ink3 只剩 4.16:1 */
 .pcell[aria-pressed=true]{background:var(--accent-fill);color:var(--on-accent);box-shadow:none}
-.pcell[aria-pressed=true] small{color:inherit;opacity:.85}
+/* UI4-P3-2：选中节次的开始时间直接用 onAccent（原先 opacity .85 叠在 accentFill 上只有 4.06:1） */
+.pcell[aria-pressed=true] small{color:inherit}
 .ppresets{margin-top:var(--sp-2)}
 .ppresets .chip{min-height:28px;font-size:var(--fs-footnote)}
 .rooms-form .chip .icon{width:14px;height:14px}
 .rooms-switch{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-3)}
 .rooms-date{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-2)}
-.rooms-date .field{flex:1 1 160px;max-width:220px}
+.rooms-date .field{flex:1 1 10rem;max-width:13.75rem}
 .rooms-date .field-input{min-height:36px}
 .rooms-go{width:100%}
 .rooms-sum{display:flex;align-items:flex-end;justify-content:space-between;gap:var(--sp-2);flex-wrap:wrap;margin:var(--sp-5) 0 var(--sp-2)}
@@ -25,6 +28,8 @@
 .rgroup-head .icon{color:var(--warn)}
 .rseats{font-variant-numeric:tabular-nums;color:var(--ink2)}
 html[data-form=desktop] .rooms-layout{display:grid;grid-template-columns:minmax(300px,360px) minmax(0,1fr);gap:var(--sp-6);align-items:start}
+/* 大字号：表单列放不下两栏时结果落到下方（UI4-P2-5） */
+html[data-big-text][data-form=desktop] .rooms-layout{grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr))}
 html[data-form=desktop] .rooms-sum{margin-top:0}
 .rooms-results{min-width:0}
 /* 全天视图 */

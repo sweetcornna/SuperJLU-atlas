@@ -11,14 +11,18 @@
 .gr-chip:disabled .icon{display:none}
 .gr-chip-v{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .gr-chip .icon{color:var(--ink3);flex:none}
+.gr-chip>.ink3,.gr-chip>.badge{flex:none}
+html[data-big-text] .gr-chip{flex-wrap:wrap;padding-block:var(--sp-1);border-radius:var(--r-lg)}
+html[data-big-text] .gr-chip-v{white-space:normal}
 .gr-preview-note{display:flex;align-items:center;gap:6px;color:var(--accent)}
 .gr-stats{display:grid;grid-template-columns:1.4fr repeat(3,1fr);gap:var(--sp-2);margin:0}
 .gr-stat{display:flex;flex-direction:column;gap:2px;padding:var(--sp-2) var(--sp-3);border-radius:var(--r-md);background:var(--bg-sunken);min-width:0}
-.gr-stat dd{margin:0;font:500 20px/1.2 var(--font-serif);color:var(--ink);white-space:nowrap}
-.gr-stat.big dd{font-size:30px;line-height:1.1}
+.gr-stat dd{margin:0;font:500 1.25rem/1.2 var(--font-serif);color:var(--ink);white-space:nowrap}
+.gr-stat.big dd{font-size:1.875rem;line-height:1.1}
 .gr-stat-sub{font-family:var(--font-sans)}
 html[data-form=mobile] .gr-stats{grid-template-columns:repeat(3,1fr)}
 html[data-form=mobile] .gr-stat.big{grid-column:1/-1}
+html[data-big-text] .gr-stats{grid-template-columns:repeat(auto-fit,minmax(min(100%,6.5em),1fr))}
 .gr-notes{display:flex;flex-direction:column;gap:var(--sp-1);color:var(--ink2)}
 .gr-notes:empty{display:none}
 .gr-notes p{display:flex;align-items:flex-start;gap:6px;margin:0}
@@ -42,10 +46,10 @@ label.gr-row-in:hover{background:var(--hover)}
 .gr-title{font-weight:600;min-width:0;overflow-wrap:anywhere}
 .gr-meta{color:var(--ink3)}
 .gr-score{display:flex;flex-direction:column;align-items:flex-end;gap:1px;flex:none;text-align:right}
-.gr-val{font:500 19px/1.2 var(--font-serif);color:var(--ink)}
+.gr-val{font:500 1.1875rem/1.2 var(--font-serif);color:var(--ink)}
 .gr-val.bad{color:var(--bad);font-weight:600}
 .gr-pt{color:var(--ink3)}
-.gr-est{margin-left:4px;padding:0 4px;border-radius:4px;background:var(--warn-soft);color:var(--ink);text-decoration:none;font-size:11px}
+.gr-est{margin-left:4px;padding:0 4px;border-radius:4px;background:var(--warn-soft);color:var(--ink);text-decoration:none;font-size:.6875rem}
 .gr-row[data-out] .gr-title,.gr-row[data-out] .gr-val{color:var(--ink3)}
 .gr-row[data-out] .gr-title{font-weight:500}
 .gr-check{width:20px;height:20px;flex:none;margin:0;accent-color:var(--accent-fill);cursor:pointer}

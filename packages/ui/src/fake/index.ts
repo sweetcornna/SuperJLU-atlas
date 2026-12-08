@@ -38,7 +38,9 @@ function gradesFrom(rows: typeof D.GRADE_ROWS): Grade[] {
  * 测试/截图旋钮（只在 FakeApp 里有效）：页面加载前设置 globalThis.__SJ_FAKE__（Playwright addInitScript）。
  *   grades: N      用 N 门合成成绩替换演示成绩（长列表性能）
  *   academic: 'ok' | 'unknown' | 'fail' | 'refresh-fail'   学业重算任务的结局（默认 ok；unknown = 已提交但无法确认结果；refresh-fail = 教务算完但刷新学业数据失败）
- *   exams: 'none'  已登录但教务没有考试安排
+ *   exams: 'none'  已登录但教务没有考试安排；'slash' 第 3 场考试的课程名带 /（C/C++程序设计，UI4-P2-1）
+ *   adjustments: 'late'   启动时还没有调课数据（AppState.adjustments 为空），同步后才生效（UI4-P3-5）
+ *   crash: 'exams'   读考试名时抛异常，页面渲染失败（错误边界，UI4-P2-3）
  *   errors: { 模块: 错误码 }   启动时这些模块处于同步失败
  *   persistence: 'error' | 'pending'   AppState.persistence（写盘失败 / 待写）
  *   init: 'fail'   app.init() 拒绝（模拟本机存储无法解密），用来看启动失败页与 ui.failed
@@ -47,7 +49,7 @@ function gradesFrom(rows: typeof D.GRADE_ROWS): Grade[] {
  *                  mock 宿主在 ui.ready 之后派发 storageReset 事件（bridge/mock.ts）；FakeApp 与核心一样收到事件后置 AppState.storageReset，
  *                  经 host.prefs('fake_storage_reset') 持久化，notices.dismissStorageReset() 清掉
  */
-export interface FakeKnobs { grades?: number; academic?: 'ok' | 'unknown' | 'fail' | 'refresh-fail'; exams?: 'none'; errors?: Partial<Record<ModuleId, UserError['code']>>; persistence?: 'error' | 'pending'; init?: 'fail'; offline?: true; storageReset?: 'key-missing' | 'corrupt' }
+export interface FakeKnobs { grades?: number; academic?: 'ok' | 'unknown' | 'fail' | 'refresh-fail'; exams?: 'none' | 'slash'; adjustments?: 'late'; crash?: 'exams'; errors?: Partial<Record<ModuleId, UserError['code']>>; persistence?: 'error' | 'pending'; init?: 'fail'; offline?: true; storageReset?: 'key-missing' | 'corrupt' }
 const knobs = (): FakeKnobs => ((globalThis as { __SJ_FAKE__?: FakeKnobs }).__SJ_FAKE__ ?? {});
 
 /** FakeApp 的极简 CSV 导入（逗号分隔、UTF-8、无引号转义）：只为前端开发看导入报告；真实解析见 packages/core/src/import。 */
@@ -166,15 +168,18 @@ export function createSuperJLU(host: HostBridge, opts: FakeOptions = {}): SuperJ
   function week(n: number): Session[] {
     let list = rawSessions(n);
     if (state.get().prefs.applyAdjustments && termStart()) {
+      // 与真实核心一致：调课/停课来自已同步的 AppState.adjustments（还没同步到的不生效）；法定假日来自校历
+      const have = new Set(state.get().adjustments.map(a => a.id));
+      const cancels = D.CANCELS.filter((_, i) => have.has('adj-c' + i)), moves = D.MOVES.filter((_, i) => have.has('adj-m' + i));
       list = list.map(s => {
         if (D.HOLIDAYS[s.date]) return { ...s, adjusted: { kind: 'cancelled' as const, detail: D.HOLIDAYS[s.date]! } };
-        const c = D.CANCELS.find(c => c.name === s.name && c.week === n && weekdayOf(s.date) === c.weekday);
+        const c = cancels.find(c => c.name === s.name && c.week === n && weekdayOf(s.date) === c.weekday);
         if (c) return { ...s, adjusted: { kind: 'cancelled' as const, detail: c.detail } };
-        const m = D.MOVES.find(m => m.name === s.name && m.week === n && weekdayOf(s.date) === m.from[0] && s.periods[0] === m.from[1]);
+        const m = moves.find(m => m.name === s.name && m.week === n && weekdayOf(s.date) === m.from[0] && s.periods[0] === m.from[1]);
         if (m) return { ...s, adjusted: { kind: 'cancelled' as const, detail: '已调走：' + m.detail } };
         return s;
       });
-      for (const m of D.MOVES) {
+      for (const m of moves) {
         if (m.week !== n) continue;
         const orig = list.find(s => s.name === m.name && s.adjusted?.detail.startsWith('已调走'));
         if (!orig) continue;
@@ -304,7 +309,10 @@ export function createSuperJLU(host: HostBridge, opts: FakeOptions = {}): SuperJ
   const examsNow = (): Exam[] => knob.exams === 'none' ? [] : D.EXAM_ROWS.map(([name, s, e, place, seat, kind], i) => {
     // 与真实核心（jwxt/rows.ts parseExam）一致：start/end 是完整的上海本地日期时间 YYYY-MM-DDTHH:MM；没有时间时为 null，地点缺省“待定”
     const date = s ? s.slice(0, 10) : null, start = s || null, end = e || null;
-    return { id: 'e' + i, name, date, start, end, place: place || '待定', ...(seat ? { seat } : {}), kind, status: D.EXAM_STATUS({ date, start, end }, nowIso()) };
+    const exam: Exam = { id: 'e' + i, name: knob.exams === 'slash' && i === 2 ? 'C/C++程序设计' : name, date, start, end, place: place || '待定', ...(seat ? { seat } : {}), kind, status: D.EXAM_STATUS({ date, start, end }, nowIso()) };
+    // crash: 'exams'：读考试名时抛异常（模拟数据异常导致页面渲染失败），用来测错误边界；测试把 __SJ_FAKE__.crash 清掉后恢复
+    if (knob.crash === 'exams') Object.defineProperty(exam, 'name', { enumerable: true, get() { if (knobs().crash === 'exams') throw new Error('FakeApp 模拟渲染异常'); return name; } });
+    return exam;
   });
 
   // 契约 v1.3：宿主报告本机数据无法解密、已重置（storageReset 事件）→ 与核心一致：清空档案、置 AppState.storageReset（经宿主持久化，等 UI 确认）
@@ -329,7 +337,7 @@ export function createSuperJLU(host: HostBridge, opts: FakeOptions = {}): SuperJ
       if (savedReset && typeof savedReset === 'object') patch.storageReset = savedReset as AppState['storageReset']; // 上次的重置提示还没确认
       if (savedPrefs) patch.prefs = { ...state.get().prefs, ...savedPrefs };
       if (theme === 'light' || theme === 'dark' || theme === 'system') patch.prefs = { ...(patch.prefs ?? state.get().prefs), theme };
-      if (has) { patch.exams = examsNow(); patch.notices = notices(); patch.adjustments = adjustmentsList(); }
+      if (has) { patch.exams = examsNow(); patch.notices = notices(); if (knob.adjustments !== 'late') patch.adjustments = adjustmentsList(); }
       set(patch);
       if (seed === 'loading') void app.sync.all();
     },
@@ -467,7 +475,7 @@ export function createSuperJLU(host: HostBridge, opts: FakeOptions = {}): SuperJ
         if (k === 'theme') await host.prefs.set('theme', v).catch(() => {});
       },
     },
-    demo: { async enter() { set({ demo: true, calendar: D.TERM, slots: [...schoolSlots, ...slotsFrom(D.USER_ROWS, 'user', 'u', colors)], grades: gradesFrom(D.GRADE_ROWS), completion: demoCompletion(), officialGpa: D.OFFICIAL_GPA, exams: examsNow(), notices: notices(), sync: syncOk(nowIso()) }); }, async exit() { set({ demo: false, slots: [], grades: [], completion: null, officialGpa: null, exams: [], notices: [], calendar: null, sync: syncOk(null) }); } },
+    demo: { async enter() { set({ demo: true, calendar: D.TERM, slots: [...schoolSlots, ...slotsFrom(D.USER_ROWS, 'user', 'u', colors)], grades: gradesFrom(D.GRADE_ROWS), completion: demoCompletion(), officialGpa: D.OFFICIAL_GPA, exams: examsNow(), notices: notices(), adjustments: adjustmentsList(), sync: syncOk(nowIso()) }); }, async exit() { set({ demo: false, slots: [], grades: [], completion: null, officialGpa: null, exams: [], notices: [], adjustments: [], calendar: null, sync: syncOk(null) }); } },
     update: B.update,
     widgets: { async publish() { await host.widget.publish(buildSnapshot()); } },
     mcp: {

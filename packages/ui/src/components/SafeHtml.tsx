@@ -8,6 +8,9 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { DROP_TAGS, FRAME_SANDBOX, NEUTRAL_PREFIX, frameCss, neutralizeAttrs, safeLink, srcdocFor } from './safehtml.ts';
 import { scheme } from '../app/theme.ts';
+import { info } from '../app/context.ts';
+import { textSize } from '../app/fontScale.ts';
+import { hostScale } from '../app/textScale.ts';
 
 export interface SafeHtmlProps {
   html: string;
@@ -84,15 +87,16 @@ export function SafeHtml({ html, images = [], loadImage, onLink, title = '正文
     return () => { dead = true; setTimeout(() => urls.forEach(u => URL.revokeObjectURL(u)), 0); };
   }, [html, images.map(i => i.id + i.url).join('|')]);
 
-  // 主题变化时重新注入样式
+  // 主题或字号变化时重新注入样式（iframe 是独立文档，rem 不跟父页走：正文 1× 时 15px，按父页根字号的倍率换算成像素传进去；UI4-P2-5）
   const theme = scheme.value;
-  useEffect(() => { applyStyle(); }, [theme, srcdoc]);
+  const scale = textSize.value + ':' + hostScale(info.value);
+  useEffect(() => { applyStyle(); }, [theme, srcdoc, scale]);
 
   function applyStyle() {
     const doc = frame.current?.contentDocument, win = frame.current?.contentWindow as (Window & typeof globalThis) | null;
     if (!doc || !win || !doc.body) return;
     const cs = getComputedStyle(document.documentElement), v = (k: string) => cs.getPropertyValue(k).trim();
-    const css = frameCss({ scheme: theme, ink: v('--ink'), ink2: v('--ink2'), line: v('--line'), accent: v('--accent'), surface: v('--surface'), font: v('--font-sans'), serif: v('--font-serif') });
+    const css = frameCss({ scheme: theme, ink: v('--ink'), ink2: v('--ink2'), line: v('--line'), accent: v('--accent'), surface: v('--surface'), font: v('--font-sans'), serif: v('--font-serif'), size: (parseFloat(cs.fontSize) || 16) * 15 / 16 + 'px' });
     try { const sheet = new win.CSSStyleSheet(); sheet.replaceSync(css); doc.adoptedStyleSheets = [sheet]; } catch { /* 旧引擎：保持无样式但安全 */ }
     setHeight(Math.ceil(doc.documentElement.scrollHeight));
   }
@@ -106,9 +110,10 @@ export function SafeHtml({ html, images = [], loadImage, onLink, title = '正文
       const h = a && safeLink(a.getAttribute('data-href'));
       if (h) { e.preventDefault(); onLink?.(h); }
     });
+    // 高度跟随 body 尺寸（图片晚到、字号变化都会触发）。不要给框内节点挂监听器：框没有 allow-scripts，
+    // WebKit 不执行父页挂在框内节点上的监听器，还会在控制台报「Blocked script execution」（img load 曾经因此偶发报错）
     const ro = new ResizeObserver(() => setHeight(Math.ceil(doc.documentElement.scrollHeight)));
     ro.observe(doc.body);
-    for (const img of doc.images) img.addEventListener('load', () => setHeight(Math.ceil(doc.documentElement.scrollHeight)));
   }
 
   if (srcdoc === null) return <div class="safehtml-loading" aria-busy="true" />;

@@ -38,11 +38,15 @@ function cssVars(t, mode) {
   for (const [k, val] of Object.entries(t.shadow[mode])) v.push(`--sh-${k}:${val.replace(/#[0-9A-Fa-f]{6,8}/g, cssColor)}`);
   return v.join(';');
 }
-function typeVars(scale) {
+/** px → rem（1rem = 16px 时数值不变）。网页 CSS 的字号 / 行高 / 课表格子用 rem，跟根字号（应用内字号档位 × 宿主系统倍率）缩放（UI4-P2-5）。 */
+export const rem = n => (+(n / 16).toFixed(4) + 'rem').replace(/^0\./, '.');
+/** 跟文字一起缩放的布局令牌（课表格子：节次列宽、行高、表头高）。其余布局令牌（侧栏、窗口最小尺寸、触控目标）保持 px。 */
+const TEXT_LAYOUT = new Set(['gridPeriodCol', 'gridRow', 'gridRowCompact', 'gridHeader']);
+function typeVars(scale, unit = px) {
   const v = [];
   for (const [k, [size, lh, w, fam]] of Object.entries(scale)) {
     const n = kebab(k);
-    v.push(`--fs-${n}:${size}px`, `--lh-${n}:${lh}px`, `--fw-${n}:${w}`, `--ff-${n}:var(--font-${fam})`);
+    v.push(`--fs-${n}:${unit(size)}`, `--lh-${n}:${unit(lh)}`, `--fw-${n}:${w}`, `--ff-${n}:var(--font-${fam})`);
   }
   return v.join(';');
 }
@@ -50,14 +54,14 @@ function typeVars(scale) {
 export function genCss(t) {
   const statics = [
     `--font-sans:${fontStack(t.font.sans)}`, `--font-serif:${fontStack(t.font.serif)}`, `--font-mono:${fontStack(t.font.mono)}`,
-    typeVars(t.type.mobile),
+    typeVars(t.type.mobile, rem),
     ...Object.entries(t.space).map(([k, n]) => `--sp-${k.replace('_', '-')}:${px(n)}`),
     ...Object.entries(t.radius).map(([k, n]) => `--r-${kebab(k)}:${px(n)}`),
     ...Object.entries(t.border).map(([k, n]) => `--bw-${kebab(k)}:${px(n)}`),
     ...Object.entries(t.motion.duration).map(([k, n]) => `--dur-${kebab(k)}:${n}ms`),
     '--dur-fade:120ms',
     ...Object.entries(t.motion.easing).map(([k, s]) => `--ease-${kebab(k)}:${s}`),
-    ...Object.entries(t.layout).map(([k, n]) => `--l-${kebab(k)}:${px(n)}`),
+    ...Object.entries(t.layout).map(([k, n]) => `--l-${kebab(k)}:${TEXT_LAYOUT.has(k) ? rem(n) : px(n)}`),
     ...Object.entries(t.z).map(([k, n]) => `--z-${kebab(k)}:${n}`),
     `--icon:${t.icon.size}px`, `--icon-sm:${t.icon.sizeSm}px`, `--icon-lg:${t.icon.sizeLg}px`, `--icon-stroke:${t.icon.stroke}`,
   ].join(';');
@@ -66,7 +70,7 @@ export function genCss(t) {
 :root{color-scheme:light;${cssVars(t, 'light')};${statics}}
 :root[data-theme=dark]{color-scheme:dark;${cssVars(t, 'dark')}}
 @media (prefers-color-scheme:dark){:root:not([data-theme]){color-scheme:dark;${cssVars(t, 'dark')}}}
-:root[data-form=desktop]{${typeVars(t.type.desktop)}}
+:root[data-form=desktop]{${typeVars(t.type.desktop, rem)}}
 :root[data-reduce-motion]{${reduce}}
 @media (prefers-reduced-motion:reduce){:root{${reduce}}}
 `;
@@ -264,6 +268,9 @@ export function genTs(t, icons, mark) {
 export const color = ${JSON.stringify(t.color)} as const;
 export const course = ${JSON.stringify(t.course.light.map((c, i) => ({ hue: c.hue, light: { bg: c.bg, ink: c.ink, bar: c.bar }, dark: { bg: t.course.dark[i].bg, ink: t.course.dark[i].ink, bar: t.course.dark[i].bar } })))} as const;
 export const COURSE_KEYS = ${JSON.stringify(t.course.light.map((_, i) => 'c' + i))} as const;
+/** 只要色相 / 页面底色时用这两个小表，免得把整张 course / color 表打进首屏（UI4-P2-4）。 */
+export const COURSE_HUES = ${JSON.stringify(t.course.light.map(c => c.hue))} as const;
+export const background = ${JSON.stringify({ light: t.color.light.bg, dark: t.color.dark.bg })} as const;
 export type CourseKey = (typeof COURSE_KEYS)[number];
 export const layout = ${JSON.stringify(t.layout)} as const;
 export const motion = ${JSON.stringify(t.motion.duration)} as const;

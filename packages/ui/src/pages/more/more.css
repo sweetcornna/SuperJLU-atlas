@@ -3,8 +3,11 @@
 .account-card{flex-wrap:wrap}
 .account-text{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
 .account-text strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+html[data-big-text] .account-text{flex-basis:8em;overflow-wrap:anywhere}
+html[data-big-text] .account-text strong{white-space:normal}
 .account-actions{display:flex;gap:var(--sp-2);flex-wrap:wrap}
-html[data-form=mobile] .account-actions{width:100%;padding-left:calc(48px + var(--sp-3))}
+html[data-form=mobile] .account-actions{width:100%;padding-left:calc(3rem + var(--sp-3))}
+html[data-big-text] .account-actions{padding-left:0}
 .more-seg{padding:var(--sp-3) var(--sp-4)}
 .more-seg .seg{width:100%}
 .more-row-switch{display:flex;align-items:center;gap:var(--sp-3);padding:var(--sp-2) var(--sp-4);min-height:calc(var(--hit) + 4px)}

@@ -10,6 +10,7 @@ import { PageHeader, IconButton, Button, EmptyState, Skeleton, Badge, Icon, Card
 import { examView, sortExams, type ExamView } from './logic.ts';
 import { examsIcs, utf8Base64 } from './ics.ts';
 import { SyncBanner } from '../_shared/SyncBanner.tsx';
+import { safeFileName } from '../../app/files.ts';
 
 async function saveIcs(list: Exam[], name: string) {
   const { ics, count } = examsIcs(list, clock.value);
@@ -33,7 +34,7 @@ function ExamRow({ v, canSave }: { v: ExamView; canSave: boolean }) {
         <span class="exam-where t-footnote"><Icon name="location" size="sm" />{where}</span>
       </div>
       {canSave && (v.phase === 'upcoming' || v.phase === 'ongoing') && (
-        <IconButton icon="download" label={'加入日历：' + e.name} onClick={() => saveIcs([e], `SuperJLU-考试-${e.name}.ics`)} />
+        <IconButton icon="download" label={'加入日历：' + e.name} onClick={() => saveIcs([e], safeFileName('SuperJLU-考试-' + e.name, 'ics'))} />
       )}
     </li>
   );
