@@ -11,7 +11,7 @@ export interface Transport {
   send(msg: Envelope): void | Promise<unknown>;
 }
 
-const CODES = new Set<HostError['code']>(['denied', 'not_found', 'timeout', 'network', 'tls', 'cancelled', 'unsupported', 'io', 'crypto', 'internal']);
+const CODES = new Set<HostError['code']>(['denied', 'not_found', 'timeout', 'network', 'tls', 'cancelled', 'unsupported', 'io', 'crypto', 'internal', 'conflict']);
 
 /** 抛给调用方的错误：既是 Error（有栈、可 instanceof），又满足 host.ts 的 HostError 形状。 */
 export class HostCallError extends Error implements HostError {
@@ -129,7 +129,9 @@ export function createRpcHost(transport: Transport, opts: { setTimeout?: typeof 
     store: { get: c('store.get'), set: c('store.set') as HostBridge['store']['set'], delete: c('store.delete') as HostBridge['store']['delete'], list: c('store.list') as HostBridge['store']['list'],
       // v1.3：宿主声明能力 'store-cas' 时核心才会调用（packages/core/src/app.ts hasCas）
       getVersioned: c('store.getVersioned') as NonNullable<HostBridge['store']['getVersioned']>,
-      compareAndSet: c('store.compareAndSet') as NonNullable<HostBridge['store']['compareAndSet']> },
+      compareAndSet: c('store.compareAndSet') as NonNullable<HostBridge['store']['compareAndSet']>,
+      // v1.3：整档清理（启动失败页"确认重置"）；旧外壳回 unsupported，bootError.resetStore 据此退回逐键删除
+      clearAll: c('store.clearAll') as NonNullable<HostBridge['store']['clearAll']> },
     prefs: { get: c('prefs.get'), set: c('prefs.set') as HostBridge['prefs']['set'] },
     legacy: { list: c('legacy.list') as () => Promise<string[]>, read: c('legacy.read') as (p: string) => Promise<string | null> },
     image: { decodeGray: c('image.decodeGray') as HostBridge['image']['decodeGray'] },

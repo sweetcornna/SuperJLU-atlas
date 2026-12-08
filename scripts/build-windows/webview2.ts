@@ -16,7 +16,8 @@ export function createWebView2Host(w: Window = window, onSafeArea?: (s: AppInfo[
   const host = createRpcHost({ send: message => channel.postMessage(message) });
   let nextClear = 0;
   const clearRequests = new Map<string, (message: Message) => void>();
-  host.store.clearAll ??= () => new Promise<void>((resolve, reject) => {
+  // 共享 RPC 也有 clearAll（走通用编号）；Windows 保留自己这条经 CI 验证的通道（字符串编号、回复前先送 before 事件），所以直接覆盖
+  host.store.clearAll = () => new Promise<void>((resolve, reject) => {
     const op = 'store.clearAll';
     const id = `clear-${++nextClear}`;
     const timer = setTimeout(() => {

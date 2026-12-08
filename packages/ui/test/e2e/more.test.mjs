@@ -302,7 +302,22 @@ test('Android：「小组件与后台设置」经 open.url(superjlu://android-se
   await p.page.getByRole('menuitemradio', { name: '提前 5 分钟' }).or(p.page.getByRole('menuitem', { name: '提前 5 分钟' })).click();
   await p.page.locator('.toast', { hasText: '没有通知权限' }).waitFor();
   assert.equal(await p.page.locator('#more-reminder').innerText(), before, '未授权时不保存');
+  // Android 关掉授权框没选会回 'default'：不保存
+  await p.page.evaluate(() => { window.__mockHost.notify.permission = async () => 'default'; });
+  await p.page.locator('#more-reminder').click();
+  await p.page.getByRole('menuitemradio', { name: '提前 5 分钟' }).or(p.page.getByRole('menuitem', { name: '提前 5 分钟' })).click();
+  await p.page.locator('.toast', { hasText: '没有通知权限' }).last().waitFor();
+  assert.equal(await p.page.locator('#more-reminder').innerText(), before, '安卓回 default 时不保存');
   await clean(p.diag, p.ctx);
+  // R7 Linux #2：Flatpak 门户无法查询权限（回 'default'）时照常保存，只给提示
+  const lx = await open(browser, srv.url, { platform: 'linux', seed: 'empty' }, VIEW.desktop);
+  await more(lx.page);
+  await lx.page.evaluate(() => { window.__mockHost.notify.permission = async () => 'default'; });
+  await lx.page.locator('#more-reminder').click();
+  await lx.page.getByRole('menuitemradio', { name: '提前 5 分钟' }).or(lx.page.getByRole('menuitem', { name: '提前 5 分钟' })).click();
+  await lx.page.locator('.toast', { hasText: '无法确认通知权限' }).waitFor();
+  await lx.page.waitForFunction(() => document.querySelector('#more-reminder')?.textContent.includes('提前 5 分钟'));
+  await clean(lx.diag, lx.ctx);
 });
 
 test('WebKit：更多页设置与关于', async t => {

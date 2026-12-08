@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRpcHost, type Envelope } from '../../src/bridge/rpc.ts';
-import { diagnosticsText, failureReason } from '../../src/app/bootError.ts';
+import { diagnosticsText, failureReason, resetStore } from '../../src/app/bootError.ts';
 import type { AppInfo } from '../../src/types.ts';
 
 test('ui.failed：信封 op 为 ui.failed，参数为 [阶段, 原因]，原因省略时不带', async () => {
@@ -33,4 +33,35 @@ test('诊断文本：含版本、平台、阶段、错误与前几行调用栈�
   assert.match(noInfo, /平台: 未知/);
   assert.match(noInfo, /错误: boom/);
   assert.match(noInfo, /错误代码: 无/);
+});
+
+
+// R7（Windows #2 / Apple #1 / Linux #1）：确认重置必须走 store.clearAll——档案无法解密时 list 本身就会失败
+function resetHost(clearAll: (() => Promise<void>) | undefined, listError?: { code: string }) {
+  const calls: string[] = [];
+  const store = {
+    async get() { return null; }, async set() {},
+    async delete(n: string) { calls.push('delete:' + n); },
+    async list() { calls.push('list'); if (listError) throw Object.assign(new Error('x'), listError); return ['a', 'b']; },
+    ...(clearAll ? { clearAll: async () => { calls.push('clearAll'); await clearAll(); } } : {}),
+  };
+  return { host: { store }, calls };
+}
+test('resetStore：宿主有 clearAll 时只调 clearAll，不碰需要解密的 list', async () => {
+  const { host, calls } = resetHost(async () => {}, { code: 'crypto' });
+  await resetStore(host);
+  assert.deepEqual(calls, ['clearAll']);
+});
+test('resetStore：clearAll 的真实失败照实抛出，不退回逐键删除', async () => {
+  const { host, calls } = resetHost(async () => { throw Object.assign(new Error('磁盘错误'), { code: 'io' }); });
+  await assert.rejects(resetStore(host), /磁盘错误/);
+  assert.deepEqual(calls, ['clearAll']);
+});
+test('resetStore：旧外壳回 unsupported 或没有 clearAll 时退回 list + 逐键 delete', async () => {
+  const old = resetHost(async () => { throw Object.assign(new Error('unknown op'), { code: 'unsupported' }); });
+  await resetStore(old.host);
+  assert.deepEqual(old.calls, ['clearAll', 'list', 'delete:a', 'delete:b']);
+  const none = resetHost(undefined);
+  await resetStore(none.host);
+  assert.deepEqual(none.calls, ['list', 'delete:a', 'delete:b']);
 });

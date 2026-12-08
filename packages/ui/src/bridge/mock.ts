@@ -79,6 +79,7 @@ export function createMockHost(params: URLSearchParams = new URLSearchParams(loc
       async set(n, v) { rec('store.set', n); checkName(n); store.set(n, clone(v)); },
       async delete(n) { rec('store.delete', n); store.delete(n); },
       async list() { rec('store.list'); return [...store.keys()]; },
+      async clearAll() { rec('store.clearAll'); store.clear(); },
     },
     prefs: {
       async get(n) { rec('prefs.get', n); checkName(n); return prefs.has(n) ? clone(prefs.get(n)) : null; },

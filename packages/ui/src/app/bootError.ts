@@ -19,6 +19,17 @@ const WHAT: Record<BootPhase, string> = {
   render: '界面初始化出错。请重新启动；如果一直失败，请导出诊断信息反馈。',
 };
 
+/** 重置本地数据：宿主实现了 store.clearAll（契约 v1.3）就整档清理——不需要解密，档案打不开也能清；
+ *  只有宿主明确回 unsupported（旧外壳）或根本没有这个方法时才退回 list + 逐键 delete。其他错误照实报给用户。 */
+export async function resetStore(host: Pick<HostBridge, 'store'>): Promise<void> {
+  if (host.store.clearAll) {
+    try { await host.store.clearAll(); return; }
+    catch (e) { if (failureReason(e) !== 'unsupported') throw e; }
+  }
+  const names = await host.store.list();
+  await Promise.all(names.map(n => host.store.delete(n)));
+}
+
 /** 诊断文本：只含版本、平台、阶段与错误本身（不含账号、课表、成绩等个人数据）。 */
 export function diagnosticsText(o: { phase: BootPhase; err: unknown; info: AppInfo | null; at: Date; ua: string; version: string }): string {
   const e = o.err as { name?: unknown; message?: unknown; stack?: unknown } | null;
@@ -98,8 +109,7 @@ export function showBootError({ phase, err, host, info }: BootFailure, doc: Docu
       button('取消', 'secondary', () => { confirm.hidden = true; resetBtn.hidden = false; resetBtn.focus(); }),
       button('确认重置', 'danger', () => {
         say('正在重置…');
-        host.store.list()
-          .then(names => Promise.all(names.map(n => host.store.delete(n))))
+        resetStore(host)
           .then(() => { say('本地数据已清除，正在重新启动…'); location.reload(); }, e => say('重置失败：' + (e instanceof Error ? e.message : String(e))));
       }),
     );

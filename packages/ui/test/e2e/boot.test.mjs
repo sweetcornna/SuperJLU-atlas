@@ -70,13 +70,34 @@ test('重置本地数据：先二次确认（可取消），确认后清空 stor
   assert.deepEqual(await calls(page, 'store.delete'), []);
   await page.getByRole('button', { name: '重置本地数据…' }).click();
   const nav = page.waitForEvent('framenavigated');
+  // 档案打不开时 list 会失败：确认重置必须只走整档清理（契约 v1.3 store.clearAll）
+  const cleared = page.evaluate(() => new Promise(r => {
+    const h = window.__mockHost, clear = h.store.clearAll.bind(h.store), deletes = [];
+    h.store.list = async () => { throw Object.assign(new Error('无法解密'), { code: 'crypto' }); };
+    h.store.delete = async n => { deletes.push(n); };
+    h.store.clearAll = async () => { await clear(); r({ deletes }); };
+  }));
+  await confirm.getByRole('button', { name: '确认重置' }).click();
+  assert.deepEqual((await cleared).deletes, [], '整档清理，不逐键删除');
+  await nav; // 重新启动（reload）
+  await page.waitForSelector('.boot-error');
+  await ctx.close();
+});
+
+test('重置本地数据：旧外壳不认识 store.clearAll（unsupported）时退回逐键删除', async () => {
+  const { page, ctx } = await openFailing({}, VIEW.desktop);
+  await page.evaluate(async () => { await window.__mockHost.store.set('session', { x: 1 }); await window.__mockHost.store.set('grades', [1]); });
+  await page.getByRole('button', { name: '重置本地数据…' }).click();
+  const confirm = page.getByRole('group', { name: '确认重置本地数据' });
+  const nav = page.waitForEvent('framenavigated');
   const deleted = page.evaluate(() => new Promise(r => {
     const h = window.__mockHost, del = h.store.delete.bind(h.store), seen = [];
+    h.store.clearAll = async () => { throw Object.assign(new Error('unknown op'), { code: 'unsupported' }); };
     h.store.delete = async n => { seen.push(n); await del(n); if (seen.length === 2) r(seen.sort()); };
   }));
   await confirm.getByRole('button', { name: '确认重置' }).click();
   assert.deepEqual(await deleted, ['grades', 'session']);
-  await nav; // 重新启动（reload）
+  await nav;
   await page.waitForSelector('.boot-error');
   await ctx.close();
 });

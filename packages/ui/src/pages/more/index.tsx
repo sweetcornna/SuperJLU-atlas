@@ -144,7 +144,11 @@ async function pickReminder(anchor: Element | null) {
   const m = v === 'null' ? null : Number(v);
   if (m !== null) {
     const p = await ctx.host.notify.permission(true).catch(() => 'denied' as const);
-    if (p !== 'granted') { toast('没有通知权限：请在系统设置里允许 SuperJLU 发送通知', { kind: 'error' }); return; }
+    // Linux 的 'default' = 宿主无法查询（Flatpak 通知门户没有权限查询接口，拒绝只在投递时才知道）：照常保存，提示一句。
+    // 其他平台的 'default' = 用户关掉了授权框没选：和拒绝一样不保存（否则提醒永远不会响）。
+    const unknown = p === 'default' && info.value.platform === 'linux';
+    if (p !== 'granted' && !unknown) { toast('没有通知权限：请在系统设置里允许 SuperJLU 发送通知', { kind: 'error' }); return; }
+    if (unknown) toast('无法确认通知权限；如果到时收不到提醒，请在系统设置里允许 SuperJLU 发送通知');
   }
   await setPref('classReminderMinutes', m);
 }
