@@ -1,5 +1,7 @@
 #pragma once
 #include <windows.h>
+#include <ole2.h>
+
 #include <WebView2.h>
 #include "common.h"
 
