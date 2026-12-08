@@ -107,6 +107,9 @@ export interface HostBridge {
   notify: {
     permission(request?: boolean): Promise<'granted' | 'denied' | 'default'>;
     // 整体替换语义：取消旧的、登记新的（iOS 上限 64 条，原生保存完整计划并在前台/后台刷新时续排）
+    // v1.4（S16）：list 可能含「已到点、未过期」的条目（at ≤ 现在 < expiresAt）。宿主对这类条目：只有本机仍持有同 id、尚未投递的待发条目时才保留并按 S15 投递；
+    // 本机没有（已投递过或从未登记）就忽略——绝不新登记、绝不重复投递。at > 现在的条目照旧整体替换；不在 list 里的旧条目照旧取消（关提醒、停课、删课）。
+    // 目的：唤醒、冷启动、改课触发的重新发布不会冲掉被系统延后、尚未送达的提醒。判断"仍持有"要看持久化的待发计划，不能只看内存（冷启动时新计划可能先于恢复到达）。
     // v1.2：可返回实际登记覆盖情况（coveredThrough 为已登记的最晚提醒时间，ISO 本地时间）；旧宿主返回 void
     schedule(list: NotificationSpec[], basis?: number): Promise<void | { coveredThrough: string | null; scheduled: number; remaining: number }>;
     show(n: Omit<NotificationSpec, 'at'>): Promise<void>;

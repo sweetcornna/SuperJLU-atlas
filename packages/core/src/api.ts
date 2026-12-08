@@ -185,7 +185,7 @@ export interface SuperJLU {
     week(n: number): Session[]; day(date: string): Session[]; next(now?: string): Session | null;
     attendance?(query: { date: string } | { week: number; weekday?: number }): { date: string | null; items: AttendanceSession[] };
     overlayEdits?(): { id: string; op: string; name: string; issues: string[] }[];
-    overlay(op: OverlayOp): Promise<void>; exportOverlay(): string; importOverlay(json: string): Promise<{ applied: number; issues: string[] }>;
+    overlay(op: OverlayOp): Promise<void>; exportOverlay(): string; importOverlay(json: string): Promise<{ applied: number; issues: string[]; written?: { term: string; count: number }[] /* v1.4：本次实际写入的各学期及条数（含非当前学期）；空数组 = 什么都没写 */ }>;
     setTermStart(date: string | null): Promise<void>;
     exportIcs(opts?: { reminderMinutes?: number; onSkipped?: (session: Session) => void }): string;
   };
