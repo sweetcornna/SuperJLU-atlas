@@ -37,7 +37,7 @@ if (!ok) throw Object.assign(new Error(error.message), { code: error.code })
 | `ui.ready` | 显示 WebView，记录首次就绪时间 | 同左 |
 | `back.handled` | `unsupported` | `unsupported` |
 
-`file.save` 的返回值是 `saved`、`shared` 或 `cancelled`。文件选择器取消时返回 `null`。钥匙串与 App Group 权限由系统管理，模拟器测试使用 Xcode 生成的模拟签名。
+`file.save` 的返回值是 `saved`、`shared` 或 `cancelled`。文件选择器取消时返回 `null`。钥匙串与 App Group 权限由系统管理，模拟器测试使用 Xcode 生成的模拟签名。iOS 的 App Group 名称本身可以用作钥匙串访问组。见 [Apple 钥匙串共享说明](https://developer.apple.com/documentation/Security/sharing-access-to-keychain-items-among-a-collection-of-apps)。
 
 macOS 导航栏快捷键 ⌘1 至 ⌘7 分别发出 `open-tab:schedule`、`open-tab:grades`、`open-tab:academic`、`open-tab:rooms`、`open-tab:exams`、`open-tab:notices`、`open-tab:more`。⌘R 发出 `sync`，⌘, 发出 `open-tab:settings`。菜单常驻，关闭主窗口后仍可打开。同一用户再次启动时，进程锁让已有进程激活主窗口。
 

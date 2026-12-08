@@ -21,6 +21,7 @@ settings:
     Release:
       SWIFT_OPTIMIZATION_LEVEL: "-Osize"
       SWIFT_COMPILATION_MODE: wholemodule
+      DEPLOYMENT_POSTPROCESSING: YES
       STRIP_INSTALLED_PRODUCT: YES
       COPY_PHASE_STRIP: YES
       ENABLE_HARDENED_RUNTIME: YES
@@ -34,7 +35,7 @@ targetTemplates:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.sweetcornna.superjlu
         SWIFT_OBJC_BRIDGING_HEADER: Shared/Web/LaunchClock.h
     postBuildScripts:
-      - name: 拷贝内置 UI 与核心
+      - name: 拷贝包内资源与命令行
         path: scripts/bundle-assets.sh
         basedOnDependencyAnalysis: false
   Tests:
@@ -111,10 +112,6 @@ targets:
     settings:
       base:
         CODE_SIGN_ENTITLEMENTS: Config/DeveloperID.entitlements
-    postBuildScripts:
-      - name: 拷贝内置 UI、核心与 CLI
-        path: scripts/bundle-assets.sh
-        basedOnDependencyAnalysis: false
   superjlu:
     type: tool
     platform: macOS
