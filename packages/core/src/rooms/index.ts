@@ -182,7 +182,14 @@ export function createRoomsModule(ctx: Context) {
     for (const parent of buildingParentFields) {
       if (!buildingFields.some(key => protocol.dicts[key])) break;
       if (buildings.size && [...buildings.values()].every(b => b.campusId)) break;
-      const perCampus = await Promise.all(knownCampuses.map(async c => [c.id, await code(buildingFields, { [parent]: c.id })] as const));
+      const perCampus = await Promise.all(knownCampuses.map(async c => {
+        try {
+          return [c.id, await code(buildingFields, { [parent]: c.id })] as const;
+        } catch (error) {
+          if (!(error instanceof NetworkError) || error.kind !== 'http' || error.status !== 400 && error.status !== 422) throw error;
+          return [c.id, []] as const;
+        }
+      }));
       // A dictionary that ignored the filter returns the same buildings for several campuses.
       const owner = new Map<string, string>();
       for (const [campus, scoped] of perCampus) for (const b of scoped) {

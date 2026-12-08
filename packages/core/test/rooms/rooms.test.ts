@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createRoomsModule, ROOM_PERIODS, ROOM_META_TTL_MS } from '../../src/rooms/index.ts';
+import { NetworkError } from '../../src/internal.ts';
 import { fakeClient, memory, now, response } from '../network/fake.ts';
 
 const fixture = (name: string) => JSON.parse(readFileSync(new URL('../../../../tests/fixtures/replay/' + name, import.meta.url), 'utf8'));
@@ -124,8 +125,11 @@ test('REV2-7 building dictionaries can require pId rather than the room query ca
   const emap = ctx.client.emap;
   ctx.client.emap = async <T>(app: string, path: string, form: Record<string, string | number> = {}) => {
     if (path === 'modules/code/xq.do') return [{ id: '01', name: '甲校区' }, { id: '02', name: '乙校区' }] as T;
-    if (path === 'modules/code/jxl.do') return [{ id: 'B1', name: '某楼' }, { id: 'B2', name: '另一栋楼' }]
-      .filter((_, index) => !form.pId || form.pId === '0' + (index + 1)) as T;
+    if (path === 'modules/code/jxl.do') {
+      if (form.XXXQDM) throw new NetworkError('http', '不支持此父级参数', 400);
+      return [{ id: 'B1', name: '某楼' }, { id: 'B2', name: '另一栋楼' }]
+        .filter((_, index) => !form.pId || form.pId === '0' + (index + 1)) as T;
+    }
     return emap<T>(app, path, form);
   };
   const mod = createRoomsModule(ctx);

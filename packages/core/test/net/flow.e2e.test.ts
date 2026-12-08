@@ -136,6 +136,9 @@ test('REV1-8 CAS throttling and school error pages leave a healthy session eligi
   fault = { status: 200, body: '<div id=errorMsg>认证中心异常，请稍后再试</div>' };
   await assert.rejects(request(), /认证中心异常/);
   assert.equal(net.session().jwxt, 'ok');
+  fault = { status: 200, body: '认证中心异常，请稍后再试' };
+  await assert.rejects(request(), { kind: 'http', status: 200 });
+  assert.equal(net.session().jwxt, 'ok');
   fault = undefined;
   assert.equal((await request()).status, 200);
   assert.equal(fake.exchanges, 1);

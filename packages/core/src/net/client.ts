@@ -82,6 +82,17 @@ export class NetworkClient implements SchoolClient {
       });
       if (epoch !== this.#sessions.epoch || this.#sessions.jar(route) !== stale) return false;
       const final = new URL(reply.url);
+      if (reply.status === 429 || reply.status >= 500) {
+        throw new NetworkError('http', `统一认证 HTTP ${reply.status}`, reply.status);
+      }
+      if (siteFor(final) === 'cas' && reply.status === 200) {
+        const html = reply.text();
+        const page = readLoginPage(html);
+        if (schoolFault(page.message)) throw new NetworkError('http', page.message, reply.status);
+        if (!page.loginForm && !page.fields.has('lt') && schoolFault(html)) {
+          throw new NetworkError('http', '统一认证中心异常，请稍后再试', reply.status);
+        }
+      }
       if (route === 'webvpn' && (isVpnHost(final.hostname) || final.searchParams.get('service') === VPN_SERVICE)) {
         await this.#sessions.markVpnExpired();
         throw new NetworkError('need-vpn', '应用内 WebVPN 会话不可用，请重新连接。');
@@ -89,13 +100,6 @@ export class NetworkClient implements SchoolClient {
       if (final.origin === IEDU_ORIGIN && reply.status === 200 && !looksLikeLogin(final, reply.text())) {
         await this.#sessions.refreshed(route, jar);
         return true;
-      }
-      if (reply.status === 429 || reply.status >= 500) {
-        throw new NetworkError('http', `统一认证 HTTP ${reply.status}`, reply.status);
-      }
-      if (siteFor(final) === 'cas' && reply.status === 200) {
-        const { message } = readLoginPage(reply.text());
-        if (schoolFault(message)) throw new NetworkError('http', message, reply.status);
       }
     }
     this.#expired.add(stale);
