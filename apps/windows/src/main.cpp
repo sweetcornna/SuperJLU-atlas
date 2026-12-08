@@ -675,9 +675,13 @@ private:
     }
 
     void submit(const IJsonValue& id, std::function<IJsonValue()> run) {
-        const auto work = std::make_unique<Work>(Work{worker_replies_, std::wstring(id.Stringify()), std::move(run)});
-        check_win(TrySubmitThreadpoolCallback(Work::invoke, work.get(), nullptr), L"io", L"提交后台任务失败");
-        (void)work.release();
+        auto* work = new Work{worker_replies_, std::wstring(id.Stringify()), std::move(run)};
+        if (!TrySubmitThreadpoolCallback(Work::invoke, work, nullptr)) {
+            const auto error = GetLastError();
+            delete work;
+            SetLastError(error);
+            check_win(false, L"io", L"提交后台任务失败");
+        }
     }
 
     void drain_requests() {
