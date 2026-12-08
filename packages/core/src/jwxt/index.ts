@@ -1,7 +1,9 @@
-import type { Calendar, Exam, Grade, ModuleId, OfficialGpa, Period } from '../api.ts';
+import type { Calendar, Exam, Grade, ModuleId, OfficialGpa, Period, UserError } from '../api.ts';
 import type { Clock, Persist, SchoolClient } from '../internal.ts';
 import { NetworkError, ParseError } from '../internal.ts';
+import type { ArchivedTerm, SavedState, TermSyncTimes } from '../state.ts';
 import type { TimetableAdjustment, TimetableSlot } from '../timetable/index.ts';
+import { readOverlay, termOverlay } from '../timetable/overlay.ts';
 import { localISO } from '../timetable/time.ts';
 import { fetchOfficial, unavailable } from './official.ts';
 import type { EmapCall } from './official.ts';
@@ -38,7 +40,103 @@ export interface JwxtResult {
 }
 export type JwxtModule = keyof JwxtResult;
 export type TermSelection = { value: string; unconfirmed?: true };
+type TermModule = 'schedule' | 'calendar' | 'adjustments' | 'exams';
+export type TermResult<K extends TermModule> = { value: JwxtResult[K] } | { error: unknown };
+type TermResponses = { [K in TermModule]: TermResult<K> | undefined };
 const validTerm = (value: string) => /^\d{4}-\d{4}-[123]$/.test(value);
+
+export function saveTermHistory(record: SavedState, term: string, updates: ArchivedTerm, syncedAt: TermSyncTimes) {
+  const previous = record.history?.[term];
+  record.history = { ...record.history, [term]: { ...previous, ...updates, syncedAt: { ...previous?.syncedAt, ...syncedAt } } };
+}
+
+export function applyTermData(record: SavedState, updates: ArchivedTerm) {
+  const { term } = record;
+  if (updates.schedule?.term === term) {
+    record.schoolSlots = updates.schedule.slots;
+    if (term && termOverlay(record.overlay, '').length) record.overlay = readOverlay(JSON.stringify(record.overlay), term);
+  }
+  if (updates.calendar?.termId === term) record.schoolCalendar = updates.calendar;
+  if (updates.adjustments?.term === term) record.adjustments = updates.adjustments;
+  if (updates.exams) record.exams = updates.exams;
+}
+
+function switchTerm(record: SavedState, term: string) {
+  const archived = record.history?.[term];
+  if (record.term) saveTermHistory(record, record.term, {
+    ...((record.termSyncedAt?.schedule || record.schoolSlots.length) && { schedule: { term: record.term, slots: record.schoolSlots } }),
+    ...(record.schoolCalendar && { calendar: record.schoolCalendar }),
+    ...(record.adjustments.term === record.term && { adjustments: record.adjustments }),
+    ...((record.termSyncedAt?.exams || record.exams.length) && { exams: record.exams }),
+  }, record.termSyncedAt ?? {});
+  const { '': unassigned, ...dates } = record.termStarts;
+  if (unassigned !== undefined) record.termStarts = { [term]: unassigned, ...dates };
+  if (record.edited?.includes('overlay:')) record.edited = record.edited.map(key => key === 'overlay:' ? 'overlay:' + term : key);
+  record.term = term;
+  record.schoolSlots = archived?.schedule?.slots ?? [];
+  record.schoolCalendar = archived?.calendar ?? null;
+  record.adjustments = archived?.adjustments ?? { term: '', items: [] };
+  record.exams = archived?.exams ?? [];
+  record.termSyncedAt = archived?.syncedAt ?? {};
+  if (record.examTerm === term) record.examTerm = undefined;
+  for (const key of ['schedule', 'calendar', 'adjustments', 'exams'] as const) {
+    if (key === 'exams' && record.examTerm) continue;
+    const at = record.termSyncedAt[key];
+    record.sync[key] = { status: at ? 'ok' : 'stale', at: at ?? null };
+  }
+}
+
+export function applyTermSync(record: SavedState, term: TermSelection | { error: unknown }, responses: TermResponses, at: string,
+  examsOnly: boolean, archiveOnly: boolean, coversToday: () => boolean, errorFor: (error: unknown) => UserError): boolean {
+  const { schedule, calendar, adjustments, exams } = responses;
+  const entries = [['schedule', schedule], ['calendar', calendar], ['adjustments', adjustments], ['exams', exams]] as const;
+  const responseTerm = (value: JwxtResult[TermModule]) => 'termId' in value ? value.termId
+    : 'term' in value ? value.term : 'value' in term ? term.value : '';
+  const archive = (target: string) => {
+    const updates: ArchivedTerm = {}, syncedAt: TermSyncTimes = {};
+    for (const [key, response] of entries) {
+      if (!response || 'error' in response || responseTerm(response.value) !== target) continue;
+      Object.assign(updates, { [key]: response.value });
+      if ('value' in term && !term.unconfirmed) syncedAt[key] = at;
+    }
+    if (Object.keys(updates).length) saveTermHistory(record, target, updates, syncedAt);
+  };
+  if (archiveOnly && 'value' in term) {
+    archive(term.value);
+    return false;
+  }
+
+  record.sync = { ...record.sync };
+  const receivedTerm = 'value' in term && entries.some(([, response]) => response && 'value' in response) ? term.value : '';
+  const unconfirmed = 'unconfirmed' in term && term.unconfirmed;
+  const confirmedSchedule = schedule && 'value' in schedule && schedule.value.term === receivedTerm && !unconfirmed;
+  const maySwitch = !examsOnly && (confirmedSchedule || !record.term || !schedule && !coversToday());
+  const currentTerm = maySwitch && receivedTerm ? receivedTerm : record.term;
+  if (receivedTerm && currentTerm !== receivedTerm) archive(receivedTerm);
+  if (record.term !== currentTerm) switchTerm(record, currentTerm);
+
+  record.termSyncedAt = { ...record.termSyncedAt };
+  for (const [key, response] of entries) {
+    if (!response) continue;
+    if ('error' in response) {
+      record.sync[key] = { status: 'error', at, error: errorFor(response.error) };
+    } else {
+      const actual = responseTerm(response.value);
+      const confirmed = !unconfirmed && (actual === currentTerm || key === 'exams');
+      if (confirmed && actual === currentTerm) record.termSyncedAt[key] = at;
+      if (confirmed && key === 'exams') record.examTerm = actual === currentTerm ? undefined : actual;
+      record.sync[key] = { status: confirmed ? 'ok' : 'stale', at,
+        ...(unconfirmed && { error: { code: 'school-down', message: '当前学期未确认，已按上次学期刷新' } }) };
+    }
+  }
+  applyTermData(record, {
+    ...(schedule && 'value' in schedule && { schedule: schedule.value }),
+    ...(calendar && 'value' in calendar && { calendar: calendar.value }),
+    ...(adjustments && 'value' in adjustments && { adjustments: adjustments.value }),
+    ...(exams && 'value' in exams && receivedTerm === currentTerm && { exams: exams.value }),
+  });
+  return true;
+}
 
 export function createJwxtBatch(client: SchoolClient, persist: Persist, clock: Clock, cached: { term?: string; requestedTerm?: string; grades?: Grade[]; studentId?: string; shareTerm?: (fetch: () => Promise<TermSelection>) => Promise<TermSelection> } = {}) {
   const calls: Partial<Record<ModuleId, number>> = {};
@@ -126,7 +224,7 @@ export function createJwxtBatch(client: SchoolClient, persist: Persist, clock: C
     return gradeRequest ??= (async () => {
       const fields = { '*order': '-XNXQDM,-KCH,-KXH' };
       const first = await pages('grades', 'cjcx', 'modules/cjcx/xscjcx', 'xscjcx', { ...fields, querySetting: gradeQuery }, 1000);
-      return parseGrades(first.length ? first : await pages('grades', 'cjcx', 'modules/cjcx/xscjcx', 'xscjcx', { ...fields, querySetting: '[]' }, 1000));
+      return parseGrades(first.length ? first : await pages('grades', 'cjcx', 'modules/cjcx/xscjcx', 'xscjcx', { ...fields, querySetting: '[]' }, 1000), 0);
     })();
   }
 

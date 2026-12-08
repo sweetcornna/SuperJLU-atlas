@@ -3,6 +3,7 @@ import type { NoticeSource, OfficialGpa, Period } from '../api.ts';
 import type { HostBridge } from '../host.ts';
 import type { Persist } from '../internal.ts';
 import { normalizeUsername } from '../auth/credentials.ts';
+import { selectAccount } from '../auth/login-commit.ts';
 import { finite, restoreSchemes } from '../grades/index.ts';
 import { base64Bytes, utf8 } from '../import/bytes.ts';
 import { examsCsv, gradeRows, gradesCsv, scheduleCsv } from '../import/legacy-csv.ts';
@@ -10,8 +11,8 @@ import { GPA_ENDPOINT, gpaPaths } from '../jwxt/official.ts';
 import { isRow, normTime, s } from '../jwxt/rows.ts';
 import type { Row } from '../jwxt/rows.ts';
 import type { PlanCourse, PlanNode } from '../jwxt/plan.ts';
-import { blankSaved, defaultPrefs, STATE_KEY } from '../state.ts';
-import type { SavedState } from '../state.ts';
+import { blankSaved, defaultPrefs, hasLegacySchedule, STATE_KEY } from '../state.ts';
+import type { SavedState, StateArchive } from '../state.ts';
 import { hashText } from '../timetable/index.ts';
 import type { Pattern, TimetableAdjustment } from '../timetable/index.ts';
 import { readOverlay, termOverlay } from '../timetable/overlay.ts';
@@ -24,6 +25,8 @@ export interface MigrationReport {
   at: string;
   term?: string;
   requiresLogin?: boolean;
+  scheduleOwner?: string | null;
+  scheduleClaimed?: true;
   imported: string[];
   skipped: string[];
   notes?: string[];
@@ -66,6 +69,37 @@ function legacyPattern(value: unknown): Pattern | null {
 }
 const noticeSource = (channel: string): NoticeSource => /^\d+$/.test(channel) || !channel ? 'oa' : `college:${channel}`;
 
+function legacyAccount(value: Row) {
+  // v1 puts the last remembered account at the top and also keeps it in accounts.
+  return normalizeUsername(s([value, ...arrayRows(value.accounts)].find(entry => entry.username && entry.password)?.username)) || null;
+}
+
+async function readLegacyScheduleOwner(legacy: NonNullable<HostBridge['legacy']>, report: MigrationReport) {
+  const path = report.imported.find(name => name === 'credentials.enc' || name === 'credentials.json');
+  if (!path) return null;
+  const value = await legacy.read(path).catch(() => null);
+  if (!value) return null;
+  try { return legacyAccount(json(utf8(base64Bytes(value)))); }
+  catch { return null; }
+}
+
+export async function recoverLegacySchedule(legacy: NonNullable<HostBridge['legacy']>, report: MigrationReport, at: string) {
+  const scheduleOwner = await readLegacyScheduleOwner(legacy, report);
+  return (latest: StateArchive): StateArchive => {
+    const inactive = new Map(latest.inactive);
+    const { account, prefs } = latest.active;
+    const record = account ? inactive.get(null) : latest.active;
+    if (!hasLegacySchedule(record) || record.migration.scheduleOwner !== undefined) return latest;
+    const resolved = { ...record, migration: { ...record.migration, scheduleOwner } };
+    if (!account) return { ...latest, active: resolved };
+    inactive.set(null, resolved);
+    const archive = { ...latest, inactive: [...inactive] };
+    if (account.username !== scheduleOwner || latest.auth?.session.owner !== scheduleOwner) return archive;
+    const selected = selectAccount(archive, scheduleOwner, prefs.route, at);
+    return { ...archive, active: selected.record, inactive: [...selected.profiles] };
+  };
+}
+
 export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, persist: Persist & {
   setIfMissing?(name: string, value: unknown): Promise<void>;
 }, at: string, current?: SavedState | null,
@@ -76,7 +110,8 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
   const previous = current?.migration ?? await persist.get<MigrationReport>(MIGRATION_KEY);
   if (previous?.complete || current && !previous) return null;
   const original = current ?? blankSaved();
-  const report: MigrationReport = { complete: true, at, requiresLogin: previous?.requiresLogin, imported: previous?.imported.slice() ?? [], skipped: [], notes: previous?.notes?.slice() ?? [], issues: [] };
+  const report: MigrationReport = { complete: true, at, requiresLogin: previous?.requiresLogin, scheduleClaimed: previous?.scheduleClaimed,
+    imported: previous?.imported.slice() ?? [], skipped: [], notes: previous?.notes?.slice() ?? [], issues: [] };
   const all = await legacy.list().catch(() => {
     report.issues.push({ path: '.', message: '无法读取旧版数据目录' });
     return [];
@@ -103,7 +138,7 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
   const dataJson = <T>(name: string, fn: (value: Row) => T | Promise<T>) =>
     read([data(name + '.enc'), data(name + '.json')], (text) => fn(json(text)));
 
-  const [settings, theme, route, , summary, schoolCalendar, cache, schedules, grades, periods, exams, imported, overlay, official, completion, plan, adjustment] = await Promise.all([
+  const [settings, theme, route, scheduleOwner, summary, schoolCalendar, cache, schedules, grades, periods, exams, imported, overlay, official, completion, plan, adjustment] = await Promise.all([
     dataJson('settings', row => row),
     dataJson('ui_prefs', row => ({
       theme: s(row['jlu-theme']),
@@ -124,6 +159,7 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
       }
       const rows = [...unique.values()];
       if (rows.length) await persist.set('credentials', { ...rows[0], accounts: rows });
+      return legacyAccount(value);
     }),
     dataJson('schedule_meta', row => s(row.term)),
     dataJson('calendar', row => {
@@ -219,6 +255,11 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
   report.skipped = all.filter(path => !checked.has(path));
   report.complete = !report.issues.length;
   report.term = migrationTerm(original);
+  if (scheduleOwner !== undefined || previous?.scheduleOwner !== undefined) {
+    report.scheduleOwner = scheduleOwner === undefined ? previous?.scheduleOwner : scheduleOwner;
+  } else if (report.imported.includes(data('schedule_overlay.json'))) {
+    report.scheduleOwner = await readLegacyScheduleOwner(legacy, report);
+  }
   if (report.requiresLogin) {
     const note = '旧版会话的账号归属无法确认。已保留离线资料，请重新登录。';
     report.notes = [...new Set([...report.notes ?? [], note])];

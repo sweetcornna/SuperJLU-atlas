@@ -22,7 +22,7 @@ export function editOverlay(record: SavedState, term: string, base: TimetableSlo
     const slot = visible.find(item => item.id === op.id && item.weeks.includes(week));
     if (!slot) throw new Error('所选周次没有这门课');
     const hidden = changeOverlay(current, visible, { op: 'hide', id: op.id, weeks: [week] }, id);
-    list = changeOverlay(hidden, visible, { op: 'add', slot: { ...slot, ...op.patch, weeks: [week] } }, id + 'a');
+    list = changeOverlay(hidden, visible, { op: 'add', slot: { ...slot, ...op.patch, weeks: [week] }, original: slot }, id + 'a');
   } else list = changeOverlay(current, visible, op, id);
   record.overlay = { version: 2, terms: { ...before.terms, [term]: list } };
   record.overlayUndo = { term, before };

@@ -904,7 +904,7 @@ r7('S8 连续冲突', '宿主一直以 conflict 拒绝发布 → 重读重发三
 });
 
 const active = (keys: string[]) => keys.map(key => 'active.' + key);
-const termKeys = ['term', 'termStarts', 'termSyncedAt', 'schoolCalendar', 'schoolSlots', 'adjustments', 'exams', 'history', 'overlay', 'edited'];
+const termKeys = ['term', 'termStarts', 'termSyncedAt', 'schoolCalendar', 'schoolSlots', 'adjustments', 'exams', 'examTerm', 'history', 'overlay', 'edited'];
 const noticeKeys = ['active.notices', ...active(['noticeMeta.details', 'noticeMeta.oaMembership', 'noticeMeta.oaChannelById',
   'noticeMeta.oaNames', 'noticeMeta.pins_verified'])];
 // 同账号登录只替换所走路由的分段、统一认证分段与凭据；换号时整份会话随档案切换（checkCommit 的 switched）。
