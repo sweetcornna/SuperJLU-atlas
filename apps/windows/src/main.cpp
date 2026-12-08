@@ -275,7 +275,9 @@ public:
         if (!options_.mcp()) {
             recover_storage();
             store_changes_.emplace(root_);
-            generation_ = storage_.reset_state().generation;
+            const auto reset = storage_.reset_state();
+            generation_ = reset.generation;
+            storage_complete_ = reset.complete;
             reminders_.reset(generation_);
         }
         emit_link();
@@ -340,9 +342,20 @@ public:
         const DWORD handles = store_changes_ ? 1 : 0;
         const HANDLE changes = store_changes_ ? store_changes_->event() : nullptr;
         for (;;) {
+            const DWORD timeout = store_changes_ && store_changes_->pending() ? 250 : INFINITE;
             const auto result = MsgWaitForMultipleObjectsEx(handles, handles ? &changes : nullptr,
-                INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
-            if (handles && result == WAIT_OBJECT_0) emit_store_changes();
+                timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            if (handles && (result == WAIT_OBJECT_0 || result == WAIT_TIMEOUT)) {
+                try {
+                    emit_store_changes(result != WAIT_TIMEOUT);
+                } catch (const HostError& error) {
+                    OutputDebugStringW(windows_error(error).c_str());
+                } catch (const winrt::hresult_error& error) {
+                    OutputDebugStringW(error.message().c_str());
+                } catch (const std::exception& error) {
+                    OutputDebugStringA(error.what());
+                }
+            }
             else {
                 check_win(result == WAIT_OBJECT_0 + handles, L"io", L"Windows 消息循环失败");
                 MSG message{};
@@ -850,7 +863,7 @@ private:
 
     void refresh_tray() {
         const auto now = utc_now();
-        if (!tray_only_ || tray_refreshing_ || !tray_refresh_due_) return;
+        if (!tray_only_ || tray_refreshing_ || !tray_refresh_due_ || !storage_complete_) return;
         if (tray_refresh_due_ > now) {
             arm_tray_refresh();
             return;
@@ -879,6 +892,7 @@ private:
         const auto now = utc_now();
         if (!reminders_.next(now)) return;
         apply_storage_reset(storage_.reset_state());
+        if (!storage_complete_) return;
         reminders_.deliver(now, [this](const auto& item) {
             try {
                 return tray_->try_show(item);
@@ -985,7 +999,9 @@ private:
         else if (op == L"widget.publish") publish_snapshot(args.GetObjectAt(0));
         else if (op == L"notify.permission") return str(tray_->notification_allowed() ? L"granted" : L"denied");
         else if (op == L"notify.show") {
-            require(view_generation_ == generation_, L"io", L"本地存储已重置，旧托盘通知未发送");
+            apply_storage_reset(storage_.reset_state());
+            require(storage_complete_ && view_generation_ == generation_,
+                    L"io", L"本地存储已重置，旧托盘通知未发送");
             tray_->show(args.GetObjectAt(0));
         }
         else if (op == L"notify.schedule") {
@@ -1022,6 +1038,8 @@ private:
         } else if (debug_build && (options_.local_test == L"storage" || options_.local_test == L"resident-reset") &&
                    op == L"test.checkpoint") {
             atomic_write(root_ / L"storage-checkpoint.json", "{}");
+        } else if (debug_build && options_.local_test == L"storage" && op == L"test.rescanned") {
+            atomic_write(root_ / L"rescan-checkpoint.json", "{}");
         } else fail(L"unsupported", L"此 Windows 宿主不支持该操作");
         return nil();
     }
@@ -1119,7 +1137,7 @@ private:
     }
 
     void deliver_storage_reset(const StorageReset& reset) {
-        if (!ready_ || tray_refreshing_ || reset.reason.empty() ||
+        if (!ready_ || tray_refreshing_ || !reset.complete || reset.reason.empty() ||
                 (delivered_reset_ && *delivered_reset_ == reset.generation) ||
                 (!reset.pending && reset.generation == view_generation_)) return;
         if (!webview_visible_)
@@ -1129,28 +1147,30 @@ private:
     }
 
     void apply_storage_reset(const StorageReset& reset) {
-        if (reset.generation <= generation_) return;
+        if (reset.generation < generation_ ||
+                (reset.generation == generation_ && storage_complete_ == reset.complete)) return;
+        const auto new_generation = reset.generation != generation_;
         generation_ = reset.generation;
-        if (tray_) {
+        storage_complete_ = reset.complete;
+        if (tray_ && new_generation) {
             tray_->reset();
             reminders_.reset(generation_);
             badge_ = 0;
             update_badge();
             arm_notification();
+            tray_refresh_due_ = 0;
+            arm_tray_refresh();
+        }
+        if (tray_ && storage_complete_) {
             tray_refresh_due_ = utc_now();
             arm_tray_refresh();
-            if (reset.reason.empty()) {
-                if (ready_ && !tray_refreshing_) {
-                    view_generation_ = generation_;
-                    winrt::check_hresult(web_->Reload());
-                }
-            } else deliver_storage_reset(reset);
+            deliver_storage_reset(reset);
         }
     }
 
-    void emit_store_changes() {
-        auto changed = store_changes_->take();
-        if (changed.reset_changed) apply_storage_reset(storage_.reset_state());
+    void emit_store_changes(bool notified) {
+        const auto changed = store_changes_->take(notified);
+        if (changed.reset) apply_storage_reset(*changed.reset);
         JsonArray names;
         for (const auto& name : changed.names) {
             if (tray_only_ && name == L"core_state") {
@@ -1397,6 +1417,7 @@ private:
     ReminderPlan reminders_;
     std::optional<HostError> storage_error_;
     uint64_t generation_ = 0;
+    bool storage_complete_ = true;
     uint64_t view_generation_ = 0;
     std::optional<uint64_t> delivered_reset_;
     bool startup_page_failed_ = false;

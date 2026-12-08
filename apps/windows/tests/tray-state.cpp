@@ -47,7 +47,7 @@ static void test_recovery(const fs::path& root, const std::wstring& service) {
            L"R5W-1: the old CAS revision could overwrite the new archive");
     expect(WaitForSingleObject(changes.event(), 5000) == WAIT_OBJECT_0, L"R5W-6: missing recovery event");
     set_storage_test_directory_status(ERROR_SUCCESS, ERROR_SUCCESS, true);
-    expect(changes.take().reset_changed,
+    expect(changes.take().reset.has_value(),
            L"R5W-6: completed reset did not reach the watcher");
 
     // Simulate a crash after moving the last active record and before replacing a missing key.
@@ -59,14 +59,14 @@ static void test_recovery(const fs::path& root, const std::wstring& service) {
                  R"({"generation":2,"phase":"isolate","reason":"key-missing","pending":true})");
     expect(WaitForSingleObject(changes.event(), 5000) == WAIT_OBJECT_0, L"R6W-5: missing isolation notification");
     set_storage_test_directory_status(ERROR_SUCCESS, ERROR_SUCCESS, true);
-    expect(changes.take().reset_changed && gui.reset_state().generation == 2,
+    expect(changes.take().reset.has_value() && gui.reset_state().generation == 2,
            L"R6W-5: interrupted isolation did not invalidate the resident archive");
     cli.recover();
     expect(cli.pending_reset() == L"key-missing" && read_credential(service).has_value() &&
            fs::exists(quarantined), L"R5W-4: startup did not finish the interrupted isolation");
     expect(WaitForSingleObject(changes.event(), 5000) == WAIT_OBJECT_0, L"R6W-5: missing recovery notification");
     set_storage_test_directory_status(ERROR_SUCCESS, ERROR_SUCCESS, true);
-    expect(changes.take().reset_changed, L"R6W-5: completed isolation did not renew the tray");
+    expect(changes.take().reset.has_value(), L"R6W-5: completed isolation did not renew the tray");
     const auto key = read_credential(service);
     cli.set(L"core_state", object({{L"storageReset", object({{L"reason", str(L"key-missing")}})}}), true);
     expect(!gui.pending_reset() && gui.reset_state().generation == 2 && gui.reset_state().reason == L"key-missing",

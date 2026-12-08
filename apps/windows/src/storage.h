@@ -25,15 +25,16 @@ struct StoreRecord {
     bool present = false;
 };
 
-struct StoreChange {
-    std::set<std::wstring> names;
-    bool reset_changed = false;
-};
-
 struct StorageReset {
     uint64_t generation = 0;
     std::wstring reason;
     bool pending = false;
+    bool complete = true;
+};
+
+struct StoreChange {
+    std::set<std::wstring> names;
+    std::optional<StorageReset> reset;
 };
 
 class StoreChanges {
@@ -41,7 +42,8 @@ public:
     explicit StoreChanges(const fs::path& root);
     ~StoreChanges();
     HANDLE event() const { return signal_.get(); }
-    StoreChange take();
+    StoreChange take(bool notified = true);
+    bool pending() const { return scan_pending_; }
 
 private:
     bool watch();
@@ -50,7 +52,9 @@ private:
     fs::path directory_;
     std::map<std::wstring, Stamp> known_;
     uint64_t generation_ = 0;
+    bool complete_ = true;
     bool watching_ = false;
+    bool scan_pending_ = true;
     winrt::file_handle directory_handle_;
     winrt::handle signal_;
     OVERLAPPED change_{};

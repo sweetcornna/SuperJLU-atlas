@@ -347,6 +347,7 @@ Recovery read_recovery(const fs::path& root) {
         require(recovery.phase == L"isolate" || recovery.phase == L"key" ||
                 recovery.phase == L"clear" || recovery.complete(),
                 L"crypto", L"存档恢复阶段无效");
+        recovery.notice.complete = recovery.complete();
         return recovery;
     }
     Recovery recovery;
@@ -382,8 +383,8 @@ std::optional<RevisionHeader> revision_header(const fs::path& path) {
     if (!file) {
         const auto error = GetLastError();
         if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) return std::nullopt;
+        fail(L"io", L"打开变更存档失败 (" + std::to_wstring(error) + L") " + path.native());
     }
-    check_win(static_cast<bool>(file), L"io", L"打开变更存档失败");
     std::array<BYTE, header_size> header{};
     DWORD size = 0;
     check_win(ReadFile(file.get(), header.data(), static_cast<DWORD>(header.size()), &size, nullptr),
@@ -440,8 +441,15 @@ StoreChanges::StoreChanges(const fs::path& root)
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
         FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, nullptr));
     check_win(static_cast<bool>(directory_handle_), L"io", L"监视存档目录失败");
-    scan();
-    watch();
+    try {
+        take(false);
+    } catch (const HostError& error) {
+        OutputDebugStringW(error.message.c_str());
+    } catch (const winrt::hresult_error& error) {
+        OutputDebugStringW(error.message().c_str());
+    } catch (const std::exception& error) {
+        OutputDebugStringA(error.what());
+    }
 }
 
 StoreChanges::~StoreChanges() {
@@ -469,46 +477,59 @@ bool StoreChanges::watch() {
     if (!error) error = GetLastError();
     if (error != ERROR_NOTIFY_ENUM_DIR)
         fail(L"io", L"登记存档变化失败（" + std::to_wstring(error) + L"）");
-    SetEvent(signal_.get());
     return false;
 }
 
-StoreChange StoreChanges::take() {
+StoreChange StoreChanges::take(bool notified) {
     DWORD size = 0;
-    if (std::exchange(watching_, false)) {
+    if (notified && std::exchange(watching_, false)) {
         const auto ok = GetOverlappedResult(directory_handle_.get(), &change_, &size, FALSE);
         auto error = ok ? ERROR_SUCCESS : GetLastError();
 #ifdef ATLAS_STORAGE_TESTS
         if (test_completion_error) error = std::exchange(test_completion_error, ERROR_SUCCESS);
         if (std::exchange(test_zero_bytes, false)) size = 0;
 #endif
-        if (error != ERROR_SUCCESS && error != ERROR_NOTIFY_ENUM_DIR)
+        if (error != ERROR_SUCCESS && error != ERROR_NOTIFY_ENUM_DIR) {
+            scan_pending_ = true;
+            ResetEvent(signal_.get());
             fail(L"io", L"读取存档变化失败（" + std::to_wstring(error) + L"）");
+        }
         if (error == ERROR_NOTIFY_ENUM_DIR) size = 0;
     }
-    bool rescan = !size;
+    if (notified && !size) scan_pending_ = true;
     for (DWORD at = 0; at < size;) {
         const auto& change = *reinterpret_cast<const FILE_NOTIFY_INFORMATION*>(notices_.data() + at);
         const std::wstring_view path(change.FileName, change.FileNameLength / sizeof(wchar_t));
         if (path == generation_file || path == reset_file || path == L"store" ||
                 (path.starts_with(L"store\\") && record_name(path.substr(6)))) {
-            rescan = true;
+            scan_pending_ = true;
             break;
         }
         if (!change.NextEntryOffset) break;
         at += change.NextEntryOffset;
     }
-    if (!watch()) rescan = true;
-    return rescan ? scan() : StoreChange{};
+    if (!watching_) {
+        scan_pending_ = true;
+        watch();
+    }
+    if (!scan_pending_) return {};
+    auto changed = scan();
+    scan_pending_ = !watching_;
+    return changed;
 }
 
 StoreChange StoreChanges::scan() {
     const StorageLock lock(directory_);
     const auto recovery = read_recovery(directory_);
-    if (!recovery.complete()) return {};
-    std::map<std::wstring, Stamp> current;
     StoreChange changed;
-    changed.reset_changed = recovery.notice.generation != generation_;
+    if (recovery.notice.generation != generation_ || recovery.complete() != complete_)
+        changed.reset = recovery.notice;
+    if (!recovery.complete()) {
+        generation_ = recovery.notice.generation;
+        complete_ = false;
+        return changed;
+    }
+    std::map<std::wstring, Stamp> current;
     for (const auto& file : encrypted_files(directory_ / L"store")) {
         const auto name = record_name(file).value();
         const auto header = revision_header(file);
@@ -522,8 +543,10 @@ StoreChange StoreChanges::scan() {
     for (const auto& entry : known_) {
         if (!current.contains(entry.first)) changed.names.insert(entry.first);
     }
+    if (changed.reset) changed.names.insert(L"core_state");
     known_ = std::move(current);
     generation_ = recovery.notice.generation;
+    complete_ = true;
     return changed;
 }
 
@@ -783,15 +806,12 @@ void Storage::expire_quarantine() {
 }
 
 StorageReset Storage::reset_state() const {
-    return storage_read(root_, read_only_, [&] {
-        auto recovery = read_recovery(root_);
-        return recovery.complete() ? std::move(recovery.notice) : StorageReset{};
-    });
+    return storage_read(root_, read_only_, [&] { return read_recovery(root_).notice; });
 }
 
 std::optional<std::wstring> Storage::pending_reset() const {
     const auto reset = reset_state();
-    return reset.pending ? std::optional(reset.reason) : std::nullopt;
+    return reset.complete && reset.pending ? std::optional(reset.reason) : std::nullopt;
 }
 
 JsonArray Storage::list_legacy() const {
