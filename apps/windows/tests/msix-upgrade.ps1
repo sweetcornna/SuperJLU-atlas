@@ -5,11 +5,13 @@ $sdk = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\makeapp
     Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1
 $makeAppx = $sdk.FullName
 $signTool = Join-Path $sdk.DirectoryName 'signtool.exe'
-$scratch = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP ([guid]::NewGuid()))).FullName
+$tag = [guid]::NewGuid()
+$scratch = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP $tag)).FullName
 $identity = 'SuperJLU.Atlas.UpgradeSmoke'
 $publisher = 'CN=SuperJLU Atlas Upgrade Smoke'
 $shared = Join-Path $env:LOCALAPPDATA 'SuperJLU\Atlas'
-$backup = Join-Path $scratch 'original-profile'
+$backup = "$shared.$tag.original"
+$testProfile = "$shared.$tag.test"
 $fixture = 'r6-msix-private-subscription'
 
 Add-Type @'
@@ -103,14 +105,18 @@ try {
             if ($fixture -notin $listed.keyword) { throw 'Portable CLI cannot read the migrated subscription' }
             Write-Host 'PASS R6W-6: installed signed MSIX upgrade shared the migrated subscription with portable CLI'
         } finally {
+            $profile = Join-Path $shared 'webview2'
+            $browsers = Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" |
+                Where-Object { $_.CommandLine -like "*$profile*" }
             $proc.Refresh()
             if (!$proc.HasExited) {
                 [MsixUpgrade]::PostMessage($proc.MainWindowHandle, 0x0010, [IntPtr]::Zero, [IntPtr]1) | Out-Null
                 if (!$proc.WaitForExit(10000)) { $proc.Kill(); $proc.WaitForExit() }
             }
+            $browsers | ForEach-Object { Wait-Process -Id $_.ProcessId -Timeout 10 -ErrorAction SilentlyContinue }
         }
     } finally {
-        if (Test-Path $shared) { Move-Item $shared (Join-Path $scratch 'test-profile') }
+        if (Test-Path $shared) { Move-Item $shared $testProfile }
         if (Test-Path $backup) { Move-Item $backup $shared }
     }
 } finally {
