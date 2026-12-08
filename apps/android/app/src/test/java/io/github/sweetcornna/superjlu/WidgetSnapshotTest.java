@@ -44,16 +44,18 @@ public class WidgetSnapshotTest {
         assertEquals(1, data.today(SchoolTime.parse("2026-12-07T10:00")).size());
     }
 
-    @Test public void unknownCoverageHidesEvenAnApparentlyUpcomingClass() throws Exception {
+    @Test public void unknownCoverageKeepsKnownCoursesWhileRequestingAnUpdate() throws Exception {
         var missing = snapshot();
         missing.remove("coveredThrough");
         long now = SchoolTime.parse("2026-12-07T07:00");
         for (var input : new JSONObject[]{missing, snapshot().put("coveredThrough", JSONObject.NULL)}) {
             WidgetSnapshot data = WidgetSnapshot.parse(input);
             assertTrue(data.needsUpdate(now));
-            assertNull(data.next(now));
-            assertTrue(data.today(now).isEmpty());
-            assertTrue(data.week(now).isEmpty());
+            assertTrue(data.needsWeekUpdate(now));
+            assertEquals("周一早课", data.next(now).title());
+            assertEquals("周一早课", data.today(now).get(0).title());
+            assertEquals("周一早课", data.week(now).get(0).title());
+            assertEquals(SchoolTime.parse("2026-12-07T08:00"), data.nextBoundary(now));
         }
     }
 
