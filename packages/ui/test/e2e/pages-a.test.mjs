@@ -355,30 +355,42 @@ test('写盘失败（AppState.persistence=error）：外壳顶部挂「修改未
 });
 
 // ---------------- 契约 v1.3：本机数据已重置 ----------------
-test('storageReset：宿主报告本机数据无法解密并已重置 → ui.ready 之后一次性提示，可直接重新登录；重复事件不重复提示', async () => {
+test('storageReset：宿主报告本机数据无法解密并已重置 → AppState.storageReset → ui.ready 之后一次性提示，可直接重新登录，看过即确认；重复事件不重复提示', async () => {
   const TEXT = '本机数据无法解密，已重置，请重新登录';
+  // FakeApp 与核心一样把 storageReset 经宿主持久化：'reset' = 置上，'dismissed' = UI 确认后清掉
+  const acks = page => page.evaluate(() => window.__mockHost.calls.filter(c => c.op === 'prefs.set' && c.args[0] === 'fake_storage_reset').map(c => (c.args[1] === null ? 'dismissed' : 'reset')));
   for (const b of [browser, wk].filter(Boolean)) {
     const { page, ctx, diag } = await open(b, srv.url, { platform: 'ios', fake: { storageReset: 'key-missing' } }, { ...VIEW.iphone, isMobile: false });
     const t = page.locator('.toast', { hasText: TEXT });
     await t.waitFor();
     assert.equal(await t.getAttribute('role'), 'alert');
     assert.deepEqual(await calls(page, 'ui.ready'), [[]], '宿主把事件缓冲到 ui.ready 之后');
-    // 宿主重复派发（或以后核心状态字段再触发）：不再提示
+    assert.deepEqual(await acks(page), ['reset']);
+    // 宿主重复派发：状态再变一次，但不再提示
     await page.evaluate(() => window.__mockHost.emit({ type: 'storageReset', reason: 'corrupt' }));
+    await page.waitForFunction(() => window.__mockHost.calls.filter(c => c.op === 'prefs.set' && c.args[0] === 'fake_storage_reset').length === 2);
     await page.waitForTimeout(100);
     assert.equal(await page.locator('.toast:not(.leaving)').count(), 1);
-    // FakeApp 以空数据启动；提示里的「重新登录」直接打开登录
+    // 「重新登录」：打开登录，并确认提示（下次启动不再出现）
     await t.locator('button', { hasText: '重新登录' }).click();
     await page.locator('.panel:has(form.login)').waitFor();
+    await page.waitForFunction(() => window.__mockHost.calls.some(c => c.op === 'prefs.set' && c.args[0] === 'fake_storage_reset' && c.args[1] === null));
+    assert.deepEqual(await acks(page), ['reset', 'reset', 'dismissed']);
     await clean(diag);
     await ctx.close();
   }
-  // 已登录时收到（提示到达前已重新登录）：只提示，不给登录按钮
-  const { page, ctx, diag } = await open(browser, srv.url, { platform: 'macos' });
+  // 运行中收到（已登录、有数据）：档案被清空，提示显示满 15 秒即算看过
+  const { page, ctx, diag } = await open(browser, srv.url, { platform: 'macos', now: '', clock: '2026-10-27T10:20:00+08:00' });
+  await page.locator('.gr-sum, .side-item[data-tab="grades"]').first().waitFor();
   await page.evaluate(() => window.__mockHost.emit({ type: 'storageReset', reason: 'corrupt' }));
   const t = page.locator('.toast', { hasText: TEXT });
   await t.waitFor();
-  assert.equal(await t.locator('button').count(), 0);
+  assert.equal(await t.locator('button', { hasText: '重新登录' }).count(), 1, '档案已清空（未登录），给登录按钮');
+  await page.clock.runFor(14_000);
+  assert.deepEqual(await acks(page), ['reset']);
+  await page.clock.runFor(1_500);
+  await page.waitForFunction(() => window.__mockHost.calls.some(c => c.op === 'prefs.set' && c.args[0] === 'fake_storage_reset' && c.args[1] === null));
+  await t.waitFor({ state: 'detached' });
   await clean(diag);
   await ctx.close();
 });

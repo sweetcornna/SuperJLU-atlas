@@ -1,5 +1,6 @@
 // 启动：识别宿主 → info → 平台属性 → 核心 init（只读本机存储，不联网）→ 首帧渲染 → ui.ready。
 import { render } from 'preact';
+import { effect } from '@preact/signals';
 import '../../design/generated/tokens.css';
 import './styles/base.css';
 import './styles/components.css';
@@ -8,7 +9,7 @@ import './pages/schedule/schedule.css';
 import type { FakeSeed } from './fake/index.ts';
 import type { AppInfo, HostBridge, HostEvent } from './types.ts';
 import { detectHostKind, createHost } from './bridge/index.ts';
-import { bindApp, info, state, viewport, startClock, setNowSource, ctx } from './app/context.ts';
+import { bindApp, info, sel, state, viewport, startClock, setNowSource, ctx } from './app/context.ts';
 import { startTheme, systemScheme } from './app/theme.ts';
 import { startKeys, runCommand } from './app/keys.ts';
 import { back, nav, openDeepLink, currentHash, goTab } from './app/nav.ts';
@@ -37,7 +38,6 @@ function onHostEvent(host: HostBridge, e: HostEvent, tick: () => void) {
     case 'command': void runCommand(e.name); break;
     case 'colorScheme': systemScheme.value = e.value; break;
     case 'resume': tick(); break;
-    case 'storageReset': noticeStorageReset(!!state.value.account); break; // v1.3：本机数据无法解密、已重置 → 一次性提示
     default: break;
   }
 }
@@ -73,6 +73,9 @@ async function boot() {
   await app.init();
   phase = 'render';
   bindApp(host, app);
+  // 契约 v1.3：宿主重置了无法解密的本机数据 → 核心置 AppState.storageReset（持久，等确认）→ 一次性提示，看过后 dismissStorageReset
+  const reset = sel(s => s.storageReset);
+  effect(() => { if (reset.value) noticeStorageReset(!!state.peek().account, () => ctx.app.notices.dismissStorageReset?.()); });
   const tick = startClock();
   startTheme();
   startKeys(i.platform === 'macos' || i.platform === 'ios' || (i.platform === 'web-dev' && /Mac/.test(navigator.platform)));

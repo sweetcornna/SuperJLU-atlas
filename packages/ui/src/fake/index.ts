@@ -44,7 +44,8 @@ function gradesFrom(rows: typeof D.GRADE_ROWS): Grade[] {
  *   init: 'fail'   app.init() 拒绝（模拟本机存储无法解密），用来看启动失败页与 ui.failed
  *   offline: true  启动即离线（AppState.network.online = false）
  *   storageReset: 'key-missing' | 'corrupt'   宿主发现本机数据无法解密并已重置（契约 v1.3）：FakeApp 以空数据启动（同 seed=empty），
- *                  mock 宿主在 ui.ready 之后派发 storageReset 事件（bridge/mock.ts）
+ *                  mock 宿主在 ui.ready 之后派发 storageReset 事件（bridge/mock.ts）；FakeApp 与核心一样收到事件后置 AppState.storageReset，
+ *                  经 host.prefs('fake_storage_reset') 持久化，notices.dismissStorageReset() 清掉
  */
 export interface FakeKnobs { grades?: number; academic?: 'ok' | 'unknown' | 'fail' | 'refresh-fail'; exams?: 'none'; errors?: Partial<Record<ModuleId, UserError['code']>>; persistence?: 'error' | 'pending'; init?: 'fail'; offline?: true; storageReset?: 'key-missing' | 'corrupt' }
 const knobs = (): FakeKnobs => ((globalThis as { __SJ_FAKE__?: FakeKnobs }).__SJ_FAKE__ ?? {});
@@ -306,14 +307,26 @@ export function createSuperJLU(host: HostBridge, opts: FakeOptions = {}): SuperJ
     return { id: 'e' + i, name, date, start, end, place: place || '待定', ...(seat ? { seat } : {}), kind, status: D.EXAM_STATUS({ date, start, end }, nowIso()) };
   });
 
+  // 契约 v1.3：宿主报告本机数据无法解密、已重置（storageReset 事件）→ 与核心一致：清空档案、置 AppState.storageReset（经宿主持久化，等 UI 确认）
+  function resetStorage(reason: NonNullable<AppState['storageReset']>['reason']) {
+    const storageReset = { reason, at: nowIso() };
+    set({
+      account: null, savedAccounts: [], session: { jwxt: 'none', vpn: 'none', checkedAt: null }, login: { step: 'idle' }, vpnLogin: { step: 'idle' },
+      slots: [], calendar: null, grades: [], completion: null, officialGpa: null, exams: [], adjustments: [], notices: [], storageReset,
+    });
+    void host.prefs.set('fake_storage_reset', storageReset).catch(() => {});
+  }
+  host.on(e => { if (e.type === 'storageReset') resetStorage(e.reason); });
+
   const app: SuperJLU = {
     state,
     async init() {
       if (knob.init === 'fail') throw err('internal', '本机数据无法解密（FakeApp 模拟）');
-      const [theme, savedPrefs, f] = await Promise.all([host.prefs.get('theme').catch(() => null), B.restorePrefs(), B.faults()]);
+      const [theme, savedPrefs, f, savedReset] = await Promise.all([host.prefs.get('theme').catch(() => null), B.restorePrefs(), B.faults(), host.prefs.get('fake_storage_reset').catch(() => null)]);
       const patch: Partial<AppState> = { ready: true };
       if (f.legacyLogin && !state.get().account) patch.legacyLoginNeedsConfirmation = true;
       if (f.reminderThrough !== undefined) patch.classReminderCoveredThrough = f.reminderThrough;
+      if (savedReset && typeof savedReset === 'object') patch.storageReset = savedReset as AppState['storageReset']; // 上次的重置提示还没确认
       if (savedPrefs) patch.prefs = { ...state.get().prefs, ...savedPrefs };
       if (theme === 'light' || theme === 'dark' || theme === 'system') patch.prefs = { ...(patch.prefs ?? state.get().prefs), theme };
       if (has) { patch.exams = examsNow(); patch.notices = notices(); patch.adjustments = adjustmentsList(); }
@@ -416,7 +429,7 @@ export function createSuperJLU(host: HostBridge, opts: FakeOptions = {}): SuperJ
       },
     },
     rooms: B.rooms,
-    notices: B.notices,
+    notices: { ...B.notices, async dismissStorageReset() { set({ storageReset: undefined }); await host.prefs.set('fake_storage_reset', null).catch(() => {}); } },
     academic: {
       // 与真实核心同语义：recalculate 立即返回任务号，后台"提交 → 轮询进度"；progress 为 0–100；
       // 已提交但确认不了结果时 state=error + "尚未确认…"（UI 必须按"结果未知"处理，不能当普通失败重试）。

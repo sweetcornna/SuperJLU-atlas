@@ -32,7 +32,7 @@ Preact + @preact/signals + esbuild。iOS / Android / macOS / Windows / Linux 五
 `seed/now/latency` 与地址栏 hash 同步只在 packages/ui 自己的构建里有（define `__SJ_MOCK__`）；平台脚本调用 `options()` 得到的发布构建会剔除这段（`smoke:real` 有断言）。
 
 FakeApp 场景开关（测试/截图用，页面加载前设 `globalThis.__SJ_FAKE__`，Playwright 用 `addInitScript`；e2e 里直接 `open(browser, url, { fake: {...} })`）：
-`grades: 200`（合成长列表）· `academic: 'ok'|'unknown'|'fail'|'refresh-fail'`（重算任务结局）· `exams: 'none'` · `errors: { grades: 'session-expired', exams: 'offline', … }`（模块同步失败）· `persistence: 'error'|'pending'`（写盘状态）· `init: 'fail'`（`app.init()` 拒绝，看启动失败页）· `offline: true`（启动即离线）· `storageReset: 'key-missing'|'corrupt'`（宿主已重置无法解密的本机数据：FakeApp 以空数据启动，mock 宿主在 `ui.ready` 之后派发 `storageReset` 事件）。
+`grades: 200`（合成长列表）· `academic: 'ok'|'unknown'|'fail'|'refresh-fail'`（重算任务结局）· `exams: 'none'` · `errors: { grades: 'session-expired', exams: 'offline', … }`（模块同步失败）· `persistence: 'error'|'pending'`（写盘状态）· `init: 'fail'`（`app.init()` 拒绝，看启动失败页）· `offline: true`（启动即离线）· `storageReset: 'key-missing'|'corrupt'`（宿主已重置无法解密的本机数据：FakeApp 以空数据启动，mock 宿主在 `ui.ready` 之后派发 `storageReset` 事件，FakeApp 与核心一样置 `AppState.storageReset`）。
 e2e 的 `open()` 还支持 `clock: '2026-11-03T08:30:00+08:00'`（Playwright 假时钟，配合 `now: ''`，用 `page.clock.runFor()` 推进分钟刷新）。`SJ_CHROMIUM_CHANNEL=chrome npm test` 用本机 Google Chrome 跑（复现 CI 上没装 Playwright 内核时的情况）。
 
 ## 目录约定
@@ -139,6 +139,6 @@ const id = toast('登录成功，正在同步…', { key: 'login' }); toast('同
 - 首帧不等网络：`app.init()` 只读本机存储；`ui.ready()` 在首帧绘制后调用。
 - 启动失败（宿主握手 / 核心块 / `app.init()` / 首帧任一步）：`app/bootError.ts` 画出错误页（重新启动、导出诊断信息、重置本地数据需二次确认），画完后调 `ui.failed(阶段, 原因)` 让原生撤下启动遮罩（PROTOCOL.md §5）。
 - 写盘失败（`AppState.persistence.state === 'error'`）时外壳顶部挂一枚不挡操作的「修改未保存 · 正在重试」提示（`.save-pill`，`role=status`；原因与「请先不要清除应用数据」在它的无障碍详情里，各页不再另挂横幅）。
-- 契约 v1.3 `storageReset`（宿主发现本机数据无法解密、已重置）：`app/storageReset.ts` 显示一次性错误提示「本机数据无法解密，已重置，请重新登录」（带「重新登录」，15 秒，同一次运行只提示一次）。核心以后在 AppState 给出对应字段时改由状态调用同一入口。宿主事件必须在 `bridge/rpc.ts` 的 `isHostEvent` 名单里，否则会被丢弃。
+- 契约 v1.3 `storageReset`（宿主发现本机数据无法解密、已重置）：核心置 `AppState.storageReset`，`main.tsx` 据此调 `app/storageReset.ts` 显示一次性错误提示「本机数据无法解密，已重置，请重新登录」（带「重新登录」，15 秒，同一次运行只提示一次），显示满 15 秒或点了「重新登录」后调 `notices.dismissStorageReset()`。宿主事件必须在 `bridge/rpc.ts` 的 `isHostEvent` 名单里，否则会被丢弃（核心也收不到）。
 - 成绩页 200 门：进入时先画汇总卡，列表每帧补 12 行；4× CPU 降速下首次进入最长主线程任务约 17 ms（`npm run perf`）。排序不要用 `localeCompare`（首次调用初始化 ICU，4× 降速下约 20 ms）。
 - 没有轮询：时钟按整分钟对齐刷新，回前台（`resume` 事件）时立刻刷新。
