@@ -109,12 +109,15 @@ final class Reminders {
         manager(context).notify(id, POST_ID, builder.build());
     }
 
-    static void scheduleUpdate(Context context, boolean needed) {
+    static void scheduleUpdate(ShellApp context, boolean needed, long coverageEnd) throws Exception {
         var manager = manager(context);
-        if (!needed || !manager.areNotificationsEnabled()) {
+        if (!needed || !manager.areNotificationsEnabled()
+                || Build.VERSION.SDK_INT >= 26
+                && manager.getNotificationChannel(NEXT_CHANNEL).getImportance() == NotificationManager.IMPORTANCE_NONE) {
             manager.cancel(SCHEDULE_UPDATE_ID);
             return;
         }
+        if (!context.store.recordScheduleNotice(coverageEnd)) return;
         var notice = builder(context, NEXT_CHANNEL, NotificationManager.IMPORTANCE_LOW)
                 .setContentTitle(WidgetSnapshot.UPDATE_PROMPT)
                 .setContentIntent(open(context, "superjlu://tab/schedule"))
@@ -122,9 +125,8 @@ final class Reminders {
         manager.notify(SCHEDULE_UPDATE_ID, notice.build());
     }
 
-    static void lockscreen(ShellApp context, WidgetSnapshot.Session next, long now) throws Exception {
-        if (!Boolean.TRUE.equals(context.store.pref("lockscreennextclass"))
-                || !manager(context).areNotificationsEnabled() || next == null) {
+    static void lockscreen(Context context, WidgetSnapshot.Session next, long now) {
+        if (!manager(context).areNotificationsEnabled() || next == null) {
             manager(context).cancel(LOCK_ID);
             return;
         }

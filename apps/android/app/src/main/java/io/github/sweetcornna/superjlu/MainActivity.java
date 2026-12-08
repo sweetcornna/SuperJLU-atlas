@@ -344,10 +344,7 @@ public final class MainActivity extends Activity {
         app.state.execute(() -> {
             try {
                 Widgets.ensureMidnight(app);
-                if (Widgets.restore(app)) main.post(() -> {
-                    if (resumed && !isDestroyed()) android.widget.Toast
-                            .makeText(this, WidgetSnapshot.UPDATE_PROMPT, android.widget.Toast.LENGTH_LONG).show();
-                });
+                Widgets.restore(app);
             } catch (Exception error) {
                 Log.e("SuperJLUWidget", "Resume reschedule failed", error);
             }

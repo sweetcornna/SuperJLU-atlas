@@ -25,6 +25,8 @@ import java.security.KeyStore;
 import java.security.ProviderException;
 import java.security.SecureRandom;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.TreeSet;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -156,6 +158,17 @@ final class HostStore {
         if (!prefs.edit().putString(name(name), WireJson.encode(value)).commit()) {
             throw new IOException("偏好写入失败");
         }
+    }
+
+    boolean recordScheduleNotice(long coverageEnd) throws IOException {
+        String name = "schedule-update-periods";
+        var previous = prefs.getStringSet(name, Collections.emptySet());
+        String period = Long.toString(coverageEnd);
+        if (previous.contains(period)) return false;
+        var periods = new HashSet<>(previous);
+        periods.add(period);
+        if (!prefs.edit().putStringSet(name, periods).commit()) throw new IOException("无法保存课表通知");
+        return true;
     }
 
     Object internal(String name) throws Exception {

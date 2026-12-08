@@ -287,9 +287,10 @@ public final class HostRegression extends Instrumentation {
 
     private void inexactWindowFitsDeliveryThreshold() throws Exception {
         var app = app();
+        app.store = new HostStore(storeFixture());
         check(!app.getSystemService(android.app.AlarmManager.class).canScheduleExactAlarms(), "run with exact alarms denied");
         app.state.submit(() -> {
-            Reminders.replace(app, new JSONArray().put(reminder("inexact", 3)));
+            Reminders.replace(app, new JSONArray().put(reminder("inexact", 180)));
             return null;
         }).get();
         String dump = shell("dumpsys alarm");
@@ -297,7 +298,7 @@ public final class HostRegression extends Instrumentation {
                 ? dump.length() : dump.indexOf("Past-due non-wakeup alarms"));
         var alarm = java.util.regex.Pattern.compile("(?m)^.*ReminderReceiver.*\\R.*window=([^ ]+)").matcher(text);
         check(alarm.find(), "scheduled ReminderReceiver missing");
-        check(!alarm.group(1).contains("h"), "inexact alarm window exceeds delivery threshold: " + alarm.group(1));
+        check(alarm.group(1).startsWith("+10m"), "unexpected inexact delivery window: " + alarm.group(1));
     }
 
     private void quarantineRetentionAndExplicitRemoval() throws Exception {
@@ -492,11 +493,15 @@ public final class HostRegression extends Instrumentation {
 
     private void termBoundaryAndSnapshotSize() throws Exception {
         var app = app();
+        app.store = new HostStore(storeFixture());
+        app.getSystemService(NotificationManager.class).cancel(3);
+        app.store.pref("lockscreennextclass", true);
         long now = System.currentTimeMillis();
         var raw = new JSONArray();
         var data = new JSONObject().put("v", 2).put("timezone", "Asia/Shanghai")
                 .put("generatedAt", Instant.ofEpochMilli(now).toString())
                 .put("termStart", "2026-01-01").put("termBoundary", WidgetSnapshot.date(now, "yyyy-MM-dd"))
+                .put("coveredThrough", WidgetSnapshot.date(now, "yyyy-MM-dd"))
                 .put("theme", new JSONObject()).put("strings", new JSONObject()).put("exams", new JSONArray())
                 .put("sessions", raw);
         var row = new JSONObject().put("title", "数据库系统").put("place", "教室")
@@ -528,7 +533,6 @@ public final class HostRegression extends Instrumentation {
                 + " allocated_per_read_bytes=" + allocated);
         check(snapshot.next(now) == null && snapshot.today(now).isEmpty(), "expired snapshot still displayed");
         waitFor(() -> notification(null) != null);
-        app.getSystemService(NotificationManager.class).cancel(3);
         check(shell("cmd jobscheduler run -f " + app.getPackageName() + " 21322").contains("Running"),
                 "could not trigger midnight job");
         waitFor(() -> notification(null) != null);

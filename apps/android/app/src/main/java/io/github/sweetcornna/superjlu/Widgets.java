@@ -37,27 +37,31 @@ final class Widgets {
         return WidgetSnapshot.empty();
     }
 
-    static boolean restore(ShellApp app) throws Exception {
+    static void restore(ShellApp app) throws Exception {
         try {
-            return refresh(app);
+            refresh(app);
         } finally {
             Reminders.deliver(app);
         }
     }
 
-    static boolean refresh(ShellApp app) throws Exception {
-        return refresh(app, load(app));
+    static void refresh(ShellApp app) throws Exception {
+        refresh(app, load(app));
     }
 
     @SuppressWarnings("deprecation") // The collection service also serves API 24–30.
-    private static boolean refresh(ShellApp app, WidgetSnapshot data) throws Exception {
+    private static void refresh(ShellApp app, WidgetSnapshot data) throws Exception {
         long began = SystemClock.elapsedRealtime();
         long now = System.currentTimeMillis();
         var manager = AppWidgetManager.getInstance(app);
         int total = 0;
+        boolean updateForWidget = false;
         for (int kind = 0; kind < PROVIDERS.length; kind++) {
             int[] ids = manager.getAppWidgetIds(new ComponentName(app, PROVIDERS[kind]));
             total += ids.length;
+            if (ids.length != 0) {
+                updateForWidget |= kind == WidgetRenderer.TODAY ? data.needsUpdate(now) : data.needsWeekUpdate(now);
+            }
             for (int id : ids) {
                 RemoteViews views = WidgetRenderer.render(app, kind, data, now);
                 views.setOnClickPendingIntent(R.id.widget_root, Reminders.open(app, "superjlu://tab/schedule"));
@@ -79,11 +83,9 @@ final class Widgets {
         long next = data.nextBoundary(now);
         if (total != 0 || lock) alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, tick);
         else alarms.cancel(tick);
-        Reminders.lockscreen(app, data.next(now), now);
-        boolean needsUpdate = data.needsUpdate(now);
-        Reminders.scheduleUpdate(app, needsUpdate);
+        Reminders.lockscreen(app, lock ? data.next(now) : null, now);
+        Reminders.scheduleUpdate(app, updateForWidget || lock && data.needsWeekUpdate(now), data.coverageEnd());
         Log.i("SuperJLUWidget", "widgets=" + total + " next=" + next + " render_ms=" + (SystemClock.elapsedRealtime() - began));
-        return needsUpdate;
     }
 
     static void ensureMidnight(Context context) {
