@@ -75,6 +75,18 @@ public final class WidgetSnapshot {
         return theme.optJSONObject(dark ? "dark" : "light");
     }
 
+    long classEnd(long start, String title, String body) {
+        long end = 0;
+        for (Session session : sessions) {
+            if (session.start() > start) break;
+            if (session.start() == start && session.title().equals(title)
+                    && (session.place().isEmpty() || body.endsWith(" · " + session.place()))) {
+                end = Math.max(end, session.end());
+            }
+        }
+        return end;
+    }
+
     public Session next(long now) {
         boolean knownCourses = showCoursesWithoutCoverage(now);
         if (needsWeekUpdate(now) && !knownCourses) return null;

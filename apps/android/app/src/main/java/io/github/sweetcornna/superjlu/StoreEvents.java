@@ -25,7 +25,8 @@ final class StoreEvents {
     private long revisionBase;
     private boolean closed;
 
-    record Change(Map<String, String> sources, HostStore.ResetNotice reset, boolean generationChanged) {}
+    private static final int CLEANUP_FINISHED = 1 << 29;
+    record Change(Map<String, String> sources, HostStore.ResetNotice reset, boolean archiveChanged) {}
 
     StoreEvents(HostStore store, Executor worker, Consumer<Change> deliver) {
         this.store = store;
@@ -49,16 +50,18 @@ final class StoreEvents {
                         if (store.publicDir.getName().equals(path)) worker.execute(() -> scan(null, flags, false));
                     });
                     control = watch(store.controlDir, (flags, path) -> {
-                        if ("storage-reset.moving".equals(path) || "storage-reset.pending".equals(path)
-                                || store.generation.getName().equals(path)) {
-                            worker.execute(() -> scan(null, 0, false));
+                        boolean journal = store.cleanup.getName().equals(path) || "storage-reset.moving".equals(path);
+                        if (journal || "storage-reset.pending".equals(path) || store.generation.getName().equals(path)) {
+                            int completed = journal && (flags & (FileObserver.MOVED_FROM | FileObserver.DELETE)) != 0
+                                    ? CLEANUP_FINISHED : 0;
+                            worker.execute(() -> scan(null, completed, false));
                         }
                     });
                 }
                 var changed = new LinkedHashMap<String, String>();
                 if (name == null) {
                     // Keep watching the same inode during marker checks and foreground refreshes.
-                    if (event != 0 && records != null) {
+                    if ((event & PATH_EVENTS) != 0 && records != null) {
                         records.stopWatching();
                         records = null;
                     }
@@ -87,9 +90,9 @@ final class StoreEvents {
                 } catch (Exception error) {
                     Log.e("SuperJLUStore", "Could not read storage reset notice", error);
                 }
-                return new Change(changed, reset, generationChanged);
+                return new Change(changed, reset, generationChanged || (event & CLEANUP_FINISHED) != 0);
             });
-            if (change != null && (change.generationChanged() || !change.sources().isEmpty() || change.reset() != null)) {
+            if (change != null && (change.archiveChanged() || !change.sources().isEmpty() || change.reset() != null)) {
                 deliver.accept(change);
             }
         } catch (Exception error) {

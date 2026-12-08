@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.util.Arrays;
 import java.util.UUID;
+import java.util.zip.CRC32;
 import javax.crypto.Cipher;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
@@ -17,6 +18,7 @@ final class StoreCodec {
     private static final int BINDING_HEADER = BINDING_MAGIC.length + 2 * Long.BYTES;
     private static final byte[] KEY_MAGIC = "JLUK1".getBytes(StandardCharsets.US_ASCII);
     private static final int NONCE_SIZE = 12;
+    static final int SEALED_PREFIX = DATA_MAGIC.length + NONCE_SIZE;
     private static final int TAG_SIZE = 16;
     static final int RECORD_HEADER = RECORD_MAGIC.length + Long.BYTES + 1;
     static final int RECORD_PREFIX = RECORD_HEADER + NONCE_SIZE;
@@ -46,6 +48,25 @@ final class StoreCodec {
         }
         checkWrapped(blob);
         return new Binding(LEGACY_ALIAS, blob);
+    }
+
+    private static int revisionChecksum(byte[] bytes) {
+        var crc = new CRC32();
+        crc.update(bytes, 0, Long.BYTES);
+        return (int) crc.getValue();
+    }
+
+    static long readCheckedRevision(byte[] bytes, long invalid) {
+        if (bytes.length != Long.BYTES + Integer.BYTES) return invalid;
+        var frame = ByteBuffer.wrap(bytes);
+        long value = frame.getLong();
+        return frame.getInt() == revisionChecksum(bytes) ? value : invalid;
+    }
+
+    static byte[] checkedRevision(long value) {
+        var frame = ByteBuffer.allocate(Long.BYTES + Integer.BYTES).putLong(value);
+        frame.putInt(revisionChecksum(frame.array()));
+        return frame.array();
     }
 
     static Cipher cipher() throws GeneralSecurityException {

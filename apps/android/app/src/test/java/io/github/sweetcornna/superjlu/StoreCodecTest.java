@@ -64,6 +64,22 @@ public class StoreCodecTest {
         }
     }
 
+    @Test public void generationMetadataRoundTripsAndRejectsDamagedFrames() {
+        var rng = new java.util.Random(14);
+        for (int i = 0; i < 128; i++) {
+            long revision = rng.nextLong(StoreCodec.MAX_REVISION);
+            long stored = rng.nextBoolean() ? revision : ~revision;
+            byte[] frame = StoreCodec.checkedRevision(stored);
+            assertEquals(stored, StoreCodec.readCheckedRevision(frame, Long.MAX_VALUE));
+            for (int offset = 0; offset < frame.length; offset++) {
+                byte[] damaged = frame.clone();
+                damaged[offset] ^= 1;
+                assertEquals(Long.MAX_VALUE, StoreCodec.readCheckedRevision(damaged, Long.MAX_VALUE));
+                assertEquals(Long.MAX_VALUE, StoreCodec.readCheckedRevision(Arrays.copyOf(frame, offset), Long.MAX_VALUE));
+            }
+        }
+    }
+
     private static byte[] bytes(JSONObject vector, String key) throws Exception {
         return HexFormat.of().parseHex(vector.getString(key));
     }

@@ -42,6 +42,7 @@ public final class MainActivity extends Activity {
     private View splash;
     private boolean dark;
     private boolean systemWasDark;
+    private float fontScale;
     private boolean backPending;
     private boolean uiReady;
     private WebMessagePort port;
@@ -78,6 +79,7 @@ public final class MainActivity extends Activity {
         app = (ShellApp) getApplication();
         app.state.execute(app::pruneQuarantines);
         dark = systemWasDark = systemDark();
+        fontScale = getResources().getConfiguration().fontScale;
         system = new SystemOperations(this);
         system.restore(saved);
 
@@ -140,6 +142,7 @@ public final class MainActivity extends Activity {
         var settings = web.getSettings();
         settings.setUserAgentString(settings.getUserAgentString() + " SuperJLU-Android");
         settings.setJavaScriptEnabled(true);
+        settings.setTextZoom(100);
         settings.setDomStorageEnabled(true);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
@@ -226,7 +229,7 @@ public final class MainActivity extends Activity {
                 "appVersion", BuildConfig.VERSION_NAME, "build", String.valueOf(BuildConfig.VERSION_CODE),
                 "locale", Locale.getDefault().toLanguageTag(), "colorScheme", dark ? "dark" : "light",
                 "reduceMotion", Settings.Global.getFloat(getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, 1) == 0,
-                "safeArea", safeArea(),
+                "safeArea", safeArea(), "textScale", getResources().getConfiguration().fontScale,
                 "capabilities", new JSONArray(java.util.Arrays.asList("widgets", "notifications", "schedule-notifications",
                         "file-save", "file-pick", "share", "haptics", "store-cas")),
                 "debug", BuildConfig.DEBUG);
@@ -311,6 +314,11 @@ public final class MainActivity extends Activity {
 
     @Override public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        if (fontScale != newConfig.fontScale) {
+            fontScale = newConfig.fontScale;
+            web.getSettings().setTextZoom(100);
+            if (resumed) event(WireJson.object("type", "resume"));
+        }
         boolean useDark = systemDark();
         if (useDark == systemWasDark) return;
         systemWasDark = useDark;
@@ -389,7 +397,10 @@ public final class MainActivity extends Activity {
     private void onStoreChanged(StoreEvents.Change change) {
         if (isDestroyed()) return;
         if (uiReady) sendStorageReset(change.reset());
-        pendingStoreGeneration |= change.generationChanged();
+        pendingStoreGeneration |= change.archiveChanged();
+        if (change.archiveChanged() || change.sources().values().stream().anyMatch(source -> !bridge.storeSource.equals(source))) {
+            resumeSchedules();
+        }
         change.sources().forEach((name, source) -> {
             if (!bridge.storeSource.equals(source)) pendingStoreNames.add(name);
         });
