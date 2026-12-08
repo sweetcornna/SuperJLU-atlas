@@ -28,11 +28,11 @@ export function runLocalFlow(app: SuperJLU, mode: string) {
       }
       const courses = state.slots.map(slot => slot.name).sort();
       const grades = state.grades.map(grade => grade.name);
-      const account = state.account?.username;
-      if (account !== '2026123456' || !state.savedAccounts.includes(account) ||
+      const account = '2026123456';
+      if (state.account !== null || !state.savedAccounts.includes(account) ||
           !courses.includes('迁移教务课程') || !courses.includes('迁移个人修改') ||
           !grades.includes('迁移成绩') || !subscriptions.includes('迁移离线订阅')) {
-        throw new Error(JSON.stringify({ account, courses, grades, subscriptions, saved: state.savedAccounts }));
+        throw new Error(JSON.stringify({ account: state.account, courses, grades, subscriptions, saved: state.savedAccounts }));
       }
       if (mode === 'migration') await app.settings.set('classReminderMinutes', 10);
       await app.widgets.publish();

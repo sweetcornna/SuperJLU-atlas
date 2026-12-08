@@ -63,6 +63,7 @@ def generate_legacy():
     store = ui.Store(data)
     store._write_json("schedule_meta.json", {"term": term})
     store._write_json("calendar.json", {"term": term, "first_monday": str(monday), "total_weeks": 20})
+    store._write_json("periods.json", core.PERIODS)
     store.overlay_action({"action": "add", "course": {
         "name": "迁移个人修改", "weekday": 2, "start": 3, "end": 4, "weeks": [1, 2], "location": "合成教室",
     }})
@@ -118,7 +119,8 @@ def run(exe, base, backend):
     key = base64.b64decode(backend.get_password(root.name, "storage-key"))
     archive_path = root / "store/v-core_state.enc"
     initial_archive = read_record(archive_path, key, "core_state")
-    assert initial_archive["auth"]["credentials"]
+    remembered = initial_archive["auth"]["credentials"]["accounts"]
+    assert {"username": "2026123456", "password": "synthetic-migration-value"} in remembered
     report = initial_archive["active"]["migration"]
     assert report["complete"] and not report["issues"]
     assert {
@@ -180,8 +182,11 @@ def run(exe, base, backend):
             assert result["ok"], result
             marker.unlink()
             assert snapshots.read_bytes() != before[0] and reminders.read_bytes() != before[1], mode
-            assert read_record(snapshots, key, "snapshot")["generatedAt"] >= str(now.date()), mode
-            assert isinstance(read_record(reminders, key, "reminders")["pending"], list), mode
+            renewed = read_record(snapshots, key, "snapshot")
+            assert renewed["generatedAt"] >= str(now.date()), mode
+            classes = {"迁移教务课程", "迁移个人修改"}
+            assert classes <= {session["title"] for session in renewed["sessions"]}, mode
+            assert classes <= {notice["title"] for notice in read_record(reminders, key, "reminders")["pending"]}, mode
         finally:
             window = user.FindWindowW("SuperJLU.Atlas.TestWindow", None)
             pid = wintypes.DWORD()
