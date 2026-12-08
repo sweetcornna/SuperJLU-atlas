@@ -21,9 +21,19 @@ export interface MigrationReport {
   at: string;
   imported: string[];
   skipped: string[];
+  notes?: string[];
   issues: { path: string; message: string }[];
 }
 
+export interface LegacyOaFile {
+  channels_items?: Record<string, {
+    id: string; title?: string; dept?: string; time?: string; url?: string; top?: boolean;
+    text?: string; html?: string; attachments?: { name: string; url: string }[];
+  }[]>;
+  pins_verified?: Record<string, boolean>;
+  channels_updated?: Record<string, string>;
+  updated?: string;
+}
 const json = (value: string): Row => {
   const parsed: unknown = JSON.parse(value);
   if (!isRow(parsed)) throw new Error('需要 JSON 对象');
@@ -62,11 +72,11 @@ function legacyPattern(value: unknown): Pattern | null {
 const noticeSource = (channel: string): NoticeSource => /^\d+$/.test(channel) || !channel ? 'oa' : `college:${channel}`;
 
 export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, persist: Persist, at: string, current?: SavedState | null,
-  importLegacyOa?: (value: never) => Promise<void>): Promise<{ state: SavedState; report: MigrationReport } | null> {
-  const previous = await persist.get<MigrationReport>(MIGRATION_KEY);
+  importLegacyOa?: (value: LegacyOaFile) => Promise<void>): Promise<{ state: SavedState; report: MigrationReport } | null> {
+  const previous = await persist.get<MigrationReport>(MIGRATION_KEY) ?? current?.migration;
   if (previous?.complete || current && !previous) return null;
   const state = current ? { ...current, prefs: { ...current.prefs } } : blankSaved();
-  const report: MigrationReport = { complete: true, at, imported: previous?.imported.slice() ?? [], skipped: [], issues: [] };
+  const report: MigrationReport = { complete: true, at, imported: previous?.imported.slice() ?? [], skipped: [], notes: previous?.notes?.slice() ?? [], issues: [] };
   const all = await legacy.list().catch(() => {
     report.issues.push({ path: '.', message: '无法读取旧版数据目录' });
     return [];
@@ -95,7 +105,10 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
 
   const [settings, theme, route, credentials, summary, schoolCalendar, cache, schedules, grades, periods, exams, imported, overlay, official, completion, plan, adjustment] = await Promise.all([
     dataJson('settings', row => row),
-    dataJson('ui_prefs', row => row),
+    dataJson('ui_prefs', row => ({
+      theme: s(row['jlu-theme']),
+      favorites: typeof row['jlu-room-favorites'] === 'string' ? stringList(JSON.parse(row['jlu-room-favorites'])) : undefined,
+    })),
     read(['network-route.json'], text => s(json(text).mode)),
     read(['credentials.enc', 'credentials.json'], async text => {
       const value = json(text);
@@ -151,10 +164,8 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
   const selectedRoute = route === 'webvpn' || route === 'direct' ? route :
     route === 'auto' && files.has('session-vpn.enc') ? 'webvpn' : state.prefs.route;
   state.prefs.route = selectedRoute;
-  if (theme?.['jlu-theme'] === 'light' || theme?.['jlu-theme'] === 'dark') state.prefs.theme = theme['jlu-theme'];
-  if (typeof theme?.['jlu-room-favorites'] === 'string') {
-    try { state.prefs.roomFavorites = stringList(JSON.parse(theme['jlu-room-favorites'])); } catch { issue(data('ui_prefs.json:jlu-room-favorites')); }
-  }
+  if (theme?.theme === 'light' || theme?.theme === 'dark') state.prefs.theme = theme.theme;
+  if (theme?.favorites) state.prefs.roomFavorites = theme.favorites;
   if (typeof settings?.apply_adjustments === 'boolean') state.prefs.applyAdjustments = settings.apply_adjustments;
   if (validDay(s(settings?.first_monday))) state.termStart = mondayOf(s(settings?.first_monday));
   if (credentials && !state.account) state.account = { username: credentials };
@@ -196,13 +207,19 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
       if (channels.length) state.prefs.noticeChannels = [...new Set(channels)];
     }),
     dataJson('oa_subscriptions', row => {
-      state.subscriptions = arrayRows(row.rules).flatMap(rule => stringList(rule.keywords).map((keyword, i) => ({
-        id: s(rule.id) + '-' + i, keyword, sources: s(rule.channel) ? [noticeSource(s(rule.channel))] : 'all' as const,
-        createdAt: s(rule.created) || at,
-      })));
+      state.subscriptions = arrayRows(row.rules).flatMap(rule => {
+        if (stringList(rule.depts).length) {
+          report.notes?.push(`带单位筛选的旧通知订阅 ${s(rule.id)} 保留在旧文件中。`);
+          return [];
+        }
+        return stringList(rule.keywords).map((keyword, i) => ({
+          id: s(rule.id) + '-' + i, keyword, sources: s(rule.channel) ? [noticeSource(s(rule.channel))] : 'all' as const,
+          createdAt: s(rule.created) || at,
+        }));
+      });
     }),
     ...['oa_notices', 'college_news'].map(key => dataJson(key, async row => {
-      if (key === 'oa_notices' && importLegacyOa) await importLegacyOa(row as never);
+      if (key === 'oa_notices' && importLegacyOa) await importLegacyOa(row as LegacyOaFile);
       const channels = isRow(row.channels_items) ? row.channels_items : {};
       const verified = isRow(row.pins_verified) ? row.pins_verified : {};
       const notices = Object.entries(channels).flatMap(([channel, entries]) => arrayRows(entries).map(item => ({
@@ -225,6 +242,7 @@ export async function migrateLegacy(legacy: NonNullable<HostBridge['legacy']>, p
   }
   report.skipped = all.filter(path => !checked.has(path));
   report.complete = !report.issues.length;
+  state.migration = report;
   if (all.length || report.issues.length) await persist.set(STATE_KEY, state);
   await persist.set(MIGRATION_KEY, report);
   return { state, report };

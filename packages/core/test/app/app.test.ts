@@ -57,3 +57,22 @@ test('演示使用独立数据，空白格加课、抹除、撤销及导出走�
   await core.demo.exit();
   assert.equal(core.state.get().slots.length, 0);
 });
+
+test('14 天 Widget 快照和上课提醒都按北京时间应用停课与个人修改', async () => {
+  const { host, record } = makeHost();
+  const school = makeSchool();
+  school.responses.xsdkkc = [{ KCM: '数学', JXBID: 'class01', SKXQ: 1, KSJC: 1, JSJC: 2, SKZC: '1000' }];
+  const core = createSuperJLU(host, { now: () => new Date('2026-09-06T23:30:00Z'), client: school.client });
+  await core.sync.all();
+  assert.equal(core.schedule.day('2026-09-07')[0]?.adjusted?.kind, 'cancelled');
+  await core.schedule.overlay({ op: 'add', slot: { name: '自习', place: '自习室', teacher: '', weekday: 1, periods: [3, 4], weeks: [1] } });
+  await core.settings.set('classReminderMinutes', 15);
+  await core.widgets.publish();
+  const widget = record.widgets.at(-1)!;
+  assert.equal(widget.generatedAt, '2026-09-07T07:30:00');
+  assert.deepEqual(widget.sessions.map(item => [item.title, item.start]), [['自习', '2026-09-07T10:00:00'], ['数学', '2026-09-14T08:00:00']]);
+  assert.deepEqual(record.notifications.at(-1)?.map(item => [item.title, item.at]), [['自习', '2026-09-07T09:45:00'], ['数学', '2026-09-14T07:45:00']]);
+  await core.settings.set('classReminderMinutes', null);
+  await core.widgets.publish();
+  assert.deepEqual(record.notifications.at(-1), []);
+});

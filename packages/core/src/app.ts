@@ -12,6 +12,15 @@ import type { JwxtModule, JwxtResult } from './jwxt/index.ts';
 import { renderCompletion } from './jwxt/plan.ts';
 import { examStatus } from './jwxt/rows.ts';
 import { migrateLegacy } from './migrate/index.ts';
+import type { LegacyOaFile } from './migrate/index.ts';
+import { createNetwork } from './net/index.ts';
+import { createNoticesModule } from './notices/index.ts';
+import { createRoomsModule } from './rooms/index.ts';
+import { createAcademicModule } from './academic/index.ts';
+import { createCampusModule } from './campus/index.ts';
+import { createNetworkModule } from './network/index.ts';
+import { createUpdateModule } from './update/index.ts';
+import { encodeVpnUrl } from './vpn/route.ts';
 import { classNotifications } from './notify/index.ts';
 import { blankSaved, createPersist, createState, createStateWriter, initialSession, moduleIds, restoreStatuses, STATE_KEY } from './state.ts';
 import type { SavedState } from './state.ts';
@@ -39,6 +48,7 @@ export interface ModuleContext {
   noticeChannels(): Prefs['noticeChannels'];
   channel(): Prefs['updateChannel'];
   termId(): string | null;
+  browserVpnUrl(url: string): string;
   setRoute(route: Route): Promise<void>;
   onCalculated(): Promise<void>;
 }
@@ -46,7 +56,7 @@ export type NoticesAssembly = SuperJLU['notices'] & {
   init?(): Promise<void>;
   flush?(): Promise<void>;
   snapshot?(): Pick<AppState, 'notices' | 'subscriptions'>;
-  importLegacyOa?(data: never): Promise<void>;
+  importLegacyOa?(data: LegacyOaFile): Promise<void>;
 };
 export interface CoreDependencies {
   createNetwork?(host: HostBridge, persist: Persist, options: {
@@ -100,7 +110,10 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
   const now = () => localISO(clock.now());
   const persist = createPersist(host);
   const { store, patch } = createState();
-  const dependencies = options.dependencies ?? {};
+  const dependencies: CoreDependencies = {
+    createNetwork, createNoticesModule, createRoomsModule, createAcademicModule, createCampusModule, createNetworkModule, createUpdateModule,
+    ...options.dependencies,
+  };
   const rules = createGradeRules(options.newGpaRule);
   let saved = blankSaved(), demo: ReturnType<typeof createDemo> | undefined;
   let epoch = 0;
@@ -124,9 +137,9 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
   const calendar = (record: SavedState): Calendar | null => {
     const school = record.schoolCalendar?.termId === record.term || !record.term ? record.schoolCalendar : null;
     if (!record.term && !record.termStart && !school) return null;
+    const weeks = school?.weeks || record.schoolSlots.reduce((max, slot) => slot.weeks.reduce((last, week) => Math.max(last, week), max), 0);
     return { termId: record.term || school?.termId || '', termName: school?.termName || record.term,
-      termStart: record.termStart || school?.termStart || null, weeks: school?.weeks || Math.max(0, ...record.schoolSlots.flatMap(slot => slot.weeks)),
-      source: record.termStart ? 'user' : school?.source ?? 'default' };
+      termStart: record.termStart || school?.termStart || null, weeks, source: record.termStart ? 'user' : school?.source ?? 'default' };
   };
   function scheduleState(record: SavedState): Partial<AppState> {
     const dates = calendar(record);
@@ -215,6 +228,7 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
     noticeChannels: () => store.get().prefs.noticeChannels,
     channel: () => store.get().prefs.updateChannel,
     termId: () => store.get().calendar?.termId || null,
+    browserVpnUrl: encodeVpnUrl,
     setRoute: route => setSetting('route', route),
     async onCalculated() { await Promise.all([sync.module('completion'), sync.module('plan')]); },
   };
@@ -485,6 +499,12 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
     },
   };
 
+  async function live<T>(operation: (() => Promise<T>) | undefined): Promise<T> {
+    await init();
+    if (demo) throw new Error('请退出演示模式后使用这项服务');
+    return operation ? operation() : pendingFeature();
+  }
+
   const app: CoreApp = {
     state: store,
     init,
@@ -567,7 +587,11 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
         await commit(record, gradesState(record));
       },
     },
-    rooms: modules.rooms ?? { meta: pendingFeature, query: pendingFeature, day: pendingFeature },
+    rooms: {
+      meta: () => live(modules.rooms && (() => modules.rooms!.meta())),
+      query: query => live(modules.rooms && (() => modules.rooms!.query(query))),
+      day: (date, building) => live(modules.rooms && (() => modules.rooms!.day(date, building))),
+    },
     notices: {
       refresh: opts => noticeAction(async () => { if (!demo) await (modules.notices?.refresh(opts) ?? pendingFeature()); }),
       search(q) {
@@ -601,19 +625,27 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
       },
       subscribe: (keyword, sources) => noticeAction(() => !demo && modules.notices ? modules.notices.subscribe(keyword, sources) : pendingFeature()),
       unsubscribe: id => noticeAction(async () => {
-        if (saved.subscriptions.some(item => item.id === id)) {
-          saved = { ...saved, subscriptions: saved.subscriptions.filter(item => item.id !== id) };
-          await writer.save();
-        } else await (modules.notices?.unsubscribe(id) ?? pendingFeature());
+        if (demo) return;
+        if (!saved.subscriptions.some(item => item.id === id) || modules.notices?.snapshot?.().subscriptions.some(item => item.id === id)) {
+          await (modules.notices?.unsubscribe(id) ?? pendingFeature());
+        }
+        saved = { ...saved, subscriptions: saved.subscriptions.filter(item => item.id !== id) };
+        await writer.save();
       }),
       channels: () => modules.notices?.channels() ?? [{ id: 'oa', name: '校内通知', group: '学校' }],
     },
-    academic: modules.academic ?? { recalculate: pendingFeature, job: pendingFeature },
-    campus: modules.campus ?? { links: () => [], jump: pendingFeature },
+    academic: {
+      recalculate: confirm => live(modules.academic && (() => modules.academic!.recalculate(confirm))),
+      job: id => live(modules.academic && (() => modules.academic!.job(id))),
+    },
+    campus: {
+      links: () => modules.campus?.links() ?? [],
+      jump: id => live(modules.campus && (() => modules.campus!.jump(id))),
+    },
     network: {
       async check() {
         await init();
-        const result = modules.network ? await modules.network.check() : { items: [] };
+        const result = !demo && modules.network ? await modules.network.check() : { items: [] };
         if (result.items.length) patch({ network: { online: store.get().network.online, campus: result.items.some(item => item.ok), lastCheck: now() } });
         return result;
       },

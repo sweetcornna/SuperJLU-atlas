@@ -2,6 +2,7 @@ import type { AppState, Calendar, Exam, Grade, ModuleId, ModuleStatus, OfficialG
 import type { HostBridge } from './host.ts';
 import type { Persist } from './internal.ts';
 import type { CompletionData, PlanData } from './jwxt/plan.ts';
+import type { MigrationReport } from './migrate/index.ts';
 import type { TimetableAdjustment, TimetableSlot } from './timetable/index.ts';
 import { defaultPeriods } from './timetable/index.ts';
 import type { OverlayDoc } from './timetable/overlay.ts';
@@ -22,6 +23,7 @@ export interface SavedState {
   account: AppState['account'];
   prefs: Prefs;
   explicitCohort: boolean;
+  migration?: MigrationReport;
   term: string;
   termStart: string | null;
   schoolCalendar: Calendar | null;
