@@ -1,5 +1,5 @@
 import { fromEntries } from './compat.ts';
-import type { AppState, Calendar, Exam, Grade, ModuleId, ModuleStatus, OfficialGpa, Period, Prefs, Scheme, Store } from './api.ts';
+import type { AppState, Calendar, Exam, Grade, ModuleId, ModuleStatus, OfficialGpa, Period, Prefs, Scheme, SessionSite, Store } from './api.ts';
 import type { HostBridge } from './host.ts';
 import type { Persist } from './internal.ts';
 import type { JwxtResult } from './jwxt/index.ts';
@@ -104,30 +104,43 @@ async function retryCas<T>(attempt: () => Promise<T | null>): Promise<T> {
   throw new StorageConflict();
 }
 
-export function createPersist(storage: HostBridge['store'], hasCas: HasCas, requireCurrent = () => {}): Persist & {
+export function createPersist(storage: HostBridge['store'], hasCas: HasCas, requireCurrent: () => void | Promise<void> = () => {}, verify = false): Persist & {
   setIfMissing(name: string, value: unknown): Promise<void>;
 } {
+  type CacheWrite = { cacheWrite: string; value: unknown };
+  const stamped = (value: unknown): value is CacheWrite =>
+    !!value && typeof value === 'object' && 'cacheWrite' in value;
   async function replace(name: string, value: unknown, mode: 'replace' | 'remove' | 'missing' = 'replace') {
     const atomic = await hasCas();
-    requireCurrent();
     if (!atomic) {
-      if (mode === 'remove') await storage.delete(name);
-      else if (mode !== 'missing' || await storage.get(name) === null) {
-        requireCurrent();
-        await storage.set(name, value);
+      if (mode !== 'missing' || await storage.get(name) === null) {
+        await requireCurrent();
+        if (mode === 'remove') await storage.delete(name);
+        else if (verify) {
+          const cacheWrite = stateWriterId();
+          await storage.set(name, { cacheWrite, value });
+          try { await requireCurrent(); }
+          catch (error) {
+            const latest = await storage.get(name);
+            if (stamped(latest) && latest.cacheWrite === cacheWrite) await storage.delete(name);
+            throw error;
+          }
+        } else await storage.set(name, value);
       }
       return;
     }
     await retryCas(async () => {
-      requireCurrent();
       const { value: latest, rev } = await storage.getVersioned!(name);
-      requireCurrent();
+      await requireCurrent();
       if (mode === 'missing' && latest !== null) return rev;
       return storage.compareAndSet!(name, rev, value);
     });
   }
   return {
-    async get<T>(name: string) { return await storage.get(name) as T | null; },
+    async get<T>(name: string) {
+      const value = await storage.get(name);
+      return (verify && stamped(value) ? value.value : value) as T | null;
+    },
     set: (name, value) => replace(name, value),
     delete: name => replace(name, null, 'remove'),
     setIfMissing: (name, value) => replace(name, value, 'missing'),
@@ -150,11 +163,15 @@ export interface StateArchive {
   inactive: [string | null, SavedState][];
   migrationOwner?: string | null;
   auth?: { session: SessionRecord; credentials: CredentialRecord | null };
+  auxiliary?: Record<string, unknown>;
+  storageGeneration?: number;
   credentialRevisions?: Record<string, string>;
+  sessionClearRevisions?: Partial<Record<SessionSite, string>>;
   legacyMigrationBlocked?: boolean;
   legacySessionHandled?: boolean;
   forgotten?: string[];
   storageReset?: AppState['storageReset'];
+  storageResetAcknowledged?: boolean;
 }
 
 export function normalizeSaved(record: SavedState, at: string): SavedState {
@@ -182,17 +199,18 @@ export function normalizeSaved(record: SavedState, at: string): SavedState {
 }
 
 type DiskState = SavedState | StateArchive | null;
+export type StateGuard = (snapshot?: StateArchive) => boolean;
 type DiskRead = { value: DiskState; rev?: number };
 const equal = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
-const resetWriteError = { code: 'io', message: '本地存储已重置，旧改动未保存' } as const;
+export const staleWrite = Object.assign(new Error('本地存储已重置或会话已切换，旧改动已过期'), { code: 'io' as const });
 
 export function replayCredentials(base: CredentialRecord | null | undefined, local: CredentialRecord | null,
-  latest: CredentialRecord | null | undefined, forgotten?: string) {
+  latest: CredentialRecord | null | undefined, forgotten?: string, current = (_username: string) => true) {
   const before = new Map(base?.accounts?.map(item => [item.username, item.password]));
   const changed = new Map(local?.accounts?.map(item => [item.username, item.password]));
   const accounts = new Map(latest?.accounts?.map(item => [item.username, item.password]));
-  for (const username of before.keys()) if (!changed.has(username)) accounts.delete(username);
-  for (const [username, password] of changed) if (before.get(username) !== password) accounts.set(username, password);
+  for (const username of before.keys()) if (!changed.has(username) && current(username)) accounts.delete(username);
+  for (const [username, password] of changed) if (before.get(username) !== password && current(username)) accounts.set(username, password);
   if (forgotten !== undefined) accounts.delete(forgotten);
   const primary = local?.username !== base?.username ? local?.username : latest?.username;
   const ordered = [...accounts].map(([username, password]) => ({ username, password }));
@@ -220,18 +238,29 @@ export function createStateWriter(storage: HostBridge['store'], hasCas: HasCas, 
   let timer: ReturnType<typeof setTimeout> | undefined;
   let revision = 0, persisted = 0, sequence = 0;
   let committed: DiskRead = { value: null };
-  let baseline: StateArchive;
+  let baseline = read();
   let observing: Promise<boolean> | undefined;
   let writing = false;
   let tail = Promise.resolve();
   let generation = 0;
+  const guards = new Map<number, StateGuard>();
   const id = stateWriterId();
+  const firstGeneration = Date.now() * 1024 + Math.floor(Math.random() * 1024);
   const failed = (message = '改动尚未保存，将在应用暂停时重试') => report({ state: 'error', message });
-  const sameRead = (a: DiskRead, b: DiskRead) => a.rev === undefined ? sameWrite(a.value, b.value) : a.rev === b.rev;
+  const sameRead = (a: DiskRead, b: DiskRead) => a.rev === b.rev && sameWrite(a.value, b.value);
+  function archiveAt(latest: DiskRead): StateArchive {
+    const next = asArchive(latest.value);
+    if (latest.value !== null) return next;
+    const previous = baseline?.storageGeneration ?? 0;
+    const cleared = committed.value !== null || !!latest.rev || baseline?.legacyMigrationBlocked;
+    const storageGeneration = latest.rev || (committed.value !== null ? previous + 1 : previous || (latest.rev === undefined ? firstGeneration : 0));
+    return { ...next, storageGeneration, legacyMigrationBlocked: cleared || undefined, legacySessionHandled: cleared || undefined };
+  }
+  const currentGeneration = () => baseline?.storageGeneration ?? 0;
   function overwritten(latest: DiskRead) {
     if (latest.rev !== undefined || sameRead(committed, latest)) return false;
     const before = asArchive(committed.value), after = asArchive(latest.value);
-    return !!before.writeId && (after.rev === undefined || after.rev <= before.rev! ||
+    return latest.value !== null && !!before.writeId && (after.rev === undefined || after.rev <= before.rev! ||
       after.rev === before.rev! + 1 && !!after.parentWriteId && after.parentWriteId !== before.writeId);
   }
 
@@ -255,7 +284,16 @@ export function createStateWriter(storage: HostBridge['store'], hasCas: HasCas, 
 
   async function merge(latest: DiskRead): Promise<boolean> {
     if (sameRead(committed, latest)) return false;
-    const next = asArchive(latest.value);
+    const next = archiveAt(latest);
+    const joining = committed.value === null && latest.value !== null && latest.rev === undefined &&
+      !baseline.legacyMigrationBlocked && !next.legacyMigrationBlocked;
+    if (!joining && (next.storageGeneration ?? 0) !== currentGeneration() || [...guards.values()].some(valid => !valid(next))) {
+      discard();
+      committed = latest;
+      baseline = next;
+      await adopt(next);
+      return true;
+    }
     const { replayArchive } = await import('./state-replay.ts');
     const merged = replayArchive(baseline, read(), next);
     committed = latest;
@@ -281,14 +319,18 @@ export function createStateWriter(storage: HostBridge['store'], hasCas: HasCas, 
     if (expected.rev !== undefined) {
       const rev = await storage.compareAndSet!(STATE_KEY, expected.rev, next);
       if (rev === null) return false;
-      committed = { value: next, rev };
+      if (original === generation) committed = { value: next, rev };
       return true;
     }
     if (!sameRead(expected, await load())) throw new StorageConflict();
-    if (original !== generation) throw resetWriteError;
+    if (original !== generation) throw staleWrite;
     await storage.set(STATE_KEY, next);
     const actual = await storage.get(STATE_KEY) as DiskState;
     if (!sameWrite(next, actual)) throw new StorageConflict();
+    if (original !== generation) {
+      await storage.delete(STATE_KEY);
+      throw staleWrite;
+    }
     committed = { value: next };
     return true;
   }
@@ -312,14 +354,14 @@ export function createStateWriter(storage: HostBridge['store'], hasCas: HasCas, 
     waiting = undefined;
     const original = generation;
     const task = enqueue(async () => {
-      if (original !== generation) throw resetWriteError;
+      if (original !== generation) throw staleWrite;
       if (revision <= persisted) return;
       try {
         const change = await update(() => original === generation && { current: revision, snapshot: read() });
-        if (original !== generation) throw resetWriteError;
+        if (original !== generation) throw staleWrite;
         if (!change) return;
         baseline = change.snapshot;
-        persisted = change.current;
+        acknowledge(change.current);
         if (revision === persisted) report({ state: 'saved' });
       } catch (error) {
         if (original === generation) failed(error instanceof StorageConflict ? error.message : undefined);
@@ -330,13 +372,14 @@ export function createStateWriter(storage: HostBridge['store'], hasCas: HasCas, 
     return task;
   }
 
-  function stage() {
+  function stage(valid?: StateGuard) {
     revision++;
+    if (valid) guards.set(revision, valid);
     report({ state: 'pending' });
   }
 
-  function save(): Promise<void> {
-    stage();
+  function save(valid?: StateGuard): Promise<void> {
+    stage(valid);
     if (!waiting) {
       let resolve!: () => void, reject!: (error: unknown) => void;
       const promise = new Promise<void>((done, fail) => { resolve = done; reject = fail; });
@@ -348,16 +391,16 @@ export function createStateWriter(storage: HostBridge['store'], hasCas: HasCas, 
     return waiting.promise;
   }
 
-  function transaction(build: () => StateArchive, valid: (atomicRebase?: boolean) => boolean,
+  function transaction(build: () => StateArchive, valid: (rebased?: boolean) => boolean,
     activate: (snapshot: StateArchive) => void | Promise<void>): Promise<boolean> {
     const original = generation;
     return enqueue(async () => {
       if (original !== generation || !valid()) return false;
-      const change = await update(latest => original === generation && valid(latest.rev !== undefined) &&
+      const change = await update(latest => original === generation && valid(true) &&
         { current: revision, latest, local: read(), snapshot: build() });
       if (!change || original !== generation) return false;
       const { current, latest: previous, local, snapshot } = change;
-      if (!valid(previous.rev !== undefined)) {
+      if (!valid(true)) {
         const latest = await load();
         if (sameRead(committed, latest)) await write(asArchive(previous.value), latest);
         return false;
@@ -368,7 +411,7 @@ export function createStateWriter(storage: HostBridge['store'], hasCas: HasCas, 
         active = replayArchive(local, read(), snapshot);
       }
       baseline = snapshot;
-      persisted = current;
+      acknowledge(current);
       await activate(active);
       if (revision === current) report({ state: 'saved' });
       else void save().catch(() => {});
@@ -379,26 +422,45 @@ export function createStateWriter(storage: HostBridge['store'], hasCas: HasCas, 
     });
   }
 
+  function acknowledge(current: number) {
+    persisted = current;
+    for (const revision of guards.keys()) if (revision <= current) guards.delete(revision);
+  }
+
   function discard() {
     generation++;
+    guards.clear();
     persisted = revision;
     if (timer !== undefined) clearTimeout(timer);
     timer = undefined;
-    waiting?.reject(resetWriteError);
+    waiting?.reject(staleWrite);
     waiting = undefined;
   }
 
-  return { stage, save, flush, transaction, load, discard,
+  return { stage, save, flush, transaction, load, discard, archiveAt, sameRead,
+    async requireGeneration(expected: number, guard?: StateGuard) {
+      const head = archiveAt(await load());
+      if ((head.storageGeneration ?? 0) !== expected || guard && !guard(head)) throw staleWrite;
+    },
     afterWrites: async () => await hasCas() ? tail : writes,
-    refresh: (external = false) => external ? enqueue(observe) : writing ? Promise.resolve(false) : observe(),
+    refresh: (external = false) => external ? enqueue(observe) : observing ?? (writing ? Promise.resolve(false) : observe()),
     restore(snapshot: DiskRead, normalized: StateArchive) { committed = snapshot; baseline = normalized; },
-    reset() {
-      discard();
-      return enqueue(async () => {
-        committed = await load();
-        baseline = asArchive(committed.value);
+    async reset(notice?: NonNullable<AppState['storageReset']>) {
+      const reset = async () => {
+        const result = await update(latest => {
+          if (latest.value !== null) return false;
+          const next = archiveAt(latest);
+          const storageGeneration = latest.rev === undefined
+            ? Math.max(currentGeneration() + 1, next.storageGeneration ?? 0, firstGeneration)
+            : next.storageGeneration || 1;
+          return { snapshot: { ...next, storageGeneration, legacyMigrationBlocked: true, legacySessionHandled: true, storageReset: notice } };
+        });
+        if (!result) return;
+        discard();
+        baseline = result.snapshot;
         await adopt(baseline);
-      });
+      };
+      return await hasCas() ? reset() : enqueue(reset);
     },
   };
 }

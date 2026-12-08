@@ -1,0 +1,420 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import * as fc from 'fast-check';
+import type { CoreApp } from '../../src/app.ts';
+import type { HostEvent } from '../../src/host.ts';
+import type { StateArchive } from '../../src/state.ts';
+import { createSuperJLU } from '../../src/index.ts';
+import { blankSaved } from '../../src/state.ts';
+import { createFixtureServer } from '../net/flow-fixtures.ts';
+import { makeCasHost, makeHost, makeSchool } from './fake.ts';
+
+const REPORT_SEED = 20261208;
+const now = () => new Date('2026-09-06T23:30:00Z');
+const credential = { username: 'student', password: 'fixture-password' };
+const channels = ['oa:179577', 'oa:179578'] as const;
+const resetEvent: HostEvent = { type: 'storageReset', reason: 'corrupt' };
+const changedEvent: HostEvent = { type: 'storeChanged', names: ['core_state', 'rooms_meta'] };
+const turn = () => new Promise(resolve => setImmediate(resolve));
+
+function gate() {
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  return { entered: entered.promise, release: release.resolve, async hold() { entered.resolve(); await release.promise; } };
+}
+
+function runtime(atomic: boolean, migration = false, instant = false) {
+  const disk = atomic ? makeCasHost() : makeHost();
+  const initial: StateArchive = { version: 2, active: { ...blankSaved(), account: { username: 'student' },
+    migration: { complete: !migration, at: now().toISOString(), imported: [], skipped: [], issues: [] } }, inactive: [],
+    auth: { session: { version: 3, route: 'direct', owner: 'student',
+      direct: { username: 'student', state: 'ok', cookies: [] },
+      vpn: { username: 'student', state: 'ok', cookies: [{ name: 'vpn', value: 'old', domain: 'vpn.jlu.edu.cn',
+        path: '/', hostOnly: true, secure: true, httpOnly: true, expiresAt: null }] } },
+    credentials: { ...credential, accounts: [credential] } } };
+  disk.values.set('core_state', initial);
+  const remote = createFixtureServer();
+  remote.sendResult = 'success';
+  let article = '2000';
+  const popups: string[] = [];
+  function instance() {
+    const local = makeHost(), school = makeSchool();
+    const { host } = local;
+    host.store = { ...disk.host.store };
+    host.info = disk.host.info;
+    host.notify = { ...disk.host.notify, async show(n) { popups.push(n.id); } };
+    host.widget = { ...disk.host.widget };
+    host.image = remote.host.image;
+    host.http.request = async req => {
+      if (new URL(req.url).hostname === 'vpn.jlu.edu.cn') {
+        return { status: 200, url: req.url, headers: [['set-cookie', 'vpn=refreshed; Path=/; Secure']], body: '' };
+      }
+      return remote.host.http.request(req);
+    };
+    school.client.request = async (_method, url) => {
+      const body = '<tr><td><a class="font14" href="PortalInformation!getInformation.action?id=' + article +
+        '&amp;channelId=179577">奖学金</a><span>昨天 08:20</span></td></tr>';
+      return { status: 200, url, headers: new Map(), text: () => body, bytes: () => Buffer.from(body),
+        json: <T>() => JSON.parse(body) as T, timing: undefined };
+    };
+    if (instant) school.client.emap = async <T>(_app, path) => {
+      const key = path.split('/').pop()!.slice(0, -3);
+      if (key === 'kxjscx') return { fields: ['SFKT'] } as T;
+      const rows = school.responses[key] ?? [];
+      return { code: '0', datas: { [key]: { rows, totalSize: rows.length } } } as T;
+    };
+    return { ...local, school, app: createSuperJLU(host, { now, client: school.client }) };
+  }
+  const a = instance(), b = instance();
+  return { a, b, disk, remote, popups, nextArticle() { article = '2001'; },
+    archive: () => disk.values.get('core_state') as StateArchive | undefined,
+    async reset() { for (const key of new Set(['core_state', ...disk.values.keys()])) await disk.host.store.delete(key); },
+  };
+}
+
+function holdSchedule(instance: ReturnType<typeof runtime>['a'], hold = gate()) {
+  const emap = instance.school.client.emap;
+  instance.school.client.emap = async <T>(...args: Parameters<typeof emap>) => {
+    if (args[1].endsWith('/cxxszhxqkb.do')) await hold.hold();
+    return emap<T>(...args);
+  };
+  return hold;
+}
+
+function holdWrite(instance: ReturnType<typeof runtime>['a'], atomic: boolean, key: string) {
+  const held = gate(), { store } = instance.host;
+  let first = true;
+  async function pause(name: string, value: unknown) {
+    if (!first || name !== key && (name !== 'core_state' || !(value as StateArchive).auxiliary?.[key])) return;
+    first = false;
+    await held.hold();
+  }
+  if (atomic) {
+    const compare = store.compareAndSet!;
+    store.compareAndSet = async (...args) => { await pause(args[0], args[2]); return compare(...args); };
+  } else {
+    const write = store.set;
+    store.set = async (...args) => { await pause(...args); return write(...args); };
+  }
+  return held;
+}
+
+function regression(id: string, sequence: string, run: () => Promise<void>) {
+  test('R5 #' + id, async t => {
+    t.diagnostic('seed=' + REPORT_SEED + ' · ' + sequence);
+    await run();
+  });
+}
+
+regression('1', 'A init → A sync(schedule) 挂起 → 清盘 → B 收到 reset 并 init → A 放行', async () => {
+  const r = runtime(true);
+  await Promise.all([r.a.app.init(), r.b.app.init()]);
+  const held = holdSchedule(r.a);
+  const pending = r.a.app.sync.module('schedule');
+  await held.entered;
+  await r.reset();
+  r.b.emit(resetEvent);
+  await r.b.app.init();
+  held.release();
+  assert.equal((await pending).status, 'stale');
+  assert.doesNotMatch(JSON.stringify(r.archive()), /student|数学|fixture-password/);
+});
+
+regression('2', 'A init 补迁校历挂起 → B forget(student) → A 放行', async () => {
+  const r = runtime(true, true);
+  const held = gate();
+  r.a.host.legacy = {
+    async list() { return ['data/calendar.json']; },
+    async read() { await held.hold(); return Buffer.from('{"term":"2026-2027-1","first_monday":"2026-09-07"}').toString('base64'); },
+  };
+  const pending = r.a.app.init();
+  await held.entered;
+  await r.b.app.auth.forgetAccount('student');
+  held.release();
+  await pending;
+  assert.equal(r.archive()?.auth?.credentials, null);
+});
+
+regression('3', 'B check(vpn) 响应挂起 → A clear(vpn) → B 放行', async () => {
+  const r = runtime(true);
+  await Promise.all([r.a.app.init(), r.b.app.init()]);
+  const held = gate(), request = r.b.host.http.request;
+  r.b.host.http.request = async req => { await held.hold(); return request(req); };
+  const pending = r.b.app.sessions!.check('vpn').catch(error => error);
+  await held.entered;
+  await r.a.app.sessions!.clear('vpn');
+  held.release();
+  const result = await pending;
+  assert.equal(r.archive()?.auth?.session.vpn, undefined);
+  assert.ok(result instanceof Error);
+});
+
+regression('5a', 'A sync(schedule) → A 提醒保存失败 → 观察提醒计划', async () => {
+  const r = runtime(true);
+  await r.a.app.sync.module('schedule');
+  await r.a.app.schedule.setTermStart('2026-09-07');
+  await r.a.app.widgets.publish();
+  const compare = r.a.host.store.compareAndSet!;
+  r.a.host.store.compareAndSet = async (key, rev, value) => {
+    if (key === 'core_state') throw new Error('模拟保存失败');
+    return compare(key, rev, value);
+  };
+  await assert.rejects(r.a.app.settings.set('classReminderMinutes', 10), /模拟保存失败/);
+  await r.a.app.widgets.publish();
+  assert.equal(r.archive()?.active.prefs.classReminderMinutes, null);
+  assert.deepEqual(r.disk.record.notifications.at(-1), []);
+});
+
+regression('5b', 'A 发布 09-14 挂起 → B 保存并请求发布 09-21 → A 放行', async () => {
+  const r = runtime(true);
+  await r.a.app.sync.module('schedule');
+  await r.a.app.widgets.publish();
+  const held = gate(), publish = r.a.host.widget.publish;
+  r.a.host.widget.publish = async snapshot => {
+    if (snapshot.termStart === '2026-09-14') await held.hold();
+    await publish(snapshot);
+  };
+  await r.a.app.schedule.setTermStart('2026-09-14');
+  await held.entered;
+  await r.b.app.schedule.setTermStart('2026-09-21');
+  await r.b.app.widgets.publish();
+  assert.equal(r.disk.record.widgets.at(-1)?.termStart, '2026-09-21');
+  held.release();
+  await turn();
+  assert.equal(r.disk.record.widgets.at(-1)?.termStart, '2026-09-21');
+});
+
+for (const atomic of [false, true]) {
+  const key = atomic ? 'gpa_endpoint' : 'rooms_meta';
+  regression('8 ' + key, 'A ' + key + ' 写入挂起 → 清盘 → B 收到 reset 并 init → A 放行', async () => {
+    const r = runtime(atomic, false, true);
+    if (!atomic) {
+      r.a.school.client.emap = async <T>(_app, path) => (path.endsWith('cxkxjs.do') ? { datas: {} } : { fields: ['SFKT'] }) as T;
+    }
+    await Promise.all([r.a.app.init(), r.b.app.init()]);
+    const held = holdWrite(r.a, atomic, key);
+    const pending = (atomic ? r.a.app.sync.module('officialGpa') :
+      r.a.app.rooms.query({ campusId: '01', date: '2026-09-07', periods: [1, 2] })).catch(error => error);
+    await held.entered;
+    await r.reset();
+    r.b.emit(resetEvent);
+    await r.b.app.init();
+    held.release();
+    await pending;
+    assert.equal(await r.disk.host.store.get(key), null);
+    assert.equal(r.archive()?.auxiliary?.[key], undefined);
+  });
+}
+
+regression('9', 'A subscribe 挂起 → B 等价 subscribe → A 放行 → watch 基线 → watch 新文', async () => {
+  const r = runtime(true);
+  await Promise.all([r.a.app.init(), r.b.app.init()]);
+  const held = holdWrite(r.a, true, 'core_state');
+  const first = r.a.app.notices.subscribe('奖学金');
+  await held.entered;
+  const second = await r.b.app.notices.subscribe('奖学金');
+  held.release();
+  const added = await first;
+  await r.b.app.notices.watch!(channels[0]);
+  r.nextArticle();
+  const hits = await r.b.app.notices.watch!(channels[0]);
+  assert.deepEqual([r.archive()?.active.subscriptions.length, hits.length, r.popups.length, added.id], [1, 1, 1, second.id]);
+});
+
+regression('10', 'A 刷栏目 179577 落盘挂起 → B 刷栏目 179578 → A 放行', async () => {
+  const r = runtime(true);
+  await Promise.all([r.a.app.init(), r.b.app.init()]);
+  const held = holdWrite(r.a, true, 'core_state');
+  const first = r.a.app.notices.list({ channel: channels[0], refresh: true });
+  await held.entered;
+  await r.b.app.notices.list({ channel: channels[1], refresh: true });
+  held.release();
+  await first;
+  assert.deepEqual(r.archive()?.active.noticeMeta?.oaMembership?.['2000']?.sort(), ['179577', '179578']);
+});
+
+const actions = ['init', 'sync.all', 'sync.schedule', 'sync.officialGpa', 'check.vpn', 'check.jwxt',
+  'clear.vpn', 'clear.jwxt', 'forget', 'login', 'verify', 'theme', 'subscribe', 'unsubscribe',
+  'oa', 'watch', 'rooms', 'publish', 'reset', 'deliver', 'drop', 'release'] as const;
+type Action = { op: typeof actions[number]; side: 0 | 1; arg: number };
+
+async function model(atomic: boolean, sequence: Action[]) {
+  const r = runtime(atomic, true, true);
+  const instances = [r.a, r.b] as const;
+  const events: { side: 0 | 1; event: HostEvent }[] = [];
+  let generation = 0, forget = 0, credentialsAllowed = true, vpnAllowed = true, accountAllowed = true;
+  let popupStart = 0;
+  let expectedTheme: 'light' | 'dark' | undefined;
+  const memberships = new Map<string | null, Set<string>>();
+  const pending = new Map<number, { finish: () => void; done: Promise<void> }>();
+  const legacy = { async list() { return ['data/calendar.json']; },
+    async read() { return Buffer.from('{"term":"2026-2027-1","first_monday":"2026-09-07"}').toString('base64'); } };
+  r.a.host.legacy = legacy;
+  function check() {
+    const archive = r.archive();
+    assert.ok(credentialsAllowed || !archive?.auth?.credentials?.accounts.some(c => c.username === 'student'), 'I1 凭据回写');
+    assert.ok(vpnAllowed || !archive?.auth?.session.vpn?.cookies.length, 'I1 WebVPN 会话回写');
+    if (!accountAllowed) assert.ok(![archive?.active, ...archive?.inactive.map(([, value]) => value) ?? []]
+      .some(profile => profile?.account?.username === 'student'), 'I1 重置档案回写');
+    if (atomic && expectedTheme) assert.equal(archive?.active.prefs.theme, expectedTheme, 'I2 已保存偏好丢失');
+    const rules = archive?.active.subscriptions ?? [], history = archive?.active.noticeMeta?.matches ?? [];
+    const articlesShown = r.popups.slice(popupStart).map(id => id.split(':').at(-1));
+    assert.equal(articlesShown.length, new Set(articlesShown).size, 'I3 等价规则重复弹出同一文章');
+    assert.equal(rules.length, new Set(rules.map(s => JSON.stringify([s.keywords ?? [s.keyword], s.depts ?? [], s.sources, s.channel]))).size, 'I3 等价规则重复');
+    assert.equal(history.length, new Set(history.map(hit => JSON.stringify([hit.ruleId, hit.id]))).size, 'I3 命中重复');
+    for (const [owner, expected] of memberships) {
+      const profile = (archive?.active.account?.username ?? null) === owner ? archive?.active :
+        archive?.inactive.find(([username]) => username === owner)?.[1];
+      const actual = profile?.noticeMeta?.oaMembership?.['2000'] ?? [];
+      for (const channel of expected) {
+        assert.ok(actual.includes(channel), 'I4 档案 ' + String(owner) + ' 缺少栏目 ' + channel);
+      }
+    }
+  }
+  function signal(side: 0 | 1, event: HostEvent) { events.push({ side, event }); }
+  function begin(side: 0 | 1, app: CoreApp, operation: () => Promise<unknown>, delayed: boolean, complete?: (result: unknown) => void) {
+    const { host, school } = instances[side];
+    const { request } = host.http, emap = school.client.emap, notice = school.client.request;
+    const held = Promise.withResolvers<void>();
+    if (delayed) {
+      host.http.request = async (...args) => { await held.promise; return request(...args); };
+      school.client.emap = async <T>(...args: Parameters<typeof emap>) => { await held.promise; return emap<T>(...args); };
+      school.client.request = async (...args) => { await held.promise; return notice(...args); };
+    }
+    const start = generation;
+    const done = operation().then(result => {
+      complete?.(result);
+      if (start === generation) signal(side === 0 ? 1 : 0, changedEvent);
+    }, error => {
+      if (error instanceof assert.AssertionError || !(error instanceof Error) && typeof error?.message !== 'string') throw error;
+    }).finally(() => {
+      host.http.request = request;
+      school.client.emap = emap;
+      school.client.request = notice;
+      if (delayed) pending.delete(side);
+    });
+    if (delayed) {
+      pending.set(side, { finish: held.resolve, done });
+      void done.catch(() => {});
+    }
+    return delayed ? turn() : done;
+  }
+  async function release(side: number) {
+    const work = pending.get(side);
+    work?.finish();
+    await work?.done;
+  }
+  try {
+    for (const { op, side, arg } of sequence) {
+      const { app } = instances[side];
+      if (op === 'release') await release(side);
+      else if (op === 'reset') {
+        await r.reset();
+        popupStart = r.popups.length;
+        generation++;
+        accountAllowed = credentialsAllowed = vpnAllowed = false;
+        memberships.clear();
+        expectedTheme = undefined;
+        signal(0, resetEvent);
+        signal(1, resetEvent);
+      } else if (op === 'drop' || op === 'deliver') {
+        if (events.length) {
+          const [entry] = events.splice(arg % events.length, 1);
+          if (op === 'deliver') instances[entry!.side].emit(entry!.event);
+        }
+      } else if (!pending.has(side)) {
+        const run = (fn: () => Promise<unknown>, delayed = false, complete?: (result: unknown) => void) =>
+          begin(side, app, fn, delayed && arg % 2 === 1, complete);
+        switch (op) {
+          case 'init': await run(() => app.init()); break;
+          case 'sync.all': await run(() => app.sync.all(), true); break;
+          case 'sync.schedule': await run(() => app.sync.module('schedule'), true); break;
+          case 'sync.officialGpa': await run(() => app.sync.module('officialGpa'), true); break;
+          case 'check.vpn': await run(() => app.sessions!.check('vpn'), true); break;
+          case 'check.jwxt': await run(() => app.sessions!.check('jwxt'), true); break;
+          case 'clear.vpn': await run(() => app.sessions!.clear('vpn'), false, () => { vpnAllowed = false; }); break;
+          case 'clear.jwxt': await run(() => app.sessions!.clear('jwxt')); break;
+          case 'forget': await run(() => app.auth.forgetAccount('student'), false, () => { forget++; credentialsAllowed = false; }); break;
+          case 'login': {
+            await run(async () => { await app.auth.start('student', 'good', true); await app.auth.sendCode(); });
+            break;
+          }
+          case 'verify': {
+            const start = generation, revision = forget;
+            await run(() => app.auth.verify('123456'), true, result => {
+              if ((result as { step: string }).step === 'success') {
+                assert.equal(start, generation, 'I1 reset 之后完成旧登录');
+                assert.equal(revision, forget, 'I1 forget 之后完成旧登录');
+                if (!accountAllowed) popupStart = r.popups.length;
+                credentialsAllowed = accountAllowed = true;
+              }
+            });
+            break;
+          }
+          case 'theme': {
+            const theme = arg % 2 ? 'dark' : 'light';
+            await run(() => app.settings.set('theme', theme), false, () => { expectedTheme = theme; });
+            break;
+          }
+          case 'subscribe': await run(() => app.notices.subscribe('奖学金')); break;
+          case 'unsubscribe': await run(async () => {
+            await app.init();
+            const id = app.state.get().subscriptions[0]?.id;
+            if (id) await app.notices.unsubscribe(id);
+          }); break;
+          case 'oa': {
+            const channel = channels[(arg >> 1) % 2]!, start = generation;
+            await run(async () => {
+              const items = await app.notices.list({ channel, refresh: true });
+              return { owner: app.state.get().account?.username ?? null, items };
+            }, true, result => {
+              const { owner, items } = result as { owner: string | null; items: { id: string }[] };
+              if (start !== generation || !items.some(item => item.id === '2000')) return;
+              const expected = memberships.get(owner) ?? new Set<string>();
+              expected.add(channel.slice(3));
+              memberships.set(owner, expected);
+            });
+            break;
+          }
+          case 'watch': await run(async () => { await app.notices.watch!(channels[0]); r.nextArticle(); await app.notices.watch!(channels[0]); }); break;
+          case 'rooms': await run(() => app.rooms.query({ date: '2026-09-07', campusId: '01', periods: [1, 2] }), true); break;
+          case 'publish': await run(async () => {
+            await app.init();
+            await app.widgets.publish();
+            const last = r.disk.record.widgets.at(-1);
+            if (last?.termStart) {
+              const profile = r.archive()?.active;
+              assert.equal(last.termStart, profile?.termStarts[profile.term] ?? profile?.schoolCalendar?.termStart, 'I5 小组件日期未经提交');
+            }
+          }); break;
+        }
+      }
+      check();
+    }
+    await release(0);
+    await release(1);
+    check();
+  } finally {
+    for (const work of pending.values()) work.finish();
+    await Promise.allSettled([...pending.values()].map(work => work.done));
+  }
+}
+
+for (const atomic of [true, false]) {
+  test('多实例模型 · ' + (atomic ? 'CAS' : '普通写入'), async t => {
+    const seed = REPORT_SEED + Number(atomic);
+    const numRuns = Number(process.env.SUPERJLU_MODEL_RUNS ?? 120);
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const start = performance.now();
+    const operation = fc.record({
+      op: fc.constantFrom(...actions), side: fc.constantFrom(0 as const, 1 as const), arg: fc.integer({ min: 0, max: 7 }),
+    });
+    await fc.assert(fc.asyncProperty(fc.array(operation, { minLength: 1, maxLength: 18 }), async commands => {
+      let complete = false;
+      const run = model(atomic, commands).finally(() => { complete = true; });
+      void run.catch(() => {});
+      while (!complete) { t.mock.timers.tick(64); await turn(); }
+      await run;
+    }), { seed, numRuns });
+    t.diagnostic('seed=' + seed + ' · ' + numRuns + ' 序列 · ' + Math.round(performance.now() - start) + ' ms');
+  });
+}

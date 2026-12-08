@@ -32,7 +32,7 @@ export class NetworkClient implements SchoolClient {
 
   async #request(method: 'GET' | 'POST', url: string, opts: TransportOptions, prepare?: () => Promise<void>): Promise<Response> {
     const route = this.route;
-    const epoch = this.#sessions.epoch;
+    const epoch = this.#sessions.epoch, fence = this.#sessions.fence('jwxt'), vpnFence = this.#sessions.fence('vpn');
     const jar = this.#sessions.jar(route);
     const parsed = parseUrl(url);
     if (!parsed) throw new NetworkError('http', '该地址不在网络白名单中。');
@@ -48,31 +48,31 @@ export class NetworkClient implements SchoolClient {
       return await send(jar, recover);
     } catch (error) {
       if (error instanceof NetworkError && error.kind === 'need-vpn' && epoch === this.#sessions.epoch) {
-        await this.#sessions.markVpnExpired();
+        await this.#sessions.markVpnExpired(vpnFence);
       }
       if (!(error instanceof SessionExpiredError) || !recover || epoch !== this.#sessions.epoch) throw error;
       if (!mayReplay(method, original, opts)) throw error;
       const service = error instanceof CasRedirect ? parseUrl(error.login.searchParams.get('service') ?? '') : null;
       const target = service?.origin === IEDU_ORIGIN && !service.username && !service.password
         ? service.href : CAS_SERVICE;
-      if (!await this.#refresh(route, jar, epoch, target) || epoch !== this.#sessions.epoch) throw error;
+      if (!await this.#refresh(route, jar, epoch, target, fence, vpnFence) || epoch !== this.#sessions.epoch) throw error;
       await prepare?.();
       if (epoch !== this.#sessions.epoch) throw error;
       return send(this.#sessions.jar(route), false);
     }
   }
 
-  #refresh(route: Route, stale: CookieJar, epoch: number, service: string): Promise<boolean> {
+  #refresh(route: Route, stale: CookieJar, epoch: number, service: string, fence?: string, vpnFence?: string): Promise<boolean> {
     if (this.#sessions.jar(route) !== stale) return Promise.resolve(true);
     if (this.#expired.has(stale)) return Promise.resolve(false);
     const active = this.#refreshing.get(stale);
     if (active) return active;
-    const pending = this.#exchange(route, stale, epoch, service).finally(() => this.#refreshing.delete(stale));
+    const pending = this.#exchange(route, stale, epoch, service, fence, vpnFence).finally(() => this.#refreshing.delete(stale));
     this.#refreshing.set(stale, pending);
     return pending;
   }
 
-  async #exchange(route: Route, stale: CookieJar, epoch: number, service: string): Promise<boolean> {
+  async #exchange(route: Route, stale: CookieJar, epoch: number, service: string, fence?: string, vpnFence?: string): Promise<boolean> {
     const jar = this.#sessions.newJar();
     jar.import(stale.serialize());
     this.#sessions.withCas(jar);
@@ -95,16 +95,15 @@ export class NetworkClient implements SchoolClient {
         }
       }
       if (route === 'webvpn' && (isVpnHost(final.hostname) || final.searchParams.get('service') === VPN_SERVICE)) {
-        await this.#sessions.markVpnExpired();
+        await this.#sessions.markVpnExpired(vpnFence);
         throw new NetworkError('need-vpn', '应用内 WebVPN 会话不可用，请重新连接。');
       }
       if (final.origin === IEDU_ORIGIN && reply.status === 200 && !await looksLikeLogin(final, reply.text())) {
-        await this.#sessions.refreshed(route, jar);
-        return true;
+        return this.#sessions.refreshed(route, jar, fence);
       }
     }
     this.#expired.add(stale);
-    await this.#sessions.markExpired(route);
+    await this.#sessions.markExpired(route, fence);
     return false;
   }
 
@@ -182,16 +181,19 @@ export class NetworkClient implements SchoolClient {
     const route = this.route;
     const jar = this.#sessions.jar(route);
     if (this.#sessions.state === 'none' && !this.#sessions.hasCas(jar)) return 'none';
-    const epoch = this.#sessions.epoch;
+    const epoch = this.#sessions.epoch, fence = this.#sessions.fence('jwxt');
     try {
       const reply = await this.request('GET', emapIndex('wdkb'), { site: 'jwxt' });
       if (reply.status !== 200 || new URL(reply.url).origin !== IEDU_ORIGIN) {
         throw new NetworkError('http', `教务会话检查 HTTP ${reply.status}`, reply.status);
       }
-      if (epoch === this.#sessions.epoch) await this.#sessions.refreshed(route, this.#sessions.jar(route));
     } catch (error) {
-      if (epoch === this.#sessions.epoch && error instanceof SessionExpiredError) await this.#sessions.markExpired(route);
-      else throw error;
+      if (epoch !== this.#sessions.epoch || !(error instanceof SessionExpiredError)) throw error;
+      await this.#sessions.markExpired(route, fence);
+      return this.#sessions.state;
+    }
+    if (epoch !== this.#sessions.epoch || !await this.#sessions.refreshed(route, this.#sessions.jar(route), fence)) {
+      throw new SessionExpiredError('jwxt', '会话已切换，请重新检查');
     }
     return this.#sessions.state;
   }

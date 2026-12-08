@@ -26,7 +26,7 @@ export interface SessionRecord {
   siteChecks?: Partial<Record<SessionSite, Pick<SiteSession, 'state' | 'checkedAt'>>>;
 }
 
-export type SessionWrite = (record: SessionRecord, valid: () => boolean, activate: () => void) => Promise<boolean>;
+export type SessionWrite = (record: SessionRecord, valid: () => boolean, activate: () => void, fence?: string, site?: SessionSite) => Promise<boolean>;
 const isCas = (cookie: Cookie) => cookie.domain === 'cas.jlu.edu.cn';
 const isVpn = (cookie: Cookie) => isVpnHost(cookie.domain);
 const isBusiness = (cookie: Cookie) => !isCas(cookie) && !isVpn(cookie);
@@ -39,11 +39,13 @@ export class Sessions {
   #record: SessionRecord = emptySession('direct');
   #jars: Record<Route, CookieJar>;
   #epoch = 0;
+  readonly fence: (site?: SessionSite) => string | undefined;
 
-  constructor(persist: Persist, now: () => number, write: SessionWrite) {
+  constructor(persist: Persist, now: () => number, write: SessionWrite, fence: (site?: SessionSite) => string | undefined = () => undefined) {
     this.#persist = persist;
     this.#now = now;
     this.#write = write;
+    this.fence = fence;
     this.#jars = { direct: this.newJar(), webvpn: this.newJar() };
   }
 
@@ -130,26 +132,26 @@ export class Sessions {
       cas: cas.cookies.length ? cas : previous.cas, vpn: route === 'webvpn' ? vpn : previous.vpn };
   }
 
-  #maintenance(record: SessionRecord): Promise<boolean> {
+  #maintenance(record: SessionRecord, fence: string | undefined, site: SessionSite): Promise<boolean> {
     const current = this.#record;
-    return this.#write(record, () => this.#record === current, () => this.install(record, false));
+    return this.#write(record, () => this.#record === current, () => this.install(record, false), fence, site);
   }
 
-  async markExpired(route: Route): Promise<void> {
+  async markExpired(route: Route, fence?: string): Promise<void> {
     const part = this.#record[route];
-    if (part && part.state !== 'expired') await this.#maintenance({ ...this.#record, [route]: { ...part, state: 'expired' } });
+    if (part && part.state !== 'expired') await this.#maintenance({ ...this.#record, [route]: { ...part, state: 'expired' } }, fence, 'jwxt');
   }
 
-  async markVpnExpired(): Promise<void> {
+  async markVpnExpired(fence?: string): Promise<void> {
     const { owner, vpn } = this.#record;
     if (owner && vpn?.state !== 'expired') await this.#maintenance({
       ...this.#record, vpn: { cookies: vpn?.cookies ?? [], username: owner, state: 'expired' },
-    });
+    }, fence, 'vpn');
   }
 
-  async refreshed(route: Route, jar: CookieJar): Promise<void> {
-    if (!this.username) return;
+  async refreshed(route: Route, jar: CookieJar, fence?: string): Promise<boolean> {
+    if (!this.username) return true;
     const record = this.login(route, jar, this.username, true);
-    await this.#maintenance(record);
+    return this.#maintenance(record, fence, 'jwxt');
   }
 }

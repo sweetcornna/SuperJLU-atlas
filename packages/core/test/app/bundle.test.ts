@@ -6,6 +6,7 @@ import { createContext, runInContext } from 'node:vm';
 import * as fc from 'fast-check';
 import { PortableSearchParams } from '../../src/net/globals.ts';
 import { makeHost } from './fake.ts';
+import { request as mcpRequest } from '../mcp/protocol-fixture.ts';
 
 const workspace = new URL('../../', import.meta.url);
 const file = (path: string) => readFileSync(new URL(path, workspace), 'utf8');
@@ -56,21 +57,28 @@ test('REV3-6：Linux 与 Windows 启动脚本读取正式 IIFE 工厂', async ()
 
   const windowsReady = Promise.withResolvers<number>();
   let receive: (message: unknown) => void;
-  let initialized = false;
+  let initialized = false, writes = 0;
+  const requests = [JSON.stringify(mcpRequest('tools/call', { name: 'compute_gpa', arguments: {} }))];
+  const responses: string[] = [];
   const windows = createContext({ chrome: { webview: {
     addEventListener(_event: string, handler: typeof receive) { receive = handler; },
     postMessage(message: { id: number; op: string; args: unknown[] }) {
       if (message.op === 'store.get') initialized = true;
+      if (message.op === 'store.set') writes++;
+      if (message.op === 'stdio.out') responses.push(String(message.args[0]));
       if (message.op === 'stdio.err') windowsReady.reject(new Error(String(message.args[0])));
       if (message.op === 'stdio.exit') windowsReady.resolve(Number(message.args[0]));
-      const result = message.op === 'stdio.args' ? { argv: ['mcp'] } : dispatch(message);
+      const result = message.op === 'stdio.args' ? { argv: ['mcp'], csvEnv: {} } :
+        message.op === 'stdio.read' ? requests.shift() ?? null : dispatch(message);
       queueMicrotask(() => receive({ data: { id: message.id, ok: true, result } }));
     },
   } } });
   runInContext(bundle, windows);
   runInContext(file('../../apps/windows/headless/stdio.js'), windows);
   assert.equal(await windowsReady.promise, 0);
+  assert.ok(JSON.parse(responses[0]!).result?.content, responses[0]);
   assert.equal(initialized, true);
+  assert.equal(writes, 0);
 });
 
 test('REV3-20：ESM 主包不含 Excel 解析器或 GB18030 映射，首次导入走拆分产物', async () => {
@@ -91,12 +99,13 @@ test('R2-5：三种正式包在空 VM 中初始化、演示课表、绩点、ICS
     import { readFileSync } from 'node:fs';
     import { SourceTextModule, createContext, runInContext } from 'node:vm';
     import { makeCasHost } from './test/app/fake.ts';
+    import { blankSaved } from './src/state.ts';
     for (const format of ['esm', 'cjs', 'iife']) {
       const { host, record, attempts } = makeCasHost();
       const compare = host.store.compareAndSet;
       host.store.compareAndSet = async (...args) => {
         host.store.compareAndSet = compare;
-        await host.store.set(args[0], null);
+        await host.store.set(args[0], { version: 2, active: blankSaved(), inactive: [] });
         return compare(...args);
       };
       const context = createContext({ host });

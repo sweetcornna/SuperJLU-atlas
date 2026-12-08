@@ -496,7 +496,7 @@ test('R2-10 / R2-11：订阅和已读只写账号档案，演示与暂停后重�
   assert.deepEqual(b.state.get().subscriptions, []);
 });
 
-test('R2-12：同步写盘失败时 Widget 和提醒仍使用当次发布的课表', async () => {
+test('R5 #5 / R2-12：同步写盘失败时 Widget 和提醒只读取已提交的课表', async () => {
   const { host, record, emit } = makeHost();
   const school = makeSchool();
   const app = createSuperJLU(host, { now, client: school.client });
@@ -505,8 +505,8 @@ test('R2-12：同步写盘失败时 Widget 和提醒仍使用当次发布的课�
   host.store.set = async () => { throw new Error('fixture write failed'); };
   await assert.rejects(app.sync.all(), /fixture write failed/);
   await new Promise(resolve => setImmediate(resolve));
-  assert.ok(record.widgets.at(-1)?.sessions.some(item => item.title === '数学'));
-  assert.ok(record.notifications.at(-1)?.some(item => item.title === '数学'));
+  assert.ok(!record.widgets.at(-1)?.sessions.some(item => item.title === '数学'));
+  assert.ok(!record.notifications.at(-1)?.some(item => item.title === '数学'));
   assert.equal(app.state.get().persistence.state, 'error');
   host.store.set = set;
   emit({ type: 'pause' });
@@ -824,7 +824,8 @@ test('FX-R5：持续冲突结束于保存错误，GPA 缓存也使用条件写�
   const { host, attempts, values } = makeCasHost();
   const app = createSuperJLU(host, { now, client: makeSchool().client });
   assert.equal((await app.sync.module('officialGpa')).status, 'ok');
-  assert.ok(attempts.some(write => write.name === 'gpa_endpoint' && write.written !== null));
+  assert.ok(attempts.some(write => write.name === 'core_state' && write.written !== null));
+  assert.ok(gpaPaths.includes((values.get('core_state') as StateArchive).auxiliary?.gpa_endpoint as string));
   const before = values.get('core_state');
   const expected: number[] = [];
   host.store.compareAndSet = async (name, rev) => {
@@ -962,12 +963,18 @@ test('FX-R5：迁入旧版绩点路径时保留其他实例刚发现的路径', 
     if (name === 'gpa_endpoint') assert.fail('从同一修订号判断路径是否存在');
     return get(name);
   };
+  let competing = false;
   host.store.compareAndSet = async (name, rev, value) => {
-    if (name === 'gpa_endpoint') assert.equal(await compare(name, rev, discovered), rev + 1);
+    const archive = value as StateArchive;
+    if (name === 'core_state' && archive.auxiliary?.gpa_endpoint && !competing) {
+      competing = true;
+      assert.equal(await compare(name, rev, { ...archive, auxiliary: { gpa_endpoint: discovered } }), rev + 1);
+    }
     return compare(name, rev, value);
   };
   await createSuperJLU(host, { now }).init();
-  assert.equal(values.get('gpa_endpoint'), discovered);
+  assert.ok(competing);
+  assert.equal((values.get('core_state') as StateArchive).auxiliary?.gpa_endpoint, discovered);
 });
 
 test('FX-R5：教室元数据变更刷新内存缓存', async () => {
@@ -1001,6 +1008,7 @@ test('FX-R5 / Apple P1-1：启动读档期间收到存储重置，提示保留�
   await reopened.init();
   assert.deepEqual(reopened.state.get().storageReset, app.state.get().storageReset);
   await reopened.notices.dismissStorageReset!();
+  emit({ type: 'storageReset', reason: 'key-missing' });
   await app.init();
   assert.equal(app.state.get().storageReset, undefined);
   assert.equal(app.state.get().prefs.theme, 'dark');
@@ -1256,7 +1264,7 @@ test('R4-8：重置中断教室元数据的条件写入重试', async () => {
   const compare = host.store.compareAndSet!;
   const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
   host.store.compareAndSet = async (key, rev, value) => {
-    if (key === 'rooms_meta' && rev === 0) { entered.resolve(); await release.promise; }
+    if (key === 'core_state' && (value as StateArchive).auxiliary?.rooms_meta) { entered.resolve(); await release.promise; }
     return compare(key, rev, value);
   };
   const old = assert.rejects(app.rooms.meta(), /过期/);
@@ -1268,6 +1276,7 @@ test('R4-8：重置中断教室元数据的条件写入重试', async () => {
   release.resolve();
   await old;
   assert.equal(values.has('rooms_meta'), false);
+  assert.equal((values.get('core_state') as StateArchive).auxiliary?.rooms_meta, undefined);
   assert.equal((await app.rooms.meta()).campuses[0]?.id, '01');
   assert.equal(metaRequests, 2);
 });
@@ -1276,6 +1285,7 @@ test('R4-7：写前发现已被另一个实例更新时拒绝旧记录', async (
   const { host, values } = makeHost();
   const app = createSuperJLU(host, { now });
   await app.settings.set('theme', 'dark');
+  await app.widgets.publish();
   const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
   const get = host.store.get;
   app.state.subscribe(state => {

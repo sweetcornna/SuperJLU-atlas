@@ -1,4 +1,7 @@
+import { fromEntries } from './compat.ts';
+import { replayCredentials } from './state.ts';
 import type { SavedState, StateArchive } from './state.ts';
+import { subscriptionKey } from './notices/subscriptions.ts';
 import type { SessionRecord } from './auth/sessions.ts';
 import type { NoticeCache } from './notices/index.ts';
 
@@ -34,6 +37,16 @@ function replay(base: unknown, local: unknown, latest: unknown, path = ''): unkn
       }
       return [...next.values()];
     }
+    if (/^notice(?:Meta|Cache)\.oaMembership\./.test(path)) {
+      return [...new Set([...latest, ...local])];
+    }
+    if (/^(?:direct|webvpn|vpn|cas)\.cookies$/.test(path)) {
+      const keyed = (cookies: Fields[]) => new Map(cookies.map(cookie => [JSON.stringify([cookie.name, cookie.domain, cookie.path]), cookie]));
+      const old = keyed(before), next = keyed(latest), changed = keyed(local);
+      for (const id of old.keys()) if (!changed.has(id)) next.delete(id);
+      for (const [id, item] of changed) if (!equal(old.get(id), item)) next.set(id, item);
+      return [...next.values()];
+    }
     if (path === 'edited' || /^(?:noticeMeta|noticeCache)\.seen\./.test(path)) {
       return [...new Set([...latest.filter(item => !before.includes(item) || local.includes(item)), ...local])];
     }
@@ -41,9 +54,39 @@ function replay(base: unknown, local: unknown, latest: unknown, path = ''): unkn
   return equal(base, local) ? latest : local;
 }
 
+export function canonicalNoticeRules(cache: NoticeCache, preferred = cache.subscriptions): NoticeCache {
+  const rules = new Map<string, NoticeCache['subscriptions'][number]>();
+  for (const rule of preferred) {
+    const key = subscriptionKey(rule);
+    if (!rules.has(key)) rules.set(key, rule);
+  }
+  const aliases = new Map<string, string>();
+  for (const rule of cache.subscriptions) {
+    const key = subscriptionKey(rule), kept = rules.get(key);
+    if (kept) aliases.set(rule.id, kept.id);
+    else rules.set(key, rule);
+  }
+  if (![...aliases].some(([id, kept]) => id !== kept)) return { ...cache, subscriptions: [...rules.values()] };
+  const canonical = (id: string) => aliases.get(id) ?? id;
+  const matches = new Map((cache.matches ?? []).map(hit => {
+    const ruleId = canonical(hit.ruleId);
+    return [JSON.stringify([ruleId, hit.id]), { ...hit, ruleId }] as const;
+  }));
+  const claimed = new Map<string, Set<string>>();
+  for (const [id, articles] of Object.entries(cache.claimed ?? {})) {
+    const rule = canonical(id);
+    claimed.set(rule, new Set([...claimed.get(rule) ?? [], ...articles]));
+  }
+  return { ...cache, subscriptions: [...rules.values()], matches: [...matches.values()],
+    claimed: fromEntries([...claimed].map(([id, articles]) => [id, [...articles]])),
+    items: cache.items.map(item => ({ ...item, matched: [...new Set(item.matched.map(canonical))] })) };
+}
+
 export function replayNoticeCache(base: NoticeCache, local: NoticeCache, latest: NoticeCache): NoticeCache {
   const merged = replay(base, local, latest, 'noticeCache') as NoticeCache;
-  return { ...merged, matches: latest.matches, claimed: latest.claimed };
+  const existing = new Map(latest.subscriptions.map(rule => [rule.id, rule]));
+  return canonicalNoticeRules({ ...merged, matches: latest.matches, claimed: latest.claimed },
+    merged.subscriptions.filter(rule => existing.has(rule.id)));
 }
 
 export function replaySession(base: SessionRecord | undefined, local: SessionRecord, latest: SessionRecord | undefined): SessionRecord {
@@ -97,7 +140,12 @@ export function replayArchive(base: StateArchive, local: StateArchive, latest: S
   next.delete(activeOwner);
   return { ...latest, active, inactive: [...next],
     migrationOwner: local.migrationOwner === base.migrationOwner ? latest.migrationOwner : local.migrationOwner,
-    auth: local.auth === base.auth ? latest.auth : local.auth,
+    auth: local.auth === base.auth || !local.auth ? latest.auth : {
+      session: latest.auth && !equal(base.sessionClearRevisions, latest.sessionClearRevisions) ? latest.auth.session :
+        replaySession(base.auth?.session, local.auth.session, latest.auth?.session),
+      credentials: replayCredentials(base.auth?.credentials, local.auth.credentials, latest.auth?.credentials,
+        undefined, username => base.credentialRevisions?.[username] === latest.credentialRevisions?.[username]),
+    },
     credentialRevisions: latest.credentialRevisions,
     legacyMigrationBlocked: local.legacyMigrationBlocked || latest.legacyMigrationBlocked,
     legacySessionHandled: local.legacySessionHandled || latest.legacySessionHandled,
