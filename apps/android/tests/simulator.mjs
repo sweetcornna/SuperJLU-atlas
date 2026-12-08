@@ -72,8 +72,31 @@ try {
   })()`);
   assert.ok(observed.course, JSON.stringify(observed));
   const stats = await control('stats');
+  assert.ok(stats.byPath['GET cas.jlu.edu.cn/tpass/code'] >= 1, '未请求图形码');
+  assert.ok(stats.byPath['GET cas.jlu.edu.cn/tpass/recheckcode'] >= 1, '未校验图形码');
+
+  const frameLink = await evaluate(`(async () => {
+    const {host} = __androidE2E;
+    const frame = document.createElement('iframe');
+    frame.sandbox = 'allow-same-origin';
+    frame.srcdoc = '<a href="https://outside.invalid/">外链</a>';
+    const loaded = new Promise(resolve => frame.addEventListener('load', resolve, {once: true}));
+    const original = host.open.url;
+    let opened;
+    host.open.url = async url => { opened = url; };
+    try {
+      document.body.append(frame);
+      await loaded;
+      frame.contentDocument.querySelector('a').click();
+      return {opened, frame: frame.contentDocument.URL};
+    } finally {
+      host.open.url = original;
+      frame.remove();
+    }
+  })()`);
+  assert.deepEqual(frameLink, { opened: 'https://outside.invalid/', frame: 'about:srcdoc' });
   console.log(JSON.stringify({ loginMs: Math.round(loginMs), syncMs: Math.round(syncMs), ...observed,
-    modules: Object.keys(sync).length, requests: stats.total ?? stats.requests, paths: stats.byPath }, null, 2));
+    modules: Object.keys(sync).length, requests: stats.total ?? stats.requests, frameLink: 'ok' }, null, 2));
 } finally {
   socket.close();
 }
