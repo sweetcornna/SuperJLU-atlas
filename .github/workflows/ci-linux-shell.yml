@@ -21,7 +21,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             meson ninja-build libgtk-4-dev libwebkitgtk-6.0-dev libsoup-3.0-dev libsecret-1-dev \
             libjson-glib-dev libgnutls28-dev glib-networking gnome-keyring python3-keyring \
-            python3-cryptography python3-gi gir1.2-atspi-2.0 xvfb xauth x11-utils xdotool xclip imagemagick fonts-noto-cjk \
+            python3-cryptography python3-gi gir1.2-atspi-2.0 at-spi2-core xvfb xauth x11-utils xdotool xclip imagemagick fonts-noto-cjk \
             desktop-file-utils appstream rpm squashfs-tools librsvg2-common flatpak flatpak-builder
       - name: Build and verify native bridge
         run: |
