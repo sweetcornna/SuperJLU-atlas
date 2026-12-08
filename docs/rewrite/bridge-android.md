@@ -1,80 +1,79 @@
-# Android HostBridge
+# Android 集成
 
-应用包名为 `io.github.sweetcornna.superjlu`，最低 API 24，编译及目标 API 36。原生代码使用 Java 和 Android 系统 API。release 启用 R8 优化及资源裁剪。APK 不包含原生库。
+包名为 `io.github.sweetcornna.superjlu`。最低 API 24，编译和目标 API 36。宿主使用 Java 和 Android 系统 API。release 启用 R8 与资源裁剪，APK 中没有原生库。
 
 ## WebView 与消息
 
-宿主在入口页面加载完后，通过 `WebView.postWebMessage` 向顶层页面转移一个 `MessagePort`。页面应在入口脚本执行时注册 `window` 的 `message` 监听器。转移消息的 `data` 为 `superjlu:android`，`source` 为 `null`，端口在 `event.ports[0]`。端口事件的 `data` 是 JSON 字符串。为 `port.onmessage` 赋值会开始接收消息。
+Android WebView 的 UA 包含 `SuperJLU-Android`。入口页加载完时，宿主向 `https://appassets.superjlu.invalid` 转移一个 `MessagePort`，消息为 `superjlu:port`。前端在 `event.ports[0]` 接口收发 JSON 字符串。请求为 `{id, op, args}`，回复为 `{id, ok, result}` 或 `{id, ok, error}`，二进制用标准 Base64。
 
-```js
-addEventListener('message', event => {
-  if (event.data !== 'superjlu:android' || event.source !== null || event.ports.length !== 1) return;
-  const port = event.ports[0];
-  port.onmessage = ({data}) => console.log(JSON.parse(data));
-  port.postMessage(JSON.stringify({id: 1, op: 'info', args: []}));
-});
-```
+冷启动时，宿主保留深链接以及最近的前后台、网络和主题事件，在 `ui.ready` 一起发送。返回键交给前端的 `back.handled`。首帧提交后撤启动遮罩，并调用 `reportFullyDrawn()`。安全区按 dp 通过 `info` 和 `superjlu:safe-area` 传给页面，键盘占用空间由窗口处理。
 
-请求的 `args` 是参数数组，按冻结契约的调用顺序排列。无参用 `[]`。用 `store.set` 举例，参数是 `["session", value]`。二进制是标准 Base64 字符串。调用方为并发请求分配不同的字符串或数字 ID，按响应 ID 匹配。成功响应为 `{id, ok: true, result}`，其中无返回值为 `null`。失败响应为 `{id, ok: false, error: {code, message}}`。
+静态资源从 APK 在本地 HTTPS 来源提供。宿主拦截主框和子框的外部导航，HTTP(S) 由系统浏览器处理。资源拦截也拒绝外部请求。主文档只加载自带脚本，通知正文由前端放进 sandbox iframe。参见 [WebViewClient 文档](https://developer.android.com/reference/android/webkit/WebViewClient)。
 
-`on(listener)` 由前端维护订阅。端口收到的 `{event: {type, ...}}` 属于事件流。首批消息可能包含 `resume` 和 `network`。启动用的 `deepLink` 在 `ui.ready` 后发出。后续会发送 `pause`、`resume`、`network`、`colorScheme`、`deepLink` 和 `back`。返回键在 `ui.ready` 前按系统行为处理，进入界面后要求前端调用 `back.handled` 并传 `[true]` 表示消费或 `[false]` 表示执行系统返回。宿主也接受 `host.back.handled`。
+## 宿主能力
 
-`https://appassets.superjlu.invalid/` 是安全上下文。所有响应由 `shouldInterceptRequest` 从 APK 资源提供，外部导航由宿主拦截。主文档 CSP 禁止远程脚本和动态执行，允许自带脚本及沙箱通知正文所需的 blob 和 data。通知正文 iframe 仍由前端加 sandbox。`open.url` 通过系统处理 HTTP 或 HTTPS 链接，包括传入 `preferInApp` 的调用。
+- HTTP 使用系统 TLS 和单跳 HttpURLConnection。宿主禁用 Cookie 存储、缓存和自动重定向。按索引保留重复响应头及其相对顺序。缺省支持 gzip、deflate，解压流达到 `maxBytes` 后再收到一个字节即报 `io`，缺省 24 MiB。解码后的响应移除原压缩编码和长度头。白名单与网络安全 XML 从核心生成。
+- `image.decodeGray` 缺省返回灰度。传 `{mask: 'rgb-lt-50'}` 时，三个通道均小于 50 的像素为 0，其余为 255。
+- `store.*` 以 JLUT1 加密落盘。AndroidKeyStore 的 AES-256 密钥以 JLUK1 包裹随机主密钥。数据分别存于 `files/store` 和 `files/host`。非敏感偏好走 `prefs.*`。
+- 文件操作使用系统文档选择器。文件保存无系统处理器时打开系统分享。剪贴板有效期只清除本应用此次写入的内容，失焦时到期的条目在下次获焦时清除。
+- Android 的能力表包含小组件、通知、定时提醒、文件读写、分享和触感。旧版目录读取、托盘及后台教务同步属于其他宿主的能力。
 
-窗口原生处理系统栏和键盘内边距。`AppInfo.safeArea` 报告以 dp 计的系统安全区。页面内容已经在安全区内。调用 `ui.setChrome` 时，`statusBar` 设为 `light` 代表浅色图标，设为 `dark` 代表深色图标，省略时随配色。界面排版完成后调用 `ui.ready`，宿主记录 `SuperJLUStartup` 的 `process_ms`，并在 WebView 提交可见帧后撤去原生遮罩。
+## 小组件与提醒
 
-## 平台能力
+三种 RemoteViews 读取同一加密快照。浅深色、字号、间距和圆角使用 `packages/design/generated/android`。核心的快照文案与主题来自 `widget-strings.json` 和 `widget-theme.json`。今日组件显示当天完整课表，本周组件显示本周未结束课程，下一节组件用系统 Chronometer 显示倒计时。日期按 Asia/Shanghai 计算。系统如果推迟刷新，下一节组件可能暂时保留刚结束的课程。
 
-- `store.*` 以 JLUT1 加密落盘。AndroidKeyStore 内的 AES-256 密钥用 JLUK1 包裹随机 32 字节主密钥。数据文件位于 `files/store`，密钥包和宿主私有数据位于 `files/host`。`prefs.*` 保存非敏感偏好。
-- `http.request` 使用 Android 系统 TLS 和单跳 HttpURLConnection。平台 Cookie 存储、HTTP 响应缓存和重定向关闭。显式传入的 Cookie 照常发送。使用按索引读出的响应头保留重复项和顺序。省略 `Accept-Encoding` 时请求 `identity`，避免系统自动解压。构建时从核心的 `HOST_ALLOWLIST` 生成 Java 规则和 Android 网络安全配置。仓库尚无核心文件时使用任务书中的初始清单。`127.0.0.1` 仅在 debug 放行。
-- `file.save` 打开系统保存对话框，返回 `saved` 或 `cancelled`。设备无相应文档应用时，改用系统分享。此时 `shared` 表示已打开分享面板。`file.pick` 使用系统文档选择器，取消返回 `null`。
-- `clipboard.write` 在 API 33 及以上标记敏感内容。指定有效期时，只会清理由本应用这次写入的条目。Android 对后台剪贴板访问有限制，应用失焦时到期的条目在下次获得焦点时清理。
-- `notify.schedule` 替换待发通知，按上海时间解析无偏移的 ISO 时间。Android 13 及以上通过 `notify.permission(true)` 申请授权。`notify.show` 使用通知的 `id` 替换同 ID 通知。
-- `widget.publish` 校验 v2 并保存快照。列表按 Asia/Shanghai 日期过滤。今日保留当日已结束的课程，本周剩余保留本周尚未结束的课程。下一节可显示当前进行中的课程，标题下显示绝对时间和系统倒计时。若系统推迟刷新，旧条目的时间仍明确，倒计时可能越过零，直到下一次刷新。前端可选地调用 `prefs.set("lockscreennextclass", true)` 开启常驻通知，并通过 `notify.permission(true)` 请求权限。该偏好默认关闭。
-- `legacy.list`、`legacy.read` 和 `ui.setBadge` 返回 `unsupported`。桌面旧版文件接口、托盘、生物识别和后台教务同步没有 Android 能力声明。通知和小组件时间刷新可在系统允许的条件下独立运行。应用被强行停止后，由用户下次打开应用恢复调度。
+课程边界用 `RTC_WAKEUP` 和 `setAndAllowWhileIdle`。系统小组件更新周期为 30 分钟，另有午夜任务。回到应用、开机、改时间、切换时区和更新应用时重新登记。强行停止应用后，需重新打开应用恢复调度。
 
-小组件布局、图形、颜色和显示文案在 `res` 的 `widget_*` 资源和 `ui/WidgetRenderer.java`。宿主用 `widget_root` 绑定点击，用 `widget_rows` 和 `widget_empty` 绑定课表列表。通知图标与渠道文案使用 `notif_*`，启动遮罩使用 `splash_*`。
+通知分为「上课提醒」「通知更新」「下一节课」三个系统渠道。上课提醒整体替换，通知更新根据 ID 替换同一条通知。Android 13 及以上在启用提醒时申请通知权限。Android 12 及以上可在「更多 → 小组件与后台设置 → 准时提醒」授权精确闹钟。未授权时用允许在空闲时投递的非精确闹钟，时刻可能被系统推迟。授权广播会重排待发提醒。参见 [Android 闹钟文档](https://developer.android.com/develop/background-work/services/alarms)。
 
-## 构建与自测
+部分厂商 ROM 若拦截后台唤醒，需用户在系统界面操作。「更多 → 小组件与后台设置」按厂商品牌显示说明，并尝试打开对应后台管理页。厂商页面随系统版本变化，入口失效时打开应用信息页。
 
-`packages/ui/dist/index.html` 存在时打包整个 UI 产物目录。否则使用 `apps/android/placeholder/`。独立核心位于资源根目录的 `core.iife.js`。正式签名可从同名 Gradle 属性或环境变量注入 `SUPERJLU_KEYSTORE`、`SUPERJLU_KEYSTORE_PASSWORD`、`SUPERJLU_KEY_ALIAS`、`SUPERJLU_KEY_PASSWORD`。未提供 keystore 时生成未签名 release。
+| 系统 | 用户设置 |
+| --- | --- |
+| 小米、红米、POCO 的 MIUI / HyperOS | 允许自启动，省电策略选「无限制」。必要时在最近任务加锁。 |
+| 华为 EMUI、荣耀 MagicOS | 应用启动管理改为手动，允许自启动、关联启动和后台活动。 |
+| OPPO、真我、一加的 ColorOS 系列 | 允许自启动和后台运行。必要时在最近任务加锁。 |
+| vivo、iQOO 的 OriginOS | 在 i 管家允许自启动，在电池设置允许后台高耗电。 |
+| 三星 One UI、魅族 Flyme | 三星将应用加到「从不休眠的应用」。魅族允许自启动和后台运行。 |
+
+实际 ROM 权限说明沿用 v1 的后台管理经验。本次测试设备为 AOSP 模拟器，厂商设置页名称与组件可见性仍需真机确认。
+
+## 构建和验证
+
+Gradle 执行根目录 `npm ci`、`npm run build -w @superjlu/core`，再用 `packages/ui/scripts/build.mjs` 的模块拆包配置构建真实 UI。Android 构建接入原生桥与设置页入口，从共享前端构建并生成 APK 资源。无界面宿主才需 IIFE，Android APK 只保存 UI 用到的 ESM。共享 UI 的 Brotli 预算由上游构建跟踪。
 
 ```sh
-export JAVA_HOME=/opt/homebrew/opt/openjdk@17
+export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
 export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
-apps/android/gradlew -p apps/android :app:assembleDebug :app:testDebugUnitTest :app:assembleRelease
+export ANDROID_SERIAL=emulator-5554
+apps/android/gradlew -p apps/android assembleDebug assembleRelease testDebugUnitTest lintDebug
 python3 apps/android/tests/widget_manifest.py apps/android/app/src/main/AndroidManifest.xml
-python3 apps/android/tests/vectors/generate.py apps/android/app/build/interop
+python3 apps/android/tests/release_apk.py apps/android/app/build/outputs/apk/release/app-release-unsigned.apk
 ```
 
-最后一条命令需 Python `cryptography`，用于实时解密 JVM 测试写出的文件。省略参数可重新生成 Python 向量。
+APK 的签名可用环境注入。正式验收从本机 `keystore.env` 读取参数，使用 `apksigner verify --verbose --print-certs` 校验 v2/v3 签名及 SHA-256。证书指纹为 `40:3C:18:DD:36:10:C7:07:1F:28:B4:A7:69:CE:59:DC:19:67:4E:5B:C8:18:B6:6E:22:F5:3B:9D:30:DB:A4:D9`。
 
-另开一个终端运行 `python3 -u apps/android/tests/http_fixture.py`，再连接指定模拟器。
+调试时，在宿主机用 `node packages/sim/src/cli.ts --no-https --http-port 18767 --rtt 30 --vpn-rtt 80` 启动学校模拟器，再执行下面的命令。
 
 ```sh
-adb -s emulator-5554 reverse tcp:18766 tcp:18766
+adb -s emulator-5554 reverse tcp:18767 tcp:18767
 adb -s emulator-5554 install -r apps/android/app/build/outputs/apk/debug/app-debug.apk
 adb -s emulator-5554 shell am force-stop io.github.sweetcornna.superjlu
-adb -s emulator-5554 shell am start -n io.github.sweetcornna.superjlu/.MainActivity --ez superjlu.testpage true -a android.intent.action.VIEW -d superjlu://tab/schedule
-adb -s emulator-5554 logcat -d -s chromium SuperJLUStartup SuperJLUWidget
+adb -s emulator-5554 shell am start -W -n io.github.sweetcornna.superjlu/.MainActivity --ei superjlu.simulatorPort 18767
+pid=$(adb -s emulator-5554 shell pidof io.github.sweetcornna.superjlu | tr -d '\r')
+adb -s emulator-5554 forward tcp:18768 "localabstract:webview_devtools_remote_$pid"
+node apps/android/tests/simulator.mjs
 ```
 
-在自测页按提示允许通知、保存文件、选回该文件并从外链返回，再按返回键。自测脚本会在页面和日志中给出结果。测试页及本机 HTTP 放行规则仅随 debug 打包。
+启动参数仅随 debug 编译。显式开启时，核心用 `simulatorBase` 改写请求，原生 HTTP 仅允许指定的 `127.0.0.1` 端口。发布包检查覆盖 Web 资源、DEX 和 Android 网络配置。运行桥接自测时，用 `python3 -u apps/android/tests/http_fixture.py` 起本地服务，反向转发 18766，启动时再传 `--ez superjlu.testpage true --ei superjlu.simulatorPort 18766 -a android.intent.action.VIEW -d superjlu://tab/schedule`。按测试页提示操作后，查看 `adb -s emulator-5554 logcat -d -s chromium`。
 
-## 模拟器验收记录
+Android 的 CI 和发布任务都继续运行 Gradle。两个 Android 任务在 checkout 后加以下步骤。发布 Android 任务可删除专门为其搬运共享 Web 产物的 `./scripts/release/web` 与 `download-artifact` 两个步骤。
 
-使用 `emulator-5554` 的 sjlu35（Android 15，API 35）。网络自测只连接 adb 反向端口上的本机假服务。最终构建与复测使用 JDK 17、AGP 9.5.3、Gradle 9.9.3 和 Android SDK 36。小组件的 Doze、改时间与重启记录来自工具链升级前的构建。正式 UI 和核心构建尚未接入，本节使用占位页和占位核心。
+```yaml
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26'
+          cache: npm
+```
 
-| 项目 | 实测结果 |
-| --- | --- |
-| 构建与 JVM | `:app:assembleDebug :app:testDebugUnitTest :app:assembleRelease :app:lintDebug` 输出 `BUILD SUCCESSFUL`。5 个 JVM 测试通过，lint 0 个错误。 |
-| 旧版回归 | 旧版清单未通过私有接收器断言。旧版 `WidgetSchedule` 接受 `v: 3`，新版拒绝该快照。新版清单输出 `Widget manifest OK`。 |
-| JLUT1 / JLUK1 | Java 解密 Python 向量，Java 输出匹配向量。Python 解密 Java 的输出，打印 `Python decrypted Java JLUT1 and JLUK1`。 |
-| Android 桥 | debug 日志 `SJLU_TEST DONE 16/16`。覆盖重复头顺序、Cookie、单跳重定向、并发超时、通知请求、文件保存和读回、启动深链接、外链及返回键。 |
-| APK | 未签名 release 为 44,715 字节，无原生库。向 Gradle 注入本机调试签名后的 release 为 48,811 字节，`apksigner verify` 通过。 |
-| 冷启动 | 在本地签名 release 上重复 5 次 `adb -s emulator-5554 shell am force-stop io.github.sweetcornna.superjlu` 和 `adb -s emulator-5554 shell am start -W -n io.github.sweetcornna.superjlu/.MainActivity`。`TotalTime` 为 483、461、671、349、407 ms，中位数 461 ms。对应宿主 `ui.ready` 为 591、442、885、529、371 ms，中位数 529 ms。 |
-| 内存 | 最后一次启动后用 `dumpsys meminfo` 分别读取，应用进程 PSS 为 47,931 KiB，WebView 渲染进程 PSS 为 36,681 KiB，合计 84,612 KiB。 |
-| 小组件 | 启动器分别绑定下一节、今日和本周剩余，并把下一节从 2×1 拉到 4×1。三张卡一次提交耗时在改时间和重启测试中为 3–67 ms，首次绑定本周卡片时为 164 ms。日志是原生提交耗时，列表的异步绑定由启动器完成。 |
-| 深度 Doze | 启用深度 Doze 并关闭屏幕，`dumpsys deviceidle force-idle` 后读取 `IDLE`。目标闹钟定在 23:25:25.937，23:27:06.442 投递并刷新，用时 5 ms，登记了下一节点。设备保持 `IDLE`。 |
-| App Standby | 尝试 `am set-standby-bucket io.github.sweetcornna.superjlu rare`。回读仍为 5，`dumpsys usagestats` 记录 `mAppIdleEnabled=false`，系统资源 `config_enableAutoPowerModes` 为 false。此镜像未进入 rare。 |
-| 改时间、时区及开机 | 用 `cmd alarm set-timezone Asia/Shanghai` 和 `cmd alarm set-time 1796745660000` 将设备推到上海时间 12 月 9 日 00:01。三张卡都刷新成无课程，今日标题改为 12/09，本周范围改为 12/09–12/13。日志收到 `TIME_SET`、`TIMEZONE_CHANGED`，也记录了 `cmd jobscheduler run -f io.github.sweetcornna.superjlu 21322` 触发的午夜任务。恢复时区和自动校时后重启，收到 `BOOT_COMPLETED` 并重新登记午夜任务。 |
+CI 的 Android 构建步之后可以直接运行 `python3 apps/android/tests/release_apk.py apps/android/app/build/outputs/apk/release/app-release-unsigned.apk`。
