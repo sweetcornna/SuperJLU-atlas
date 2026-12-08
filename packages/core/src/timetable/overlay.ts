@@ -249,7 +249,7 @@ export function changeOverlay(ops: LegacyOp[], slots: TimetableSlot[], action: E
   if (addition?.op === 'add') {
     const course = action.op === 'edit' ? checked({ ...addition.course, ...toLegacy({ ...slot, ...action.patch }) }, addition.course) :
       { ...addition.course, weeks: action.weeks ? slot.weeks.filter(week => !action.weeks!.includes(week)) : [] };
-    return ops.flatMap(operation => operation !== addition ? [operation] : course.weeks.length ? [{ ...addition, course }] : []);
+    return ops.flatMap(operation => operation !== addition ? [operation] : course.weeks.length ? [decodeOp({ ...addition, course })] : []);
   }
   const base = { weeks: slot.weeks, location: slot.place, teacher: slot.teacher };
   const target = { id, target: keyFor(slot), jxbid: slot.classId, base, weeks: null };

@@ -2,15 +2,14 @@ import type { AppState, Calendar, CsvInputs, LoginStep, ModuleId, ModuleStatus, 
 import type { HostBridge } from './host.ts';
 import type { Clock, Persist, Route, SchoolClient } from './internal.ts';
 import { NetworkError, ParseError, SessionExpiredError } from './internal.ts';
-import { createDemo } from './demo/index.ts';
+import type { createDemo } from './demo/index.ts';
 import { builtinSchemes, computeGrades, createGradeRules, fillGradeNatures, saveScheme } from './grades/index.ts';
 import type { NewGpaRule } from './grades/index.ts';
 import { exportIcs } from './ics/index.ts';
-import { createJwxtBatch } from './jwxt/index.ts';
+import type { createJwxtBatch } from './jwxt/index.ts';
 import type { JwxtModule, JwxtResult } from './jwxt/index.ts';
 import { renderCompletion, selectPlanCourses } from './jwxt/plan.ts';
 import { examStatus } from './jwxt/rows.ts';
-import { migrateLegacy } from './migrate/index.ts';
 import type { LegacyOaFile } from './migrate/index.ts';
 import { createNetwork } from './net/index.ts';
 import type { NetworkChange, NetworkCommit } from './net/index.ts';
@@ -194,7 +193,7 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
     upcoming = undefined;
     const slots = applyOverlay(baseSlots, termOverlay(record.overlay, record.term)).slots;
     if (dates) dates.weeks = Math.max(dates.weeks, lastClassWeek(slots));
-    return { calendar: dates, periods: mergePeriods(record.periods), adjustments: datedAdjustments(items, dates), slots };
+    return { calendar: dates, periods: mergePeriods(record.periods, slots), adjustments: datedAdjustments(items, dates), slots };
   }
   function gradesState(record: SavedState): Partial<AppState> {
     return {
@@ -256,8 +255,8 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
   function realSessions(from: string, to: string) {
     const items = saved.adjustments.term === saved.term && saved.prefs.applyAdjustments ? saved.adjustments.items : [];
     const { slots } = applyAdjustments(saved.schoolSlots, items);
-    return termSessions(applyOverlay(slots, termOverlay(saved.overlay, saved.term)).slots, calendar(saved), mergePeriods(saved.periods))
-      .filter(item => item.start && item.start < to && item.end > from);
+    const merged = applyOverlay(slots, termOverlay(saved.overlay, saved.term)).slots;
+    return termSessions(merged, calendar(saved), mergePeriods(saved.periods, merged)).filter(item => item.start && item.start < to && item.end > from);
   }
   const automaticPublish = (refreshRealReminders = false) => { void publish(refreshRealReminders).catch(() => {}); };
 
@@ -305,7 +304,8 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
       if (session.epoch !== epoch || studentId && studentId !== session.studentId) {
         throw new SessionExpiredError('jwxt', '账号或连接方式已切换');
       }
-      const batch = newBatch();
+      const batch = await newBatch();
+      if (session.epoch !== epoch) throw new SessionExpiredError('jwxt', '账号或连接方式已切换');
       const [completion, plan] = await Promise.all([startModule('completion', batch), startModule('plan', batch)]);
       const failed = [completion.status !== 'ok' ? '学业进度' : '', plan.status !== 'ok' ? '培养方案' : ''].filter(Boolean);
       return failed.length ? failed.join('、') + '刷新失败，请从教务重新同步。' : undefined;
@@ -324,8 +324,9 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
     syncDiagnosticsValue.http = { requests: after.requests - before.requests, totalMs: after.totalMs - before.totalMs };
     syncDiagnosticsValue.emap = { ...batch.calls };
   }
-  function newBatch(requestedTerm?: string, readOnly = false) {
+  async function newBatch(requestedTerm?: string, readOnly = false) {
     const revision = epoch;
+    const { createJwxtBatch } = await import('./jwxt/index.ts');
     const requireCurrent = () => {
       if (revision !== epoch) throw new SessionExpiredError('jwxt', '账号或连接方式已切换');
     };
@@ -574,8 +575,10 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
     async all(opts) {
       await init();
       if (demo) return demo.state.sync;
+      const revision = epoch;
       if (opts?.term) {
-        const batch = newBatch(opts.term);
+        const batch = await newBatch(opts.term);
+        if (revision !== epoch) return staleSync(moduleIds);
         const [archived, shared] = await Promise.all([
           archiveTerm(opts.term, termModules, batch),
           Promise.all(moduleIds.filter(key => !isTermModule(key)).map(async key => [key, await startModule(key, batch)] as const)),
@@ -583,9 +586,10 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
         return { ...archived, ...Object.fromEntries(shared) };
       }
       if (syncing) return syncing;
-      const revision = epoch;
-      const before = client.stats(), batch = newBatch();
+      const before = client.stats(), created = newBatch();
       const work = Promise.resolve().then(async () => {
+        const batch = await created;
+        if (revision !== epoch) return staleSync(moduleIds);
         await Promise.all([startTermModules(termModules, batch),
           ...moduleIds.filter(module => !isTermModule(module)).map(module => startModule(module, batch))]);
         if (revision === epoch) {
@@ -601,22 +605,25 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
     async module(module, opts) {
       await init();
       if (demo) return demo.state.sync[module];
+      const revision = epoch;
       if (isTermModule(module) && opts?.term) {
         const requested = module === 'schedule' && saved.prefs.applyAdjustments ? ['schedule', 'adjustments'] as const : [module];
-        return (await archiveTerm(opts.term, requested, newBatch(opts.term)))[module];
+        const batch = await newBatch(opts.term);
+        return revision === epoch ? (await archiveTerm(opts.term, requested, batch))[module] : staleStatus();
       }
       if (isTermModule(module)) {
         if (syncing) return (await syncing)[module];
-        const revision = epoch;
-        const before = client.stats(), batch = newBatch();
+        const before = client.stats(), batch = await newBatch();
+        if (revision !== epoch) return staleStatus();
+        if (syncing) return (await syncing)[module];
         const results = await startTermModules([module], batch);
         if (revision === epoch && !syncing) capture(before, batch);
         return results[module];
       }
       const pending = running.get(module);
       if (pending) return pending;
-      const revision = epoch;
-      const before = client.stats(), batch = newBatch();
+      const before = client.stats(), batch = await newBatch();
+      if (revision !== epoch) return staleStatus();
       const result = await startModule(module, batch);
       if (revision === epoch && !syncing) capture(before, batch);
       return result;
@@ -768,6 +775,7 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
       }
       let migrated = false;
       if (host.legacy) {
+        const { migrateLegacy } = await import('./migrate/index.ts');
         const active = saved.account?.username ?? null;
         const owner = migrationOwner === undefined ? active : migrationOwner;
         const target = owner === active ? (prior && saved) : profiles.get(owner);
@@ -1012,7 +1020,7 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
       probe: (kind, query) => live(async () => {
         const { probe } = await import('./jwxt/diagnostics.ts');
         const channel = query?.channel ?? 'oa';
-        return probe({ jwxt: newBatch(query?.term, true), rooms: app.rooms.meta, stats: () => client.stats(), now,
+        return probe({ jwxt: await newBatch(query?.term, true), rooms: app.rooms.meta, stats: () => client.stats(), now,
           notices: async () => (await app.notices.list!({ channel, refresh: true, pages: 1 })).length }, kind);
       }),
     },
@@ -1156,6 +1164,7 @@ export function createSuperJLU(host: HostBridge, options: CoreOptions = {}): Cor
     demo: {
       async enter() {
         await init();
+        const { createDemo } = await import('./demo/index.ts');
         if (demo) return;
         cancelLogin('direct');
         cancelLogin('webvpn');

@@ -161,8 +161,12 @@ export interface SuperJLU {
     logout(opts?: { forgetPassword?: boolean }): Promise<void>; forgetAccount(username: string): Promise<void>;
     check(): Promise<SessionState>;                       // 访问一次教务确认会话
   };
-  vpn: { start(username: string, password: string, remember: boolean): Promise<LoginStep>; captcha?(terminal?: boolean): Promise<CaptchaChallenge>;
-    sendCode(captcha?: string): Promise<LoginStep>; verify(code: string): Promise<LoginStep>; cancel(): void | Promise<void> /* v1.1：可 await 等待取消落盘 */; };
+  vpn: {
+    start(username: string, password: string, remember: boolean): Promise<LoginStep>;
+    captcha?(terminal?: boolean): Promise<CaptchaChallenge>;
+    sendCode(captcha?: string): Promise<LoginStep>; verify(code: string): Promise<LoginStep>;
+    cancel(): void | Promise<void> /* v1.1：可 await 等待取消落盘 */;
+  };
   sessions?: { list(): SiteSession[]; check(site: SessionSite): Promise<SiteSession>; clear(site: SessionSite): Promise<void>; };
   sync: { all(opts?: { force?: boolean; term?: string }): Promise<Record<ModuleId, ModuleStatus>>; module(m: ModuleId, opts?: { term?: string }): Promise<ModuleStatus>; };
   diagnostics?: { probe(kind: DiagnosticKind, opts?: { term?: string; channel?: NoticeChannel }): Promise<DiagnosticReport>; };

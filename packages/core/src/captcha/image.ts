@@ -1,6 +1,5 @@
 import type { HostBridge } from '../host.ts';
 import { decodeBase64, encodeBase64 } from '../net/response.ts';
-import { solveGray } from './solver.ts';
 
 function dimensions(bytes: Uint8Array): [number, number] | undefined {
   const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -31,6 +30,7 @@ export function captchaDimensions(bytes: Uint8Array): [number, number] | undefin
 export async function solveImage(image: HostBridge['image'], bytes: Uint8Array): Promise<string | null> {
   if (!captchaDimensions(bytes)) return null;
   const { width, height, pixels } = await image.decodeGray(encodeBase64(bytes));
+  const { solveGray } = await import('./solver.ts');
   return solveGray(decodeBase64(pixels), width, height);
 }
 

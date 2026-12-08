@@ -2,8 +2,6 @@ import type { CaptchaChallenge, LoginStep, UserError } from '../api.ts';
 import type { HostBridge, HostError } from '../host.ts';
 import { NetworkError, ParseError, SessionExpiredError } from '../internal.ts';
 import type { Route, Response } from '../internal.ts';
-import { captchaDimensions, solveImage, terminalCaptcha } from '../captcha/image.ts';
-import { strEnc } from '../crypto/des.ts';
 import type { CookieJar } from '../net/cookies.ts';
 import { encodeBase64 } from '../net/response.ts';
 import { within } from '../net/deadline.ts';
@@ -177,6 +175,8 @@ export class LoginFlow {
       throw new ParseError('cas', '登录页未找到 lt，页面结构可能已变更');
     }
 
+    const { strEnc } = await import('../crypto/des.ts');
+    if (this.#attempt !== attempt) return IDLE;
     const form = {
       rsa: strEnc(username + password + lt), ul: username.length, pl: password.length,
       sl: 0, lt, execution: page.fields.get('execution') || 'e1s1', _eventId: 'submit',
@@ -225,6 +225,7 @@ export class LoginFlow {
     attempt.manualCaptcha = false;
     const deadline = performance.now() + 30_000;
     return attempt.challenge = (async () => {
+      const { captchaDimensions, terminalCaptcha } = await import('../captcha/image.ts');
       const bytes = await this.#loadCaptcha(attempt, deadline);
       if (!bytes || !captchaDimensions(bytes)) throw new ParseError('captcha', '统一认证没有返回有效的图形验证码');
       const data = encodeBase64(bytes);
@@ -258,6 +259,7 @@ export class LoginFlow {
       let code: string | null = captcha ?? null;
       try {
         if (!code) {
+          const { solveImage } = await import('../captcha/image.ts');
           const bytes = await this.#loadCaptcha(attempt, deadline);
           if (bytes && performance.now() < deadline && this.#attempt === attempt) {
             code = await within(solveImage(image, bytes), deadline - performance.now());
