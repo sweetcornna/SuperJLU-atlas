@@ -11,7 +11,7 @@ SuperJLU Atlas 是吉林大学本科生的课表、成绩、考试与校园通�
 5. 深色模式、动态字体与 VoiceOver 下的可用性。
 
 ## 反馈邮箱
-（待用户提供：将作为 Beta 测试联系邮箱公开给测试者）
+已在 App Store Connect 填写（2026-12-09，不写入仓库）。
 
 ## 隐私政策 URL
 https://github.com/sweetcornna/SuperJLU-atlas/blob/main/docs/privacy.md
@@ -27,7 +27,7 @@ The app collects no personal data, has no backend server, analytics or ads. Cred
 不需要（演示模式），见上。
 
 ## 联系人（Beta 审核联系信息，需用户填写）
-- 名、姓、电话、邮箱：（待用户提供）
+- 已在 App Store Connect 填写（2026-12-09，不写入仓库）。
 
 ## 出口合规
 仅使用操作系统提供的标准加密（HTTPS、钥匙串、CryptoKit AES-GCM 本地存储），Info.plist 设置 ITSAppUsesNonExemptEncryption = NO。

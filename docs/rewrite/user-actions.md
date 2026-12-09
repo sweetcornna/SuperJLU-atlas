@@ -1,5 +1,7 @@
 # 需要你（用户）亲自操作的事项
 
+> 2026-12-09 进度：App Store Connect 记录已建（第 1 项）、Beta 联系人已填（第 3 项）、v2.0.0 已提交 Beta 审核；GitHub secrets 已写入（第 8 项，macOS Developer ID 与 Windows 证书除外）。仍待办：macOS 公证所需的 Developer ID 导出（API 只允许账号持有人创建）、Windows SignPath、签名备份、新版绩点文件。
+
 按顺序做即可；做完任意一项告诉主 Agent。
 
 ## Apple
