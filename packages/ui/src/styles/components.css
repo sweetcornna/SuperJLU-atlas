@@ -59,6 +59,7 @@ html[data-big-text] .safehtml-link{flex-direction:column;align-items:flex-start;
 .row-sub{color:var(--ink3)}
 .row-value{color:var(--ink2);flex:none}
 .row-chev{color:var(--ink3)}
+.row-value-chev{display:inline-flex;align-items:center;gap:var(--sp-3)}
 .row-tick{color:var(--accent);flex:none}
 .row-danger .row-title,.row-danger .row-icon{color:var(--bad)}
 html[data-form=desktop] .row{min-height:var(--l-row-min-height-desktop)}
@@ -145,7 +146,7 @@ html[data-kb] .panel-sheet{padding-bottom:0}
 .sheet-grip span{width:40px;height:5px;border-radius:var(--r-pill);background:var(--line-strong)}
 .sheet-head{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-2);padding:var(--sp-1) var(--sp-3) var(--sp-2) var(--sp-5);flex:none;touch-action:none}
 .sheet-tools{display:flex;align-items:center;gap:var(--sp-1);flex:none}
-.sheet-action{min-height:var(--hit);padding:0 var(--sp-2);color:var(--accent);font-size:var(--fs-body);font-weight:600;border-radius:var(--r-md)}
+.sheet-action{min-height:var(--hit);min-width:var(--hit);padding:0 var(--sp-2);color:var(--accent);font-size:var(--fs-body);font-weight:600;border-radius:var(--r-md)}
 .sheet-action:hover{background:var(--hover)}
 .sheet-close{color:var(--ink2);background:radial-gradient(circle,var(--bg-sunken) 14.5px,transparent 15px)}
 html[data-form=mobile] .sheet-close{width:var(--hit);height:var(--hit);margin:calc((30px - var(--hit)) / 2)}

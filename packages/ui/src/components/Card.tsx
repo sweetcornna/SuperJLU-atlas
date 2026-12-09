@@ -30,10 +30,11 @@ export function ListRow({ icon, title, subtitle, value, trailing, chevron, onCli
     <>
       {icon && <span class="row-icon"><Icon name={icon} /></span>}
       <span class="row-text"><span class="row-title">{title}</span>{subtitle && <span class="row-sub t-footnote">{subtitle}</span>}</span>
-      {value != null && <span class="row-value t-callout">{value}</span>}
+      {/* 值和箭头放在一起：大字号下整行折行时箭头不会单独掉到下一行 */}
+      {value != null && <span class={'row-value t-callout' + (chevron && !trailing && checked === undefined ? ' row-value-chev' : '')}>{value}{chevron && !trailing && checked === undefined && <Icon name="chevron-right" size="sm" class="row-chev" />}</span>}
       {trailing}
       {checked && <Icon name="check" class="row-tick" />}
-      {chevron && <Icon name="chevron-right" size="sm" class="row-chev" />}
+      {chevron && (value == null || !!trailing || checked !== undefined) && <Icon name="chevron-right" size="sm" class="row-chev" />}
     </>
   );
   return onClick
