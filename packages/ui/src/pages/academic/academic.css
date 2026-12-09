@@ -1,21 +1,30 @@
-/* 学业页（按页懒加载：dist/pages/academic.css） */
-.academic .card+.card,.academic .banner+.card,.academic .card+.ac-tree{margin-top:var(--sp-4)}
-.ac-card-head{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-2);margin-bottom:var(--sp-3)}
-.ac-sum{display:flex;flex-direction:column;gap:var(--sp-4);background:var(--hero),var(--surface)}
-.ac-sum-head{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-4);flex-wrap:wrap}
-.ac-sum-side{display:flex;align-items:center;gap:var(--sp-3);margin-left:auto}
-.ac-ring{width:56px;height:56px;padding:5px;border-radius:50%;background:conic-gradient(var(--accent-fill) var(--p),var(--accent-soft) 0);display:grid;place-items:center;flex:none}
-.ac-ring span{width:100%;height:100%;border-radius:50%;background:var(--surface);display:grid;place-items:center;font-size:var(--fs-caption);font-weight:700;color:var(--accent)}
-.ac-sum-big{font:600 2.625rem/1.05 var(--font-serif);letter-spacing:-.03em;color:var(--ink);margin-top:4px}
-.ac-sum-big .ink3{font-size:1.25rem;font-weight:400}
-.ac-sum-prog{display:flex;align-items:center;gap:var(--sp-3)}
-.ac-sum-prog .progress{flex:1;min-width:0;height:8px;color:var(--accent-fill)}
-.ac-inprog{flex:none;white-space:nowrap}
-html[data-big-text] .ac-sum-prog{flex-wrap:wrap}
-html[data-big-text] .ac-sum-big{font-size:2rem}
-.ac-ogpa-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:var(--sp-2-5);margin:0 0 var(--sp-3-5)}
-.ac-ogpa-item{display:flex;flex-direction:column;gap:4px;padding:var(--sp-3-5);border-radius:var(--r-field);background:var(--bg-sunken);border:1px solid var(--glass-border);min-width:0}
-.ac-ogpa-item dd{margin:0;font:600 1.375rem/1.15 var(--font-serif);letter-spacing:-.02em;color:var(--ink)}
+/* 学业页（按页懒加载：dist/pages/academic.css）。主数字 = 已修学分；官方绩点与课组都是不套卡片的分组列表 */
+.ac-sum{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:var(--sp-2) 0}
+.ac-label{color:var(--ink2);font-weight:500}
+.ac-big{display:flex;align-items:baseline;flex-wrap:wrap;gap:0 var(--sp-2);margin:0}
+.ac-num{font:var(--fw-display) var(--fs-display)/var(--lh-display) var(--ff-display);letter-spacing:-.03em;color:var(--ink)}
+.ac-of{font-size:var(--fs-subhead);color:var(--ink2)}
+.ac-sum .progress{align-self:stretch;height:4px;margin-top:var(--sp-3);color:var(--accent-fill)}
+.ac-sum-foot{margin-top:var(--sp-2);color:var(--ink2)}
+html[data-big-text] .ac-num{font-size:2.5rem}
+.ac-tree{margin:var(--l-section-gap) 0}
+.ac-tree-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--sp-2);padding-right:var(--sp-1)}
+.ac-tree-head .list-head{padding-bottom:0}
+.ac-tree-head .scope-btn{min-height:36px;padding:0 var(--sp-2-5) 0 var(--sp-3)}
+.ac-root{margin-top:var(--sp-2);background:var(--surface);border-radius:var(--r-lg);overflow:hidden}
+.ac-courses{display:flex;flex-direction:column;padding:0 var(--sp-4) 0 calc(var(--sp-4) + 24px + var(--depth-pad,0px))}
+.ac-course{display:flex;align-items:center;gap:var(--sp-3);min-height:var(--l-row-min-height);padding:var(--sp-2) 0}
+.ac-course+.ac-course{border-top:1px solid var(--line)}
+.ac-course-name{display:flex;flex-direction:column;gap:1px;flex:1;min-width:0}
+.ac-course-title{overflow-wrap:anywhere}
+.ac-course-num{flex:none;font-size:var(--fs-subhead);font-weight:600;color:var(--ink)}
+.ac-course[data-st=doing] .ac-course-num{color:var(--accent);font-weight:500}
+.ac-course[data-st=todo] .ac-course-num{color:var(--ink3);font-weight:400}
+.ac-course[data-st=fail] .ac-course-num{color:var(--bad)}
+html[data-form=desktop] .ac-cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(240px,300px);grid-template-areas:"sum ogpa" "tree ogpa";gap:0 var(--sp-8);align-items:start}
+html[data-form=desktop] .ac-sum{grid-area:sum}
+html[data-form=desktop] .ac-ogpa{grid-area:ogpa;position:sticky;top:calc(var(--nav-h) + var(--sp-4));margin-top:var(--sp-2)}
+html[data-form=desktop] .ac-tree{grid-area:tree}
 .ac-job{display:flex;flex-direction:column;gap:var(--sp-3);margin-bottom:var(--sp-3)}
 .ac-job .progress{color:var(--accent-fill)}
 .ac-job-row{display:flex;align-items:flex-start;gap:var(--sp-3)}
@@ -26,10 +35,6 @@ html[data-big-text] .ac-sum-big{font-size:2rem}
 .ac-unknown .ac-job-text .ink2{color:var(--ink)}
 .ac-job-actions{display:flex;flex-wrap:wrap;gap:var(--sp-2)}
 html[data-form=mobile] .ac-job-actions{display:grid;grid-template-columns:1fr}
-.ac-tree{margin-top:var(--l-section-gap)}
-.ac-tree-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--sp-2);margin:0 0 var(--sp-3);padding:0 var(--sp-1)}
-.ac-tree-head .seg{max-width:100%;overflow-x:auto}
-.ac-groups.card{border-radius:var(--r-lg);overflow:hidden}
 .ac-group+.ac-group{border-top:1px solid var(--line)}
 .ac-group-head{display:flex;align-items:center;gap:var(--sp-2);width:100%;min-height:calc(var(--hit) + 16px);padding:var(--sp-3) var(--sp-4) var(--sp-3) calc(var(--sp-3) + var(--depth-pad,0px));text-align:left}
 .ac-group[data-depth="1"]>.ac-group-head{--depth-pad:16px}
@@ -46,16 +51,10 @@ html[data-big-text] .ac-group-head{flex-wrap:wrap}
 html[data-big-text] .ac-group-main{flex-basis:6em}
 html[data-big-text] .ac-group-name{white-space:normal}
 html[data-big-text] .ac-group-num{margin-left:auto}
-.ac-group-main .progress{color:var(--accent-fill);max-width:320px}
+.ac-group-main .progress{height:4px;color:var(--accent-fill);max-width:320px}
 .ac-group-num{display:flex;flex-direction:column;align-items:flex-end;gap:1px;flex:none;text-align:right}
 .ac-earned{font-weight:600}
 .ac-ok{color:var(--ok)}
-.ac-group-body{padding:0 0 var(--sp-2);background:color-mix(in srgb,var(--bg-sunken) 45%,var(--surface))}
+.ac-group-body{padding:0 0 var(--sp-1);background:color-mix(in srgb,var(--bg-sunken) 35%,var(--surface))}
 .ac-group-body>.ac-groups{border-top:1px solid var(--line)}
-.ac-courses{display:flex;flex-direction:column;padding:var(--sp-1) var(--sp-4) 0 calc(var(--sp-4) + 24px + var(--depth-pad,0px))}
-.ac-course{display:flex;align-items:center;gap:var(--sp-2);min-height:40px;padding:var(--sp-2) 0}
-.ac-course+.ac-course{border-top:1px dashed var(--line)}
-.ac-course-name{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 var(--sp-1);flex:1;min-width:0}
-.ac-course-num{display:flex;gap:var(--sp-2);flex:none}
-.ac-course-num .bad{color:var(--bad);font-weight:600}
 .ac-none{padding:var(--sp-4) var(--sp-1)}

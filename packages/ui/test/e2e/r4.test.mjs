@@ -207,7 +207,8 @@ test('UI4-P3-7 学业：选了筛选后，点课组头仍然能收起 / 展开',
   const { page, ctx, diag } = await open(browser, srv.url, { platform: 'macos' });
   await page.locator('.side-item[data-tab="academic"]').click();
   await page.waitForSelector('.ac-groups');
-  await page.getByRole('radio', { name: /^已修/ }).click();
+  await page.getByRole('button', { name: /^按课程状态筛选/ }).click();
+  await page.getByRole('menuitemradio', { name: /^已修/ }).click();
   const head = page.locator('.ac-groups > .ac-group > button.ac-group-head').first();
   assert.equal(await head.getAttribute('aria-expanded'), 'true', '筛选时默认全部展开');
   await head.click();
