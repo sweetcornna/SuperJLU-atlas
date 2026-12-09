@@ -131,7 +131,8 @@ test('ui-B3 / ui-B10：收藏楼宇写入 prefs.roomFavorites、刷新后仍在�
     return window.__mockHost.prefs.set('fake_prefs', { ...p, roomFavorites: [...p.roomFavorites, ...Array.from({ length: 78 }, (_, i) => 'x' + i)] });
   });
   await page.reload();
-  await rooms(page);
+  // 不用 rooms()：刷新后恢复到教室页、自动查询可能先完成并收起表单；点导航按钮而不是 [data-tab] 的第一个匹配（可能是页面本身，点中央会点进结果行）
+  await page.locator('button[data-tab="rooms"]').first().click();
   // 记住了校区：进入页面按上次的条件自动查一次；手机上查到结果后条件收成摘要按钮，摘要写的是这份结果的条件
   await page.waitForSelector('.rooms-results .row');
   const scopeBtn = page.locator('.rooms-scope');
