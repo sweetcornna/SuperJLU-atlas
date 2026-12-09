@@ -33,6 +33,8 @@ test('主路径：账号密码 → 自动识别图形码并发送 → 输入 6 �
   const { page, ctx, diag } = await open(browser, srv.url, { platform: 'macos', seed: 'empty' });
   await openLoginFromEmpty(page);
   assert.equal(await page.locator('#login-user').getAttribute('placeholder'), '邮箱前缀，不是学号');
+  // 2.0.1 实机：iOS 默认首字母大写并自动纠错，账号会被改写
+  assert.deepEqual(await page.locator('#login-user').evaluate(e => [e.getAttribute('autocapitalize'), e.getAttribute('autocorrect'), e.getAttribute('spellcheck')]), ['none', 'off', 'false']);
   assert.equal(await page.locator('.login-mode-hint').count(), 0, '直连不显示多余说明');
   assert.equal(await page.locator('.login-foot').innerText(), '仅支持本科生教务');
   await fill(page, 'zhangsan2124');
@@ -245,6 +247,37 @@ test('会话过期重登：课表横幅「重新登录」→ 预填已保存账�
   await page.waitForFunction(() => !document.querySelector('.login-accounts'));
   await primary(page).click();
   assert.match(await page.locator('#login-pw-err').innerText(), /请填写密码/, '删除后不能再留空密码');
+  await clean(diag, ctx);
+});
+
+test('iOS 软键盘：visual viewport 变矮时登录 sheet 抬到键盘上方，账号框与「登录」按钮可见；收起后复位', async () => {
+  const { page, ctx, diag } = await open(browser, srv.url, { platform: 'ios', seed: 'empty' });
+  // 模拟 WKWebView：键盘只缩小 visualViewport，布局视口（innerHeight）不变
+  await page.addInitScript(() => {
+    const vv = new EventTarget();
+    vv.height = innerHeight; vv.offsetTop = 0; vv.width = innerWidth; vv.offsetLeft = 0; vv.scale = 1; vv.pageTop = 0; vv.pageLeft = 0;
+    Object.defineProperty(window, 'visualViewport', { configurable: true, get: () => vv });
+    window.__kb = h => { vv.height = innerHeight - h; vv.dispatchEvent(new Event('resize')); };
+  });
+  await page.reload();
+  await openLoginFromEmpty(page);
+  const H = await page.evaluate(() => innerHeight), KB = 336;
+  await page.evaluate(h => window.__kb(h), KB);
+  await page.waitForFunction(() => document.documentElement.hasAttribute('data-kb'));
+  await page.waitForTimeout(400);
+  const panel = await sheet(page).boundingBox();
+  assert.ok(panel.y + panel.height <= H - KB + 1, `sheet 底边 ${panel.y + panel.height} 应在键盘上沿 ${H - KB} 之上`);
+  const user = await page.locator('#login-user').boundingBox();
+  assert.ok(user.y >= panel.y && user.y + user.height <= H - KB, '账号框在键盘上方');
+  await page.evaluate(() => document.querySelector('#login-pw').focus());
+  await page.waitForTimeout(400);
+  const pw = await page.locator('#login-pw').boundingBox();
+  assert.ok(pw.y + pw.height <= H - KB, '聚焦密码框后它在 sheet 内滚到可见处');
+  await page.evaluate(() => window.__kb(0));
+  await page.waitForFunction(() => !document.documentElement.hasAttribute('data-kb'));
+  await page.waitForTimeout(400);
+  const back = await sheet(page).boundingBox();
+  assert.ok(Math.abs(back.y + back.height - H) <= 1, '键盘收起后 sheet 回到底部');
   await clean(diag, ctx);
 });
 

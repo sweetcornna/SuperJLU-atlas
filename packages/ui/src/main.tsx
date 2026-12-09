@@ -73,6 +73,8 @@ async function boot() {
   const i = await host.info();
   bootInfo = i;
   info.value = i;
+  // 只有 iOS WKWebView 的软键盘不缩布局视口，按需加载，不占首屏预算
+  if (i.platform === 'ios') void import('./app/keyboard.ts').then(m => m.startKeyboardInset(window, root), () => {});
   applyPlatform(i);
   // 字号档位与核心并行读取，首帧前生效（UI4-P2-5）
   const textSizeLoaded = loadTextSize(host);

@@ -200,7 +200,7 @@ function LoginForm({ opts, close, onRoute }: { opts: LoginOptions; close(v?: 'su
               </div>
             </div>
           )}
-          <TextField label="账号" id="login-user" value={username} onInput={v => { setUsername(v); setFieldErr({}); }} autoComplete="username" placeholder="邮箱前缀，不是学号" disabled={busy}
+          <TextField label="账号" id="login-user" value={username} onInput={v => { setUsername(v); setFieldErr({}); }} autoComplete="username" autoCapitalize="none" autoCorrect="off" spellcheck={false} placeholder="邮箱前缀，不是学号" disabled={busy}
             error={fieldErr.user} hint={looksLikeStudentId(username) ? '这看起来像学号，请填邮箱前缀。' : undefined} />
           <div class="login-pw" ref={pwRef}>
             <TextField label="密码" id="login-pw" type={showPw ? 'text' : 'password'} value={password} onInput={v => { setPassword(v); setFieldErr({}); }} autoComplete="current-password" disabled={busy}

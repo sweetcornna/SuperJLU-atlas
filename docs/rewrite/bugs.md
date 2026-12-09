@@ -144,3 +144,4 @@ R3 的 Android 恢复路径已在模拟器验证，国产 ROM 仍待真机。R4 
 ## 基线状态汇总
 
 **122 条**，其中 **77 fixed、33 n/a、6 wontfix、6 open**（R3、R5、X3、ui-P1、ui-P5、plat-7.3.7）。台账按 ID 计数，X2 与 core-B57、plat-7.3.8 与 ui-B1/ui-B9 等交叉引用均保留。第 8–10 轮处理量另计。
+| iOS 登录（2.0.1 实机反馈） | 登录 sheet 自动聚焦账号框时带 preventScroll，WKWebView 弹键盘只缩 visual viewport，sheet 不上移：账号框、密码框和「登录」按钮被键盘挡住；账号框未关首字母大写与自动纠错。改为按 visualViewport 把 sheet 抬到键盘上方（仅 iOS 按需加载）、聚焦框在 sheet 内滚到可见，账号框 autocapitalize=none / autocorrect=off / spellcheck=false。测试：`packages/ui/test/unit/keyboard.test.ts`、`packages/ui/test/e2e/login.test.mjs`「iOS 软键盘」；iOS 模拟器实测截图确认。真实账号直连已验证到账号密码通过、图形码自动识别并发出微信码。 |

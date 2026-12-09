@@ -139,7 +139,9 @@ html[data-form=desktop] .search-input{min-height:32px;font-size:var(--fs-callout
 .layer:not([data-top]) .scrim{opacity:.35}
 .closing .scrim{opacity:0;transition:opacity var(--dur-fast) var(--ease-accelerate)}
 .panel{position:absolute;background:var(--surface-raised);color:var(--ink);outline:none;display:flex;flex-direction:column;max-height:calc(100% - var(--safe-top) - 24px)}
-.panel-sheet{left:0;right:0;bottom:0;border-radius:var(--r-sheet) var(--r-sheet) 0 0;padding-bottom:var(--safe-bottom);box-shadow:var(--sh-lg);animation:sj-sheet-in var(--dur-sheet) var(--ease-emphasized);transition:transform var(--dur-slow) var(--ease-emphasized);max-height:calc(100% - var(--safe-top) - 40px)}
+.panel-sheet{left:0;right:0;bottom:var(--kb,0px);border-radius:var(--r-sheet) var(--r-sheet) 0 0;padding-bottom:var(--safe-bottom);box-shadow:var(--sh-lg);animation:sj-sheet-in var(--dur-sheet) var(--ease-emphasized);transition:transform var(--dur-slow) var(--ease-emphasized),bottom var(--dur-base) var(--ease-decelerate);max-height:calc(100% - var(--safe-top) - 40px - var(--kb,0px))}
+/* 软键盘弹出时 sheet 贴在键盘上方，底部安全区已被键盘盖住 */
+html[data-kb] .panel-sheet{padding-bottom:0}
 .closing .panel-sheet{transform:translateY(100%)!important;transition:transform var(--dur-slow) var(--ease-accelerate)}
 @keyframes sj-sheet-in{from{transform:translateY(100%)}to{transform:none}}
 .sheet-grip{display:grid;place-items:center;height:22px;flex:none;touch-action:none;cursor:grab}

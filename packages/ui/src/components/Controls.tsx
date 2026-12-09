@@ -39,10 +39,10 @@ export function Switch({ checked, onChange, label, disabled, id }: { checked: bo
 export interface TextFieldProps {
   label: string; value: string; onInput(v: string): void; hint?: string; error?: string | null; hideLabel?: boolean; id?: string; class?: string;
   type?: 'text' | 'date' | 'number' | 'password' | 'email' | 'tel' | 'url'; required?: boolean; name?: string; autoFocus?: boolean; maxLength?: number; placeholder?: string;
-  autoComplete?: string; inputMode?: 'text' | 'numeric' | 'decimal' | 'tel' | 'email' | 'url'; min?: string | number; max?: string | number; disabled?: boolean;
+  autoComplete?: string; autoCapitalize?: 'none' | 'sentences'; autoCorrect?: 'on' | 'off'; spellcheck?: boolean; inputMode?: 'text' | 'numeric' | 'decimal' | 'tel' | 'email' | 'url'; min?: string | number; max?: string | number; disabled?: boolean;
 }
 /** 输入框：标签在上、说明/错误在下；错误时 aria-invalid 并关联说明。 */
-export function TextField({ label, value, onInput, hint, error, id, hideLabel, class: cls, type = 'text', required, name, autoFocus, maxLength, placeholder, autoComplete, inputMode, min, max, disabled }: TextFieldProps) {
+export function TextField({ label, value, onInput, hint, error, id, hideLabel, class: cls, type = 'text', required, name, autoFocus, maxLength, placeholder, autoComplete, autoCapitalize, autoCorrect, spellcheck, inputMode, min, max, disabled }: TextFieldProps) {
   // UI4-P3-3：不再用 label 拼 id（label 带空格时 aria-describedby 的 IDREF 列表会被拆开，读屏关联不上错误说明）
   const auto = useId();
   const fid = id ?? 'f' + auto.replace(/[^a-zA-Z0-9_-]/g, '');
@@ -51,7 +51,7 @@ export function TextField({ label, value, onInput, hint, error, id, hideLabel, c
     <label class={'field' + (error ? ' field-error' : '') + (cls ? ' ' + cls : '')} for={fid}>
       <span class={hideLabel ? 'vh' : 'field-label t-footnote'}>{label}</span>
       <input id={fid} class="field-input" type={type as 'text' /* preact 11 的 input 类型按 type 分支，联合值需收窄 */} value={value} required={required} name={name} autoFocus={autoFocus} maxLength={maxLength} placeholder={placeholder}
-        autoComplete={autoComplete} inputMode={inputMode} min={min} max={max} disabled={disabled} aria-invalid={error ? 'true' : undefined} aria-describedby={desc}
+        autoComplete={autoComplete} autoCapitalize={autoCapitalize} autoCorrect={autoCorrect} spellcheck={spellcheck} inputMode={inputMode} min={min} max={max} disabled={disabled} aria-invalid={error ? 'true' : undefined} aria-describedby={desc}
         onInput={e => onInput((e.currentTarget as HTMLInputElement).value)} />
       {error ? <span id={fid + '-err'} class="field-msg t-footnote" role="alert">{error}</span> : hint ? <span id={fid + '-hint'} class="field-msg t-footnote">{hint}</span> : null}
     </label>
