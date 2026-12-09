@@ -51,8 +51,8 @@ function AccountCard() {
   return (
     <div class="account-card list">
       {st.demo ? <div class="row account-row">{body}<Button size="sm" onClick={() => void ctx.app.demo.exit().catch(fail)}>退出演示</Button></div>
-        : !st.account ? <button type="button" class="row row-btn account-row" aria-label="登录" onClick={() => void openLogin()}>{body}<span class="account-go">登录</span><Icon name="chevron-right" size="sm" class="row-chev" /></button>
-        : <button type="button" class="row row-btn account-row" aria-label={'账号：' + name} onClick={() => push({ name: 'account' })}>{body}<Icon name="chevron-right" size="sm" class="row-chev" /></button>}
+        : !st.account ? <button type="button" class="row row-btn account-row" onClick={() => void openLogin()}>{body}<span class="account-go">登录</span><Icon name="chevron-right" size="sm" class="row-chev" /></button>
+        : <button type="button" class="row row-btn account-row" onClick={() => push({ name: 'account' })}>{body}<Icon name="chevron-right" size="sm" class="row-chev" /></button>}
     </div>
   );
 }
