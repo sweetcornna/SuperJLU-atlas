@@ -35,11 +35,11 @@ test('docs/rewrite/shots：图片全部是 WebP、每张 ≤ 80 KB、合计 < 6 
   assert.ok(total < 6 * 1024 * 1024, `合计 ${(total / 1024 / 1024).toFixed(2)} MB`);
 });
 
-test('final/：四种设备 × 浅深 × 9 个状态齐全，外加 200% 文字两张', () => {
+test('final/：四种设备 × 浅深 × 9 个状态齐全，外加 iPhone 200% 文字 9 张', () => {
   const have = new Set(readdirSync(join(SHOTS, 'final')));
   const missing: string[] = [];
   for (const d of ['iphone15', 'pixel8', 'macos', 'windows']) for (const t of ['light', 'dark'])
     for (const s of ['schedule', 'sheet', 'grades', 'exams', 'academic', 'rooms', 'notices', 'more', 'login']) if (!have.has(`${d}-${t}-${s}.webp`)) missing.push(`${d}-${t}-${s}`);
-  for (const s of ['schedule', 'grades']) if (!have.has(`iphone15-light-text200-${s}.webp`)) missing.push('text200-' + s);
+  for (const s of ['schedule', 'sheet', 'grades', 'exams', 'academic', 'rooms', 'notices', 'more', 'login']) if (!have.has(`iphone15-light-text200-${s}.webp`)) missing.push('text200-' + s);
   assert.deepEqual(missing, []);
 });

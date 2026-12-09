@@ -4,7 +4,7 @@
 //     设备：iphone15(393×852 @2x, iOS) / pixel8(412×915 @2x, Android) / macos / windows（1280×800）
 //     状态：schedule（有课，第 8 周周二 10:20）/ sheet（课程详情）/ grades / exams / academic（展开第一个课组）
 //           rooms（查询结果）/ notices / more / login（未登录 › 更多 › 登录）
-//     另有 iphone15-light-text200-<schedule|grades>：宿主系统字号 200%（AppInfo.textScale = 2，UI4-P2-5）
+//     另有 iphone15-light-text200-<状态>：宿主系统字号 200%（AppInfo.textScale = 2，UI4-P2-5）；2026-12 重设计起覆盖全部 9 个状态
 //   v1   → docs/rewrite/shots/v1/<设备>-<主题>-<状态>.webp（v1 是同一网页，桌面三平台只截一份 desktop）
 // v1 启动方式见 scripts/v1-server.mjs（临时 HOME、不碰钥匙串、只连回环、uv --frozen --offline）。
 // 浏览器时区固定 Asia/Shanghai：v1 用设备本地时间算“今天/正在上”（在美西时区的机器上会显示成周一晚上），新 UI 固定按上海时间。
@@ -34,7 +34,7 @@ const DEVICES = [
   { id: 'windows', platform: 'windows', viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 },
 ];
 const STATES = ['schedule', 'sheet', 'grades', 'exams', 'academic', 'rooms', 'notices', 'more', 'login'];
-const TEXT200 = ['schedule', 'grades'];
+const TEXT200 = STATES;
 const V1_STATES = ['schedule', 'empty', 'loading', 'nav', 'sheet'];
 const THEMES = ['light', 'dark'];
 const settle = page => page.evaluate(() => document.fonts.ready.then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))));
