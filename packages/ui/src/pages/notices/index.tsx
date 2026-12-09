@@ -10,7 +10,7 @@ import { push, pop, goTab, intent, dispatch } from '../../app/nav.ts';
 import { registerKeys } from '../../app/keys.ts';
 import { toast } from '../../app/toast.ts';
 import type { PageProps } from '../../app/tabs.tsx';
-import { PageHeader, IconButton, Button, Card, ListGroup, ListRow, EmptyState, Skeleton, Banner, Badge, Icon, SearchField, Segmented, Switch, TextField } from '../../components/index.ts';
+import { PageHeader, IconButton, Button, ScopeButton, Card, ListGroup, ListRow, EmptyState, Skeleton, Banner, Badge, Icon, SearchField, Segmented, Switch, TextField, openMenu } from '../../components/index.ts';
 import { SafeHtml } from '../../components/SafeHtml.tsx'; // 直接引用：经组件出口引用会把 SafeHtml 拉进首屏共享块
 import { adoptCss } from '../login/css.ts';
 import { classify, type Friendly } from '../login/errors.ts';
@@ -114,11 +114,14 @@ function NoticeList({ items, names, subs, day }: ListProps) {
           <button type="button" class="nrow-btn" onClick={() => openNotice(it.id)}>
             <span class="nrow-dot" aria-hidden="true" />
             <span class="nrow-main">
-              <span class="nrow-title">{!it.read && <span class="vh">未读，</span>}{it.pinned && <span class="pill-warn">置顶</span>}{it.title}</span>
+              <span class="nrow-title">{!it.read && <span class="vh">未读，</span>}{it.title}</span>
               <span class="nrow-meta t-footnote">
-                <span class="nrow-src">{sourceLabel(it.source, names)}</span>
-                {it.dept && <span class="nrow-dept">{it.dept}</span>}
-                {kw.length > 0 && <span class="pill-ok">订阅：{kw.slice(0, 2).join('、')}</span>}
+                <span class="nrow-info">
+                  {it.pinned && <span class="nrow-pin">置顶 · </span>}
+                  <span class="nrow-src">{sourceLabel(it.source, names)}</span>
+                  {it.dept && <span class="nrow-dept"> · {it.dept}</span>}
+                  {kw.length > 0 && <span class="nrow-kw"> · 订阅：{kw.slice(0, 2).join('、')}</span>}
+                </span>
                 {it.publishedAt && <time dateTime={it.publishedAt}>{timeText(it.publishedAt, day)}</time>}
               </span>
             </span>
@@ -216,11 +219,15 @@ function NoticesPage({ active }: PageProps) {
   // 失败时 at 是失败时刻，不是更新时间（手动刷新失败也记在这里，R13-UI3）：页头不说「更新于」，看横幅
   const subtitle = st.demo ? '演示数据' : b === 'refresh' ? '正在刷新…' : s.status === 'error' ? undefined : at ? '更新于 ' + timeText(at, day) : st.account ? '还没有刷新过' : undefined;
   const chosen = st.prefs.noticeChannels;
-  const chip = (v: Filter, label: string, n?: number) => (
-    <button key={v} type="button" class="chip" aria-pressed={f === v ? 'true' : 'false'} onClick={() => { filter.value = f === v && v !== 'all' ? 'all' : v; }}>
-      {label}{n !== undefined && <span class="chip-count">{n}</span>}
-    </button>
-  );
+  // 筛选收成一个范围按钮（全部 / 未读 / 订阅命中 / 各频道），点开是单选菜单
+  const opts: { value: Filter; label: string; hint?: string }[] = [
+    { value: 'all', label: '全部通知' },
+    { value: 'unread', label: '未读', hint: String(counts.unread) },
+    { value: 'matched', label: '订阅命中', hint: String(counts.matched) },
+    ...(chosen.length > 1 ? chosen.map(c => ({ value: `src:${c}` as Filter, label: c === 'oa' ? '校内通知' : sourceLabel(c, names) })) : []),
+  ];
+  const cur = opts.find(o => o.value === f) ?? opts[0]!;
+  const pick = (e: MouseEvent) => void openMenu<Filter>(e.currentTarget as Element, opts.map(o => ({ ...o, checked: o.value === f })), '筛选通知').then(v => { if (v) filter.value = v; });
 
   let body;
   if (!st.notices.length) {
@@ -265,11 +272,9 @@ function NoticesPage({ active }: PageProps) {
       {st.notices.length > 0 && (
         <>
           <SearchField value={q} onInput={v => { query.value = v; }} placeholder="搜索标题或发布单位" label="搜索通知" />
-          <div class="chips chips-scroll nchips" role="group" aria-label="筛选">
-            {chip('all', '全部')}
-            {chip('unread', '未读', counts.unread)}
-            {chip('matched', '订阅命中', counts.matched)}
-            {chosen.length > 1 && chosen.map(c => chip(`src:${c}`, c === 'oa' ? '校内通知' : sourceLabel(c, names)))}
+          <div class="nscope-row">
+            <ScopeButton class="nscope" popup="menu" label={'筛选通知：' + cur.label} onClick={pick}>{cur.label}{cur.hint ? ' · ' + cur.hint : ''}</ScopeButton>
+            {f !== 'all' && <span class="t-footnote ink2 num" role="status">{items.length} 条</span>}
           </div>
         </>
       )}

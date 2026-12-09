@@ -318,7 +318,7 @@ const settled = page => page.waitForFunction(() => document.getAnimations().ever
 const audit = async page => { await settled(page); return page.evaluate(contrastAudit); };
 
 for (const scheme of ['light', 'dark']) {
-  test(`UI4-P3-2 课表（含停课课块）、课程详情、空教室（含已选节次）、通知筛选胶囊：DOM 实测文字对比度达标（${scheme}）`, async () => {
+  test(`UI4-P3-2 课表（含停课课块）、课程详情、空教室（含已选节次）、通知筛选菜单：DOM 实测文字对比度达标（${scheme}）`, async () => {
     for (const [platform, view] of [['macos', VIEW.desktop], ['ios', VIEW.iphone]]) {
       const { page, ctx } = await open(browser, srv.url, { platform, scheme }, view);
       const where = s => scheme + '/' + platform + ' ' + s;
@@ -347,8 +347,13 @@ for (const scheme of ['light', 'dark']) {
         await page.mouse.move(0, 0);
       }
       await page.evaluate(() => { location.hash = '#/notices'; });
-      await page.waitForSelector('.chip-count');
+      await page.waitForSelector('.nscope');
       assert.deepEqual((await audit(page)).bad, [], where('通知'));
+      // 筛选菜单（带未读 / 订阅命中计数）
+      await page.locator('.nscope').click();
+      await page.getByRole('menuitemradio').first().waitFor();
+      assert.deepEqual((await audit(page)).bad, [], where('通知筛选菜单'));
+      await page.keyboard.press('Escape');
       await ctx.close();
     }
   });
