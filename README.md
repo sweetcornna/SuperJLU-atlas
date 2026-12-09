@@ -5,6 +5,13 @@
 <h3 align="center">吉大人的一站式服务</h3>
 
 <p align="center">
+  <a href="https://github.com/sweetcornna/SuperJLU-atlas/releases/latest"><img src="https://img.shields.io/github/v/release/sweetcornna/SuperJLU-atlas?label=%E6%9C%80%E6%96%B0%E7%89%88&color=c4622d" alt="最新版"></a>
+  <img src="https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%7C%20iOS-5a5a5a" alt="平台">
+  <a href="https://testflight.apple.com/join/6uMPNnpf"><img src="https://img.shields.io/badge/iPhone-TestFlight-0a84ff" alt="TestFlight"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2f7d32" alt="MIT"></a>
+</p>
+
+<p align="center">
   课表、成绩、绩点、学业进度、考试、空教室、校园通知……<br>
   以前要在好几个网站之间来回跳，现在打开一个 App 就够了。
 </p>
@@ -32,7 +39,20 @@
 - **没网也能看。** 课表、成绩、考试、学业和通知都加密缓存在你自己的设备上，断网、登录过期的时候照样能查。
 - **你的数据只在你手里。** App 直接和学校服务器通信，没有自建服务器、统计、广告或第三方 SDK。加密用的主密钥交给系统的钥匙串、Keystore 或凭据库保管，各平台具体存在哪里见 [隐私与数据](#隐私与数据)。
 - **手机电脑都能用。** Windows、macOS、Linux、Android 和 iPhone 都有原生 App，界面和计算逻辑是同一套，换设备算出来的结果也一样。浅色、深色可以跟随系统，字号也能单独调。
-- **更轻更快。** 不再内置 Python 和本机网页服务，Android 安装包从 v1 的约 40 MB 缩小到几百 KB。
+- **更轻更快。** 不再内置 Python 和本机网页服务，Android 安装包从 v1 的约 40 MB 缩小到几百 KB，具体对比见下表。
+
+| 对比 v1.3.4 | v1 | Atlas 2.0 | 提升 |
+| --- | ---: | ---: | ---: |
+| Android 安装包 | 40.1 MB | 377 KB | 小 106 倍 |
+| Windows 程序 | 23.9 MB | 1.1 MB | 小 21 倍 |
+| Windows 启动到窗口可见 | 4.8 s | 0.48 s | 快 10 倍 |
+| Windows 内存（工作集） | 799 MiB | 314 MiB；仅托盘 25 MiB | 少 2.5 倍 |
+| Android 启动到内容稳定 | 2.8 s | 1.4 s | 快 2 倍 |
+| Android 内存（PSS） | 94 MB | 49 MB | 少 1.9 倍 |
+| 全量同步（校园网 30 ms 延迟） | 2.1 s · 64 次请求 | 0.20 s · 28 次请求 | 快 10 倍 |
+| 登录（校园网 30 ms 延迟） | 0.42 s · 12 次请求 | 0.29 s · 10 次请求 | 快 1.5 倍 |
+
+<sub>Windows 数据来自 GitHub Actions 的 Windows Server 2025 运行器，Android 数据来自同一台模拟器，登录与同步在本机模拟教务服务器上测得，均为 5 次以上的中位数。测量方法见 [docs/rewrite/baseline.md](docs/rewrite/baseline.md)。</sub>
 
 <p align="center">
   <img src="docs/rewrite/shots/final/iphone15-light-schedule.webp" alt="iPhone 上的课表（浅色）" width="31%">
@@ -50,6 +70,17 @@
 
 按周翻看课表，今天高亮，课表上方会显示正在上或下一节课，以及这节课还剩多久。
 
+<p align="center">
+  <img src="docs/rewrite/shots/final/windows-dark-schedule.webp" alt="Windows 上的课表（深色），带调课、停课和自定义课程标记" width="94%">
+</p>
+<p align="center"><sub>Windows · 深色：调课、停课和自己添加的课都直接标在课表上</sub></p>
+<p align="center">
+  <img src="docs/rewrite/shots/final/iphone15-light-sheet.webp" alt="iPhone 上的课程详情" width="31%">
+  <img src="docs/rewrite/shots/final/pixel8-dark-schedule.webp" alt="Android 上的课表（深色）" width="31%">
+  <img src="docs/rewrite/shots/final/iphone15-light-text200-schedule.webp" alt="iPhone 上 200% 字号的课表" width="31%">
+</p>
+<p align="center"><sub>课程详情 · Android 深色 · 200% 大字号</sub></p>
+
 - **翻周**：点「上一周 / 下一周」或直接选周次。手机上只有明确的横向快划才翻周，轻扫、斜划和上下滚动不会误翻；电脑上也可以用方向键或触控板横向滑动。
 - **自己改课表**：双击或长按空白格添加自己的课；已有的课可以修改（只改这一周或所有周）、标记「本周不上」或隐藏。这些修改在刷新课表后也不会被覆盖，误操作可以马上撤销。
 - **调课和停课**：教务发布的调课、停课会直接标在课表上。想看原始安排，可以在课表菜单里关掉。
@@ -63,13 +94,29 @@
 - 绩点规则可以选「吉大旧版」或「教务单科绩点」，也可以按入学年级自动选择，还能把几种规则的结果放在一起对比。「吉大新版」要等学校公布正式的换算细则，暂未启用。没有对照学校正式文件核实的规则会标上「未核实」，结果仅供参考，以教务为准。
 - 不登录也能用：导入教务导出的成绩单（`.xlsx`、`.xls` 或 `.csv`，不超过 5 MB），在本机计算绩点。导入的成绩不会被教务同步覆盖，随时可以切回教务成绩。
 
+<p align="center">
+  <img src="docs/rewrite/shots/final/iphone15-light-grades.webp" alt="iPhone 上的成绩与绩点（浅色）" width="31%">
+  <img src="docs/rewrite/shots/final/iphone15-dark-grades.webp" alt="iPhone 上的成绩与绩点（深色）" width="31%">
+  <img src="docs/rewrite/shots/final/iphone15-light-text200-grades.webp" alt="iPhone 上 200% 字号的成绩页" width="31%">
+</p>
+
 ### 🎓 学业进度：离毕业还差多少学分
 
 按培养方案列出每一类课组已修了多少、还差多少，点开就能看到具体是哪几门课，也可以按课程状态筛选。这里还会显示教务官方绩点（只读）。课程统计不完整时，可以让教务重新计算。
 
+<p align="center">
+  <img src="docs/rewrite/shots/final/pixel8-dark-academic.webp" alt="Android 上的学业进度（深色）" width="31%">
+  <img src="docs/rewrite/shots/final/iphone15-light-academic.webp" alt="iPhone 上的学业进度（浅色）" width="31%">
+</p>
+
 ### ⏰ 考试安排：倒计时提醒
 
 所有考试的时间、地点和座位集中在一页，按开考时间倒计时，正在进行、已结束和时间待定的考试分开标出。点一下就能把考试全部加入日历。
+
+<p align="center">
+  <img src="docs/rewrite/shots/final/iphone15-light-exams.webp" alt="iPhone 上的考试倒计时（浅色）" width="31%">
+  <img src="docs/rewrite/shots/final/pixel8-dark-exams.webp" alt="Android 上的考试倒计时（深色）" width="31%">
+</p>
 
 ### 🏫 空教室：找个地方自习
 
@@ -77,9 +124,19 @@
 
 空教室需要登录并联网实时查询。教务返回的数据不完整时，App 会明确告诉你，而不是给出残缺的结果。
 
+<p align="center">
+  <img src="docs/rewrite/shots/final/pixel8-light-rooms.webp" alt="Android 上的空教室查询（浅色）" width="31%">
+  <img src="docs/rewrite/shots/final/iphone15-dark-rooms.webp" alt="iPhone 上的空教室查询（深色）" width="31%">
+</p>
+
 ### 📢 通知：重要消息不再错过
 
 把吉大 OA 校内通知和学院官网的通知汇总在一起，置顶通知会单独标出，可以搜索，也能只看未读。订阅「推免」「奖学金」这类关键词后，标题或发布单位里出现它们的通知会标出来，并计入「订阅命中」。打开通知就能看到正文和附件，正文在不运行脚本的隔离区域里显示。
+
+<p align="center">
+  <img src="docs/rewrite/shots/final/macos-dark-notices.webp" alt="macOS 上的校园通知（深色）" width="94%">
+</p>
+<p align="center"><sub>macOS · 深色：校内通知和学院通知汇总，置顶和订阅命中单独标出</sub></p>
 
 ### 🔗 校园服务一键直达
 
@@ -148,12 +205,21 @@
    | | `SuperJLU-<版本>-x86_64-system-webkit.AppImage` | 免安装，需要系统已装 GTK 4 和 WebKitGTK 6.0。 |
    | | `SuperJLU-<版本>-x86_64.flatpak` | 依赖 Flathub 的 GNOME Platform 49。添加 Flathub 源后，用 `flatpak install --user SuperJLU-<版本>-x86_64.flatpak` 安装。 |
    | **Android** 7.0 及以上 | `SuperJLU-<版本>.apk` | 下载后点开安装。Atlas 使用新的包名，会作为新应用安装，可以和旧版共存。 |
-   | **iPhone** iOS 17 及以上 | TestFlight 公开测试 | 链接在首个正式版发布后补上。 |
+   | **iPhone** iOS 17 及以上 | [TestFlight 公开测试](https://testflight.apple.com/join/6uMPNnpf) | 先在 App Store 安装 TestFlight，再点链接加入。链接在 Apple 的 Beta 审核通过后可用。 |
 
    每个版本的发布说明里都有一张下载表，「发布状态」一栏写明了各安装包的签名情况。未签名的 `superjlu.exe` 可能触发 Windows SmartScreen 提示，请先确认是从本仓库下载并核对 SHA-256；未签名的 MSIX 无法按常规流程安装，这时请改用便携版。
 
+   macOS 版暂未经过 Apple 公证。第一次打开时请在「应用程序」里按住 Control 点按 SuperJLU，选「打开」；或者到「系统设置 → 隐私与安全性」点「仍要打开」。之后正常双击即可。
+
 2. **登录**：第一次打开时，点课表页的「登录并同步」或「更多」账号卡片里的「登录」。账号是你的**吉大邮箱前缀**（不是学号）。连着校园网时选「校园网直连」，在家、用流量或热点时选「校外 WebVPN」。输入密码后，到「智慧吉大」的「统一身份认证」消息里查看微信验证码，填进去就行。
 3. **探索**：登录后会自动把课表、成绩、考试、学业等数据同步下来，接下来就随便点点看吧 ✨ 想先看看效果，可以点课表页的「先看看演示」或「更多 → 进入演示模式」，用内置示例数据体验各个页面，不联网。
+
+<p align="center">
+  <img src="docs/rewrite/shots/final/iphone15-light-login.webp" alt="iPhone 上的登录页（浅色）" width="31%">
+  <img src="docs/rewrite/shots/final/pixel8-dark-login.webp" alt="Android 上的登录页（深色）" width="31%">
+  <img src="docs/rewrite/shots/final/pixel8-light-more.webp" alt="Android 上的「更多」页（浅色）" width="31%">
+</p>
+<p align="center"><sub>登录页 · 深色 · 「更多」页</sub></p>
 
 ### 校验下载的文件
 
