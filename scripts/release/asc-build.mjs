@@ -19,9 +19,10 @@ export async function findBuild(request, app, version, number) {
   return data[0];
 }
 
-export async function configureBuild(request, app, build, usesNonExemptEncryption, declarationId) {
+export async function configureBuild(request, app, build, usesNonExemptEncryption, declarationId, retryDelayMs = 30000) {
   const relationship = { appEncryptionDeclaration: { data: resource('appEncryptionDeclarations', declarationId) } };
-  await request(`/v1/builds/${build.id}`, {
+  // 出口合规一经设置（含处理时按 Info.plist 自动设置）就不能再改，重跑时再 PATCH 会 409
+  if (build.attributes?.usesNonExemptEncryption == null) await request(`/v1/builds/${build.id}`, {
     method: 'PATCH',
     body: {
       data: {
@@ -48,9 +49,18 @@ export async function configureBuild(request, app, build, usesNonExemptEncryptio
       },
     }));
   }
-  await request(`/v1/betaGroups/${group.id}/relationships/builds`, {
-    method: 'POST', body: { data: [resource('builds', build.id)] },
-  });
+  // 构建刚变为 VALID 时，加入测试组的接口会短暂返回 404（v2.0.1 实际遇到）
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await request(`/v1/betaGroups/${group.id}/relationships/builds`, {
+        method: 'POST', body: { data: [resource('builds', build.id)] },
+      });
+      break;
+    } catch (error) {
+      if (attempt === 10 || !/: 404 /.test(error.message)) throw error;
+      await setTimeout(retryDelayMs);
+    }
+  }
   if (!group.attributes.publicLinkEnabled) {
     ({ data: group } = await request(`/v1/betaGroups/${group.id}`, {
       method: 'PATCH',

@@ -104,6 +104,33 @@ test('TestFlight selects the exact build and configures an external group withou
   deepStrictEqual(calls[5][2].data.attributes, { publicLinkEnabled: true });
 });
 
+test('TestFlight 重跑：出口合规已设置时不再修改（否则 409），新构建加入测试组短暂 404 时等待后重试', async ({ mock }) => {
+  const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const calls = [];
+  let added = 0;
+  const app = { id: 'atlas-app' };
+  const build = { id: 'atlas-build', attributes: { usesNonExemptEncryption: false } };
+  mock.method(globalThis, 'fetch', async (url, options) => {
+    calls.push([options.method, url.pathname]);
+    if (url.pathname === '/v1/builds/atlas-build') return Response.json({ errors: [{ status: '409' }] }, { status: 409 });
+    if (url.pathname === '/v1/betaGroups') return Response.json({ data: [{ id: 'public', attributes: { name: 'Public Beta', publicLinkEnabled: true, publicLink: 'https://testflight.apple.com/join/example' } }] });
+    if (url.pathname === '/v1/betaGroups/public/relationships/builds' && ++added === 1) {
+      return Response.json({ errors: [{ status: '404', code: 'NOT_FOUND' }] }, { status: 404 });
+    }
+    return new Response(null, { status: 204 });
+  });
+  const request = createAscClient({
+    ASC_KEY_ID: 'test-key', ASC_ISSUER_ID: 'test-issuer',
+    ASC_KEY_P8_BASE64: Buffer.from(privateKey.export({ type: 'pkcs8', format: 'pem' })).toString('base64'),
+  });
+  strictEqual(await configureBuild(request, app, build, false, undefined, 0), 'https://testflight.apple.com/join/example');
+  deepStrictEqual(calls, [
+    ['GET', '/v1/betaGroups'],
+    ['POST', '/v1/betaGroups/public/relationships/builds'],
+    ['POST', '/v1/betaGroups/public/relationships/builds'],
+  ]);
+});
+
 test('release assets have a checksum and a download row for each file', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'atlas-release-test-'));
   try {
