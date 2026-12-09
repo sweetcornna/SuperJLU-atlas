@@ -178,13 +178,17 @@ test('成绩 200 门：分批渲染最终画全；首次进入每个主线程任
 test('考试（iPhone）：最近一场倒计时、分组、全部加入日历（ICS 经宿主 file.save）', async () => {
   const { page, ctx, diag } = await open(browser, srv.url, { platform: 'ios' }, VIEW.iphone);
   await goMobile(page, '考试');
+  // 页首只讲下一场（主数字倒计时），列表里不再重复这一场
   const next = page.locator('.exam-next');
   await next.waitFor();
-  assert.match(await next.innerText(), /数据结构 7 天后/);
-  assert.match(await page.locator('.exam', { hasText: '数据结构' }).first().locator('.exam-cd').innerText(), /7\s*天后/);
+  assert.match(await next.innerText(), /下一场\s*7\s*天后\s*数据结构/);
+  assert.equal(await page.locator('.exam', { hasText: '数据结构' }).count(), 0);
+  assert.match(await page.locator('.exam', { hasText: '操作系统' }).first().locator('.exam-cd').innerText(), /62\s*天后/);
   const heads = await page.locator('.page.exams .exam-sec').allInnerTexts();
   assert.ok(heads.some(h => /即将开考/.test(h)) && heads.some(h => /时间待定/.test(h)) && heads.some(h => /已结束/.test(h)), heads.join('|'));
-  await page.getByRole('button', { name: /全部加入日历/ }).click();
+  // 页头只有一个“⋯”：全部加入日历、同步都在菜单里
+  await page.getByRole('button', { name: '更多考试操作' }).click();
+  await page.getByRole('menuitem', { name: /全部加入日历/ }).click();
   await page.waitForFunction(() => window.__mockHost.calls.some(c => c.op === 'file.save'));
   const [[name, mime]] = await calls(page, 'file.save');
   assert.match(name, /\.ics$/);
@@ -196,12 +200,13 @@ test('考试（iPhone）：最近一场倒计时、分组、全部加入日历�
 test('ui-B13：开考后显示「进行中 · 还剩 N 分钟」而不是「已结束」，每分钟自动刷新，到结束时间才进「已结束」', async () => {
   const { page, ctx, diag } = await open(browser, srv.url, { platform: 'macos', now: '', clock: '2026-11-03T08:30:00+08:00' });
   await goDesk(page, 'exams');
-  const card = page.locator('.exam', { hasText: '数据结构' }).first();
+  // 正在考的那场就是页首的“下一场”
+  const card = page.locator('.exam-next', { hasText: '数据结构' });
   await card.waitFor();
-  assert.match(await card.innerText(), /进行中/);
+  assert.match(await card.innerText(), /正在考\s*进行中/);
   assert.match(await card.innerText(), /还剩 90 分钟/);
   await page.clock.runFor(61_000);
-  await page.waitForFunction(() => [...document.querySelectorAll('.exam')].some(e => e.textContent.includes('数据结构') && e.textContent.includes('还剩 89 分钟')));
+  await page.waitForFunction(() => document.querySelector('.exam-next')?.textContent.includes('还剩 89 分钟'));
   await page.clock.runFor(89 * 60_000);
   await page.waitForFunction(() => {
     const d = document.querySelector('.exam-done');

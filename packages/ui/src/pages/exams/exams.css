@@ -1,36 +1,39 @@
-/* 考试页（按页懒加载：dist/pages/exams.css） */
-.exams .exam-sec{display:flex;align-items:center;gap:var(--sp-1);margin:var(--l-section-gap) 0 var(--sp-2-5);padding:0 var(--sp-1);color:var(--ink3);font-weight:600;letter-spacing:.04em}
-.exams .page-head+.exam-sec,.exams section:first-of-type .exam-sec{margin-top:var(--sp-2)}
-.exam-list{display:flex;flex-direction:column;gap:var(--sp-3)}
-.exam{display:flex;align-items:center;gap:var(--sp-3-5);padding:var(--sp-3-5) var(--sp-3-5) var(--sp-3-5) var(--sp-4);background:var(--surface);border:1px solid var(--glass-border);border-radius:var(--r-xl);box-shadow:var(--sh-card);animation:var(--rise)}
-.exam-cd{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;width:68px;min-height:62px;flex:none;padding:var(--sp-1-5);border-radius:var(--r-field);background:var(--bg-sunken);color:var(--ink2);text-align:center}
-.exam-big{font:600 1.625rem/1.05 var(--font-serif);color:var(--ink);letter-spacing:-.025em}
-.exam-big.word{font:600 var(--fs-callout)/1.2 var(--font-sans);letter-spacing:0}
-.exam-unit{font-size:var(--fs-caption);line-height:var(--lh-caption);color:var(--ink3);white-space:nowrap}
-.exam[data-hero]{padding:var(--sp-4-5) var(--sp-4);background:var(--hero),var(--surface);border-color:var(--accent-ring)}
-.exam[data-hero] .exam-cd{width:78px;min-height:72px;box-shadow:inset 0 0 0 1px var(--accent-ring)}
-.exam[data-hero] .exam-big{font-size:2.125rem}
-.exam[data-hero] .exam-big.word,.exam[data-hero] .exam-title{font-size:var(--fs-title3);line-height:var(--lh-title3)}
-.exam[data-hero] .exam-unit{font-weight:600}
-.exam:is([data-hero],[data-soon]) .exam-cd{background:var(--accent-soft)}
-.exam:is([data-hero],[data-soon]) :is(.exam-big,.exam-unit){color:var(--accent)}
-.exam[data-phase=ongoing]{border-color:var(--accent-ring);background:var(--hero),var(--accent-soft)}
-.exam[data-phase=ongoing] .exam-cd{background:var(--accent-fill);box-shadow:none}
-.exam[data-phase=ongoing] .exam-big,.exam[data-phase=ongoing] .exam-unit{color:var(--on-accent)}
-.exam[data-phase=finished] .exam-big{color:var(--ink3)}
-.exam[data-phase=finished] .exam-title{color:var(--ink2);font-weight:500}
+/* 考试页（按页懒加载：dist/pages/exams.css）。页首一个主数字（下一场），其余是不套卡片的分组列表 */
+.exam-next{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:var(--sp-2) 0 var(--sp-2)}
+.ex-label{color:var(--ink2);font-weight:500}
+.ex-big{display:flex;align-items:baseline;flex-wrap:wrap;gap:0 var(--sp-2);margin:0}
+.ex-num{font:var(--fw-display) var(--fs-display)/var(--lh-display) var(--ff-display);letter-spacing:-.03em;color:var(--ink)}
+.ex-num.word{font-size:var(--fs-title1);line-height:var(--lh-title1);letter-spacing:-.01em}
+.ex-unit{font-size:var(--fs-title3);line-height:var(--lh-title3);font-weight:600;color:var(--ink2)}
+.exam-next[data-phase=ongoing] :is(.ex-num,.ex-label){color:var(--accent)}
+.ex-name{margin-top:var(--sp-2);font-size:var(--fs-title3);line-height:var(--lh-title3);font-weight:600}
+.ex-meta{color:var(--ink2)}
+.ex-save{margin:var(--sp-1) 0 0 calc(var(--sp-3) * -1)}
+html[data-big-text] .ex-num{font-size:2.5rem}
+.exams .exam-sec{display:flex;align-items:center;gap:var(--sp-1);margin:var(--l-section-gap) 0 var(--sp-2);padding:0 var(--sp-4);color:var(--ink3);font-weight:600;letter-spacing:.04em}
+.exam-list{background:var(--surface);border-radius:var(--r-lg);overflow:hidden}
+.exam{position:relative}
+.exam+.exam::before{content:"";position:absolute;top:0;right:0;left:var(--sp-4);border-top:1px solid var(--line)}
+.exam-btn{display:flex;align-items:center;gap:var(--sp-3);width:100%;min-height:max(calc(var(--hit) + 12px),var(--l-row-min-height));padding:var(--sp-2-5) var(--sp-4);text-align:left}
+button.exam-btn{transition:background-color var(--dur-fast)}
+button.exam-btn:hover{background:var(--hover)}
+button.exam-btn:active{background:var(--press)}
+button.exam-btn:focus-visible{outline-offset:-2px;border-radius:0}
 .exam-main{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
-.exam-name{display:flex;align-items:center;flex-wrap:wrap;gap:var(--sp-1) var(--sp-2);font-weight:600}
-.exam-title{min-width:0;overflow:hidden;text-overflow:ellipsis}
-html[data-big-text] .exam-title{overflow:visible;overflow-wrap:anywhere}
-.exam-when{color:var(--ink2)}
-.exam-where{display:flex;align-items:center;gap:4px;color:var(--ink3);min-width:0}
-.exam-where .icon{flex:none}
+.exam-title{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.exam-meta{color:var(--ink2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+html[data-big-text] :is(.exam-title,.exam-meta){white-space:normal;overflow-wrap:anywhere}
+.exam-cd{flex:none;text-align:right;color:var(--ink2);font-size:var(--fs-subhead);white-space:nowrap}
+.exam-big{font-weight:600;color:var(--ink)}
+.exam[data-soon] :is(.exam-big,.exam-unit){color:var(--accent)}
+.exam[data-phase=finished] :is(.exam-title,.exam-big){color:var(--ink2)}
+.exam[data-phase=finished] .exam-big{font-weight:400}
 .exam-syncing{display:flex;align-items:center;gap:var(--sp-2);margin:0 var(--sp-1) var(--sp-2)}
-.exam-next{color:var(--ink2)}
-.exam-done>summary{list-style:none;cursor:pointer;border-radius:var(--r-sm);min-height:32px}
+.exam-done>summary{list-style:none;cursor:pointer;border-radius:var(--r-sm);min-height:var(--hit)}
 .exam-done>summary::-webkit-details-marker{display:none}
 .exam-done>summary:hover{color:var(--ink)}
 .exam-chev{transition:transform var(--dur-fast) var(--ease-standard)}
 .exam-done[open] .exam-chev{transform:rotate(90deg)}
-html[data-form=desktop] .exam{padding:var(--sp-4)}
+html[data-form=desktop] .exam-cols{display:grid;grid-template-columns:minmax(240px,300px) minmax(0,640px);gap:var(--sp-8);align-items:start}
+html[data-form=desktop] .exam-next{position:sticky;top:calc(var(--nav-h) + var(--sp-4))}
+html[data-form=desktop] .exam-lists>section:first-child .exam-sec{margin-top:var(--sp-2)}

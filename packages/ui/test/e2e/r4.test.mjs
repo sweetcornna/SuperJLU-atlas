@@ -80,7 +80,11 @@ test('UI4-P2-3 错误边界：页面渲染抛异常时显示可恢复的错误�
 test('UI4-P2-1 课程名带 /：考试「加入日历」交给宿主的文件名不含路径分隔符', async () => {
   const { page, ctx, diag } = await open(browser, srv.url, { platform: 'windows', fake: { exams: 'slash' } });
   await page.locator('.side-item[data-tab="exams"]').click();
-  await page.getByRole('button', { name: '加入日历：C/C++程序设计' }).click();
+  // 下一场在页首（有“加入日历”按钮）；其余在行菜单里
+  const row = page.locator('.exam', { hasText: 'C/C++程序设计' });
+  await page.locator('.page.exams .exam-next, .page.exams .exam').first().waitFor();
+  if (await row.count()) { await row.locator('button').click(); await page.getByRole('menuitem', { name: '加入日历' }).click(); }
+  else await page.getByRole('button', { name: '加入日历：C/C++程序设计' }).click();
   await page.waitForFunction(() => window.__mockHost.calls.some(c => c.op === 'file.save'));
   const [name] = (await calls(page, 'file.save')).at(-1);
   assert.doesNotMatch(name, /[\/\\:*?"<>|]/);

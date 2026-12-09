@@ -196,7 +196,7 @@ test('UI8-6 手机：考试结束后「更多」的待考数随之减少，与�
   await page.locator('button[data-tab="more"]').first().click();
   assert.equal(await examsRow.locator('.row-value').innerText(), '4');
   await examsRow.click();
-  await page.locator('.exam', { hasText: '数据结构' }).first().waitFor();
+  await page.locator('.exam-next', { hasText: '数据结构' }).waitFor(); // 最近一场在页首
   await page.clock.runFor(2 * 3600_000 + 20 * 60_000);
   await page.waitForFunction(() => document.querySelector('.exam-done')?.textContent.includes('数据结构'));
   assert.match(await page.locator('.page.exams .page-head').innerText(), /3 场待考/);
