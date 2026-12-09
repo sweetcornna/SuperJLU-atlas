@@ -10,7 +10,7 @@ html[data-big-text] .ac-num{font-size:2.5rem}
 .ac-tree{margin:var(--l-section-gap) 0}
 .ac-tree-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--sp-2);padding-right:var(--sp-1)}
 .ac-tree-head .list-head{padding-bottom:0}
-.ac-tree-head .scope-btn{min-height:36px;padding:0 var(--sp-2-5) 0 var(--sp-3)}
+html[data-form=desktop] .ac-tree-head .scope-btn{min-height:36px;padding:0 var(--sp-2-5) 0 var(--sp-3)}
 .ac-root{margin-top:var(--sp-2);background:var(--surface);border-radius:var(--r-lg);overflow:hidden}
 .ac-courses{display:flex;flex-direction:column;padding:0 var(--sp-4) 0 calc(var(--sp-4) + 24px + var(--depth-pad,0px))}
 .ac-course{display:flex;align-items:center;gap:var(--sp-3);min-height:var(--l-row-min-height);padding:var(--sp-2) 0}
