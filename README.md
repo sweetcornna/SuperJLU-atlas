@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="assets/brand/superjlu-wordmark.png" alt="SuperJLU" width="420">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/superjlu-wordmark-dark.png">
+    <img src="assets/brand/superjlu-wordmark.png" alt="SuperJLU" width="420">
+  </picture>
 </p>
 
 <h3 align="center">吉大人的一站式服务</h3>

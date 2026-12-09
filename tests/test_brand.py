@@ -12,7 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def _mark_path():
-    return re.search(r'<path d="([^"]+)"', (ROOT / "assets/brand/superjlu-mark.svg").read_text(encoding="utf-8")).group(1)
+    # v1 页面与旧版 Android 工程内嵌的是 v1 标志；Atlas 的新标志见 assets/brand/superjlu-mark.svg
+    return re.search(r'<path d="([^"]+)"', (ROOT / "assets/brand/v1/superjlu-mark.svg").read_text(encoding="utf-8")).group(1)
 
 
 def test_brand_assets_exist():
