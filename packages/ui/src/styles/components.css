@@ -278,3 +278,12 @@ html[data-platform=macos] .nav-sidebar .nav-title{height:var(--l-title-bar)}
 .page-crash-icon{display:grid;place-items:center;width:3.5rem;height:3.5rem;border-radius:50%;background:var(--bad-soft);color:var(--bad);margin-bottom:var(--sp-1)}
 .page-crash-detail{overflow-wrap:anywhere;font-family:var(--font-mono)}
 .page-crash-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:var(--sp-2);margin-top:var(--sp-2)}
+/* 范围按钮（ScopeButton）：一行“当前范围 ⌄”，代替筛选芯片行 */
+.scope-btn{display:inline-flex;align-items:center;gap:6px;min-height:var(--hit);max-width:100%;padding:0 var(--sp-3) 0 var(--sp-4);border-radius:var(--r-pill);background:var(--bg-sunken);color:var(--ink);font-size:var(--fs-subhead);font-weight:600;transition:background-color var(--dur-fast),transform var(--dur-instant)}
+.scope-btn>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.scope-btn .icon{color:var(--ink3);flex:none}
+.scope-btn:hover:not(:disabled){background:var(--press)}
+.scope-btn:active:not(:disabled){transform:scale(var(--ps))}
+.scope-btn:disabled{cursor:default;color:var(--ink2)}
+.scope-btn:disabled .icon{display:none}
+html[data-big-text] .scope-btn>span{white-space:normal}

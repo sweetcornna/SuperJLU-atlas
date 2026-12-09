@@ -1,6 +1,6 @@
 // 组件库出口。用法与约定见 packages/ui/README.md。
 export { Icon, BrandMark } from './Icon.tsx';
-export { Button, IconButton } from './Button.tsx';
+export { Button, IconButton, ScopeButton } from './Button.tsx';
 export { Card, ListGroup, ListRow } from './Card.tsx';
 export { Segmented, Switch, TextField, SearchField } from './Controls.tsx';
 export { EmptyState, Skeleton, Banner, ErrorBanner, Badge, Progress, Spinner } from './Feedback.tsx';

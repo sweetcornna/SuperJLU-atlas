@@ -7,7 +7,7 @@ import { goTab } from '../../app/nav.ts';
 import { toast, errorText } from '../../app/toast.ts';
 import type { PageProps } from '../../app/tabs.tsx';
 import type { GpaRuleId, Grade, GradeTotals, Scheme } from '../../types.ts';
-import { PageHeader, IconButton, Button, Card, EmptyState, Skeleton, Banner, Icon, SearchField, Spinner, ListGroup, ListRow, confirmDialog, openMenu, openSheet } from '../../components/index.ts';
+import { PageHeader, IconButton, Button, ScopeButton, Card, EmptyState, Skeleton, Banner, Icon, SearchField, Spinner, ListGroup, ListRow, confirmDialog, openMenu, openSheet } from '../../components/index.ts';
 import { REASON, excludedGroups, filterGrades, fmtCredit, fmtGpa, fmtPoint, fmtScore, groupByTerm, isFail, isRequired, previewTotals, retakeLabel, ruleState, selectedBy, sortTerms, termLabel, type ExcludeReason, type Preview } from './logic.ts';
 import { openExcluded, openImport, openRules, openSaveScheme, setSource } from './sheets.tsx';
 import { SyncBanner } from '../_shared/SyncBanner.tsx';
@@ -123,9 +123,7 @@ function Summary({ t, preview, scheme, rule, terms, term, gradeCount }: { t: Gra
         <button type="button" class="gr-link t-footnote" onClick={() => openExcluded(x!, st.grades)}>未计入 {exCount} 门：{groups.filter(g => g.reason !== 'unparseable').map(g => ({ 'not-selected': '方案未选', 'pass-fail': '通过制', 'zero-credit': '0 学分', unparseable: '' } as Record<ExcludeReason, string>)[g.reason] + ' ' + g.keys.length).join('、')}<Icon name="chevron-right" size="sm" /></button>
       )}
       <div class="gr-scope-row">
-        <button type="button" class="gr-scope" aria-haspopup="dialog" aria-label={'计算范围：' + scope} onClick={() => openScope(terms)} disabled={!!preview}>
-          <span>{scope}</span><Icon name="chevron-down" size="sm" />
-        </button>
+        <ScopeButton class="gr-scope" label={'计算范围：' + scope} onClick={() => openScope(terms)} disabled={!!preview}>{scope}</ScopeButton>
         <button type="button" class="gr-rule-foot t-footnote" aria-haspopup="dialog" onClick={() => openRules()}>
           {auto ? '自动 · ' : ''}{RULE_SHORT[rule]}规则{rs === 'unverified' && <span class="gr-unv"> · 未核实</span>}<Icon name="info" size="sm" />
         </button>
