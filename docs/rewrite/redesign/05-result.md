@@ -24,7 +24,7 @@ R1 的流畅度过线（比原生原型还少掉帧），R2 只在启动与内�
 | `npm test` | 全过：core 877、design 20、sim 22、ui 单测 134 × 3、e2e 205（最后一轮在 HEAD 上跑 ui 单测与 e2e；core / design / sim 在只改 UI 与文档之前的上一轮已全过） |
 | `npm run typecheck` / `typecheck:real` | 通过 |
 | smoke（真实核心） | `smoke:real` 四个组合（Chromium / WebKit × iOS / Windows）全过：CSP 零违规、零外部请求、零控制台错误 |
-| 原生测试 | Apple XCTest 在 HEAD 上重跑：macOS 61（1 跳过）、iOS 模拟器 60，全过（生成的 SJTheme.swift 加了 SJSpring / SJGesture）。iOS 是直接调 `xcodebuild test`（iPhone 17 模拟器）跑的：仓库脚本 `scripts/release/test-apple.sh` 挑模拟器时解析本机运行时名（含 `iPhone19`）会崩，CI 上不受影响。**Android / Windows / Linux 原生测试没跑**：本机 Android SDK 没装 platforms；局域网 Windows 机器 192.168.5.8:22 连接超时、ARP 表里也没有它的 MAC（关机或换了 IP）；Linux 没有环境。它们的验收脚本里用到的改版后变了的选择器已同步修改（Windows 学业 / 考试渲染判据、Android 退出登录改走“账号”子页），其余选择器逐个在现有源码里核对过仍存在；推送后由 ci.yml / ci-windows-shell.yml / ci-linux-shell.yml 验证 |
+| 原生测试 | Apple XCTest 在 HEAD 上重跑：macOS 61（1 跳过）、iOS 模拟器 60，全过（生成的 SJTheme.swift 加了 SJSpring / SJGesture）。iOS 是直接调 `xcodebuild test`（iPhone 17 模拟器）跑的：仓库脚本 `scripts/release/test-apple.sh` 挑模拟器时解析本机运行时名（含 `iPhone19`）会崩，CI 上不受影响。**Android / Windows / Linux 原生测试没跑**：本机 Android SDK 没装 platforms；本地的 Windows 测试机当时连不上；Linux 没有环境。它们的验收脚本里用到的改版后变了的选择器已同步修改（Windows 学业 / 考试渲染判据、Android 退出登录改走“账号”子页），其余选择器逐个在现有源码里核对过仍存在；推送后由 ci.yml / ci-windows-shell.yml / ci-linux-shell.yml 验证 |
 | 对比度 | 令牌对比度测试（design.test）与页面级对比度审计（e2e r4，含新的范围菜单）通过；新增颜色组合都用令牌里已核过的 ink / ink2 / ink3 / accent |
 | 触控目标 | 手机上量了以下状态里的所有可点元素（iPhone 44 pt / Pixel 48 dp）：九个主页面、课程详情 sheet、计算范围 sheet、通知范围菜单、学业状态菜单、考试行菜单、教室查询后、通知详情、账号子页、登录 sheet，并与改版前同一脚本对比。量出的 4 处变小（周次按钮、sheet 关闭钮、登录连接方式分段、Android 课程详情“编辑”宽 47）都已修，修后**这些状态里没有一个比改版前小**；改版前偏小、这次被去掉的：成绩三个筛选胶囊（34 px）、学业分段控件（30 px）、通知芯片行（36 px）、课表上 / 下一周按钮（36 px 宽）、已结束考试折叠行（32 px）。改版前就偏小、这次没动的见 §7 第 5 条 |
 | 键盘可达 | 现有键盘 / 焦点相关 e2e 全过（翻周方向键与 T、浮层焦点、sheet 中档里 Tab 走到底部行会自动展开）；范围按钮是原生 button，菜单沿用原有菜单组件的键盘处理，本轮没有为它单独加键盘用例 |
@@ -113,6 +113,5 @@ C 头文件没有生成弹簧 / 手势常量（托盘等 C 代码不做动画）
 
 ## 8. 过程说明
 
-- 为了取改版前的体积、性能与触控基线，在主检出（`/Users/cornna/project/SuperJLU`，rewrite/v2）里跑过 build、smoke:real 和 perf，只写了被 git 忽略的 `packages/ui/dist`；`git status` 仍只有原来的未跟踪文件。
-- 主检出里有一份更早的未跟踪 `docs/rewrite/redesign/`（01、02、03-rule，01 比提交版少动效一节）和 `docs/rewrite/shots/before/`（与提交版完全相同），是本分支文档的旧副本。
-- 原型在本地分支 `proto/proto-swiftui`（含测量与录屏用的 BenchFlow.swift）、`proto/proto-compose`、`proto/proto-desktop`，各自的工作树在 `.claude/worktrees/` 下，都没推送。
+- 改版前的体积、性能与触控基线是在 rewrite/v2 419d3fc 的检出上用同一套脚本（build、smoke:real、perf、触控审计）测的，只写了被 git 忽略的 `packages/ui/dist`。
+- 原型在本地分支 `proto/proto-swiftui`（含测量与录屏用的 BenchFlow.swift）、`proto/proto-compose`、`proto/proto-desktop`，没有推送。
