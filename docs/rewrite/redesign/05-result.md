@@ -24,7 +24,7 @@ R1 的流畅度过线（比原生原型还少掉帧），R2 只在启动与内�
 | `npm test` | 全过：core 877、design 20、sim 22、ui 单测 134 × 3、e2e 205（最后一轮在 HEAD 上跑 ui 单测与 e2e；core / design / sim 在只改 UI 与文档之前的上一轮已全过） |
 | `npm run typecheck` / `typecheck:real` | 通过 |
 | smoke（真实核心） | `smoke:real` 四个组合（Chromium / WebKit × iOS / Windows）全过：CSP 零违规、零外部请求、零控制台错误 |
-| 原生测试 | Apple XCTest 在 HEAD 上重跑：macOS 61（1 跳过）、iOS 模拟器 60，全过（生成的 SJTheme.swift 加了 SJSpring / SJGesture）。iOS 是直接调 `xcodebuild test`（iPhone 17 模拟器）跑的：仓库脚本 `scripts/release/test-apple.sh` 挑模拟器时解析本机运行时名（含 `iPhone19`）会崩，CI 上不受影响。**Android / Windows / Linux 原生测试没跑**：本机 Android SDK 没装 platforms；本地的 Windows 测试机当时连不上；Linux 没有环境。它们的验收脚本里用到的改版后变了的选择器已同步修改（Windows 学业 / 考试渲染判据、Android 退出登录改走“账号”子页），其余选择器逐个在现有源码里核对过仍存在；推送后由 ci.yml / ci-windows-shell.yml / ci-linux-shell.yml 验证 |
+| 原生测试 | 本机：Apple XCTest macOS 61（1 跳过）、iOS 模拟器 60 全过（iOS 直接调 `xcodebuild test` 跑：仓库脚本 `scripts/release/test-apple.sh` 挑模拟器时解析本机运行时名会崩，CI 上不受影响）。CI（Atlas CI，合入 rewrite/v2 的 16170bf）：android（构建 + JVM 测试 + 小组件清单）、windows / package、windows / smoke、linux / shell、apple (macOS)、apple (iOS) 全部通过；apple (iOS) 第一次有一个用夹具页面（不涉及本次 UI）的宿主测试 `testUIFailedRPCRevealsWebErrorPage` 等待超时，重跑通过。Android / Windows 验收脚本里改版后变了的选择器已同步修改 |
 | 对比度 | 令牌对比度测试（design.test）与页面级对比度审计（e2e r4，含新的范围菜单）通过；新增颜色组合都用令牌里已核过的 ink / ink2 / ink3 / accent |
 | 触控目标 | 手机上量了以下状态里的所有可点元素（iPhone 44 pt / Pixel 48 dp）：九个主页面、课程详情 sheet、计算范围 sheet、通知范围菜单、学业状态菜单、考试行菜单、教室查询后、通知详情、账号子页、登录 sheet，并与改版前同一脚本对比。量出的 4 处变小（周次按钮、sheet 关闭钮、登录连接方式分段、Android 课程详情“编辑”宽 47）都已修，修后**这些状态里没有一个比改版前小**；改版前偏小、这次被去掉的：成绩三个筛选胶囊（34 px）、学业分段控件（30 px）、通知芯片行（36 px）、课表上 / 下一周按钮（36 px 宽）、已结束考试折叠行（32 px）。改版前就偏小、这次没动的见 §7 第 5 条 |
 | 键盘可达 | 现有键盘 / 焦点相关 e2e 全过（翻周方向键与 T、浮层焦点、sheet 中档里 Tab 走到底部行会自动展开）；范围按钮是原生 button，菜单沿用原有菜单组件的键盘处理，本轮没有为它单独加键盘用例 |
@@ -99,7 +99,7 @@ C 头文件没有生成弹簧 / 手势常量（托盘等 C 代码不做动画）
 
 1. **体积**超出改版前（§2.1），底线未达成。
 2. **R2 的启动与内存优势**还在（模拟器上快约 400 ms、省约 30%）；宿主预热 WebView 没做。
-3. **没测到的平台**：Android、Windows、Linux 没有帧率 / 启动数据，原生测试本机没跑（§2）；macOS 只有 headless WebKit 参考值；所有帧数据来自模拟器，只能作路线间相对比较。
+3. **没测到的平台**：Android、Windows、Linux 没有帧率 / 启动数据（原生测试只在 CI 上跑过，见 §2）；macOS 只有 headless WebKit 参考值；所有帧数据来自模拟器，只能作路线间相对比较。
 4. **和 04 方案的偏差**：
    - 通知页头仍是两个图标（刷新、频道与订阅），没有收成“⋯”；置顶没有单独分组（行内“置顶 ·”前缀）；搜索框不随滚动收起。
    - 更多页只合并了“外观与提醒”，没有按“数据 / 连接 / 关于”重组。
