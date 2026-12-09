@@ -20,12 +20,13 @@ export const DIST = join(UI, 'dist');
 // 123 → 125 KB（R8 前端修复，实测 122.6 → 124.2）：同步结果按模块判定（app/syncResult.ts，首屏与登录共用，+0.6）；成绩页复用核心的课程性质归类，
 // 核心 grades/index.ts 从 FakeApp 块拆成共用块（+0.5，真实核心下本来就在核心里）；「更多」与考试页共用考试纯逻辑（+0.3）。
 // 125 → 126 KB（core-B6 导出日历时说明哪些课缺上课时间未写入，app/files.ts + 两处导出入口，约 +0.25 KB）：总计含 15.3 KB 的 FakeApp 测试核心，产品口径看 smoke:real 的启动必需（85 KB / 目标 100 KB）。
-// 2026-12 重设计（路线仍是共享 Web UI，见 docs/rewrite/redesign/03-route-decision.md）：首屏 45.0 → 47.5 KB、总计 126 → 131 KB。
-// 实测首屏 45.0 → 47.1 KB（+2.1）、总计 126.0 → 130.2 KB（+4.2）。新增的是弹簧动效引擎（app/motion.ts：解析解弹簧、
+// 2026-12 重设计（路线仍是共享 Web UI，见 docs/rewrite/redesign/03-route-decision.md）：首屏 45.0 → 47.5 KB、总计 126 → 132 KB。
+// 实测首屏 45.0 → 47.3 KB（+2.3）、总计 126.0 → 131.3 KB（+5.3）。新增的是弹簧动效引擎（app/motion.ts：解析解弹簧、
 // 速度跟踪、橡皮筋、惯性投影，+2.6 KB 原始）、跟手翻周（WeekPager，+2.3）、iOS 可交互返回与推入转场（Shell，+1.3）、
 // 导航栏大标题收起（PageHeader，+0.7）。sheet / 对话框 / 菜单的实现拆成懒加载块（components/OverlayLayer.tsx，空闲时预取），
-// 首屏少 1 KB、总计多约 1 KB（拆块的重复导入）。首帧耗时用 npm run perf 对比过（见 03 文档）；启动必需字节（真实核心）目标 100 KB 不变。
-export const BUDGET = { initial: 47.5 * 1024, total: 131 * 1024, startup: 100 * 1024, startupCeiling: 105 * 1024 };
+// 首屏少 1 KB、总计多约 1 KB（拆块的重复导入）。各页改版（范围按钮 ScopeButton、学业 / 考试主数字、「账号」子页、教室条件摘要）在懒加载块里约 +1 KB；
+// 同时删掉了不再使用的 --hero / --rise 与筛选胶囊样式。首帧耗时用 npm run perf 对比过（见 03 文档）；启动必需字节（真实核心）目标 100 KB 不变。
+export const BUDGET = { initial: 47.5 * 1024, total: 132 * 1024, startup: 100 * 1024, startupCeiling: 105 * 1024 };
 
 const args = process.argv.slice(2);
 const flag = n => args.includes('--' + n);

@@ -1,8 +1,6 @@
 /* 教室/通知/更多/登录共用的小件：选择胶囊、分段标题、说明文字、表格式网格。只用 tokens 变量。 */
 .chips{display:flex;flex-wrap:wrap;gap:var(--sp-2)}
-.chips-scroll{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:0 calc(-1 * var(--pad));padding:2px var(--pad)}
-.chips-scroll::-webkit-scrollbar{display:none}
-.chip{display:inline-flex;align-items:center;gap:var(--sp-1);min-height:32px;padding:0 var(--sp-3);border-radius:var(--r-pill);background:var(--surface-raised);box-shadow:inset 0 0 0 1px var(--glass-border),var(--sh-sm);color:var(--ink2);font-size:var(--fs-subhead);font-weight:500;white-space:nowrap;flex:none;transition:background-color var(--dur-fast),color var(--dur-fast),transform var(--dur-instant)}
+.chip{display:inline-flex;align-items:center;gap:var(--sp-1);min-height:32px;padding:0 var(--sp-3);border-radius:var(--r-pill);background:var(--surface-raised);box-shadow:inset 0 0 0 1px var(--glass-border);color:var(--ink2);font-size:var(--fs-subhead);font-weight:500;white-space:nowrap;flex:none;transition:background-color var(--dur-fast),color var(--dur-fast),transform var(--dur-instant)}
 html[data-form=mobile] .chip{min-height:36px}
 .chip:hover:not(:disabled){background:color-mix(in srgb,var(--surface-raised),var(--ink) 4%);color:var(--ink)}
 .chip:active:not(:disabled){transform:scale(var(--ps))}
@@ -10,7 +8,6 @@ html[data-form=mobile] .chip{min-height:36px}
 .chip:disabled{opacity:.45}
 .chip .chip-x{display:grid;place-items:center;width:22px;height:22px;margin-right:calc(-1 * var(--sp-1-5));border-radius:50%;color:var(--ink3)}
 .chip .chip-x:hover{background:var(--hover);color:var(--ink)}
-.chip .chip-count{font-variant-numeric:tabular-nums;color:inherit;font-weight:400} /* UI4-P3-2：不再 opacity .8（选中胶囊上 accent/accentSoft 只剩 3.31:1） */
 .sec-head{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-2);margin:var(--l-section-gap) 0 var(--sp-2-5)}
 .sec-head h2{font:var(--fw-title3) var(--fs-title3)/var(--lh-title3) var(--ff-title3)}
 .note{color:var(--ink3);font-size:var(--fs-footnote);line-height:var(--lh-footnote)}

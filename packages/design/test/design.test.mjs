@@ -185,7 +185,6 @@ const TEXT_RULES = [
   { file: 'pages/schedule/schedule.css', sel: '.c-time', pairs: m => [...pal(m), ...cancelled(m)] },
   { file: 'pages/rooms/rooms.css', sel: '.pcell small', pairs: m => [tok(m, 'ink3', 'surfaceRaised')] },
   { file: 'pages/rooms/rooms.css', sel: '.pcell[aria-pressed=true] small', base: '.pcell small', pairs: m => [tok(m, 'onAccent', 'accentFill')] },
-  { file: 'pages/login/shared.css', sel: '.chip .chip-count', pairs: m => [tok(m, 'ink2', 'surfaceRaised'), tok(m, 'accent', 'accentSoft')] },
 ];
 
 test('UI4-P3-2 页面 CSS：带 opacity 的规则要么豁免，要么登记为文字规则并重算对比度', () => {
