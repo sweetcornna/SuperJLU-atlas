@@ -33,7 +33,8 @@ export function url(base, { platform = 'macos', seed = 'student', now = NOW, sch
 
 /** 打开页面并收集：控制台错误、页面异常、CSP 违规、非本地请求。 */
 export async function open(browser, base, opts = {}, ctxOpts = VIEW.desktop) {
-  const ctx = await browser.newContext({ ...ctxOpts, colorScheme: opts.scheme ?? 'light', reducedMotion: 'reduce' });
+  // 默认减少动态效果（动画瞬间完成，断言不用等）；opts.motion = true 时按正常动效跑（motion.test.mjs 测弹簧、打断与跟手）
+  const ctx = await browser.newContext({ ...ctxOpts, colorScheme: opts.scheme ?? 'light', reducedMotion: opts.motion ? 'no-preference' : 'reduce' });
   const page = await ctx.newPage();
   const diag = { errors: [], external: [], csp: [] };
   page.on('console', m => { if (m.type() === 'error') diag.errors.push(m.text()); });

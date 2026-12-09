@@ -1,6 +1,6 @@
 // 课表页：周视图、今天高亮、正在上/下一节、翻周（按钮/快划/方向键/触控板）、空白格加课、课程详情、调课标记、空/加载/错误态。
-import { useCallback, useEffect, useMemo, useState } from 'preact/hooks';
-import { state, ctx, clock, today, haptic, hasCap } from '../../app/context.ts';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { state, ctx, clock, today, haptic, hasCap, navMode } from '../../app/context.ts';
 import { intent } from '../../app/nav.ts';
 import { registerKeys, runCommand } from '../../app/keys.ts';
 import { toast, errorText } from '../../app/toast.ts';
@@ -9,6 +9,7 @@ import type { PageProps } from '../../app/tabs.tsx';
 import type { Session } from '../../types.ts';
 import { PageHeader, IconButton, Button, Card, EmptyState, Skeleton, Banner, Progress, Icon, openMenu, openSheet, TextField } from '../../components/index.ts';
 import { WeekGrid } from './WeekGrid.tsx';
+import { WeekPager, type PagerCtl } from './WeekPager.tsx';
 import type { FormInit } from './CourseSheets.tsx';
 import { clampWeek, maxPeriod, nowInfo, weekCount, weekDates, weekOfDate } from './logic.ts';
 import { safeFileName, icsSkippedNote } from '../../app/files.ts';
@@ -22,20 +23,18 @@ function openCourseForm(init: FormInit) { sheets().then(m => m.openCourseForm(in
 /** 登录页按需加载（不进首屏）。 */
 const openLoginLazy = (o?: { reason?: 'expired' }) => { import('../login/index.tsx').then(m => m.openLogin(o), e => toast(errorText(e, '登录页加载失败，请重试'), { kind: 'error' })); };
 
-function NowCard({ week, onJump }: { week: number; onJump(s: Session): void }) {
+/** 正在上 / 下一节：标题下的一行状态条（不再是 Hero 卡）。点按跳到那节课所在周并高亮课块。 */
+function NowStrip({ week, onJump }: { week: number; onJump(s: Session): void }) {
   const st = state.value, now = clock.value;
   const cw = ctx.app.schedule.currentWeek();
   // UI4-P3-5：与周视图同一组依赖——调课同步（adjustments）或作息（periods）变化后立即重算，不等下一分钟
   const info = useMemo(() => nowInfo(ctx.app.schedule.next(shIso(now)), now, cw), [now, st.slots, st.calendar, st.adjustments, st.periods, st.prefs.applyAdjustments]);
   if (info.kind === 'none' && !st.slots.length) return null;
   return (
-    <button type="button" class={'now-card ' + info.kind} onClick={() => info.session && onJump(info.session)} disabled={!info.session} aria-label={`${info.label}：${info.title}，${info.sub}`}>
-      <span class="now-label t-caption">{info.kind === 'now' && <span class="live-dot" aria-hidden="true" />}{info.label}</span>
-      <span class="now-main">
-        <span class="now-title">{info.title}</span>
-        {info.sub && <span class="now-sub t-subhead">{info.sub}</span>}
-        {info.kind === 'now' && <Progress value={info.progress} label="本节课进度" />}
-      </span>
+    <button type="button" class={'now-strip ' + info.kind} onClick={() => info.session && onJump(info.session)} disabled={!info.session} aria-label={`${info.label}：${info.title}，${info.sub}`}>
+      <span class="now-label">{info.kind === 'now' && <span class="live-dot" aria-hidden="true" />}{info.label}</span>
+      <span class="now-text"><span class="now-title">{info.title}</span>{info.sub && <span class="now-sub"> · {info.sub}</span>}</span>
+      {info.kind === 'now' && <Progress value={info.progress} label="本节课进度" />}
       {info.session && info.session.week !== week && <Icon name="chevron-right" size="sm" class="now-chev" />}
     </button>
   );
@@ -77,7 +76,7 @@ export default function SchedulePage({ active }: PageProps) {
   const curWeek = termStart ? weekOfDate(termStart, today.value) : null;
   const inTerm = curWeek !== null && curWeek >= 1 && curWeek <= total;
   const [week, setWeek] = useState(() => clampWeek(inTerm ? curWeek! : curWeek && curWeek > total ? total : 1, total));
-  const [dir, setDir] = useState<-1 | 0 | 1>(0);
+  const pager = useRef<PagerCtl | null>(null);
   const [highlight, setHighlight] = useState<string | null>(null);
   const [follow, setFollow] = useState(true);
 
@@ -95,17 +94,11 @@ export default function SchedulePage({ active }: PageProps) {
 
   const go = useCallback((n: number, followToday: boolean) => {
     const w = clampWeek(n, total);
-    setWeek(prev => { setDir(w > prev ? 1 : w < prev ? -1 : 0); return w; });
+    setWeek(w);
     setFollow(followToday);
   }, [total]);
-  const flip = useCallback((d: -1 | 1) => {
-    setWeek(prev => {
-      const w = clampWeek(prev + d, total);
-      if (w === prev) { haptic('warning'); return prev; }
-      haptic('selection'); setDir(d); setFollow(false);
-      return w;
-    });
-  }, [total]);
+  // 按钮 / 方向键翻周：走 WeekPager 的同一套弹簧（到边界时给 warning 触感）
+  const flip = useCallback((d: -1 | 1) => { setFollow(false); pager.current?.flip(d); }, []);
 
   useEffect(() => registerKeys('schedule', e => {
     if (e.key === 'ArrowLeft') { flip(-1); return true; }
@@ -115,7 +108,10 @@ export default function SchedulePage({ active }: PageProps) {
     return false;
   }), [flip, go, inTerm, curWeek, week]);
 
-  const sessions = useMemo(() => (termStart ? app.schedule.week(week) : []), [week, st.slots, st.calendar, st.adjustments, st.prefs.applyAdjustments, st.periods]);
+  // 当周与相邻两周的课程实例（翻周时邻周已画好）；依赖变了整表重算
+  const weekCache = useMemo(() => new Map<number, Session[]>(), [st.slots, st.calendar, st.adjustments, st.prefs.applyAdjustments, st.periods]);
+  const weekOf = (w: number) => { let v = weekCache.get(w); if (!v) { v = termStart ? app.schedule.week(w) : []; weekCache.set(w, v); } return v; };
+  const sessions = weekOf(week);
   const dates = termStart ? weekDates(termStart, week) : null;
   const maxP = maxPeriod(st.periods, sessions);
   const sync = st.sync.schedule;
@@ -156,24 +152,31 @@ export default function SchedulePage({ active }: PageProps) {
   const range = dates ? `${monthDay(dates[0]!)} – ${monthDay(dates[6]!)}` : '';
   const rel = !inTerm ? (curWeek !== null && curWeek > total ? '学期已结束' : curWeek !== null && curWeek < 1 ? '尚未开学' : '') : week === curWeek ? '本周' : week === curWeek! + 1 ? '下周' : week === curWeek! - 1 ? '上周' : '';
 
+  const desk = navMode.value === 'sidebar';
+  const hasGrid = st.slots.length > 0 && !!termStart;
+  const pickWeek = async (e: Event) => {
+    const v = await openMenu(e.currentTarget as Element, Array.from({ length: total }, (_, i) => ({ value: i + 1, label: `第 ${i + 1} 周`, checked: i + 1 === week, hint: termStart ? monthDay(addDays(termStart, i * 7)) + (i + 1 === curWeek ? ' · 本周' : '') : '' })), '选择周次');
+    if (v) go(v, v === curWeek);
+  };
   const header = (
-    <PageHeader title="课表" subtitle={st.slots.length && termStart ? <>{range}{rel && <span class="rel"> · {rel}</span>}</> : undefined}
-      actions={st.slots.length > 0 && termStart ? (
-        <div class="wk-nav">
-          <IconButton icon="chevron-left" label="上一周" onClick={() => flip(-1)} disabled={week <= 1} />
-          <button type="button" class="wk-title num" aria-label={`第 ${week} 周，选择周次`} onClick={async e => {
-            const v = await openMenu(e.currentTarget, Array.from({ length: total }, (_, i) => ({ value: i + 1, label: `第 ${i + 1} 周`, checked: i + 1 === week, hint: termStart ? monthDay(addDays(termStart, i * 7)) + (i + 1 === curWeek ? ' · 本周' : '') : '' })), '选择周次');
-            if (v) go(v, v === curWeek);
-          }}>第 {week} 周<Icon name="chevron-down" size="sm" /></button>
-          <IconButton icon="chevron-right" label="下一周" onClick={() => flip(1)} disabled={week >= total} />
-          {inTerm && week !== curWeek && <Button size="sm" variant="secondary" class="today-btn" onClick={() => go(curWeek!, true)}>本周</Button>}
+    <PageHeader
+      title={hasGrid ? <button type="button" class="wk-title" aria-label={`第 ${week} 周，选择周次`} onClick={pickWeek}>第 {week} 周<Icon name="chevron-down" size="sm" /></button> : '课表'}
+      compactTitle={hasGrid ? `第 ${week} 周` : '课表'}
+      subtitle={hasGrid ? <>{range}{rel && <span class="rel"> · {rel}</span>}</> : undefined}
+      actions={hasGrid ? (
+        <>
+          {desk && <IconButton icon="chevron-left" label="上一周" onClick={() => flip(-1)} disabled={week <= 1} />}
+          {desk && <IconButton icon="chevron-right" label="下一周" onClick={() => flip(1)} disabled={week >= total} />}
+          {inTerm && week !== curWeek && <Button size="sm" variant="plain" class="today-btn" onClick={() => go(curWeek!, true)}>回到本周</Button>}
           <IconButton icon="dots" label="更多课表操作" onClick={e => moreMenu(e.currentTarget as Element)} />
-        </div>
-      ) : undefined} />
+        </>
+      ) : undefined}>
+      {hasGrid && <NowStrip week={week} onJump={jump} />}
+    </PageHeader>
   );
 
   let body;
-  if (loading) body = <Card padded={false} class="grid-card"><GridSkeleton /></Card>;
+  if (loading) body = <div class="grid-card"><GridSkeleton /></div>;
   else if (!st.slots.length) body = (
     <Card class="grid-empty">
       <EmptyState icon="schedule" title="还没有课表"
@@ -195,14 +198,13 @@ export default function SchedulePage({ active }: PageProps) {
     </Card>
   );
   else body = (
-    <>
-      <NowCard week={week} onJump={jump} />
-      <Card padded={false} class="grid-card">
-        <WeekGrid week={week} dates={dates} today={today.value} nowMinutes={shMinutes(clock.value)} sessions={sessions} periods={st.periods} maxP={maxP} dir={dir} highlight={highlight} userIds={userIds}
-          onFlip={flip} onOpen={s => openCourseDetail(s, week)} onAdd={seed => { haptic('medium'); openCourseForm({ week, seed }); }} />
-        {!sessions.length && <p class="wk-none t-footnote ink2" role="status">第 {week} 周没有课 · 双击{hasCap('haptics') ? '或长按' : ''}空白格可以添加</p>}
-      </Card>
-    </>
+    <div class="grid-card">
+      <WeekPager week={week} total={total} ctl={pager} onCommit={w => { setFollow(w === curWeek); setWeek(w); }} render={(w, cur) => (
+        <WeekGrid week={w} dates={weekDates(termStart, w)} today={today.value} nowMinutes={shMinutes(clock.value)} sessions={weekOf(w)} periods={st.periods} maxP={maxP} highlight={cur ? highlight : null} userIds={userIds}
+          onOpen={s => openCourseDetail(s, w)} onAdd={seed => { haptic('medium'); openCourseForm({ week: w, seed }); }} />
+      )} />
+      {!sessions.length && <p class="wk-none t-footnote ink2" role="status">第 {week} 周没有课 · 双击{hasCap('haptics') ? '或长按' : ''}空白格可以添加</p>}
+    </div>
   );
 
   return (

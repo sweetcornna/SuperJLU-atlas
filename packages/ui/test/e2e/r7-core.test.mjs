@@ -48,7 +48,7 @@ test('R12-1 同教室分段课点开第 8 周，所有周修改只作用于第 8
   const page = await open(t, [7]);
   await page.locator('.course', { hasText: '原课名' }).click();
   await page.locator('.course-detail').getByText('第8-9周', { exact: true }).waitFor();
-  await page.getByRole('button', { name: '修改', exact: true }).click();
+  await page.getByRole('button', { name: '编辑', exact: true }).click();
   await page.getByLabel('课程名').fill('后半段课程');
   await page.getByRole('button', { name: '保存', exact: true }).click();
   await page.locator('.course', { hasText: '后半段课程' }).waitFor();
@@ -74,7 +74,7 @@ test('L7-2 收藏开关向真实核心提交单个楼宇', async t => {
 test('L7-3 仅本周修改只写一次，点一次撤销恢复原课', async t => {
   const page = await open(t);
   await page.locator('.course', { hasText: '原课名' }).click();
-  await page.getByRole('button', { name: '修改', exact: true }).click();
+  await page.getByRole('button', { name: '编辑', exact: true }).click();
   await page.getByText('只改第 8 周', { exact: true }).click();
   await page.getByLabel('课程名').fill('本周新课名');
   const writes = () => page.evaluate(() => window.__mockHost.calls.filter(c => c.op === 'store.set' && c.args[0] === 'core_state').length);

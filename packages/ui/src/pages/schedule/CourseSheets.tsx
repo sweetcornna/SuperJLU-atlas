@@ -3,7 +3,7 @@ import { useState } from 'preact/hooks';
 import type { CourseSlot, OverlayOp, Period, Session } from '../../types.ts';
 import { ctx, state, haptic, scopeOf } from '../../app/context.ts';
 import { toast, errorText } from '../../app/toast.ts';
-import { openSheet, confirmDialog, Button, Badge, Icon, TextField, Segmented } from '../../components/index.ts';
+import { openSheet, confirmDialog, Button, Icon, TextField, Segmented, ListGroup, ListRow } from '../../components/index.ts';
 import { weekdayLabel, weekdayOf, WEEKDAY_CN, monthDay, hm } from '../../app/time.ts';
 import { courseKey, periodsText, timeRange, weeksText } from './logic.ts';
 import { adoptCss } from '../login/css.ts';
@@ -38,44 +38,43 @@ function Detail({ s, week, close }: { s: Session; week: number; close: () => voi
   const cancelled = s.adjusted?.kind === 'cancelled';
   const key = courseKey(s.color, s.name);
   const time = hm(s.start) && hm(s.end) ? `${hm(s.start)}–${hm(s.end)}` : timeRange(st.periods, s.periods);
+  const tag = slot?.source === 'user' ? '你添加的课' : s.adjusted?.kind === 'moved' ? '调课' : s.adjusted?.kind === 'added' ? '补课' : cancelled ? '本周停课' : !slot && !s.adjusted ? '教务课表' : '';
+  const hideWeek = !!slot && !cancelled && slot.weeks.includes(week) && slot.weeks.length > 1;
   return (
-    <div class="course-detail" style={{ '--c': `var(--${key})`, '--c-ink': `var(--${key}-ink)`, '--c-bar': `var(--${key}-bar)` }}>
-      <div class="cd-tags">
-        {slot?.source === 'user' && <Badge>你添加的课</Badge>}
-        {s.adjusted?.kind === 'moved' && <Badge tone="warn">调课</Badge>}
-        {s.adjusted?.kind === 'added' && <Badge tone="warn">补课</Badge>}
-        {cancelled && <Badge tone="bad">本周停课</Badge>}
-        {!slot && !s.adjusted && <Badge>教务课表</Badge>}
-      </div>
-      <dl class="cd-rows">
-        <div><dt><Icon name="clock" size="sm" label="时间" /></dt><dd><span>{weekdayLabel(weekdayOf(s.date))} {periodsText(s.periods)}</span><span class="ink2 num"> · {time} · {monthDay(s.date)}</span></dd></div>
-        {s.place && <div><dt><Icon name="pin" size="sm" label="地点" /></dt><dd>{s.place}</dd></div>}
-        {s.teacher && <div><dt><Icon name="user" size="sm" label="教师" /></dt><dd>{s.teacher}</dd></div>}
-        {slot && <div><dt><Icon name="schedule" size="sm" label="周次" /></dt><dd>{weeksText(slot.weeks)}</dd></div>}
-        {s.adjusted && <div><dt><Icon name={cancelled ? 'ban' : 'swap'} size="sm" label="调课" /></dt><dd>{s.adjusted.detail}</dd></div>}
-        {slot?.note && <div><dt><Icon name="file" size="sm" label="备注" /></dt><dd>{slot.note}</dd></div>}
-      </dl>
-      {cancelled ? (
-        <p class="cd-note t-footnote ink2">第 {week} 周停课，其他周照常。</p>
-      ) : slot ? (
-        <div class="cd-actions">
-          <Button variant="secondary" icon="edit" onClick={() => { close(); openCourseForm({ slot, week }); }}>修改</Button>
-          {slot.weeks.includes(week) && slot.weeks.length > 1 && (
-            <Button variant="secondary" icon="eye-off" onClick={async () => { if (await run({ op: 'hide', id: slot.id, weeks: [week] }, `第 ${week} 周的「${slot.name}」已标记为不上`)) close(); }}>本周不上</Button>
-          )}
-          <Button variant="danger" icon="trash" onClick={async () => {
+    <div class="course-detail" style={{ '--c-bar': `var(--${key}-bar)` }}>
+      <p class="cd-when"><span class="cd-dot" aria-hidden="true" /><span>{weekdayLabel(weekdayOf(s.date))} · {monthDay(s.date)}</span>
+        {tag && <span class={'cd-tag' + (cancelled ? ' bad' : s.adjusted ? ' warn' : '')}>{tag}</span>}</p>
+      <p class="cd-time num">{time}<span class="ink2"> · {periodsText(s.periods)}</span></p>
+      <ListGroup>
+        {s.place && <ListRow icon="pin" title={s.place} />}
+        {s.teacher && <ListRow icon="user" title={s.teacher} />}
+        {slot && <ListRow icon="schedule" title={weeksText(slot.weeks)} />}
+        {s.adjusted && <ListRow icon={cancelled ? 'ban' : 'swap'} title={s.adjusted.detail} />}
+        {slot?.note && <ListRow icon="file" title={slot.note} />}
+      </ListGroup>
+      {cancelled && <p class="cd-note t-footnote ink2">第 {week} 周停课，其他周照常。</p>}
+      {slot && !cancelled && (
+        <ListGroup>
+          {hideWeek && <ListRow icon="eye-off" title="本周不上" subtitle={`只隐藏第 ${week} 周，其他周照常`} onClick={async () => { if (await run({ op: 'hide', id: slot.id, weeks: [week] }, `第 ${week} 周的「${slot.name}」已标记为不上`)) close(); }} />}
+          <ListRow icon="trash" danger title={slot.source === 'user' ? '删除' : '删除这门课'} onClick={async () => {
             const ok = await confirmDialog({ title: slot.source === 'user' ? `删除你添加的「${slot.name}」？` : `在课表里隐藏「${slot.name}」的所有周？`, message: slot.source === 'user' ? '可以马上撤销。' : '刷新课表也不会再出现；可以马上撤销，或在设置的「我的课表修改」里恢复。', confirm: '删除', danger: true });
             if (ok && await run({ op: 'hide', id: slot.id }, '已删除')) close();
-          }}>{slot.source === 'user' ? '删除' : '删除这门课'}</Button>
-        </div>
-      ) : null}
+          }} />
+        </ListGroup>
+      )}
     </div>
   );
 }
 
 export function openCourseDetail(s: Session, week: number) {
   haptic('light');
-  openSheet({ title: s.name || '未命名课程', content: close => <Detail s={s} week={week} close={() => close()} /> });
+  const slot = state.peek().slots.find(x => x.id === s.slotId);
+  const editable = !!slot && s.adjusted?.kind !== 'cancelled';
+  openSheet({
+    title: s.name || '未命名课程', detents: true,
+    ...(editable ? { action: { label: '编辑', run: (close: () => void) => { close(); openCourseForm({ slot: slot!, week }); } } } : {}),
+    content: close => <Detail s={s} week={week} close={() => close()} />,
+  });
 }
 
 const ALL_WD = [1, 2, 3, 4, 5, 6, 7] as const;

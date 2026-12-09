@@ -1,4 +1,5 @@
-// 翻周手势：只有明确的横向快划才翻周；轻扫、慢拖、斜划、竖滑都不触发。另测触控板横向滚动、按钮与方向键。
+// 翻周手势（2026-12 重设计：跟手分页）：横向拖动时课表 1:1 跟手，松手按位移 + 速度过半翻周、不到一半回弹（与系统分页一致）；
+// 轻扫距离不够、整体斜向、竖滑都不翻周。另测触控板横向滚动、按钮与方向键。
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { launch, startServer, open, VIEW, touchPath, weekLabel } from './helpers.mjs';
@@ -32,11 +33,14 @@ test('轻扫（距离不够）不翻周', async () => {
   await ctx.close();
 });
 
-test('慢慢拖过去（超过 900ms）不翻周', async () => {
-  const { page, ctx, cx, y } = await mobile();
-  await touchPath(page, [[cx + 120, y], ...steps(cx + 120, y, cx - 120, y, 8, 140)]);
-  await page.waitForTimeout(250);
+test('慢慢拖：不到一半松手回弹不翻周；拖过一半松手翻到下一周（跟手分页）', async () => {
+  const { page, ctx, cx, y, w } = await mobile();
+  await touchPath(page, [[cx + 60, y], ...steps(cx + 60, y, cx - 60, y, 8, 140)]);
+  await page.waitForTimeout(400);
   assert.equal(await weekLabel(page), '第 8 周');
+  assert.equal(await page.evaluate(() => document.querySelector('.wk-strip').style.transform || 'none'), 'none', '回弹到原位');
+  await touchPath(page, [[cx + w * 0.3, y], ...steps(cx + w * 0.3, y, cx - w * 0.3, y, 8, 140)]);
+  await page.waitForFunction(() => document.querySelector('.wk-title')?.textContent?.includes('第 9 周'));
   await ctx.close();
 });
 

@@ -1,17 +1,15 @@
 /* 课程详情与编辑表单（随 CourseSheets 按需注入） */
-.course-detail{display:flex;flex-direction:column;gap:var(--sp-3)}
-.cd-tags{display:flex;flex-wrap:wrap;gap:var(--sp-1)}
-.cd-tags:empty{display:none}
-.cd-rows{display:flex;flex-direction:column;margin:0;border-radius:var(--r-lg);background:var(--c);color:var(--c-ink);padding:var(--sp-2-5) var(--sp-4) var(--sp-2-5) var(--sp-5);position:relative;overflow:hidden}
-.cd-rows::before{content:"";position:absolute;left:5px;top:10px;bottom:10px;width:3px;border-radius:var(--r-pill);background:var(--c-bar)}
-.cd-rows>div{display:flex;gap:var(--sp-3);align-items:flex-start;padding:var(--sp-1-5) 0}
-.cd-rows dt{margin:2px 0 0;font-weight:400}
-.cd-rows dd{margin:0;font-size:var(--fs-callout);line-height:var(--lh-callout)}
-.cd-rows .ink2{color:inherit}
-.cd-note{padding:0 var(--sp-1)}
-.cd-actions{display:flex;flex-wrap:wrap;gap:var(--sp-2)}
-html[data-form=mobile] .cd-actions{display:grid;grid-template-columns:1fr 1fr}
-html[data-form=mobile] .cd-actions .btn-danger{grid-column:1 / -1}
+.course-detail{display:flex;flex-direction:column}
+.cd-when{display:flex;align-items:center;gap:var(--sp-2);margin:0;color:var(--ink2);font-size:var(--fs-subhead)}
+.cd-dot{width:10px;height:10px;border-radius:50%;background:var(--c-bar);flex:none}
+.cd-tag{margin-left:auto;font-size:var(--fs-footnote);font-weight:600;color:var(--ink2)}
+.cd-tag.warn{color:var(--warn)}
+.cd-tag.bad{color:var(--bad)}
+.cd-time{margin:var(--sp-1) 0 0;font-size:var(--fs-title3);line-height:var(--lh-title3);font-weight:600}
+.cd-time .ink2{font-weight:400;font-size:var(--fs-callout)}
+.course-detail .list-group{margin:var(--sp-5) 0 0}
+.course-detail .row:not(.row-btn) .row-title{white-space:normal}
+.cd-note{padding:var(--sp-2) var(--sp-4) 0}
 .cf-hint{background:var(--accent-soft);color:var(--ink2);padding:var(--sp-2) var(--sp-3);border-radius:var(--r-md)}
 .cf-two{display:grid;grid-template-columns:1fr 1fr;gap:var(--sp-3)}
 .cf-block{display:flex;flex-direction:column;gap:var(--sp-1-5);border:0;margin:0;padding:0;min-width:0}
