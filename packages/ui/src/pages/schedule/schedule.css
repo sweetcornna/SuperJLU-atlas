@@ -21,6 +21,7 @@ html[data-form=desktop] .schedule{--pcol:3.25rem;--hdr:3.25rem;--row:var(--l-gri
 .now-title{font-weight:600}
 .now-sub{color:var(--ink2)}
 html[data-big-text] .now-text{white-space:normal;overflow-wrap:anywhere}
+html[data-big-text] .now-strip{align-items:baseline;padding:var(--sp-1) 0 var(--sp-2)}
 .now-strip .progress{position:absolute;left:0;right:0;bottom:2px;height:2px;color:var(--accent-fill);background:var(--line)}
 .now-chev{color:var(--ink3)}
 
