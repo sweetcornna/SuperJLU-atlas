@@ -5,7 +5,7 @@ html[data-form=desktop] .schedule{--pcol:3.25rem;--hdr:3.25rem;--row:var(--l-gri
 @media (min-width:760px){.schedule{--pcol:2.875rem;--row:var(--l-grid-row)}}
 .rel{color:var(--accent);font-weight:600}
 /* 大标题“第 N 周 ⌄”本身是按钮（打开周次选择） */
-.wk-title{display:inline-flex;align-items:center;gap:4px;font:inherit;letter-spacing:inherit;color:inherit;border-radius:var(--r-md);margin-left:-4px;padding:0 4px;transition:background-color var(--dur-fast)}
+.wk-title{display:inline-flex;align-items:center;gap:4px;min-height:var(--hit);font:inherit;letter-spacing:inherit;color:inherit;border-radius:var(--r-md);margin-left:-4px;padding:0 4px;transition:background-color var(--dur-fast)}
 .wk-title .icon{color:var(--ink3);width:20px;height:20px;stroke-width:2;margin-top:4px}
 .wk-title:hover{background:var(--hover)}
 .today-btn{font-weight:600}
