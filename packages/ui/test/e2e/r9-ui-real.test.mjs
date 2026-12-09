@@ -47,7 +47,8 @@ async function open(t, inactive = []) {
 const live = page => page.locator('.toast:not(.leaving)');
 async function logout(page) {
   await page.locator('.side-item[data-tab="more"]').click();
-  await page.locator('.account-card').getByRole('button', { name: '退出登录' }).click();
+  await page.locator('.account-card .account-row').click(); // 退出登录在「账号」子页
+  await page.locator('.stack-page.pushed').getByRole('button', { name: '退出登录' }).click();
   await page.locator('.panel').getByRole('button', { name: '退出登录' }).click();
   await page.locator('.account-card', { hasText: '未登录' }).waitFor();
 }

@@ -106,8 +106,11 @@ test('UI10-2 会话恢复有效（「验证教务会话」，不经登录表单�
   await faults(page, {});
   // 到「更多」验证教务会话（会话恢复有效），再回到教室页
   await page.locator('[data-tab="more"]').first().click();
+  await page.locator('.account-card .account-row').click(); // 验证会话在「账号」子页
   await page.getByRole('button', { name: '验证教务会话' }).click();
   await page.locator('.toast', { hasText: '教务会话有效' }).waitFor();
+  await page.locator('.tabview[data-tab="more"] .stack-page.pushed .back-btn').click();
+  await page.locator('.tabview[data-tab="more"] .stack-page.pushed').waitFor({ state: 'detached' });
   await page.locator('[data-tab="rooms"]').first().click();
   await day.locator('.rday').waitFor({ timeout: 3000 });
   assert.equal(await expired.count(), 0, '不再显示登录已过期');

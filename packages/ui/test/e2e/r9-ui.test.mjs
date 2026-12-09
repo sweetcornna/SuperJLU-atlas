@@ -25,7 +25,8 @@ async function more(page) {
 }
 async function logout(page) {
   await more(page);
-  await page.locator('.account-card').getByRole('button', { name: '退出登录' }).click();
+  await page.locator('.account-card .account-row').click(); // 退出登录在「账号」子页
+  await page.locator('.stack-page.pushed').getByRole('button', { name: '退出登录' }).click();
   await page.locator('.panel').getByRole('button', { name: '退出登录' }).click();
   await page.locator('.account-card', { hasText: '未登录' }).waitFor();
 }
@@ -115,7 +116,8 @@ test('UI9-3 同步中途退出登录：收起「正在同步」，旧任务结�
     new MutationObserver(() => { for (const t of document.querySelectorAll('.toast')) window.__seen.push(t.textContent); }).observe(document.body, { subtree: true, childList: true, characterData: true });
   });
   await page.locator('[data-tab="more"]').first().click();
-  await page.locator('.account-card').getByRole('button', { name: '退出登录' }).click();
+  await page.locator('.account-card .account-row').click(); // 退出登录在「账号」子页
+  await page.locator('.stack-page.pushed').getByRole('button', { name: '退出登录' }).click();
   await page.locator('.panel').getByRole('button', { name: '退出登录' }).click();
   await page.locator('.account-card', { hasText: '未登录' }).waitFor();
   assert.equal(await live(page).filter({ hasText: '正在同步' }).count(), 0, '旧同步提示已收起');

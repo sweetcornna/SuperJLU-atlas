@@ -49,6 +49,7 @@ test('设置持久化：主题、上课提醒、连接方式、更新开关在�
 test('ui-B12：「验证教务会话」点击后文字不变，结果用提示告知；退出登录可同时删除保存的密码', async () => {
   const { page, ctx, diag } = await open(browser, srv.url, { platform: 'macos', latency: 200 });
   await more(page);
+  await page.locator('.account-card .account-row').click(); // 验证会话与退出登录在「账号」子页
   const btn = page.getByRole('button', { name: '验证教务会话' });
   await btn.click();
   await page.waitForFunction(() => /教务会话有效/.test(document.querySelector('.toast:last-child')?.textContent ?? ''));
@@ -70,8 +71,7 @@ test('校园服务：需要票据的服务经核心跳转；WebVPN 下改写地�
   const { page, ctx, diag } = await open(browser, srv.url, { platform: 'android' }, VIEW.pixel);
   await more(page);
   const jwxtRow = page.getByRole('button', { name: /教务系统/ });
-  assert.equal(await jwxtRow.locator('.badge', { hasText: '校外需 WebVPN' }).count(), 1, '校外需 WebVPN 改为名称旁徽标');
-  assert.equal(await jwxtRow.locator('.row-sub').count(), 0, '校园服务不再显示描述副标题');
+  assert.equal(await jwxtRow.locator('.row-sub').innerText(), '校外需 WebVPN', '校外需 WebVPN 是行内副标题（不是徽标），不再显示服务描述');
   await jwxtRow.click();
   await page.waitForFunction(() => window.__mockHost.calls.some(c => c.op === 'open.url'));
   let urls = (await calls(page, 'open.url')).map(a => a[0]);

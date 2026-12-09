@@ -109,7 +109,8 @@ test('R13-UI1（真实核心）打开通知正文后退出登录 → 切回「�
   await detail.locator('h1', { hasText: '原账号的通知标题' }).waitFor();
   await detail.locator('iframe.safehtml').waitFor();
   await page.locator('.side-item[data-tab="more"]').click();
-  await page.locator('.account-card').getByRole('button', { name: '退出登录' }).click();
+  await page.locator('.account-card .account-row').click(); // 退出登录在「账号」子页
+  await page.locator('.stack-page.pushed').getByRole('button', { name: '退出登录' }).click();
   await page.locator('.panel').getByRole('button', { name: '退出登录' }).click();
   await page.locator('.account-card', { hasText: '未登录' }).waitFor();
   assert.equal(await page.evaluate(() => window.__sj.app.state.get().notices.length), 0, '前提：未登录档案里没有通知');

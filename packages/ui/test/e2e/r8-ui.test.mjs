@@ -79,7 +79,8 @@ test('UI8-2 教室：读取校区遇到会话过期 → 到「更多」退出再
   await page.locator('.rooms .empty', { hasText: '登录已过期' }).waitFor();
   await faults(page, {});
   await page.locator('[data-tab="more"]').first().click();
-  await page.locator('.account-card').getByRole('button', { name: '退出登录' }).click();
+  await page.locator('.account-card .account-row').click(); // 退出登录在「账号」子页
+  await page.locator('.stack-page.pushed').getByRole('button', { name: '退出登录' }).click();
   await page.locator('.panel').getByRole('button', { name: '退出登录' }).click();
   await page.locator('.account-card').getByRole('button', { name: '登录' }).click();
   await loginSaved(page);

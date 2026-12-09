@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { CampusLink, Prefs } from '../../types.ts';
 import { state, ctx, navMode, info, hasCap, today, clock, scopeOf } from '../../app/context.ts';
-import { goTab, push, intent } from '../../app/nav.ts';
+import { goTab, push, pop, intent } from '../../app/nav.ts';
 import { lookupRoute } from '../../app/router.ts';
 import { textSize, setTextSize } from '../../app/fontScale.ts';
 import { TEXT_SIZES } from '../../app/textScale.ts';
@@ -38,9 +38,31 @@ async function openAndroidSettings() {
 }
 
 // ---------- 账号 ----------
+/** 首屏只有一行账号（iOS「设置」式）：已登录点进「账号」子页（验证会话、退出登录都在那里）；未登录点了就登录；演示模式给「退出演示」。 */
 function AccountCard() {
   const st = state.value;
+  const name = st.demo ? '演示模式' : st.account ? st.account.name ?? st.account.username : '未登录';
+  const body = (
+    <>
+      <span class="avatar" aria-hidden="true">{st.demo ? '演示' : st.account?.name?.slice(-2) ?? '未'}</span>
+      <span class="account-text"><strong>{name}</strong><span class="t-footnote ink2">{accountLine(st)}</span></span>
+    </>
+  );
+  return (
+    <div class="account-card list">
+      {st.demo ? <div class="row account-row">{body}<Button size="sm" onClick={() => void ctx.app.demo.exit().catch(fail)}>退出演示</Button></div>
+        : !st.account ? <button type="button" class="row row-btn account-row" aria-label="登录" onClick={() => void openLogin()}>{body}<span class="account-go">登录</span><Icon name="chevron-right" size="sm" class="row-chev" /></button>
+        : <button type="button" class="row row-btn account-row" aria-label={'账号：' + name} onClick={() => push({ name: 'account' })}>{body}<Icon name="chevron-right" size="sm" class="row-chev" /></button>}
+    </div>
+  );
+}
+
+// ---------- 子页：账号 ----------
+function AccountPage(_: PageProps) {
+  const st = state.value;
   const [checking, setChecking] = useState(false);
+  // 退出登录 / 换成演示后这一页没有意义了：回到「更多」
+  useEffect(() => { if (!st.account || st.demo) pop(); }, [!st.account || st.demo]);
   async function verify() {
     setChecking(true);
     try {
@@ -49,23 +71,23 @@ function AccountCard() {
       else toast('教务会话已失效，请重新登录', { kind: 'error', action: { label: '重新登录', run: () => void openLogin({ reason: 'expired' }) } });
     } catch (e) { fail(e); } finally { setChecking(false); }
   }
+  if (!st.account) return <div class="page more" />;
   return (
-    <Card class="account-card">
-      <span class="avatar" aria-hidden="true">{st.demo ? '演示' : st.account?.name?.slice(-2) ?? '未'}</span>
-      <div class="account-text">
-        <strong class="t-title3">{st.demo ? '演示模式' : st.account ? st.account.name ?? st.account.username : '未登录'}</strong>
-        <span class="t-footnote ink2">{accountLine(st)}</span>
+    <div class="page more account-page">
+      <PageHeader title="账号" inline />
+      <div class="account-hero">
+        <span class="avatar big" aria-hidden="true">{st.account.name?.slice(-2) ?? '未'}</span>
+        <strong class="t-title2">{st.account.name ?? st.account.username}</strong>
+        <span class="t-subhead ink2">{accountLine(st)}</span>
       </div>
-      <div class="account-actions">
-        {st.demo ? <Button size="sm" onClick={() => void ctx.app.demo.exit().catch(fail)}>退出演示</Button>
-          : !st.account ? <Button variant="primary" size="sm" icon="user" onClick={() => void openLogin()}>登录</Button>
-          : <>
-            {/* ui-B12：按钮文字始终是「验证教务会话」，验证中只换成转圈，结果用提示告知 */}
-            <Button size="sm" icon="check" loading={checking} onClick={verify}>验证教务会话</Button>
-            <Button variant="plain" size="sm" icon="logout" onClick={openLogout}>退出登录</Button>
-          </>}
-      </div>
-    </Card>
+      <ListGroup footer="检查与教务系统的登录是否仍然有效；失效时会提示重新登录。">
+        {/* ui-B12：按钮文字始终是「验证教务会话」，验证中只换成转圈，结果用提示告知 */}
+        <ListRow icon="check" title="验证教务会话" trailing={checking ? <Spinner size={18} label="正在验证" /> : undefined} disabled={checking} onClick={() => void verify()} />
+      </ListGroup>
+      <ListGroup>
+        <ListRow icon="logout" title="退出登录" danger onClick={openLogout} />
+      </ListGroup>
+    </div>
   );
 }
 
@@ -125,7 +147,7 @@ function CampusGroup() {
     <ListGroup header="校园服务">
       {links.map(l => (
         <ListRow key={l.id} icon={l.sso ? 'link' : 'globe'} onClick={() => void jump(l)}
-          title={<span class="campus-title"><span>{l.name}</span>{l.needsVpnOffCampus && !vpn && <Badge tone="warn">校外需 WebVPN</Badge>}</span>}
+          title={l.name} subtitle={l.needsVpnOffCampus && !vpn ? '校外需 WebVPN' : undefined}
           trailing={busy === l.id ? <Spinner size={18} label={'正在打开' + l.name} /> : <Icon name="external" size="sm" />} />
       ))}
     </ListGroup>
@@ -335,7 +357,14 @@ function MorePage(_: PageProps) {
         <RouteSeg />
         <ListRow icon="globe" title="检测连接" value={st.network.lastCheck ? st.network.lastCheck.slice(5, 16).replace('T', ' ') : undefined} chevron onClick={() => push({ name: 'network' })} />
       </ListGroup>
-      <ListGroup header="提醒与小组件">
+      <ListGroup header="外观与提醒">
+        <div class="row row-pad">
+          <Segmented label="外观" value={st.prefs.theme} onChange={v => void setPref('theme', v)}
+            options={[{ value: 'system', label: '跟随系统', icon: 'monitor' }, { value: 'light', label: '浅色', icon: 'sun' }, { value: 'dark', label: '深色', icon: 'moon' }]} />
+        </div>
+        <div class="row row-pad">
+          <Segmented label="字号" value={textSize.value} onChange={setTextSize} options={TEXT_SIZES.map(s => ({ value: s.id, label: s.label }))} />
+        </div>
         {hasCap('schedule-notifications') && (
           <ListRow id="more-reminder" icon="clock" title="上课提醒" value={reminderLabel(st.prefs.classReminderMinutes)} subtitle={reminderCoverage(st.prefs.classReminderMinutes, st.classReminderCoveredThrough)} chevron onClick={() => void pickReminder(document.getElementById('more-reminder'))} />
         )}
@@ -348,16 +377,6 @@ function MorePage(_: PageProps) {
         {androidSettings
           ? <ListRow icon="sliders" title="小组件与后台设置" chevron onClick={() => void openAndroidSettings()} />
           : guide && <ListRow icon="schedule" title={i.platform === 'macos' ? '菜单栏入口' : i.platform === 'windows' || i.platform === 'linux' ? '托盘与常驻入口' : '小组件'} chevron onClick={() => push({ name: 'widgets' })} />}
-        {!hasCap('schedule-notifications') && !guide && !androidSettings && <div class="row-pad note">这个平台暂不支持上课提醒和小组件。</div>}
-      </ListGroup>
-      <ListGroup header="外观">
-        <div class="row row-pad">
-          <Segmented label="外观" value={st.prefs.theme} onChange={v => void setPref('theme', v)}
-            options={[{ value: 'system', label: '跟随系统', icon: 'monitor' }, { value: 'light', label: '浅色', icon: 'sun' }, { value: 'dark', label: '深色', icon: 'moon' }]} />
-        </div>
-        <div class="row row-pad">
-          <Segmented label="字号" value={textSize.value} onChange={setTextSize} options={TEXT_SIZES.map(s => ({ value: s.id, label: s.label }))} />
-        </div>
       </ListGroup>
       <ListGroup header="数据与备份" footer={legacyNote(st) ? <span class="sub" id="more-legacy">{legacyNote(st)}</span> : undefined}>
         <ListRow icon="share" title="导出课表修改" onClick={exportOverlay} />
@@ -526,4 +545,4 @@ function PrivacyPage(_: PageProps) {
 }
 
 export default MorePage;
-export const routes = { about: AboutPage, privacy: PrivacyPage, network: NetworkPage, widgets: WidgetsPage };
+export const routes = { about: AboutPage, privacy: PrivacyPage, network: NetworkPage, widgets: WidgetsPage, account: AccountPage };
