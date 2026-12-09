@@ -21,19 +21,22 @@ export function ListGroup({ header, footer, children, class: cls }: { header?: C
 export interface ListRowProps {
   icon?: IconName; title: ComponentChildren; subtitle?: ComponentChildren; value?: ComponentChildren; trailing?: ComponentChildren;
   chevron?: boolean; onClick?: () => void; danger?: boolean; disabled?: boolean; id?: string;
+  /** 单选列表行：给了就是 role=radio，选中时右侧打勾（iOS 设置式单选） */
+  checked?: boolean;
 }
 /** 列表行：有 onClick 时是按钮（整行可点）；trailing 可放开关、徽标等。 */
-export function ListRow({ icon, title, subtitle, value, trailing, chevron, onClick, danger, disabled, id }: ListRowProps) {
+export function ListRow({ icon, title, subtitle, value, trailing, chevron, onClick, danger, disabled, id, checked }: ListRowProps) {
   const body = (
     <>
       {icon && <span class="row-icon"><Icon name={icon} /></span>}
       <span class="row-text"><span class="row-title">{title}</span>{subtitle && <span class="row-sub t-footnote">{subtitle}</span>}</span>
       {value != null && <span class="row-value t-callout">{value}</span>}
       {trailing}
+      {checked && <Icon name="check" class="row-tick" />}
       {chevron && <Icon name="chevron-right" size="sm" class="row-chev" />}
     </>
   );
   return onClick
-    ? <button type="button" id={id} class={'row row-btn' + (danger ? ' row-danger' : '')} onClick={onClick} disabled={disabled}>{body}</button>
+    ? <button type="button" id={id} class={'row row-btn' + (danger ? ' row-danger' : '')} onClick={onClick} disabled={disabled} {...(checked !== undefined ? { role: 'radio', 'aria-checked': checked } : {})}>{body}</button>
     : <div id={id} class="row">{body}</div>;
 }

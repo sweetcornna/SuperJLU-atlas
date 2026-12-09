@@ -20,10 +20,14 @@ export function dispatch(a: NavAction) {
 }
 export const goTab = (tab: TabId) => dispatch({ type: 'tab', tab });
 export const push = (route: Route, tab?: TabId) => dispatch(tab ? { type: 'push', route, tab } : { type: 'push', route });
-export const pop = () => dispatch({ type: 'pop' });
+/** 用户主动返回（返回按钮、系统返回键）才播出栈动画；切账号、深链等清栈直接换页。由 Shell 的 TabView 读取后清掉。 */
+export const navHint = { userPop: false };
+const hint = () => { navHint.userPop = true; setTimeout(() => { navHint.userPop = false; }, 0); };
+export const pop = () => { hint(); dispatch({ type: 'pop' }); };
 export function back(): boolean {
   const n = navBack(nav.value);
   if (!n) return false;
+  hint();
   nav.value = n;
   return true;
 }
