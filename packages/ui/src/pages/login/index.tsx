@@ -248,7 +248,7 @@ function LoginForm({ opts, close, onRoute }: { opts: LoginOptions; close(v?: 'su
       {/* 连接方式是高级选项：放在输入之后（默认按“更多”里的设置） */}
       <div class="login-route">
         <span class="field-label t-footnote" id="login-route-l">连接方式</span>
-        <Segmented size="sm" label="连接方式" value={route} onChange={switchRoute}
+        <Segmented label="连接方式" value={route} onChange={switchRoute}
           options={[{ value: 'direct', label: '校园网直连' }, { value: 'webvpn', label: '校外 WebVPN' }]} />
         {route === 'webvpn' && <p class="note login-mode-hint">校外、流量或热点时经学校 WebVPN 访问。</p>}
       </div>
