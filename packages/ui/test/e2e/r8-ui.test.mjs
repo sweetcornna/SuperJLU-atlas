@@ -22,7 +22,7 @@ async function clean(diag, ctx) {
 test('UI8-1 课表：提交新修改时替换旧提示与撤销按钮，撤销只还原最新的修改', async () => {
   const { page, ctx, diag } = await open(browser, srv.url, { platform: 'macos' });
   await page.locator('.course', { hasText: '数据结构' }).first().click();
-  await page.getByRole('button', { name: '修改', exact: true }).click();
+  await page.getByRole('button', { name: '编辑', exact: true }).click();
   await page.getByText('只改第 8 周', { exact: true }).click();
   await page.getByLabel('地点').fill('新甲室');
   await page.getByRole('button', { name: '保存', exact: true }).click();
@@ -167,22 +167,24 @@ test('UI8-5 成绩：换一份没有所选学期的成绩单后，学期标签�
   await page.locator('.side-item[data-tab="grades"]').click();
   await page.waitForSelector('.gr-sum');
   await importCsv('课程名称,成绩,学分,学期\n计算机图形学,95,2,2026-2027-1\n人工智能,80,3,2026-2027-2\n');
-  const termChip = page.locator('.gr-chip', { hasText: '学期' });
-  await termChip.click();
-  await page.getByRole('menuitemradio', { name: '2026–2027 第一学期' }).click();
-  assert.equal(await termChip.locator('.gr-chip-v').innerText(), '26–27 第一学期');
+  // 学期在「计算范围」面板里选（方案 · 学期 · 来源合成一个按钮）
+  const scope = page.locator('.gr-scope');
+  await scope.click();
+  await page.getByRole('radio', { name: '2026–2027 第一学期' }).click();
+  await page.keyboard.press('Escape');
+  assert.match(await scope.innerText(), /· 26–27 第一学期 ·/);
   await importCsv('课程名称,成绩,学分,学期\n高等数学,90,3,2025-2026-1\n线性代数,75,2,2025-2026-2\n');
   await page.waitForFunction(() => document.querySelectorAll('.gr-row').length === 2);
-  assert.equal(await termChip.locator('.gr-chip-v').innerText(), '全部', '学期标签回到全部');
+  assert.match(await scope.innerText(), /· 全部学期 ·/, '学期回到全部');
   assert.equal(await page.locator('.gr-stat', { hasText: '加权平均分' }).locator('dd').innerText(), '84.00');
-  await page.locator('.gr-chip', { hasText: '规则' }).click();
+  await page.locator('.gr-rule-foot').click();
   const cmp = page.locator('.gr-compare');
   await cmp.waitFor();
   assert.match(await cmp.locator('p').first().innerText(), /全部学期/, '规则对比按全部学期');
   assert.notEqual(await cmp.locator('tr[aria-current="true"] td').first().innerText(), '—', '当前规则的绩点不是 —');
   await page.keyboard.press('Escape');
-  await page.locator('.gr-chip', { hasText: '学期' }).click();
-  assert.equal(await page.getByRole('menuitemradio', { name: '全部学期' }).getAttribute('aria-checked'), 'true', '菜单里勾的也是全部学期');
+  await scope.click();
+  assert.equal(await page.getByRole('radio', { name: '全部学期' }).getAttribute('aria-checked'), 'true', '面板里勾的也是全部学期');
   await page.keyboard.press('Escape');
   await clean(diag, ctx);
 });
