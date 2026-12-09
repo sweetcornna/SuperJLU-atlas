@@ -1,7 +1,21 @@
 .login{display:flex;flex-direction:column;gap:var(--sp-4)}
 .login-form{display:flex;flex-direction:column;gap:var(--sp-3)}
-.login-mode-hint{margin-top:calc(-1 * var(--sp-1))}
-.login .seg{width:100%}
+.login-route{display:flex;flex-direction:column;gap:var(--sp-1-5)}
+.login-route .seg{width:100%}
+.login-fields{display:flex;flex-direction:column;gap:var(--sp-3)}
+/* iOS：账号 / 密码是一组输入行（标签在行内左侧，行间细线），与系统设置的表单一致 */
+html[data-platform=ios] .login-fields{gap:0;background:var(--bg-sunken);border-radius:var(--r-lg);overflow:hidden}
+html[data-platform=ios] .login-fields .field{display:grid;grid-template-columns:4.5em minmax(0,1fr);align-items:center;column-gap:var(--sp-2);padding:0 var(--sp-4);position:relative}
+html[data-platform=ios] .login-fields .field-label{font-size:var(--fs-body);color:var(--ink);font-weight:400}
+html[data-platform=ios] .login-fields .field-input{min-height:max(calc(var(--hit) + 8px),var(--l-row-min-height));padding:0;border:0;border-radius:0;background:transparent;box-shadow:none}
+html[data-platform=ios] .login-fields .field-msg{grid-column:2;padding-bottom:var(--sp-2)}
+html[data-platform=ios] .login-fields .field-error .field-label{color:var(--bad)}
+html[data-platform=ios] .login-fields>*+*::before{content:"";position:absolute;top:0;right:0;left:var(--sp-4);border-top:1px solid var(--line)}
+html[data-platform=ios] .login-fields .login-pw{position:relative}
+html[data-platform=ios] .login-fields .login-pw .ibtn{top:calc(max(calc(var(--hit) + 8px),var(--l-row-min-height)) / 2);bottom:auto;right:var(--sp-2);transform:translateY(-50%)}
+html[data-platform=ios] .login-fields .field:focus-within{box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--focus) 70%,transparent);border-radius:var(--r-lg)}
+html[data-platform=ios] .login-fields .login-pw .field-input{padding-right:calc(var(--hit) + var(--sp-1))}
+html[data-big-text][data-platform=ios] .login-fields .field{grid-template-columns:1fr;padding-top:var(--sp-2)}
 .login-accounts{display:flex;flex-direction:column;gap:var(--sp-1-5)}
 .login-pw{position:relative}
 .login-pw .field-input{padding-right:calc(var(--hit) + var(--sp-1))}
