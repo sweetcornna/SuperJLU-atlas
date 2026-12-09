@@ -132,6 +132,12 @@ test('ui-B3 / ui-B10：收藏楼宇写入 prefs.roomFavorites、刷新后仍在�
   });
   await page.reload();
   await rooms(page);
+  // 记住了校区：进入页面按上次的条件自动查一次；手机上查到结果后条件收成摘要按钮，摘要写的是这份结果的条件
+  await page.waitForSelector('.rooms-results .row');
+  const scopeBtn = page.locator('.rooms-scope');
+  assert.match(await scopeBtn.innerText(), /前卫南区 · 全部楼宇 · 50 座以上/);
+  assert.equal(await scopeBtn.getAttribute('aria-expanded'), 'false');
+  await scopeBtn.click();
   assert.equal(await page.getByRole('radio', { name: '前卫南区' }).getAttribute('aria-checked'), 'true', 'ui-B10：校区记得');
   assert.equal(await page.getByRole('radio', { name: '50 座以上', exact: true }).getAttribute('aria-checked'), 'true');
   assert.deepEqual((await chips()).slice(1, 3), ['逸夫楼', '经信楼']);

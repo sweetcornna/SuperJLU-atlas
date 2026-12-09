@@ -33,6 +33,8 @@ const queryErr = signal<Friendly | null>(null);
 const sortBy = signal<RoomSort>('building');
 /** 手机：查询条件收成一行摘要；null = 自动（还没有结果时展开，查到结果后收起） */
 const formOpen = signal<boolean | null>(null);
+/** 进入页面时按上次查询记住的校区自动查一次（每次启动只一次）；第一次用、没有记住的校区时等用户自己点查询 */
+let autoQueried = false, savedCampus = '';
 /** 用户是否手动改过节次（UI4-P2-2）：没改过时，节次随当前时刻滚动到「下一节」；改过就不再覆盖。 */
 let periodsTouched = false;
 /** 最近查到的教室（id → Room），给全天视图取名称（RoomDay 只有 roomId）。 */
@@ -63,6 +65,7 @@ async function initForm() {
   let saved: Partial<Form> = {};
   try { const v = await ctx.host.prefs.get(PREF_KEY); if (v && typeof v === 'object') saved = v as Partial<Form>; } catch { /* 读不到就用默认 */ }
   if (form.value) return;
+  if (typeof saved.campusId === 'string') savedCampus = saved.campusId;
   form.value = {
     date: day,
     periods: defaultPeriods(state.value.periods, shMinutes(clock.value), true),
@@ -249,6 +252,8 @@ function FormSkeleton() {
 }
 
 // ---------- 结果 ----------
+/** 一次查询的完整条件（结果标题下、手机收起后的摘要按钮共用：摘要说的是眼前这份结果的条件，不是还没查的表单）。 */
+const scopeOf = (f: Form, m: RoomMeta, day: string) => [dateText(f.date, day), periodsText(f.periods), m.campuses.find(c => c.id === f.campusId)?.name ?? '', f.buildingIds.length ? f.buildingIds.length + ' 栋楼' : '全部楼宇', f.minSeats ? f.minSeats + ' 座以上' : ''].filter(Boolean).join(' · ');
 function Results() {
   const r = result.value, err = queryErr.value, m = meta.value;
   const favs = state.value.prefs.roomFavorites;
@@ -275,7 +280,7 @@ function Results() {
   );
   const f = r.form;
   const campus = m?.campuses.find(c => c.id === f.campusId)?.name ?? '';
-  const scope = [dateText(f.date, today.value), periodsText(f.periods), campus, f.buildingIds.length ? f.buildingIds.length + ' 栋楼' : '全部楼宇', f.minSeats ? f.minSeats + ' 座以上' : ''].filter(Boolean).join(' · ');
+  const scope = m ? scopeOf(f, m, today.value) : [dateText(f.date, today.value), periodsText(f.periods), campus].join(' · ');
   if (!r.rooms.length) return (
     <div class="rooms-results">
       <EmptyState compact icon="search" title="没有符合条件的空教室" actions={<>
@@ -340,6 +345,11 @@ function RoomsPage({ active }: PageProps) {
   }), [active]);
   const f = form.value, m = meta.value;
   const open = formOpen.value ?? !result.value;
+  useEffect(() => {
+    if (autoQueried || !active || !canQuery || !st.network.online || st.session.jwxt === 'expired' || !f || !m || !savedCampus || f.campusId !== savedCampus || result.value || queryErr.value || busy.value) return;
+    autoQueried = true;
+    void searchRooms();
+  }, [active, canQuery, !!f, !!m, f?.campusId]);
   const expired = canQuery && st.session.jwxt === 'expired';
   let body;
   if (!st.account && !st.demo) body = (
@@ -356,7 +366,7 @@ function RoomsPage({ active }: PageProps) {
     <div class="rooms-layout">
       {isMobile.value && f && m && !metaErr.value && (
         <button type="button" class="scope-btn rooms-scope" aria-expanded={open ? 'true' : 'false'} aria-controls="rooms-form-card" onClick={() => { formOpen.value = !open; }}>
-          <span>{[dateText(f.date, day), periodsText(f.periods), m.campuses.find(c => c.id === f.campusId)?.name ?? '选择校区'].join(' · ')}</span><Icon name={open ? 'chevron-up' : 'chevron-down'} size="sm" />
+          <span>{!open && result.value ? scopeOf(result.value.form, m, day) : [dateText(f.date, day), periodsText(f.periods), m.campuses.find(c => c.id === f.campusId)?.name ?? '选择校区'].join(' · ')}</span><Icon name={open ? 'chevron-up' : 'chevron-down'} size="sm" />
         </button>
       )}
       {(open || !isMobile.value || !f || !m || metaErr.value) && <Card id="rooms-form-card">{metaErr.value ? (
