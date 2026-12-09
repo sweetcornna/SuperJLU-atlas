@@ -141,7 +141,11 @@ for (let run = 1; run <= 5; run++) {
     if (account) {
       assert.equal(account, 'simstu');
       await page('more');
-      await click(button('退出登录', selected('more')));
+      // 退出登录在“账号”子页里：先点更多页顶部的账号行
+      await click(`${selected('more')}?.querySelector('.account-card .account-row')`);
+      const accountPage = "document.querySelector('section.tabview[data-tab=\"more\"] .stack-page.pushed:not([hidden]):not([inert])')";
+      await wait(accountPage);
+      await click(button('退出登录', accountPage));
       await click(button('退出登录', "document.querySelector('[role=dialog]')"));
       await wait(`!${state}.account && !document.querySelector('[role=dialog]')`);
     }

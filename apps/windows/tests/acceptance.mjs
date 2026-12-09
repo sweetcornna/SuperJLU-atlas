@@ -20,8 +20,8 @@ const exec = promisify(execFile);
 const origin = 'https://app.superjlu.invalid/';
 const tabs = ['schedule', 'grades', 'exams', 'academic', 'rooms', 'notices', 'more'];
 const rendered = {
-  schedule: '.course', grades: '.gr-row .gr-main .gr-name', exams: '.exam-title',
-  academic: '.ac-sum-big', rooms: '.rooms-form', notices: '.nrow-title', more: '.page-title',
+  schedule: '.course', grades: '.gr-row .gr-main .gr-name', exams: '.exam-next .ex-name, .exam-title',
+  academic: '.ac-sum .ac-num', rooms: '.rooms-form', notices: '.nrow-title', more: '.page-title',
 };
 const rows = [];
 await mkdir(shots, { recursive: true });
