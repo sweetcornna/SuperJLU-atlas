@@ -21,11 +21,11 @@ async function saveIcs(list: Exam[], name: string) {
   } catch (e) { toast(errorText(e), { kind: 'error' }); }
 }
 
-function ExamRow({ v, canSave }: { v: ExamView; canSave: boolean }) {
+function ExamRow({ v, canSave, hero }: { v: ExamView; canSave: boolean; hero?: boolean }) {
   const e = v.exam, word = !/^\d+$/.test(v.big);
   const where = [e.place && e.place !== '待定' ? e.place : '地点待定', e.seat ? '座位 ' + e.seat : ''].filter(Boolean).join(' · ');
   return (
-    <li class="exam" data-phase={v.phase} data-soon={v.soon && v.phase === 'upcoming' ? '' : undefined} data-today={v.today ? '' : undefined}>
+    <li class="exam" data-phase={v.phase} data-hero={hero ? '' : undefined} data-soon={v.soon && v.phase === 'upcoming' ? '' : undefined} data-today={v.today ? '' : undefined}>
       <div class="exam-cd" aria-hidden="true"><span class={'exam-big num' + (word ? ' word' : '')}>{v.big}</span><span class="exam-unit">{v.unit}</span></div>
       <div class="exam-main">
         <span class="vh">{v.aria}。</span>
@@ -90,7 +90,7 @@ function Body() {
         </Card>
       ) : (
         <>
-          {pending.length > 0 && <section aria-labelledby="ex-up"><h2 id="ex-up" class="exam-sec t-footnote">即将开考</h2><ul class="exam-list">{pending.map(v => <ExamRow key={v.exam.id} v={v} canSave={canSave} />)}</ul></section>}
+          {pending.length > 0 && <section aria-labelledby="ex-up"><h2 id="ex-up" class="exam-sec t-footnote">即将开考</h2><ul class="exam-list">{pending.map((v, i) => <ExamRow key={v.exam.id} v={v} canSave={canSave} hero={i === 0} />)}</ul></section>}
           {tbd.length > 0 && <section aria-labelledby="ex-tbd"><h2 id="ex-tbd" class="exam-sec t-footnote">时间待定</h2><ul class="exam-list">{tbd.map(v => <ExamRow key={v.exam.id} v={v} canSave={false} />)}</ul></section>}
           {done.length > 0 && (
             <details class="exam-done" open={!pending.length && !tbd.length}>

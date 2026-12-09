@@ -2,7 +2,7 @@
 // 构建：esbuild（ESM + 代码分割）→ dist/index.html + main.js/main.css + chunks/*；输出 brotli 体积报告并按预算校验。
 // 用法：node scripts/build.mjs [--quiet] [--core=fake|real] [--dev] [--no-budget]
 //   --core=fake（默认）：#core 指向 src/fake（FakeApp，内存实现）；--core=real：指向 packages/core/src/index.ts（createSuperJLU(host)）。
-import { build, context } from 'esbuild';
+import { build, context, transformSync } from 'esbuild';
 import { brotliCompressSync, constants } from 'node:zlib';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
@@ -101,6 +101,18 @@ const corePlugin = kind => ({
   setup(b) { b.onResolve({ filter: /^#core$/ }, () => ({ path: coreEntry(kind) })); },
 });
 
+/** 以 `with { type: 'text' }` 注入的按页 CSS 在非 dev 构建期顺手压缩，去掉注释和多余空白。 */
+const textCssPlugin = dev => ({
+  name: 'sj-text-css',
+  setup(b) {
+    if (dev) return;
+    b.onLoad({ filter: /\.css$/ }, args => {
+      if (args.with?.type !== 'text') return undefined;
+      return { contents: transformSync(readFileSync(args.path, 'utf8'), { loader: 'css', minify: true }).code, loader: 'text' };
+    });
+  },
+});
+
 /**
  * mock：是否保留 main.tsx 里只给浏览器 mock 宿主用的 ?seed/now/latency 与 hash 同步分支（__SJ_MOCK__）。
  * 默认 false——平台脚本（scripts/build-*）直接调 options() 得到的发布构建会剔除这段；packages/ui 自己的 CLI 构建传 true。
@@ -117,7 +129,7 @@ export function options({ dev = false, core = 'fake', mock = false } = {}) {
     legalComments: 'none', charset: 'utf8', metafile: true, logLevel: 'silent',
     define: { __SJ_DEV__: String(dev), __SJ_MOCK__: String(mock), __SJ_VERSION__: JSON.stringify(pkg.version), __SJ_PAGE_CSS__: JSON.stringify(pages) },
     external: [...WEBVIEW_EXTERNAL],
-    plugins: [corePlugin(core), entitiesPlugin()],
+    plugins: [corePlugin(core), entitiesPlugin(), textCssPlugin(dev)],
   };
 }
 

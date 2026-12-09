@@ -84,6 +84,8 @@ public enum SJColor {
     public static let nowLine = SJDynamic(light: SJRGBA(0xB4532F), dark: SJRGBA(0xE3936F))
     public static let skeleton = SJDynamic(light: SJRGBA(0xE9E5DC), dark: SJRGBA(0x34332F))
     public static let skeletonHi = SJDynamic(light: SJRGBA(0xF4F1EB), dark: SJRGBA(0x3D3B37))
+    public static let glass = SJDynamic(light: SJRGBA(0xFBFAF7, alpha: 0.863), dark: SJRGBA(0x2D2C29, alpha: 0.863))
+    public static let glassBorder = SJDynamic(light: SJRGBA(0x1F1D1A, alpha: 0.078), dark: SJRGBA(0xFFFFFF, alpha: 0.102))
     /// 课程色板（键 c0…c11 与 WidgetSnapshot.sessions[].color 对应）。
     public static let course: [SJCourseColor] = [
         SJCourseColor(bg: SJDynamic(light: SJRGBA(0xE0ECFD), dark: SJRGBA(0x2B394C)), ink: SJDynamic(light: SJRGBA(0x284972), dark: SJRGBA(0xC8E0FF)), bar: SJDynamic(light: SJRGBA(0x4E82C3), dark: SJRGBA(0x77A7E5))),
@@ -108,9 +110,9 @@ public enum SJColor {
 
 public enum SJType {
     public enum Mobile {
-        public static let largeTitle = SJTypeStyle(size: 30, lineHeight: 36, weight: 500, serif: true)
-        public static let title1 = SJTypeStyle(size: 24, lineHeight: 30, weight: 500, serif: true)
-        public static let title2 = SJTypeStyle(size: 20, lineHeight: 26, weight: 500, serif: true)
+        public static let largeTitle = SJTypeStyle(size: 34, lineHeight: 40, weight: 600, serif: true)
+        public static let title1 = SJTypeStyle(size: 26, lineHeight: 32, weight: 600, serif: true)
+        public static let title2 = SJTypeStyle(size: 21, lineHeight: 27, weight: 600, serif: true)
         public static let title3 = SJTypeStyle(size: 17, lineHeight: 22, weight: 600, serif: false)
         public static let body = SJTypeStyle(size: 15, lineHeight: 22, weight: 400, serif: false)
         public static let callout = SJTypeStyle(size: 14, lineHeight: 20, weight: 400, serif: false)
@@ -119,9 +121,9 @@ public enum SJType {
         public static let caption = SJTypeStyle(size: 11, lineHeight: 14, weight: 500, serif: false)
     }
     public enum Desktop {
-        public static let largeTitle = SJTypeStyle(size: 26, lineHeight: 32, weight: 500, serif: true)
-        public static let title1 = SJTypeStyle(size: 22, lineHeight: 28, weight: 500, serif: true)
-        public static let title2 = SJTypeStyle(size: 18, lineHeight: 24, weight: 500, serif: true)
+        public static let largeTitle = SJTypeStyle(size: 30, lineHeight: 36, weight: 600, serif: true)
+        public static let title1 = SJTypeStyle(size: 26, lineHeight: 32, weight: 600, serif: true)
+        public static let title2 = SJTypeStyle(size: 20, lineHeight: 26, weight: 600, serif: true)
         public static let title3 = SJTypeStyle(size: 15, lineHeight: 20, weight: 600, serif: false)
         public static let body = SJTypeStyle(size: 14, lineHeight: 20, weight: 400, serif: false)
         public static let callout = SJTypeStyle(size: 13, lineHeight: 18, weight: 400, serif: false)
@@ -151,18 +153,18 @@ public enum SJSpace {
 }
 
 public enum SJRadius {
-    public static let xs: Double = 4
-    public static let sm: Double = 6
-    public static let md: Double = 8
-    public static let field: Double = 10
-    public static let lg: Double = 12
-    public static let xl: Double = 16
-    public static let sheet: Double = 22
+    public static let xs: Double = 6
+    public static let sm: Double = 10
+    public static let md: Double = 12
+    public static let field: Double = 14
+    public static let lg: Double = 18
+    public static let xl: Double = 20
+    public static let sheet: Double = 28
     public static let pill: Double = 999
 }
 
 public enum SJLayout {
-    public static let tabBarIos: Double = 49
+    public static let tabBarIos: Double = 58
     public static let tabBarAndroid: Double = 64
     public static let sidebar: Double = 240
     public static let sidebarCompact: Double = 72

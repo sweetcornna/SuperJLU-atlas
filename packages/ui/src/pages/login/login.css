@@ -15,7 +15,7 @@ html[data-form=desktop] .login-pw .ibtn{bottom:1px;width:32px;height:32px}
 html[data-form=desktop] .login-code .field-input{font-size:1.25rem;min-height:44px}
 .login-captcha{display:flex;flex-direction:column;gap:var(--sp-3)}
 .login-captcha-img{display:flex;align-items:center;gap:var(--sp-3);flex-wrap:wrap}
-.login-captcha-img img,.login-captcha-img .skeleton{display:block;width:132px;height:50px;border-radius:var(--r-sm);border:var(--bw-hairline) solid var(--line-strong);background:#fff;object-fit:contain}
+.login-captcha-img img,.login-captcha-img .skeleton{display:block;width:132px;height:50px;border-radius:var(--r-sm);border:1px solid var(--line-strong);background:#fff;object-fit:contain}
 #login-captcha{font:500 1.375rem/1 var(--font-mono);letter-spacing:.4em;text-align:center}
 #login-captcha::placeholder{font:400 var(--fs-body)/1 var(--font-sans);letter-spacing:normal}
 .login-resend{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-2);flex-wrap:wrap}

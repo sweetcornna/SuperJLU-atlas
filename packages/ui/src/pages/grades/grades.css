@@ -1,12 +1,13 @@
 /* 成绩页（按页懒加载：dist/pages/grades.css） */
 .grades .banner+.card,.grades .banner+.gr-sum{margin-top:var(--sp-3)}
 .gr-syncing{display:flex;align-items:center;gap:var(--sp-2);margin:0 var(--sp-1) var(--sp-2)}
-/* 汇总卡 */
-.gr-sum{display:flex;flex-direction:column;gap:var(--sp-4)}
-.gr-sum.previewing{box-shadow:inset 0 0 0 2px var(--accent-fill)}
-.gr-chips{display:flex;flex-wrap:wrap;gap:var(--sp-2-5)}
-.gr-chip{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:0 var(--sp-2) 0 var(--sp-3);border-radius:var(--r-pill);background:var(--bg-sunken);color:var(--ink);font-size:var(--fs-footnote);max-width:100%}
-.gr-chip:hover:not(:disabled){background:var(--hover)}
+/* 汇总卡（Hero 主视觉） */
+.gr-sum{display:flex;flex-direction:column;gap:var(--sp-4);background:var(--hero),var(--surface)}
+.gr-sum.previewing{box-shadow:inset 0 0 0 2px var(--accent-fill),var(--sh-card)}
+.gr-chips{display:flex;flex-wrap:wrap;gap:var(--sp-2)}
+.gr-chip{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:0 var(--sp-2-5) 0 var(--sp-3);border-radius:var(--r-pill);background:var(--surface-raised);box-shadow:inset 0 0 0 1px var(--glass-border);color:var(--ink);font-size:var(--fs-footnote);max-width:100%;transition:background-color var(--dur-fast),transform var(--dur-instant)}
+.gr-chip:hover:not(:disabled){background:var(--bg-sunken)}
+.gr-chip:active:not(:disabled){transform:scale(var(--ps))}
 .gr-chip:disabled{cursor:default}
 .gr-chip:disabled .icon{display:none}
 .gr-chip-v{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
@@ -15,16 +16,18 @@
 html[data-big-text] .gr-chip{flex-wrap:wrap;padding-block:var(--sp-1);border-radius:var(--r-lg)}
 html[data-big-text] .gr-chip-v{white-space:normal}
 .gr-preview-note{display:flex;align-items:center;gap:6px;color:var(--accent)}
-.gr-stats{display:grid;grid-template-columns:1.4fr repeat(3,1fr);gap:var(--sp-2-5);margin:0}
-.gr-stat{display:flex;flex-direction:column;gap:2px;padding:var(--sp-3) var(--sp-3-5);border-radius:var(--r-md);background:var(--bg-sunken);min-width:0}
-.gr-stat dd{margin:0;font:500 1.25rem/1.2 var(--font-serif);color:var(--ink);white-space:nowrap}
-.gr-stat.big dd{font-size:1.875rem;line-height:1.1}
-.gr-stat-sub{font-family:var(--font-sans)}
+.gr-stats{display:grid;grid-template-columns:1.5fr repeat(3,1fr);gap:var(--sp-2-5);margin:0}
+.gr-stat{display:flex;flex-direction:column;gap:4px;padding:var(--sp-3-5);border-radius:var(--r-field);background:var(--bg-sunken);border:1px solid var(--glass-border);min-width:0}
+.gr-stat dd{margin:0;font:600 1.375rem/1.15 var(--font-serif);letter-spacing:-.02em;color:var(--ink);white-space:nowrap}
+.gr-stat.big{background:var(--accent-soft);border-color:var(--accent-ring)}
+.gr-stat.big dd{font-size:2.5rem;line-height:1.05;letter-spacing:-.03em}
+.gr-stat-sub{font-family:var(--font-sans);font-weight:400}
 html[data-form=desktop] .gr-stats{gap:var(--sp-3)}
-html[data-form=desktop] .gr-stat{padding:var(--sp-3-5) var(--sp-4);gap:var(--sp-1)}
+html[data-form=desktop] .gr-stat{padding:var(--sp-4) var(--sp-4-5);gap:var(--sp-1)}
 html[data-form=mobile] .gr-stats{grid-template-columns:repeat(3,1fr)}
 html[data-form=mobile] .gr-stat.big{grid-column:1/-1}
 html[data-big-text] .gr-stats{grid-template-columns:repeat(auto-fit,minmax(min(100%,6.5em),1fr))}
+html[data-big-text] .gr-stat.big dd{font-size:2rem}
 .gr-notes{display:flex;flex-direction:column;gap:var(--sp-1);color:var(--ink2)}
 .gr-notes:empty{display:none}
 .gr-notes p{display:flex;align-items:flex-start;gap:6px;margin:0}
@@ -37,9 +40,9 @@ html[data-big-text] .gr-stats{grid-template-columns:repeat(auto-fit,minmax(min(1
 .gr-tools{margin:var(--sp-5) 0 var(--sp-3)}
 .gr-list{display:flex;flex-direction:column;gap:var(--sp-5)}
 .gr-term{content-visibility:auto;contain-intrinsic-size:auto 560px}
-.gr-term-h{display:flex;align-items:baseline;justify-content:space-between;gap:var(--sp-2);margin:0 0 var(--sp-2-5);padding:0 var(--sp-1);color:var(--ink2);font-weight:600}
-.gr-rows.card{overflow:hidden;padding:0}
-.gr-row+.gr-row{border-top:var(--bw-hairline) solid var(--line)}
+.gr-term-h{display:flex;align-items:baseline;justify-content:space-between;gap:var(--sp-2);margin:0 0 var(--sp-2-5);padding:0 var(--sp-1);color:var(--ink3);font-weight:600;letter-spacing:.03em}
+.gr-rows.card{border-radius:var(--r-lg);overflow:hidden;padding:0;animation:none}
+.gr-row+.gr-row{border-top:1px solid var(--line)}
 .gr-row-in{display:flex;align-items:center;gap:var(--sp-3);min-height:calc(var(--hit) + 16px);padding:var(--sp-3) var(--sp-4)}
 label.gr-row-in{cursor:pointer}
 label.gr-row-in:hover{background:var(--hover)}
@@ -48,7 +51,7 @@ label.gr-row-in:hover{background:var(--hover)}
 .gr-title{font-weight:600;min-width:0;overflow-wrap:anywhere}
 .gr-meta{color:var(--ink3)}
 .gr-score{display:flex;flex-direction:column;align-items:flex-end;gap:1px;flex:none;text-align:right}
-.gr-val{font:500 1.1875rem/1.2 var(--font-serif);color:var(--ink)}
+.gr-val{font:600 1.25rem/1.2 var(--font-serif);letter-spacing:-.01em;color:var(--ink)}
 .gr-val.bad{color:var(--bad);font-weight:600}
 .gr-pt{color:var(--ink3)}
 .gr-est{margin-left:4px;padding:0 4px;border-radius:4px;background:var(--warn-soft);color:var(--ink);text-decoration:none;font-size:.6875rem}
@@ -58,12 +61,12 @@ label.gr-row-in:hover{background:var(--hover)}
 .gr-check:disabled{cursor:not-allowed}
 .gr-more{text-align:center}
 /* 编辑方案工具条（贴底） */
-.gr-editbar{position:sticky;bottom:var(--sp-3);z-index:2;display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-2) var(--sp-3);margin-top:var(--sp-4);padding:var(--sp-2) var(--sp-3);border-radius:var(--r-lg);background:var(--surface-raised);box-shadow:var(--sh-md),inset 0 0 0 1px var(--line)}
+.gr-editbar{position:sticky;bottom:var(--sp-3);z-index:2;display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-2) var(--sp-3);margin-top:var(--sp-4);padding:var(--sp-2-5) var(--sp-3-5);border-radius:var(--r-xl);background:var(--surface-raised);box-shadow:var(--sh-md),inset 0 0 0 1px var(--glass-border)}
 .gr-editbar-n{flex:1 1 100%;color:var(--ink2)}
 .gr-editbar-bulk{display:flex;flex-wrap:wrap;gap:var(--sp-1);flex:1}
 .gr-editbar-main{display:flex;gap:var(--sp-2);margin-left:auto}
-/* 手机底栏是 fixed 覆盖在滚动区上的：贴底条要停在底栏上方 */
-.nav-tabs .gr-editbar{bottom:calc(var(--tabbar-h) + var(--safe-bottom) + var(--sp-2))}
+/* 手机底栏是悬浮胶囊：贴底条要停在底栏上方 */
+.nav-tabs .gr-editbar{bottom:calc(var(--tabbar-h) + var(--safe-bottom) + var(--sp-5))}
 html[data-form=mobile] .gr-editbar-bulk{flex-basis:100%;flex-wrap:nowrap}
 /* 规则面板 */
 .gr-rule-sheet{display:flex;flex-direction:column;gap:var(--sp-5)}
@@ -85,9 +88,9 @@ html[data-form=mobile] .gr-editbar-bulk{flex-basis:100%;flex-wrap:nowrap}
 .gr-cohort .field{flex:1 1 220px}
 .gr-cohort-act{display:flex;gap:var(--sp-1);padding-top:22px}
 .gr-compare{display:flex;flex-direction:column;gap:var(--sp-2)}
-.gr-table-wrap{overflow-x:auto;border-radius:var(--r-md);border:var(--bw-hairline) solid var(--line)}
+.gr-table-wrap{overflow-x:auto;border-radius:var(--r-md);border:1px solid var(--line)}
 .gr-table{width:100%;border-collapse:collapse;font-size:var(--fs-footnote)}
-.gr-table th,.gr-table td{padding:var(--sp-2) var(--sp-3);text-align:right;white-space:nowrap;border-bottom:var(--bw-hairline) solid var(--line)}
+.gr-table th,.gr-table td{padding:var(--sp-2) var(--sp-3);text-align:right;white-space:nowrap;border-bottom:1px solid var(--line)}
 .gr-table tr:last-child>*{border-bottom:0}
 .gr-table th:first-child{text-align:left;font-weight:600}
 .gr-table thead th{color:var(--ink2);font-weight:600;background:var(--bg-sunken)}
@@ -95,7 +98,7 @@ html[data-form=mobile] .gr-editbar-bulk{flex-basis:100%;flex-wrap:nowrap}
 .gr-table td[colspan]{text-align:left}
 .gr-diff-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--sp-2);margin-top:var(--sp-2)}
 .gr-diffs{display:flex;flex-direction:column}
-.gr-diff{display:flex;align-items:baseline;justify-content:space-between;gap:var(--sp-3);padding:var(--sp-1) 0;border-bottom:var(--bw-hairline) dashed var(--line)}
+.gr-diff{display:flex;align-items:baseline;justify-content:space-between;gap:var(--sp-3);padding:var(--sp-1) 0;border-bottom:1px dashed var(--line)}
 .gr-diff-name{min-width:0}
 /* 导入 */
 .gr-import{display:flex;flex-direction:column;gap:var(--sp-3)}
@@ -116,4 +119,4 @@ html[data-form=mobile] .gr-editbar-bulk{flex-basis:100%;flex-wrap:nowrap}
 /* 未计入 */
 .gr-excluded{display:flex;flex-direction:column;gap:var(--sp-4)}
 .gr-excluded h3{margin-bottom:var(--sp-1)}
-.gr-ex-row{display:flex;justify-content:space-between;gap:var(--sp-3);padding:6px 0;border-bottom:var(--bw-hairline) solid var(--line)}
+.gr-ex-row{display:flex;justify-content:space-between;gap:var(--sp-3);padding:6px 0;border-bottom:1px solid var(--line)}

@@ -34,6 +34,8 @@
     <color name="sj_now_line">#B4532F</color>
     <color name="sj_skeleton">#E9E5DC</color>
     <color name="sj_skeleton_hi">#F4F1EB</color>
+    <color name="sj_glass">#DCFBFAF7</color>
+    <color name="sj_glass_border">#141F1D1A</color>
     <color name="sj_c0">#E0ECFD</color>
     <color name="sj_c0_ink">#284972</color>
     <color name="sj_c0_bar">#4E82C3</color>

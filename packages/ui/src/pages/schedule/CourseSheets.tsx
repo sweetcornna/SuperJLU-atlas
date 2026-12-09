@@ -6,6 +6,12 @@ import { toast, errorText } from '../../app/toast.ts';
 import { openSheet, confirmDialog, Button, Badge, Icon, TextField, Segmented } from '../../components/index.ts';
 import { weekdayLabel, weekdayOf, WEEKDAY_CN, monthDay, hm } from '../../app/time.ts';
 import { courseKey, periodsText, timeRange, weeksText } from './logic.ts';
+import { adoptCss } from '../login/css.ts';
+import sharedCss from '../login/shared.css' with { type: 'text' };
+import sheetsCss from './sheets.css' with { type: 'text' };
+
+adoptCss('pages-b', sharedCss as string);
+adoptCss('course-sheets', sheetsCss as string);
 
 /**
  * UI8-1：核心只保留最近一笔撤销记录。撤销提示用同一个 key 原位替换（旧提示连同撤销按钮一起换掉）；

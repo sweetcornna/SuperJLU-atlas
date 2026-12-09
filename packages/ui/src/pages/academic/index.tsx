@@ -184,6 +184,7 @@ function Body() {
   useEffect(() => { if (recalc.value && recalc.value.owner !== owner) { pollToken++; recalc.value = null; } }, [owner]);
   const left = c ? Math.max(0, c.totalRequired - c.totalEarned) : 0;
   const inProgress = c ? c.groups.reduce((s, g) => s + g.inProgress, 0) : 0;
+  const pct = c ? ratio(c.totalEarned, c.totalRequired) : 0;
 
   const more = async (el: Element) => {
     const v = await openMenu(el, [
@@ -221,10 +222,13 @@ function Body() {
                   <p class="t-footnote ink2">已修学分 / 毕业要求</p>
                   <p class="ac-sum-big num"><span>{credit(c.totalEarned)}</span><span class="ink3"> / {credit(c.totalRequired)}</span></p>
                 </div>
-                {left === 0 && c.totalRequired > 0 ? <Badge tone="ok">已满足毕业学分</Badge> : <Badge tone="neutral">还差 {credit(left)} 学分</Badge>}
+                <div class="ac-sum-side">
+                  {left === 0 && c.totalRequired > 0 ? <Badge tone="ok">已满足毕业学分</Badge> : <Badge tone="neutral">还差 {credit(left)} 学分</Badge>}
+                  <span class="ac-ring" style={{ '--p': pct * 100 + '%' }} aria-hidden="true"><span class="num">{Math.round(pct * 100)}%</span></span>
+                </div>
               </div>
               <div class="ac-sum-prog">
-                <Progress value={ratio(c.totalEarned, c.totalRequired)} label="毕业学分完成进度" />
+                <Progress value={pct} label="毕业学分完成进度" />
                 {inProgress > 0 && <span class="t-caption ink3 num ac-inprog">在修 {credit(inProgress)} 学分</span>}
               </div>
             </Card>

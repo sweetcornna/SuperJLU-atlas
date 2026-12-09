@@ -6,9 +6,9 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%;font-size:calc(var(--te
   --safe-bottom:max(env(safe-area-inset-bottom,0px),var(--host-safe-bottom,0px));
   --safe-left:max(env(safe-area-inset-left,0px),var(--host-safe-left,0px));
   --safe-right:max(env(safe-area-inset-right,0px),var(--host-safe-right,0px));
-  --hit:var(--l-hit-target);--pad:var(--sp-4);--tabbar-h:max(var(--l-tab-bar-ios),calc(var(--icon) + .75rem + 13px))}
+  --hit:var(--l-hit-target);--pad:var(--sp-4);--tabbar-h:max(var(--l-tab-bar-ios),calc(var(--icon) + .75rem + 18px));--blur:saturate(1.7) blur(20px);--hero:radial-gradient(circle at 0% 0%,color-mix(in srgb,var(--accent-soft) 72%,transparent),transparent 64%);--accent-ring:color-mix(in srgb,var(--accent) 22%,transparent);--accent-glow:color-mix(in srgb,var(--accent-fill) 26%,transparent);--rise:sj-rise var(--dur-slow) var(--ease-decelerate) backwards;--ps:.97}
 /* 底栏高度：1× 时等于令牌值；放大字号时随标签行高增长（UI4-P2-5） */
-html[data-platform=android]{--hit:var(--l-hit-target-android);--tabbar-h:max(var(--l-tab-bar-android),calc(48px + 1rem))}
+html[data-platform=android]{--hit:var(--l-hit-target-android);--tabbar-h:max(var(--l-tab-bar-android),calc(44px + 1rem))}
 html[data-form=desktop]{--hit:32px;--pad:var(--sp-6)}
 body{margin:0;min-height:100%;background:var(--bg);color:var(--ink);font-family:var(--font-sans);font-size:var(--fs-body);line-height:var(--lh-body);
   -webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;font-feature-settings:"tnum" 0;overflow:hidden;overscroll-behavior:none;
@@ -29,9 +29,9 @@ ul,ol{list-style:none}
 .vh{position:absolute!important;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
 
 /* 字阶：.t-* 对应 tokens.type */
-.t-large-title{font:var(--fw-large-title) var(--fs-large-title)/var(--lh-large-title) var(--ff-large-title);letter-spacing:-.01em}
-.t-title1{font:var(--fw-title1) var(--fs-title1)/var(--lh-title1) var(--ff-title1);letter-spacing:-.005em}
-.t-title2{font:var(--fw-title2) var(--fs-title2)/var(--lh-title2) var(--ff-title2)}
+.t-large-title{font:var(--fw-large-title) var(--fs-large-title)/var(--lh-large-title) var(--ff-large-title);letter-spacing:-.025em}
+.t-title1{font:var(--fw-title1) var(--fs-title1)/var(--lh-title1) var(--ff-title1);letter-spacing:-.02em}
+.t-title2{font:var(--fw-title2) var(--fs-title2)/var(--lh-title2) var(--ff-title2);letter-spacing:-.015em}
 .t-title3{font:var(--fw-title3) var(--fs-title3)/var(--lh-title3) var(--ff-title3)}
 .t-body{font:var(--fw-body) var(--fs-body)/var(--lh-body) var(--ff-body)}
 .t-callout{font:var(--fw-callout) var(--fs-callout)/var(--lh-callout) var(--ff-callout)}
@@ -54,7 +54,11 @@ html[data-form=desktop] ::-webkit-scrollbar-track{background:transparent}
 #app:empty{min-height:100vh;background:var(--bg)}
 
 @keyframes sj-fade-in{from{opacity:0}to{opacity:1}}
-@keyframes sj-rise{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@keyframes sj-rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 @keyframes sj-spin{to{transform:rotate(360deg)}}
 @keyframes sj-shimmer{from{background-position:150% 0}to{background-position:-50% 0}}
 @keyframes sj-indeterminate{from{transform:translateX(-100%)}to{transform:translateX(250%)}}
+:root[data-reduce-motion]{--rise:none;--ps:1}
+:root[data-reduce-motion] :where(.skel,.live-dot){animation:none}
+:root[data-reduce-motion] .skel{background:var(--skeleton)}
+@media (prefers-reduced-motion:reduce){:root{--rise:none;--ps:1}.skel,.live-dot{animation:none}.skel{background:var(--skeleton)}}

@@ -4,7 +4,7 @@ html[data-platform=macos]{--top-inset:var(--l-title-bar)}
 .shell{position:fixed;inset:0;display:grid;grid-template-columns:1fr;min-width:0}
 .shell.nav-sidebar{grid-template-columns:var(--l-sidebar) minmax(0,1fr)}
 html:has(.sidebar.compact) .shell.nav-sidebar{grid-template-columns:var(--l-sidebar-compact) minmax(0,1fr)}
-html:has(.nav-tabs){--toast-offset:calc(var(--tabbar-h) + 12px)}
+html:has(.nav-tabs){--toast-offset:calc(var(--tabbar-h) + 22px)}
 .main{position:relative;min-width:0;overflow:hidden;background:var(--bg)}
 .tabview{position:absolute;inset:0}
 .stack-page{position:absolute;inset:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior-y:contain;-webkit-overflow-scrolling:touch;scrollbar-gutter:stable}
@@ -24,7 +24,7 @@ html[data-form=desktop] .pushed .page-head{padding-top:calc(var(--top-inset) + 5
 .pushed>.page:not(:has(>.page-head)){padding-top:calc(var(--safe-top) + var(--top-inset) + var(--hit) + var(--sp-4))} /* 有 PageHeader 的子页由 .pushed .page-head 让出返回栏，不再叠加 */
 
 .page{padding:0 calc(var(--pad) + var(--safe-right)) var(--sp-8) calc(var(--pad) + var(--safe-left));max-width:var(--l-content-max);margin:0 auto;min-height:100%}
-.nav-tabs .page{padding-bottom:calc(var(--tabbar-h) + var(--safe-bottom) + var(--sp-6))}
+.nav-tabs .page{padding-bottom:calc(var(--tabbar-h) + var(--safe-bottom) + var(--sp-8))}
 html[data-form=desktop] .page{padding-bottom:var(--sp-10)}
 
 .offline-pill,.demo-pill,.save-pill-row{position:absolute;z-index:calc(var(--z-sticky) + 2);left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:var(--sp-1);padding:4px var(--sp-3);border-radius:var(--r-pill);pointer-events:none}
@@ -42,25 +42,12 @@ html[data-form=desktop] .page{padding-bottom:var(--sp-10)}
 .demo-pill{top:calc(var(--safe-top) + var(--top-inset) + 4px);background:var(--warn-soft);color:var(--warn);font-weight:600}
 html[data-form=desktop] .demo-pill{top:auto;bottom:16px;left:auto;right:16px;transform:none}
 
-/* 占位页与「更多」 */
-.placeholder-card{margin-top:var(--sp-2)}
-.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:var(--sp-3);margin:var(--sp-2) 0 0;padding-top:var(--sp-4);border-top:var(--bw-hairline) solid var(--line)}
-.fact{display:flex;flex-direction:column;gap:2px;min-width:0}
-.fact dd{margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-html[data-big-text] .fact dd{white-space:normal;overflow-wrap:anywhere}
-.account-card{display:flex;align-items:center;gap:var(--sp-3);margin-top:var(--sp-2)}
-.avatar{display:grid;place-items:center;width:3rem;height:3rem;border-radius:50%;background:var(--accent-soft);color:var(--accent);font:500 1.0625rem/1 var(--font-serif);flex:none}
-.account-text{display:flex;flex-direction:column;gap:2px;min-width:0}
-.about-hero{display:flex;flex-direction:column;align-items:center;gap:var(--sp-2);padding:var(--sp-8) 0 var(--sp-4);color:var(--accent);text-align:center}
-.about-hero h1{color:var(--ink)}
 /* 启动失败页（app/bootError.ts）：外壳没起来时的纯 DOM 页面 */
-.boot-error{box-sizing:border-box;max-width:560px;margin:0 auto;padding:calc(var(--safe-top) + 56px) var(--sp-5) calc(var(--safe-bottom, 0px) + 32px);display:flex;flex-direction:column;gap:var(--sp-3);-webkit-user-select:text;user-select:text}
-.boot-error-title{margin:0}
-.boot-error-what{margin:0;color:var(--ink2)}
+.boot-error{max-width:560px;margin:0 auto;padding:calc(var(--safe-top) + 56px) var(--sp-5) calc(var(--safe-bottom,0px) + 32px);display:flex;flex-direction:column;gap:var(--sp-3);-webkit-user-select:text;user-select:text}
+.boot-error-what,.boot-error-status,.boot-error-diag summary{color:var(--ink2)}
 .boot-error-actions,.boot-error-confirm{display:flex;flex-wrap:wrap;gap:var(--sp-2)}
 .boot-error-confirm{padding:var(--sp-3);border-radius:var(--r-md);background:var(--surface);box-shadow:inset 0 0 0 1px var(--line-strong)}
-.boot-error-confirm p{flex:1 1 100%;margin:0;color:var(--ink)}
-.boot-error-status{margin:0;color:var(--ink2)}
+.boot-error-confirm p{flex:1 1 100%;color:var(--ink)}
 .boot-error-status:empty{display:none}
-.boot-error-diag summary{cursor:pointer;color:var(--ink2)}
+.boot-error-diag summary{cursor:pointer}
 .boot-error-diag pre{margin:var(--sp-2) 0 0;padding:var(--sp-3);white-space:pre-wrap;overflow-wrap:anywhere;border-radius:var(--r-md);background:var(--bg-sunken);color:var(--ink2);-webkit-user-select:text;user-select:text}
