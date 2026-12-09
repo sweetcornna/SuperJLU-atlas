@@ -119,8 +119,8 @@ function NoticeList({ items, names, subs, day }: ListProps) {
                 <span class="nrow-info">
                   {it.pinned && <span class="nrow-pin">置顶 · </span>}
                   <span class="nrow-src">{sourceLabel(it.source, names)}</span>
-                  {it.dept && <span class="nrow-dept"> · {it.dept}</span>}
                   {kw.length > 0 && <span class="nrow-kw"> · 订阅：{kw.slice(0, 2).join('、')}</span>}
+                  {it.dept && <span class="nrow-dept"> · {it.dept}</span>}
                 </span>
                 {it.publishedAt && <time dateTime={it.publishedAt}>{timeText(it.publishedAt, day)}</time>}
               </span>
