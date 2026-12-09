@@ -64,7 +64,7 @@ function TermStartForm({ close }: { close(): void }) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) { setEr('请选择第 1 周的周一'); return; }
       try { await ctx.app.schedule.setTermStart(v); toast('已设置开学日期', { kind: 'ok' }); close(); } catch (x) { setEr(errorText(x)); }
     }}>
-      <p class="t-footnote ink2">教务校历读不到时，可以手动指定第 1 周的周一，课表会据此按周显示。</p>
+      <p class="t-footnote ink2">指定第 1 周周一，课表按此排周次。</p>
       <TextField label="第 1 周周一" type="date" value={v} onInput={setV} error={er} />
       <div class="cf-actions"><Button variant="secondary" onClick={close}>取消</Button><Button variant="primary" type="submit">保存</Button></div>
     </form>

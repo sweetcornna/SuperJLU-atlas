@@ -214,7 +214,7 @@ function NoticesPage({ active }: PageProps) {
   const b = busy.value;
   const s = st.sync.notices, at = s.at;
   // 失败时 at 是失败时刻，不是更新时间（手动刷新失败也记在这里，R13-UI3）：页头不说「更新于」，看横幅
-  const subtitle = st.demo ? '演示数据 · 不会联网更新' : b === 'refresh' ? '正在刷新…' : s.status === 'error' ? undefined : at ? '更新于 ' + timeText(at, day) : st.account ? '还没有刷新过' : undefined;
+  const subtitle = st.demo ? '演示数据' : b === 'refresh' ? '正在刷新…' : s.status === 'error' ? undefined : at ? '更新于 ' + timeText(at, day) : st.account ? '还没有刷新过' : undefined;
   const chosen = st.prefs.noticeChannels;
   const chip = (v: Filter, label: string, n?: number) => (
     <button key={v} type="button" class="chip" aria-pressed={f === v ? 'true' : 'false'} onClick={() => { filter.value = f === v && v !== 'all' ? 'all' : v; }}>
@@ -342,7 +342,7 @@ function DetailPage({ route }: PageProps) {
         ) : null}
       </Card>
       {d && d.attachments.length > 0 && (
-        <ListGroup header={`附件（${d.attachments.length}）`} footer="附件会在浏览器中打开下载。" class="natt">
+        <ListGroup header={`附件（${d.attachments.length}）`} class="natt">
           {d.attachments.map((a, i) => (
             <ListRow key={i} icon="file" title={a.name} value={extOf(a.name) ? <Badge>{extOf(a.name)}</Badge> : undefined}
               trailing={<Icon name="download" size="sm" />} onClick={() => void openUrl(a.url)} />
@@ -399,7 +399,7 @@ function ManagePage(_: PageProps) {
       <Segmented label="管理内容" value={tab} onChange={v => setTab(v as 'channels' | 'subs')} options={[{ value: 'channels' as const, label: `频道（${chosen.length}）` }, { value: 'subs' as const, label: `关键词订阅（${st.subscriptions.length}）` }]} />
       {tab === 'channels' ? (
         <>
-          <ListGroup header="已订阅的频道" footer="列表里的筛选胶囊按这个顺序排列；用箭头调整顺序。">
+          <ListGroup header="已订阅的频道">
             {chosen.map((id, i) => (
               <div key={id} class="nchan">
                 <span class="nchan-text"><span class="t-body">{id === 'oa' ? '校内通知' : names.get(id) ?? id}</span><span class="note">{all.find(c => c.id === id)?.group ?? ''}</span></span>
@@ -425,7 +425,7 @@ function ManagePage(_: PageProps) {
         </>
       ) : (
         <>
-          <ListGroup header="添加关键词" footer="标题或发布单位里出现关键词时，通知会标出「订阅」并计入「订阅命中」。刷新通知时检查。">
+          <ListGroup header="添加关键词" footer="匹配标题或发布单位，刷新时生效。">
             {st.demo ? <div class="row-pad note">演示模式不能添加订阅；退出演示并登录后可用。</div> : (
               <div class="nsub-form">
                 <TextField id="nsub-kw" label="关键词" value={kw} onInput={v => { setKw(v); setKwErr(''); }} placeholder="例如：推免、奖学金" maxLength={40} error={kwErr || undefined} />

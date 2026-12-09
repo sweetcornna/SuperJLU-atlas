@@ -48,7 +48,10 @@ function RuleSheet() {
     if (states[i.id] !== 'disabled' && st.grades.length) { try { t = a.grades.compute({ scheme, rule: i.id, ...(terms ? { terms } : {}) }); } catch { t = null; } }
     return { i, t };
   });
-  const base = rows.find(r => r.i.id === eff)?.t ?? null;
+  const effRow = rows.find(r => r.i.id === eff);
+  const base = effRow?.t ?? null;
+  const effInfo = effRow?.i;
+  const effWarnings = base ? base.warnings.filter(w => !(states[eff] === 'disabled' && /细则|未启用/.test(w)) && !/采用估算绩点/.test(w)) : [];
   const diffs = cmp ? ruleDiff(st.grades.filter(g => !terms || terms.includes(g.term)), pointOf, eff, cmp) : [];
 
   return (
@@ -72,17 +75,28 @@ function RuleSheet() {
                 <span class="t-footnote ink2">{i.summary}</span>
                 {c && <span class="t-caption ink3">适用：{c}</span>}
                 {i.source && <span class="t-caption ink3">出处：{i.source}</span>}
-                {s === 'unverified' && <span class="t-caption gr-warn-text">未核实：换算细节可能与学校正式规则有出入，结果仅供参考。</span>}
-                {s === 'disabled' && <span class="t-footnote gr-rule-note"><Icon name="info" size="sm" />新版细则待提供：学校公布正式的分数与等级换算表后才会启用。现在选「自动」会按旧版计算。</span>}
+                {s === 'unverified' && <span class="t-caption gr-warn-text">未核实：换算未对照学校正式文件核实，结果仅供参考，以教务为准。</span>}
+                {s === 'disabled' && <span class="t-footnote gr-rule-note"><Icon name="info" size="sm" />新版细则待提供：学校公布正式换算表后启用，选「自动」时按旧版计算。</span>}
               </span>
             </label>
           );
         })}
       </fieldset>
 
+      {base && (base.estimatedPoints > 0 || effWarnings.length > 0) && (
+        <div class="gr-rule-notes t-footnote ink2">
+          {base.estimatedPoints > 0 && effInfo && (
+            <p><Icon name="info" size="sm" />{eff === 'reported'
+              ? `${base.estimatedPoints} 门课教务没有给单科绩点，已按规则估算。`
+              : `${base.estimatedPoints} 门课的绩点由「${effInfo.label}」规则从分数换算，不是教务给出的数值。`}</p>
+          )}
+          {effWarnings.map(w => <p key={w}><Icon name="alert" size="sm" />{w}</p>)}
+        </div>
+      )}
+
       <div class="gr-cohort">
         <TextField label="入学年级" type="number" inputMode="numeric" min={1900} max={2099} value={cohort} onInput={v => { setCohort(v); setCErr(undefined); }} error={cErr}
-          hint="「自动」按它选择规则。默认从学号推断，可以手动改。" placeholder="例如 2024" />
+          hint="用于「自动」匹配规则" placeholder="例如 2024" />
         <div class="gr-cohort-act">
           <Button size="sm" variant="secondary" loading={busy} onClick={() => void saveCohort(cohort.trim() === '' ? null : Number(cohort))}>保存</Button>
           <Button size="sm" variant="plain" disabled={busy} onClick={() => void saveCohort(null)}>按学号推断</Button>
@@ -91,7 +105,7 @@ function RuleSheet() {
 
       <section class="gr-compare" aria-labelledby="gr-cmp-h">
         <h3 id="gr-cmp-h" class="t-headline">各规则结果对比</h3>
-        <p class="t-footnote ink2">同一方案「{st.schemes.find(s => s.id === scheme)?.name}」{terms ? '、' + termLabel(terms[0]!) : '、全部学期'}，换不同规则的结果。</p>
+        <p class="t-footnote ink2">「{st.schemes.find(s => s.id === scheme)?.name}」· {terms ? termLabel(terms[0]!) : '全部学期'}</p>
         <div class="gr-table-wrap">
           <table class="gr-table">
             <thead><tr><th scope="col">规则</th><th scope="col">绩点</th><th scope="col">与当前相比</th><th scope="col">加权均分</th><th scope="col">估算门数</th></tr></thead>
@@ -198,7 +212,7 @@ function ImportSheet({ close }: { close(): void }) {
   );
   return (
     <div class="gr-import">
-      <p class="t-callout">导入从教务或其他渠道导出的成绩单，在本机计算绩点；导入后不会被教务同步覆盖，随时可以切回教务成绩。</p>
+      <p class="t-callout ink2">本机计算绩点，不覆盖教务成绩，随时可切回。</p>
       <div class={'gr-drop' + (drag ? ' over' : '')} onDragOver={e => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
         onDrop={e => { e.preventDefault(); setDrag(false); fromFile(e.dataTransfer?.files?.[0]); }}>
         <Icon name="file" size="lg" />
@@ -248,7 +262,7 @@ function SaveSheet({ close }: { close(): void }) {
       <TextField label="方案名" value={name} onInput={v => { setName(v); setErr(undefined); }} error={err} maxLength={40} autoFocus placeholder="例如：保研（含实验课）" />
       {base && (
         <div class="gr-save-row">
-          <span><span class="t-callout">以后的新成绩自动按「{st.schemes.find(s => s.id === base)?.name ?? base}」决定</span><br /><span class="t-footnote ink2">关闭后，新出的成绩默认不计入，需要手动勾选。</span></span>
+          <span><span class="t-callout">新成绩按「{st.schemes.find(s => s.id === base)?.name ?? base}」自动决定</span><br /><span class="t-footnote ink2">关闭后新成绩需手动勾选</span></span>
           <Switch checked={keepBase} onChange={setKeepBase} label="以后的新成绩按基础方案自动决定是否计入" />
         </div>
       )}
@@ -270,7 +284,7 @@ function ExcludedSheet({ t, grades }: { t: Preview; grades: Grade[] }) {
       {excludedGroups(t).map(gr => (
         <section key={gr.reason} aria-labelledby={'gx-' + gr.reason}>
           <h3 id={'gx-' + gr.reason} class="t-subhead">{REASON[gr.reason]} · {gr.keys.length} 门</h3>
-          {gr.reason === 'unparseable' && <p class="t-caption ink3">这些课程的成绩不是分数，加权均分不计入；如果规则能换算出绩点，仍计入平均学分绩点。</p>}
+          {gr.reason === 'unparseable' && <p class="t-caption ink3">非百分制不计入加权均分；能换算绩点的仍计入 GPA。</p>}
           <ul>{gr.keys.map(k => { const g = by.get(k); return g ? <li key={k} class="gr-ex-row"><span>{g.name}</span><span class="t-footnote ink3">{termLabel(g.term, true)} · {g.scoreText || '—'} · {g.credit} 学分</span></li> : null; })}</ul>
         </section>
       ))}

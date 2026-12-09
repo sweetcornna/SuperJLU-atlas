@@ -84,7 +84,7 @@ function RecalcCard() {
         <div class="ac-job-text"><strong>正在请教务重新计算</strong><span class="t-footnote ink2">{r.message || '教务正在重新计算，请稍候。'}{r.progress !== null ? ` · ${Math.round(r.progress * 100)}%` : ''}</span></div>
       </div>
       <Progress value={r.progress} label="教务重新计算进度" />
-      <p class="t-footnote ink3">可以先去别的页面，完成后会提示你；不要重复提交。</p>
+      <p class="t-footnote ink3">完成后会提示，请勿重复提交。</p>
     </Card>
   );
   if (r.phase === 'done') return <Banner kind="info" title="教务已重新计算" onDismiss={close}>学业完成情况已更新为最新结果。</Banner>;
@@ -196,7 +196,7 @@ function Body() {
     else if (v === 'jwxt') void openJwxt();
   };
 
-  const subtitle = c ? <>{c.plan || '培养方案'} · 教务数据 {monthDay(c.fetchedAt)} {hm(c.fetchedAt)}</> : undefined;
+  const subtitle = c ? <>{c.plan || '培养方案'} · {monthDay(c.fetchedAt)} {hm(c.fetchedAt)}</> : undefined;
   return (
     <div class="page academic">
       <PageHeader title="学业" subtitle={subtitle} actions={st.account || st.demo ? <>
@@ -223,9 +223,10 @@ function Body() {
                 </div>
                 {left === 0 && c.totalRequired > 0 ? <Badge tone="ok">已满足毕业学分</Badge> : <Badge tone="neutral">还差 {credit(left)} 学分</Badge>}
               </div>
-              <Progress value={ratio(c.totalEarned, c.totalRequired)} label="毕业学分完成进度" />
-              <p class="t-footnote ink2 ac-sum-foot">{inProgress > 0 ? `本学期在修 ${credit(inProgress)} 学分，修完后为 ${credit(c.totalEarned + inProgress)} 学分。` : ''}在教务网站计算过了？点「从教务更新」；课程仍不完整时，可以让教务重新计算。</p>
-              {(st.account && !st.demo) && <div class="ac-sum-actions"><Button size="sm" variant="secondary" icon="academic" disabled={busy} onClick={() => void askRecalc(job?.phase === 'unknown')}>请教务重新计算…</Button></div>}
+              <div class="ac-sum-prog">
+                <Progress value={ratio(c.totalEarned, c.totalRequired)} label="毕业学分完成进度" />
+                {inProgress > 0 && <span class="t-caption ink3 num ac-inprog">在修 {credit(inProgress)} 学分</span>}
+              </div>
             </Card>
           )}
           <Card class="ac-ogpa" label="教务官方绩点">
@@ -233,9 +234,9 @@ function Body() {
             {og && og.items.length ? (
               <>
                 <dl class="ac-ogpa-grid">{og.items.map(it => <div class="ac-ogpa-item" key={it.key}><dt class="t-footnote ink2">{it.label}</dt><dd class="num">{it.value}</dd></div>)}</dl>
-                <p class="t-caption ink3">来自{/[\u4e00-\u9fff]/.test(og.source) ? og.source : '教务系统'} · {monthDay(og.fetchedAt)} {hm(og.fetchedAt)}。与「成绩」页按规则换算的绩点口径可能不同。</p>
+                <p class="t-caption ink3">教务{st.demo || /示例/.test(og.source) ? '（示例）' : ''} · {monthDay(og.fetchedAt)} {hm(og.fetchedAt)}</p>
               </>
-            ) : <p class="t-callout ink2">教务暂未提供官方绩点统计。「成绩」页可按教务单科绩点或吉大规则估算。</p>}
+            ) : <p class="t-callout ink2">教务暂未提供官方绩点，可在「成绩」页查看估算绩点。</p>}
           </Card>
           {c && (
             <section class="ac-tree" aria-labelledby="ac-tree-h">
@@ -248,7 +249,7 @@ function Body() {
               </div>
               {c.groups.length ? (
                 <ul class="ac-groups card">{c.groups.map(g => <GroupRow key={g.code} g={g} depth={0} filter={filter} open={filter === 'all' ? open : filteredOpen} toggle={toggle} />)}</ul>
-              ) : <p class="t-callout ink2">暂时没有课组明细，只显示总学分。点「从教务更新」重新同步培养方案；如仍不显示，说明教务没有返回你所在专业的课组数据。</p>}
+              ) : <p class="t-callout ink2">暂无课组明细，可点「从教务更新」重试。</p>}
               {filter !== 'all' && counts && !counts[filter] && <p class="t-callout ink2 ac-none" role="status">没有「{filter}」的课程。</p>}
             </section>
           )}

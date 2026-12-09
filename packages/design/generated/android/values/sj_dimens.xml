@@ -14,6 +14,9 @@
     <dimen name="sj_space_16">64dp</dimen>
     <dimen name="sj_space_0_5">2dp</dimen>
     <dimen name="sj_space_1_5">6dp</dimen>
+    <dimen name="sj_space_2_5">10dp</dimen>
+    <dimen name="sj_space_3_5">14dp</dimen>
+    <dimen name="sj_space_4_5">18dp</dimen>
     <dimen name="sj_radius_xs">4dp</dimen>
     <dimen name="sj_radius_sm">6dp</dimen>
     <dimen name="sj_radius_md">8dp</dimen>

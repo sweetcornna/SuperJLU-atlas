@@ -50,7 +50,7 @@ function Detail({ s, week, close }: { s: Session; week: number; close: () => voi
         {slot?.note && <div><dt><Icon name="file" size="sm" label="备注" /></dt><dd>{slot.note}</dd></div>}
       </dl>
       {cancelled ? (
-        <p class="cd-note t-footnote ink2">这节课第 {week} 周不上，其他周照常。关闭设置里的「自动应用调课/停课」可按原始安排显示。</p>
+        <p class="cd-note t-footnote ink2">第 {week} 周停课，其他周照常。</p>
       ) : slot ? (
         <div class="cd-actions">
           <Button variant="secondary" icon="edit" onClick={() => { close(); openCourseForm({ slot, week }); }}>修改</Button>
@@ -115,7 +115,7 @@ function Form({ init, close }: { init: FormInit; close: () => void }) {
 
   return (
     <form class="course-form" onSubmit={submit} noValidate>
-      {init.seed && !src && <p class="cf-hint t-footnote ink2">已按空白格填好：{weekdayLabel(weekday)} {periodsText([from, to])}、第 {init.week} 周。填写课程名即可保存，星期、节次和周次还能改。</p>}
+      {init.seed && !src && <p class="cf-hint t-footnote ink2">已预填：{weekdayLabel(weekday)} {periodsText([from, to])}、第 {init.week} 周</p>}
       <TextField label="课程名" value={name} onInput={setName} error={errs.name ?? null} required autoFocus={!src} maxLength={40} placeholder="例如：羽毛球社团训练" />
       <div class="cf-two">
         <TextField label="地点" value={place} onInput={setPlace} maxLength={40} placeholder="选填" />

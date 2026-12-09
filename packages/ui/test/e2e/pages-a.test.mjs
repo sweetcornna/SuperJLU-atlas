@@ -38,9 +38,17 @@ test('成绩：汇总、规则面板（新版未启用写明「细则待提供�
   assert.match(await gpaText(page), /^\d\.\d{3}/);
   const ruleChip = page.locator('.gr-chip', { hasText: '规则' });
   assert.match(await ruleChip.innerText(), /自动/);
+  assert.match(await ruleChip.innerText(), /未核实/, '规则选择器保留未核实徽标');
+  const sumText = await page.locator('.gr-sum').innerText();
+  assert.doesNotMatch(sumText, /换算未对照学校正式文件核实|从分数换算，不是教务给出的数值|无法换算的成绩未计入加权分/, '摘要卡不再堆叠三行说明');
+  assert.match(sumText, /未计入 \d+ 门/, '摘要卡保留未计入入口');
   await ruleChip.click();
   const sheet = page.locator('.gr-rule-sheet');
   await sheet.waitFor();
+  const sheetText = await sheet.innerText();
+  assert.match(sheetText, /换算未对照学校正式文件核实/, '未核实说明移入规则面板');
+  assert.match(sheetText, /从分数换算，不是教务给出的数值/, '估算说明移入规则面板');
+  assert.match(sheetText, /无法换算的成绩未计入加权分/, '无法换算说明移入规则面板');
   const nw = sheet.locator('.gr-rule.disabled');
   assert.equal(await nw.count(), 1, '新版规则仍然列出（不隐藏）');
   assert.match(await nw.innerText(), /细则待提供/);
@@ -217,21 +225,29 @@ test('考试：出错路径——教务没有考试安排、离线时仍显示�
 });
 
 // ---------------- 学业 ----------------
+async function openRecalc(page) {
+  await page.locator('.page.academic').getByRole('button', { name: '更多学业操作' }).click();
+  await page.getByRole('menuitem', { name: '请教务重新计算…' }).click();
+}
 async function startRecalc(page) {
-  await page.getByRole('button', { name: '请教务重新计算…' }).first().click();
+  await openRecalc(page);
   await page.locator('.dialog-actions button', { hasText: '确认重新计算' }).click();
 }
 
-test('学业：课组进度可展开；重新计算二次确认 → 进度条（ui-B17）→ 完成后更新', async () => {
+test('学业：课组进度可展开；重新计算在「…」菜单中二次确认 → 进度条（ui-B17）→ 完成后更新', async () => {
   const { page, ctx, diag } = await open(browser, srv.url, { platform: 'macos' });
   await stubHost(page);
   await goDesk(page, 'academic');
   await page.waitForSelector('.ac-sum');
+  assert.match(await page.locator('.ac-sum .ac-inprog').innerText(), /在修 \d+ 学分/);
+  assert.doesNotMatch(await page.locator('.ac-sum').innerText(), /在教务网站计算过了/);
+  assert.match(await page.locator('.ac-ogpa').innerText(), /教务（示例） · \d+月\d+日 \d{2}:\d{2}/);
+  assert.doesNotMatch(await page.locator('.ac-ogpa').innerText(), /口径可能不同/);
   const head = page.locator('button.ac-group-head').first();
   await head.click();
   assert.equal(await head.getAttribute('aria-expanded'), 'true');
   assert.ok(await page.locator('.ac-course').count() > 0);
-  await page.getByRole('button', { name: '请教务重新计算…' }).first().click();
+  await openRecalc(page);
   await page.locator('.dialog-actions button', { hasText: '暂不计算' }).click();
   assert.equal(await page.locator('.ac-job').count(), 0, '取消后不提交');
   await startRecalc(page);
@@ -240,6 +256,20 @@ test('学业：课组进度可展开；重新计算二次确认 → 进度条（
   await page.waitForFunction(() => Number(document.querySelector('.ac-job [role="progressbar"]')?.getAttribute('aria-valuenow')) > 0, null, { timeout: 15_000 });
   await page.locator('.page.academic .banner', { hasText: '教务已重新计算' }).waitFor({ timeout: 20_000 });
   assert.equal(await page.locator('.ac-job').count(), 0);
+  await clean(diag);
+  await ctx.close();
+});
+
+test('学业（iPhone）：标题与右上角刷新/「…」按钮在同一行', async () => {
+  const { page, ctx, diag } = await open(browser, srv.url, { platform: 'ios' }, VIEW.iphone);
+  await goMobile(page, '学业');
+  await page.waitForSelector('.ac-sum');
+  const pos = await page.evaluate(() => {
+    const h = document.querySelector('.page.academic .page-title').getBoundingClientRect();
+    const a = document.querySelector('.page.academic .page-actions').getBoundingClientRect();
+    return { hTop: h.top, hBottom: h.bottom, aTop: a.top, aBottom: a.bottom };
+  });
+  assert.ok(pos.aTop < pos.hBottom && pos.hTop < pos.aBottom, '操作按钮应与标题同行：' + JSON.stringify(pos));
   await clean(diag);
   await ctx.close();
 });

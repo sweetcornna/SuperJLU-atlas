@@ -84,10 +84,10 @@ function LogoutForm({ close }: { close(): void }) {
   }
   return (
     <div class="stack">
-      <p class="t-callout ink2">退出后不再同步教务数据，需要重新登录才能继续同步。</p>
+      <p class="t-callout ink2">退出后停止同步教务数据，可随时重新登录。</p>
       {saved && (
         <div class="inline">
-          <label class="grow t-callout" for="logout-forget">同时删除保存的密码<span class="note sub">下次登录需要重新输入密码</span></label>
+          <label class="grow t-callout" for="logout-forget">同时删除保存的密码</label>
           <Switch id="logout-forget" label="同时删除保存的密码" checked={forget} onChange={setForget} />
         </div>
       )}
@@ -122,10 +122,10 @@ function CampusGroup() {
   }
   if (!links.length) return null;
   return (
-    <ListGroup header="校园服务" footer={vpn ? '当前为校外 WebVPN：需要校内网络的服务会经 WebVPN 打开。' : '标有「校外需 WebVPN」的服务，在校外请先在「网络与连接」里切换到 WebVPN。'}>
+    <ListGroup header="校园服务">
       {links.map(l => (
-        <ListRow key={l.id} icon={l.sso ? 'link' : 'globe'} title={l.name} onClick={() => void jump(l)}
-          subtitle={<>{l.desc}{l.needsVpnOffCampus && !vpn && <span class="campus-tag"> · 校外需 WebVPN</span>}</>}
+        <ListRow key={l.id} icon={l.sso ? 'link' : 'globe'} onClick={() => void jump(l)}
+          title={<span class="campus-title"><span>{l.name}</span>{l.needsVpnOffCampus && !vpn && <Badge tone="warn">校外需 WebVPN</Badge>}</span>}
           trailing={busy === l.id ? <Spinner size={18} label={'正在打开' + l.name} /> : <Icon name="external" size="sm" />} />
       ))}
     </ListGroup>
@@ -240,11 +240,11 @@ function ImportForm({ close }: { close(): void }) {
   const replaced = ok ? ok.terms.filter(t => t.existing > 0) : [];
   return (
     <div class="stack">
-      <p class="t-callout ink2">导入旧版或其他设备上「导出课表修改」得到的备份（superjlu-schedule-edits.json，或旧版复制的备份文本）。</p>
+      <p id="more-migrate" class="t-footnote ink2">支持旧版或本应用导出的课表修改备份（superjlu-schedule-edits.json）；旧版账号需重新登录同步成绩与课表。</p>
       {canPick && <Button icon="file" onClick={pick}>选择备份文件</Button>}
       <label class="field" for="import-text">
         <span class="field-label t-footnote">{canPick ? '或粘贴备份内容' : '粘贴备份内容'}</span>
-        <textarea id="import-text" class="field-input" value={text} spellcheck={false} aria-invalid={err || (preview && 'error' in preview) ? 'true' : undefined} aria-describedby="import-msg"
+        <textarea id="import-text" class="field-input" value={text} placeholder="粘贴备份 JSON 文本" spellcheck={false} aria-invalid={err || (preview && 'error' in preview) ? 'true' : undefined} aria-describedby="import-msg"
           onInput={e => { setText((e.currentTarget as HTMLTextAreaElement).value); setErr(''); setResult(null); }} />
         <span id="import-msg" class="field-msg t-footnote" role={err || (preview && 'error' in preview) ? 'alert' : undefined}>{err || (preview && 'error' in preview ? preview.error : '')}</span>
       </label>
@@ -283,7 +283,7 @@ function UpdateGroup() {
     finally { setChecking(false); }
   }
   return (
-    <ListGroup header="更新" footer="检查更新只会匿名读取 GitHub 上公开的发布信息。">
+    <ListGroup header="更新">
       {st.update && !off && (
         <div class="row-pad"><Banner kind="info" title={'发现新版本 ' + st.update.latest} action={{ label: '前往下载', run: () => void openUrl(st.update!.url) }}>{st.update.notes || '前往发布页查看更新内容。'}</Banner></div>
       )}
@@ -291,9 +291,8 @@ function UpdateGroup() {
         <label class="t-body" for="more-update">自动检查新版本</label>
         <Switch id="more-update" label="自动检查新版本" checked={!off} onChange={v => void setPref('updateChannel', v ? 'stable' : 'off')} />
       </div>
-      <ListRow icon="sync" title="检查更新" value={checking ? <Spinner size={18} label="正在检查" /> : '当前 ' + (i.appVersion || '开发版')} disabled={off || checking} onClick={check}
-        {...(off ? { subtitle: '已关闭检查更新' } : {})} />
-      <ListRow icon="external" title="发布页" subtitle="SuperJLU Atlas · GitHub Releases" onClick={() => void openUrl(ATLAS_REPO + '/releases')} />
+      <ListRow icon="sync" title="检查更新" value={checking ? <Spinner size={18} label="正在检查" /> : off ? '已关闭' : '当前 ' + (i.appVersion || '开发版')} disabled={off || checking} onClick={check} />
+      <ListRow icon="external" title="发布页" onClick={() => void openUrl(ATLAS_REPO + '/releases')} />
     </ListGroup>
   );
 }
@@ -332,9 +331,9 @@ function MorePage(_: PageProps) {
         </ListGroup>
       )}
       <CampusGroup />
-      <ListGroup header="网络与连接" footer="在校外访问教务、OA 等校内系统需要 WebVPN；不确定时点「检测连接」。">
+      <ListGroup header="网络与连接">
         <RouteSeg />
-        <ListRow icon="globe" title="检测连接" subtitle={st.network.lastCheck ? '上次检测 ' + st.network.lastCheck.slice(5, 16).replace('T', ' ') : '检查统一认证、教务、OA 与 WebVPN 是否可达'} chevron onClick={() => push({ name: 'network' })} />
+        <ListRow icon="globe" title="检测连接" value={st.network.lastCheck ? st.network.lastCheck.slice(5, 16).replace('T', ' ') : undefined} chevron onClick={() => push({ name: 'network' })} />
       </ListGroup>
       <ListGroup header="提醒与小组件">
         {hasCap('schedule-notifications') && (
@@ -342,16 +341,16 @@ function MorePage(_: PageProps) {
         )}
         {i.platform === 'android' && hasCap('notifications') && (
           <div class="more-row-switch">
-            <label class="t-body" for="more-lock">锁屏显示下一节课<span class="note sub">在常驻通知里显示下一节课的时间和教室</span></label>
+            <label class="t-body" for="more-lock">锁屏显示下一节课<span class="note sub">以常驻通知显示</span></label>
             <Switch id="more-lock" label="锁屏显示下一节课" checked={st.prefs.lockscreenNextClass} onChange={v => void setLockscreen(v)} />
           </div>
         )}
         {androidSettings
-          ? <ListRow icon="sliders" title="小组件与后台设置" subtitle="添加桌面小组件；允许自启动与后台运行，提醒才能准时" chevron onClick={() => void openAndroidSettings()} />
-          : guide && <ListRow icon="schedule" title={i.platform === 'macos' ? '菜单栏入口' : i.platform === 'windows' || i.platform === 'linux' ? '托盘与常驻入口' : '小组件'} subtitle={guide.title} chevron onClick={() => push({ name: 'widgets' })} />}
+          ? <ListRow icon="sliders" title="小组件与后台设置" chevron onClick={() => void openAndroidSettings()} />
+          : guide && <ListRow icon="schedule" title={i.platform === 'macos' ? '菜单栏入口' : i.platform === 'windows' || i.platform === 'linux' ? '托盘与常驻入口' : '小组件'} chevron onClick={() => push({ name: 'widgets' })} />}
         {!hasCap('schedule-notifications') && !guide && !androidSettings && <div class="row-pad note">这个平台暂不支持上课提醒和小组件。</div>}
       </ListGroup>
-      <ListGroup header="外观" footer="跟随系统时，会随系统的浅色/深色自动切换。字号在系统字号设置的基础上再放大或缩小，只影响 SuperJLU。">
+      <ListGroup header="外观">
         <div class="row row-pad">
           <Segmented label="外观" value={st.prefs.theme} onChange={v => void setPref('theme', v)}
             options={[{ value: 'system', label: '跟随系统', icon: 'monitor' }, { value: 'light', label: '浅色', icon: 'sun' }, { value: 'dark', label: '深色', icon: 'moon' }]} />
@@ -360,19 +359,14 @@ function MorePage(_: PageProps) {
           <Segmented label="字号" value={textSize.value} onChange={setTextSize} options={TEXT_SIZES.map(s => ({ value: s.id, label: s.label }))} />
         </div>
       </ListGroup>
-      <ListGroup header="数据与备份" footer={<>
-        <span class="sub">课表修改指手动添加、修改、隐藏的课程；导出的备份可以在别的设备上导入。</span>
-        <span class="sub" id="more-migrate">从旧版迁移：在旧版导出课表修改后在此导入；成绩、课表等会在登录后重新同步，旧版的登录需要重新完成一次。</span>
-        {hasCap('legacy-import') && <span class="sub">桌面版首次启动时会自动读取旧版数据目录里的课表修改与设置。</span>}
-        {legacyNote(st) && <span class="sub" id="more-legacy">{legacyNote(st)}</span>}
-      </>}>
-        <ListRow icon="share" title="导出课表修改" subtitle={hasCap('file-save') ? '保存为 JSON 备份文件' : '复制 JSON 备份到剪贴板'} onClick={exportOverlay} />
-        <ListRow icon="copy" title="复制备份文本" subtitle="在另一台设备上粘贴导入" onClick={copyOverlay} />
-        <ListRow icon="download" title="导入课表修改" subtitle={hasCap('file-pick') && typeof ctx.host.file.pick === 'function' ? '选择备份文件或粘贴备份文本' : '粘贴备份文本'} chevron onClick={openImport} />
-        <ListRow icon="schedule" title="导出到日历（iCal）" subtitle={st.prefs.classReminderMinutes ? `整个学期的课程，含提前 ${st.prefs.classReminderMinutes} 分钟提醒` : '整个学期的课程，可导入系统日历'} onClick={exportIcs} />
+      <ListGroup header="数据与备份" footer={legacyNote(st) ? <span class="sub" id="more-legacy">{legacyNote(st)}</span> : undefined}>
+        <ListRow icon="share" title="导出课表修改" onClick={exportOverlay} />
+        <ListRow icon="copy" title="复制备份文本" onClick={copyOverlay} />
+        <ListRow icon="download" title="导入课表修改" chevron onClick={openImport} />
+        <ListRow icon="schedule" title="导出到日历（iCal）" onClick={exportIcs} />
         {st.demo
           ? <ListRow icon="close" title="退出演示模式" onClick={() => void ctx.app.demo.exit().catch(fail)} />
-          : !st.account && <ListRow icon="star" title="进入演示模式" subtitle="用内置示例数据看看各页面，不联网" onClick={() => void ctx.app.demo.enter().catch(fail)} />}
+          : !st.account && <ListRow icon="star" title="进入演示模式" onClick={() => void ctx.app.demo.enter().catch(fail)} />}
       </ListGroup>
       <UpdateGroup />
       <ListGroup header="关于">
@@ -397,7 +391,7 @@ function NetworkPage(_: PageProps) {
   const verdict = run.phase === 'done' ? networkVerdict(run.items, st.prefs.route) : null;
   return (
     <div class="page more" ref={el => { live.current = !!el; }}>
-      <PageHeader title="检测连接" subtitle="检查统一认证、教务系统、学校 OA 与 WebVPN 门户是否可达" />
+      <PageHeader title="检测连接" />
       {st.demo ? (
         <EmptyState icon="wifi-off" title="演示模式不联网" actions={<Button onClick={() => void ctx.app.demo.exit().catch(fail)}>退出演示</Button>}>退出演示模式后可以检测与学校网站的连接。</EmptyState>
       ) : (
@@ -445,7 +439,6 @@ function WidgetsPage(_: PageProps) {
           <Card><ol class="guide t-callout">{g.steps.map((s, k) => <li key={k}>{s}</li>)}</ol></Card>
           <div class="net-actions">
             <Button icon="sync" loading={busy} onClick={async () => { setBusy(true); try { await ctx.app.widgets.publish(); toast('已刷新小组件内容', { kind: 'ok' }); } catch (e) { fail(e); } finally { setBusy(false); } }}>刷新小组件内容</Button>
-            <span class="note">课表变化后会自动刷新，一般不需要手动操作。</span>
           </div>
         </>
       )}
@@ -489,10 +482,10 @@ function AboutPage(_: PageProps) {
         {i.build && <ListRow title="构建" value={i.build} />}
         <ListRow title="平台" value={i.platform} />
       </ListGroup>
-      <ListGroup header="项目" footer="本应用基于原 SuperJLU 项目重写，原作者署名与 MIT 许可证保持不变。">
+      <ListGroup header="项目">
         <ListRow icon="user" title="原作者 Runa-Asahi" subtitle="SuperJLU 原项目" trailing={<Icon name="external" size="sm" />} onClick={() => void openUrl(ORIGINAL_REPO)} />
-        <ListRow icon="link" title="SuperJLU Atlas" subtitle="当前版本的源码与发布页" trailing={<Icon name="external" size="sm" />} onClick={() => void openUrl(ATLAS_REPO)} />
-        <ListRow icon="help" title="问题反馈" subtitle="在 GitHub Issues 提交" trailing={<Icon name="external" size="sm" />} onClick={() => void openUrl(ATLAS_REPO + '/issues')} />
+        <ListRow icon="link" title="SuperJLU Atlas" subtitle="源码与发布页" trailing={<Icon name="external" size="sm" />} onClick={() => void openUrl(ATLAS_REPO)} />
+        <ListRow icon="help" title="问题反馈" subtitle="GitHub Issues" trailing={<Icon name="external" size="sm" />} onClick={() => void openUrl(ATLAS_REPO + '/issues')} />
       </ListGroup>
       <ListGroup header="特别鸣谢">
         <ListRow title="Aohpup" subtitle="成绩加权分析、模板与导入" trailing={<Icon name="external" size="sm" />} onClick={() => void openUrl('https://github.com/Aohpup')} />

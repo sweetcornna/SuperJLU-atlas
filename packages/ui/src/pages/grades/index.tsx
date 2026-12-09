@@ -112,7 +112,7 @@ function Summary({ t, preview, scheme, rule, terms, term, gradeCount }: { t: Gra
         <button type="button" class="gr-chip" aria-haspopup="menu" onClick={e => schemeMenu(e.currentTarget)} disabled={!!preview}>
           <span class="ink3">方案</span><span class="gr-chip-v">{preview ? (preview && editing.value?.from.name ? editing.value.from.name : '新方案') + '（编辑中）' : scheme.name}</span><Icon name="chevron-down" size="sm" />
         </button>
-        <button type="button" class="gr-chip" aria-haspopup="dialog" onClick={() => openRules()}>
+        <button type="button" class="gr-chip" aria-haspopup="dialog" title={rs === 'unverified' ? '换算未对照学校正式文件核实，点按查看规则说明' : undefined} onClick={() => openRules()}>
           <span class="ink3">规则</span><span class="gr-chip-v">{auto ? '自动 · ' : ''}{RULE_SHORT[rule]}</span>
           {rs === 'unverified' && <Badge tone="warn">未核实</Badge>}<Icon name="chevron-down" size="sm" />
         </button>
@@ -127,7 +127,7 @@ function Summary({ t, preview, scheme, rule, terms, term, gradeCount }: { t: Gra
           </button>
         )}
       </div>
-      {preview && <p class="gr-preview-note t-footnote" role="status"><Icon name="edit" size="sm" />预览：按当前勾选即时计算，保存后才会成为方案。</p>}
+      {preview && <p class="gr-preview-note t-footnote" role="status"><Icon name="edit" size="sm" />预览中 · 保存后成为方案</p>}
       <dl class="gr-stats" aria-live="polite">
         <Stat big label={rule === 'reported' ? '平均学分绩点（教务绩点优先）' : '平均学分绩点'} value={fmtGpa(x?.gpa ?? null)} />
         <Stat label="加权平均分" value={fmtScore(x?.weightedScore ?? null)} />
@@ -135,10 +135,7 @@ function Summary({ t, preview, scheme, rule, terms, term, gradeCount }: { t: Gra
         <Stat label="计入门数" value={x ? String(x.courses) : '—'} sub={gradeCount ? ' / ' + gradeCount : undefined} />
       </dl>
       <div class="gr-notes t-footnote">
-        {rs === 'unverified' && <p><Badge tone="warn">未核实</Badge><span>「{info.label}」换算未对照学校正式文件核实，结果仅供参考，以教务为准。<button type="button" class="gr-link" onClick={() => openRules()}>规则说明</button></span></p>}
-        {wantNew && <p class="gr-warn"><Icon name="alert" size="sm" />你选了「吉大新版」，但新版细则待提供、暂未启用，现按「{RULE_SHORT[rule]}」计算。</p>}
-        {x && x.estimatedPoints > 0 && <p><Icon name="info" size="sm" />{rule === 'reported' ? x.estimatedPoints + ' 门课教务没有给单科绩点，已按规则估算。' : x.estimatedPoints + ' 门课的绩点由「' + info.label + '」规则从分数换算，不是教务给出的数值。'}</p>}
-        {t && !preview && t.warnings.filter(w => !(rs === 'disabled' && /细则|未启用/.test(w))).map(w => <p key={w}><Icon name="alert" size="sm" />{w}</p>)}
+        {wantNew && <p class="gr-warn"><Icon name="alert" size="sm" />「吉大新版」细则待提供，现按「{RULE_SHORT[rule]}」计算。</p>}
         {exCount > 0 && (
           <p><button type="button" class="gr-link" onClick={() => openExcluded(x!, st.grades)}>未计入 {exCount} 门：{groups.filter(g => g.reason !== 'unparseable').map(g => ({ 'not-selected': '方案未选', 'pass-fail': '通过制', 'zero-credit': '0 学分', unparseable: '' } as Record<ExcludeReason, string>)[g.reason] + ' ' + g.keys.length).join('、')}<Icon name="chevron-right" size="sm" /></button></p>
         )}
@@ -314,7 +311,7 @@ function Body() {
       </>} />
       {imported && (
         <Banner kind="info" title="正在查看导入的成绩单" action={{ label: '切回教务成绩', run: () => void setSource('school') }}>
-          {st.importedFile ? '「' + st.importedFile + '」' : '导入的成绩'}不会被教务同步覆盖；绩点按下面的规则重新计算。
+          {st.importedFile ? '「' + st.importedFile + '」' : '导入的成绩'}不覆盖教务成绩，按当前规则计算。
         </Banner>
       )}
       {!imported && <SyncBanner errors={[err]} what="成绩" hasData={grades.length > 0} retry={() => void doSync()} />}

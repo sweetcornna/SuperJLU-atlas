@@ -108,7 +108,6 @@ export function WeekGrid(p: WeekGridProps) {
     return () => { el.removeEventListener('wheel', onWheel); el.removeEventListener('touchend', onTouchEnd); };
   }, [p.onFlip]);
 
-  const cols = `var(--pcol) repeat(5, minmax(0, 1fr)) ${weekend.map(w => (w ? 'minmax(0, 1fr)' : 'minmax(0, .62fr)')).join(' ')}`;
   const rows = `var(--hdr) repeat(${p.maxP}, var(--row))`;
   const cells = [];
   for (let per = 1; per <= p.maxP; per++) {
@@ -131,18 +130,18 @@ export function WeekGrid(p: WeekGridProps) {
       <div class={'wk-track' + (p.dir ? (p.dir > 0 ? ' from-right' : ' from-left') : '')} ref={track} key={p.week}>
         {/* UI4-P3-4：不声明 role=grid（没有 row/gridcell，也没有方向键漫游，读屏按表格模式找不到单元格反而更糟）；
             作为一组按钮呈现，每个课块的名称自带星期与节次 */}
-        <div class="wk-grid" style={{ gridTemplateColumns: cols, gridTemplateRows: rows }} role="group" aria-label={`第 ${p.week} 周课表`}>
+        <div class="wk-grid" data-sat={weekend[0] ? '1' : '0'} data-sun={weekend[1] ? '1' : '0'} style={{ gridTemplateRows: rows }} role="group" aria-label={`第 ${p.week} 周课表`}>
           <div class="hcell corner" style={{ gridRow: 1, gridColumn: 1 }} aria-hidden="true">{p.dates ? <span class="t-caption ink3">{+p.dates[0]!.slice(5, 7)}月</span> : null}</div>
           {WEEKDAY_CN.map((w, i) => (
-            <div class={'hcell' + (i === todayIdx ? ' today' : '')} style={{ gridRow: 1, gridColumn: i + 2 }}>
+            <div class={'hcell' + (i === todayIdx ? ' today' : '')} data-d={i + 1} style={{ gridRow: 1, gridColumn: i + 2 }}>
               <span class="hday"><span class="hd-pre">周</span>{w}</span>{p.dates && <HeadDate date={p.dates[i]!} today={i === todayIdx} />}
             </div>
           ))}
-          {todayIdx >= 0 && <div class="today-col" style={{ gridRow: `1 / ${p.maxP + 2}`, gridColumn: todayIdx + 2 }} aria-hidden="true" />}
+          {todayIdx >= 0 && <div class="today-col" data-d={todayIdx + 1} style={{ gridRow: `1 / ${p.maxP + 2}`, gridColumn: todayIdx + 2 }} aria-hidden="true" />}
           {cells}
           {placed.map(x => <Block key={x.s.slotId} x={x} periods={p.periods} highlight={p.highlight === x.s.slotId + x.s.date} user={p.userIds?.has(x.s.slotId) ?? false} onOpen={p.onOpen} />)}
           {line !== null && todayIdx >= 0 && (
-            <div class="now-wrap" style={{ gridRow: `2 / ${p.maxP + 2}`, gridColumn: todayIdx + 2 }} aria-hidden="true">
+            <div class="now-wrap" data-d={todayIdx + 1} style={{ gridRow: `2 / ${p.maxP + 2}`, gridColumn: todayIdx + 2 }} aria-hidden="true">
               <div class="now-line" style={{ top: `calc(${line} * var(--row))` }} />
             </div>
           )}
@@ -158,7 +157,7 @@ function Block({ x, periods, highlight, user, onOpen }: { x: Placed; periods: Pe
   const span = x.to - x.from + 1;
   const t0 = hm(s.start) || periods.find(p => p.n === x.from)?.start || '', t1 = hm(s.end) || periods.find(p => p.n === x.to)?.end || '';
   return (
-    <button type="button" class={'course' + (cancelled ? ' cancelled' : '') + (mark === '调' ? ' moved' : '') + (highlight ? ' pulse' : '') + (span <= 1 ? ' short' : '')} data-c={key}
+    <button type="button" class={'course' + (cancelled ? ' cancelled' : '') + (mark === '调' ? ' moved' : '') + (highlight ? ' pulse' : '') + (span <= 1 ? ' short' : '')} data-c={key} data-d={x.weekday}
       style={{ gridRow: `${x.from + 1} / ${x.to + 2}`, gridColumn: x.weekday + 1, '--c': `var(--${key})`, '--c-ink': `var(--${key}-ink)`, '--c-bar': `var(--${key}-bar)`, '--i': x.col, '--n': x.cols }}
       aria-label={`周${WEEKDAY_CN[x.weekday - 1] ?? ''} 第 ${x.from === x.to ? x.from : x.from + '–' + x.to} 节 ${s.name}，${t0}–${t1}${s.place ? '，' + s.place : ''}${cancelled ? '，本周停课' : mark === '调' ? '，调课' : mark === '自' ? '，你添加的课' : ''}`}
       onClick={e => { e.stopPropagation(); onOpen(s); }}>

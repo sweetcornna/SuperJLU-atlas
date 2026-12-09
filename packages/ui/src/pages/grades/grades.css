@@ -2,9 +2,9 @@
 .grades .banner+.card,.grades .banner+.gr-sum{margin-top:var(--sp-3)}
 .gr-syncing{display:flex;align-items:center;gap:var(--sp-2);margin:0 var(--sp-1) var(--sp-2)}
 /* 汇总卡 */
-.gr-sum{display:flex;flex-direction:column;gap:var(--sp-3)}
+.gr-sum{display:flex;flex-direction:column;gap:var(--sp-4)}
 .gr-sum.previewing{box-shadow:inset 0 0 0 2px var(--accent-fill)}
-.gr-chips{display:flex;flex-wrap:wrap;gap:var(--sp-2)}
+.gr-chips{display:flex;flex-wrap:wrap;gap:var(--sp-2-5)}
 .gr-chip{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:0 var(--sp-2) 0 var(--sp-3);border-radius:var(--r-pill);background:var(--bg-sunken);color:var(--ink);font-size:var(--fs-footnote);max-width:100%}
 .gr-chip:hover:not(:disabled){background:var(--hover)}
 .gr-chip:disabled{cursor:default}
@@ -15,11 +15,13 @@
 html[data-big-text] .gr-chip{flex-wrap:wrap;padding-block:var(--sp-1);border-radius:var(--r-lg)}
 html[data-big-text] .gr-chip-v{white-space:normal}
 .gr-preview-note{display:flex;align-items:center;gap:6px;color:var(--accent)}
-.gr-stats{display:grid;grid-template-columns:1.4fr repeat(3,1fr);gap:var(--sp-2);margin:0}
-.gr-stat{display:flex;flex-direction:column;gap:2px;padding:var(--sp-2) var(--sp-3);border-radius:var(--r-md);background:var(--bg-sunken);min-width:0}
+.gr-stats{display:grid;grid-template-columns:1.4fr repeat(3,1fr);gap:var(--sp-2-5);margin:0}
+.gr-stat{display:flex;flex-direction:column;gap:2px;padding:var(--sp-3) var(--sp-3-5);border-radius:var(--r-md);background:var(--bg-sunken);min-width:0}
 .gr-stat dd{margin:0;font:500 1.25rem/1.2 var(--font-serif);color:var(--ink);white-space:nowrap}
 .gr-stat.big dd{font-size:1.875rem;line-height:1.1}
 .gr-stat-sub{font-family:var(--font-sans)}
+html[data-form=desktop] .gr-stats{gap:var(--sp-3)}
+html[data-form=desktop] .gr-stat{padding:var(--sp-3-5) var(--sp-4);gap:var(--sp-1)}
 html[data-form=mobile] .gr-stats{grid-template-columns:repeat(3,1fr)}
 html[data-form=mobile] .gr-stat.big{grid-column:1/-1}
 html[data-big-text] .gr-stats{grid-template-columns:repeat(auto-fit,minmax(min(100%,6.5em),1fr))}
@@ -32,13 +34,13 @@ html[data-big-text] .gr-stats{grid-template-columns:repeat(auto-fit,minmax(min(1
 .gr-link{display:inline-flex;align-items:center;gap:2px;color:var(--accent);font-weight:600;text-align:left;border-radius:var(--r-sm)}
 .gr-link:hover{text-decoration:underline}
 /* 工具条与列表 */
-.gr-tools{margin:var(--sp-4) 0 var(--sp-2)}
-.gr-list{display:flex;flex-direction:column;gap:var(--sp-4)}
+.gr-tools{margin:var(--sp-5) 0 var(--sp-3)}
+.gr-list{display:flex;flex-direction:column;gap:var(--sp-5)}
 .gr-term{content-visibility:auto;contain-intrinsic-size:auto 560px}
-.gr-term-h{display:flex;align-items:baseline;justify-content:space-between;gap:var(--sp-2);margin:0 0 var(--sp-2);padding:0 var(--sp-1);color:var(--ink2);font-weight:600}
+.gr-term-h{display:flex;align-items:baseline;justify-content:space-between;gap:var(--sp-2);margin:0 0 var(--sp-2-5);padding:0 var(--sp-1);color:var(--ink2);font-weight:600}
 .gr-rows.card{overflow:hidden;padding:0}
 .gr-row+.gr-row{border-top:var(--bw-hairline) solid var(--line)}
-.gr-row-in{display:flex;align-items:center;gap:var(--sp-3);min-height:calc(var(--hit) + 12px);padding:var(--sp-2) var(--sp-4)}
+.gr-row-in{display:flex;align-items:center;gap:var(--sp-3);min-height:calc(var(--hit) + 16px);padding:var(--sp-3) var(--sp-4)}
 label.gr-row-in{cursor:pointer}
 label.gr-row-in:hover{background:var(--hover)}
 .gr-main{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
@@ -76,6 +78,9 @@ html[data-form=mobile] .gr-editbar-bulk{flex-basis:100%;flex-wrap:nowrap}
 .gr-rule.disabled .gr-rule-name{color:var(--ink2)}
 .gr-rule-note{display:flex;align-items:flex-start;gap:6px;margin-top:var(--sp-1);padding:var(--sp-2);border-radius:var(--r-sm);background:var(--surface);color:var(--ink)}
 .gr-rule-note .icon{flex:none;color:var(--accent);margin-top:2px}
+.gr-rule-notes{display:flex;flex-direction:column;gap:var(--sp-1-5);padding:var(--sp-3);border-radius:var(--r-md);background:var(--bg-sunken)}
+.gr-rule-notes p{display:flex;align-items:flex-start;gap:6px;margin:0}
+.gr-rule-notes p>.icon{flex:none;margin-top:2px}
 .gr-cohort{display:flex;align-items:flex-start;gap:var(--sp-2);flex-wrap:wrap}
 .gr-cohort .field{flex:1 1 220px}
 .gr-cohort-act{display:flex;gap:var(--sp-1);padding-top:22px}

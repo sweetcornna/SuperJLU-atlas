@@ -145,6 +145,9 @@ public enum SJSpace {
     public static let s16: Double = 64
     public static let s0_5: Double = 2
     public static let s1_5: Double = 6
+    public static let s2_5: Double = 10
+    public static let s3_5: Double = 14
+    public static let s4_5: Double = 18
 }
 
 public enum SJRadius {
@@ -175,6 +178,11 @@ public enum SJLayout {
     public static let gridRow: Double = 56
     public static let gridRowCompact: Double = 50
     public static let gridHeader: Double = 44
+    public static let cardPad: Double = 18
+    public static let cardPadDesktop: Double = 24
+    public static let sectionGap: Double = 24
+    public static let rowMinHeight: Double = 52
+    public static let rowMinHeightDesktop: Double = 44
 }
 
 public enum SJMotion {

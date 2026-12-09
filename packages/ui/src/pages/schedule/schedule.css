@@ -3,7 +3,6 @@
 .schedule{--pcol:1.875rem;--hdr:2.75rem;--row:var(--l-grid-row-compact)}
 html[data-form=desktop] .schedule{--pcol:3.25rem;--hdr:3rem;--row:var(--l-grid-row)}
 @media (min-width:760px){.schedule{--pcol:2.875rem;--row:var(--l-grid-row)}}
-.schedule .page-head-row{align-items:flex-end}
 .rel{color:var(--accent);font-weight:600}
 .wk-nav{display:flex;align-items:center;gap:2px}
 .wk-title{display:inline-flex;align-items:center;gap:2px;height:var(--hit);padding:0 var(--sp-2);border-radius:var(--r-md);font-weight:600;font-size:var(--fs-callout);white-space:nowrap}
@@ -13,7 +12,7 @@ html[data-form=desktop] .schedule{--pcol:3.25rem;--hdr:3rem;--row:var(--l-grid-r
 html[data-form=mobile] .wk-nav .ibtn{width:36px}
 
 /* 正在上 / 下一节 */
-.now-card{display:flex;align-items:center;gap:var(--sp-3);width:100%;margin:0 0 var(--sp-3);padding:var(--sp-3) var(--sp-4);border-radius:var(--r-lg);background:var(--surface);border:var(--bw-hairline) solid var(--line);text-align:left;color:var(--ink);transition:background-color var(--dur-fast)}
+.now-card{display:flex;align-items:center;gap:var(--sp-3);width:100%;margin:0 0 var(--sp-3-5);padding:var(--sp-3-5) var(--sp-4);border-radius:var(--r-lg);background:var(--surface);border:var(--bw-hairline) solid var(--line);text-align:left;color:var(--ink);transition:background-color var(--dur-fast)}
 .now-card:hover:not(:disabled){background:var(--surface-raised)}
 .now-card.now{background:var(--accent-soft);border-color:transparent}
 .now-label{display:flex;align-items:center;gap:6px;flex:none;width:3.25rem;color:var(--ink2);font-weight:600}
@@ -39,7 +38,9 @@ html[data-big-text] .now-title,html[data-big-text] .now-sub{white-space:normal;o
 .wk-track.from-left{animation:sj-week-l var(--dur-page) var(--ease-decelerate)}
 @keyframes sj-week-r{from{transform:translateX(36px);opacity:.25}to{transform:none;opacity:1}}
 @keyframes sj-week-l{from{transform:translateX(-36px);opacity:.25}to{transform:none;opacity:1}}
-.wk-grid{display:grid;position:relative;min-width:0}
+.wk-grid{display:grid;position:relative;min-width:0;grid-template-columns:var(--pcol) repeat(5,minmax(0,1fr)) var(--c-sat,minmax(0,.62fr)) var(--c-sun,minmax(0,.62fr))}
+.wk-grid[data-sat="1"]{--c-sat:minmax(0,1fr)}
+.wk-grid[data-sun="1"]{--c-sun:minmax(0,1fr)}
 .hcell{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;border-bottom:var(--bw-hairline) solid var(--line);position:relative;z-index:1;min-width:0}
 .hday{font-size:var(--fs-footnote);font-weight:600;color:var(--ink2);white-space:nowrap}
 .hdate{font-size:var(--fs-caption);color:var(--ink3);white-space:nowrap}
@@ -91,6 +92,23 @@ html[data-form=desktop] .c-name{font-size:var(--fs-footnote)}
 .course.cancelled::before{background:repeating-linear-gradient(180deg,var(--line-strong) 0 4px,transparent 4px 7px)}
 .course.cancelled .c-name{text-decoration:line-through;text-decoration-thickness:1px}
 .course.moved{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--warn) 45%,transparent)}
+/* 窄屏（< 480px）：隐藏空的周末列、节次栏只显示节次号、课块字号降一档且课名最多 2 行 / 地点 1 行省略 */
+@container (max-width: 479px){
+  .wk-grid{--pcol:1.625rem}
+  .wk-grid[data-sat="0"]{--c-sat:0px}
+  .wk-grid[data-sun="0"]{--c-sun:0px}
+  .wk-grid[data-sat="0"] [data-d="6"],.wk-grid[data-sun="0"] [data-d="7"]{display:none}
+  .wk-grid[data-sat="0"][data-sun="0"] .cell[data-d="5"].hint::after{left:auto;right:0;transform:none}
+  .corner .t-caption{font-size:.625rem;white-space:nowrap}
+  .pcell{justify-content:center;padding-top:0}
+  .ptime{display:none}
+  .course{padding:3px 3px 3px 6px;font-size:.625rem;line-height:1.18}
+  .c-name{font-size:.6875rem;line-height:1.18;-webkit-line-clamp:2}
+  .c-place{font-size:.625rem;line-height:1.15;-webkit-line-clamp:1}
+  .c-time{font-size:.5625rem}
+  .c-mark{top:2px;right:2px;width:13px;height:13px;font-size:.5625rem}
+  .course:has(.c-mark) .c-name{padding-right:13px}
+}
 .course.pulse{animation:sj-hl 1.4s var(--ease-standard)}
 @keyframes sj-hl{0%,60%{box-shadow:0 0 0 3px var(--focus)}100%{box-shadow:0 0 0 0 transparent}}
 .now-wrap{position:relative;pointer-events:none;z-index:3}

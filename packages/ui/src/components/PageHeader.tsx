@@ -8,11 +8,9 @@ export function PageHeader({ title, subtitle, actions, children, id }: { title: 
   return (
     <header class="page-head">
       <div class="page-head-row">
-        <div class="page-titles">
-          <h1 class="page-title" id={id}>{title}</h1>
-          {subtitle && <p class="page-sub t-subhead">{subtitle}</p>}
-        </div>
+        <h1 class="page-title" id={id}>{title}</h1>
         {actions && <div class="page-actions">{actions}</div>}
+        {subtitle && <p class="page-sub t-subhead">{subtitle}</p>}
       </div>
       {children}
     </header>

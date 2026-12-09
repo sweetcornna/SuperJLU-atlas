@@ -77,3 +77,26 @@ test('ui-B1 添加后课块出现在对应格子，并可撤销', async () => {
   await page.waitForSelector('.course:has-text("读书会")', { state: 'detached' });
   await ctx.close();
 });
+
+test('窄屏课表：空周末列隐藏、有课列照常显示；可经「…」菜单添加周末课程并立即显出该列', async () => {
+  const { page, ctx } = await open(browser, srv.url, { platform: 'ios' }, VIEW.iphone);
+  await page.waitForSelector('.wk-grid');
+  const colVis = () => page.evaluate(() => [6, 7].map(d => getComputedStyle(document.querySelector(`.wk-grid .hcell[data-d="${d}"]`)).display !== 'none'));
+  // 第 8 周周六有课、周日无课：窄屏只隐藏周日
+  assert.deepEqual(await colVis(), [true, false], '第 8 周窄屏应显示周六、隐藏空周日');
+  // 切到第 1 周（周六、周日均无课）：窄屏隐藏整个周末
+  await page.locator('.wk-title').click();
+  await page.getByRole('menuitemradio', { name: /^第 1 周/ }).click();
+  await page.waitForFunction(() => document.querySelector('.wk-grid')?.getAttribute('data-sat') === '0');
+  assert.deepEqual(await colVis(), [false, false], '第 1 周窄屏应隐藏周六与周日');
+  // 经课表「…」菜单添加周日自定义课程，周日列立即出现
+  await page.getByRole('button', { name: '更多课表操作' }).click();
+  await page.getByRole('menuitem', { name: /添加课程/ }).click();
+  await page.waitForSelector('.course-form');
+  await page.getByLabel('课程名').fill('周末自习');
+  await page.getByRole('radiogroup', { name: '星期' }).getByRole('radio', { name: '日' }).click();
+  await page.getByRole('button', { name: '添加课程' }).click();
+  await page.waitForSelector('.course:has-text("周末自习")');
+  assert.deepEqual(await colVis(), [false, true], '添加周日课程后周日列应显示');
+  await ctx.close();
+});

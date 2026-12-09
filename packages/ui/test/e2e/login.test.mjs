@@ -32,7 +32,9 @@ async function clean(diag, ctx) {
 test('主路径：账号密码 → 自动识别图形码并发送 → 输入 6 位码 → 成功、关闭、开始同步', async () => {
   const { page, ctx, diag } = await open(browser, srv.url, { platform: 'macos', seed: 'empty' });
   await openLoginFromEmpty(page);
-  assert.equal(await page.locator('#login-user').getAttribute('placeholder'), '邮箱前缀');
+  assert.equal(await page.locator('#login-user').getAttribute('placeholder'), '邮箱前缀，不是学号');
+  assert.equal(await page.locator('.login-mode-hint').count(), 0, '直连不显示多余说明');
+  assert.equal(await page.locator('.login-foot').innerText(), '仅支持本科生教务');
   await fill(page, 'zhangsan2124');
   await page.locator('#login-code').waitFor();
   assert.match(await page.locator('.login-passed').innerText(), /账号密码已通过/);

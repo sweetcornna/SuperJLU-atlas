@@ -69,7 +69,10 @@ test('ui-B12：「验证教务会话」点击后文字不变，结果用提示�
 test('校园服务：需要票据的服务经核心跳转；WebVPN 下改写地址；票据失败给「直接打开」；演示模式直接打开原地址', async () => {
   const { page, ctx, diag } = await open(browser, srv.url, { platform: 'android' }, VIEW.pixel);
   await more(page);
-  await page.getByRole('button', { name: /教务系统/ }).click();
+  const jwxtRow = page.getByRole('button', { name: /教务系统/ });
+  assert.equal(await jwxtRow.locator('.badge', { hasText: '校外需 WebVPN' }).count(), 1, '校外需 WebVPN 改为名称旁徽标');
+  assert.equal(await jwxtRow.locator('.row-sub').count(), 0, '校园服务不再显示描述副标题');
+  await jwxtRow.click();
   await page.waitForFunction(() => window.__mockHost.calls.some(c => c.op === 'open.url'));
   let urls = (await calls(page, 'open.url')).map(a => a[0]);
   assert.match(urls.at(-1), /^https:\/\/iedu\.jlu\.edu\.cn\/.*ticket=ST-fake/);
@@ -132,12 +135,13 @@ test('老用户迁移：v1 备份文件 / 粘贴文本 → 导入前预览条数
     window.__mockHost.clipboard.write = (t, o) => { window.__clip.push(t); return write(t, o); };
   });
   await more(page);
-  assert.match(await page.locator('#more-migrate').innerText(), /从旧版迁移：在旧版导出课表修改后在此导入；成绩、课表等会在登录后重新同步，旧版的登录需要重新完成一次/);
+  assert.equal(await page.locator('.page.more .list-foot').count(), 0, '正常态「更多」页无多余分组脚注');
   await page.getByRole('button', { name: /导出课表修改/ }).click();
   await page.locator('.toast', { hasText: '还没有个人课表修改' }).waitFor();
   // 文件选择入口（有 file-pick 能力）
   await page.evaluate(b => { window.__mockHost.file.pick = async () => ({ name: 'superjlu-schedule-edits.json', mime: 'application/json', data: btoa(String.fromCharCode(...new TextEncoder().encode(b))) }); }, V1_BACKUP);
   await page.getByRole('button', { name: /导入课表修改/ }).click();
+  assert.match(await page.locator('#more-migrate').innerText(), /支持旧版或本应用导出的课表修改备份.*旧版账号需重新登录/);
   await page.getByRole('button', { name: '选择备份文件', exact: true }).click();
   const pv = page.locator('.panel .banner', { hasText: '将导入 3 项修改' });
   await pv.waitFor();

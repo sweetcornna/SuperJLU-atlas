@@ -182,7 +182,7 @@ function LoginForm({ opts, close, onRoute }: { opts: LoginOptions; close(v?: 'su
       <div class="login-form">
         <Segmented label="连接方式" value={route} onChange={switchRoute}
           options={[{ value: 'direct', label: '校园网直连' }, { value: 'webvpn', label: '校外 WebVPN' }]} />
-        <p class="note login-mode-hint">{route === 'direct' ? '连着校园网时选这个。' : '在家、用流量或热点时选这个：教务、通知都经学校 WebVPN 访问。'}</p>
+        {route === 'webvpn' && <p class="note login-mode-hint">校外、流量或热点时经学校 WebVPN 访问。</p>}
       </div>
 
       {view.phase === 'form' && (
@@ -200,15 +200,15 @@ function LoginForm({ opts, close, onRoute }: { opts: LoginOptions; close(v?: 'su
               </div>
             </div>
           )}
-          <TextField label="账号" id="login-user" value={username} onInput={v => { setUsername(v); setFieldErr({}); }} autoComplete="username" placeholder="邮箱前缀" disabled={busy}
-            error={fieldErr.user} hint={looksLikeStudentId(username) ? '这看起来像学号。统一身份认证的账号是邮箱前缀（不是学号）。' : '账号是邮箱前缀（不是学号）。'} />
+          <TextField label="账号" id="login-user" value={username} onInput={v => { setUsername(v); setFieldErr({}); }} autoComplete="username" placeholder="邮箱前缀，不是学号" disabled={busy}
+            error={fieldErr.user} hint={looksLikeStudentId(username) ? '这看起来像学号，请填邮箱前缀。' : undefined} />
           <div class="login-pw" ref={pwRef}>
             <TextField label="密码" id="login-pw" type={showPw ? 'text' : 'password'} value={password} onInput={v => { setPassword(v); setFieldErr({}); }} autoComplete="current-password" disabled={busy}
               placeholder={saved ? '已保存，可留空直接登录' : ''} error={fieldErr.pw} />
             <IconButton icon="eye-off" label="显示密码" pressed={showPw} size="sm" onClick={() => setShowPw(!showPw)} />
           </div>
           <div class="login-remember">
-            <label class="grow t-callout" for="login-remember">记住密码<span class="note" style={{ display: 'block' }}>会话失效时自动重登；密码加密保存在本机。</span></label>
+            <label class="grow t-callout" for="login-remember">记住密码</label>
             <Switch id="login-remember" label="记住密码" checked={remember} onChange={setRemember} disabled={busy} />
           </div>
         </div>
@@ -224,7 +224,7 @@ function LoginForm({ opts, close, onRoute }: { opts: LoginOptions; close(v?: 'su
                 <Button variant="plain" size="sm" icon="sync" disabled={busy || !cap?.src} onClick={() => void loadCaptcha()}>换一张</Button>
               </div>
               <TextField label="图形验证码" id="login-captcha" value={capCode} onInput={v => { setCapCode(normalizeCaptcha(v)); setFieldErr({}); }} inputMode="numeric" autoComplete="off" maxLength={4}
-                placeholder="4 位数字" autoFocus disabled={busy || !cap?.src} error={fieldErr.captcha} hint="看不清可以换一张。提交后会给你的微信发验证码。" />
+                placeholder="4 位数字" autoFocus disabled={busy || !cap?.src} error={fieldErr.captcha} />
             </div>
           )}
           {capOn ? null : step.step !== 'need-second-factor' || !busy ? (
@@ -236,13 +236,12 @@ function LoginForm({ opts, close, onRoute }: { opts: LoginOptions; close(v?: 'su
           ) : null}
           {retrying && !capOn && manualOk && (
             <div class="login-resend t-footnote">
-              <span class="ink3">自动识别一直不通过时，可以自己看图输入。</span>
               <Button variant="plain" size="sm" disabled={busy} onClick={() => void loadCaptcha()}>手动输入图形验证码</Button>
             </div>
           )}
           {(step.step === 'code-sent' || (step.step === 'error' && view.phase === 'code')) && (
             <div class="login-resend t-footnote">
-              <span class="ink3">{left > 0 ? '没收到？倒计时结束后可以重新发送。' : '没收到或已过期时，可以重新发送。'}</span>
+              <span class="ink3">没收到？</span>
               <Button variant="plain" size="sm" disabled={left > 0 || busy} onClick={() => void send()}>{left > 0 ? `重新发送（${left}s）` : '重新发送'}</Button>
             </div>
           )}
@@ -262,9 +261,7 @@ function LoginForm({ opts, close, onRoute }: { opts: LoginOptions; close(v?: 'su
         <Button variant="secondary" onClick={() => close()}>取消</Button>
         <Button variant="primary" type="submit" loading={busy}>{view.primary.label}</Button>
       </div>
-      <div class="login-foot">
-        <p class="note">登录状态加密保存在本机，下次打开不用重登。目前只支持本科生教务。</p>
-      </div>
+      <p class="note login-foot">仅支持本科生教务</p>
     </form>
   );
 }

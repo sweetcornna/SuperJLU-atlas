@@ -162,7 +162,7 @@ function FavSheet({ m, campusId }: { m: RoomMeta; campusId: string }) {
   const campusName = (id: string) => m.campuses.find(c => c.id === id)?.name ?? '';
   return (
     <div class="stack">
-      <p class="note">收藏的楼宇排在最前，并在结果里优先显示。收藏保存在本机设置里，数量不限。</p>
+      <p class="note">收藏的楼宇会排在列表和结果最前。</p>
       <Segmented label="范围" size="sm" value={all ? 'all' : 'campus'} onChange={v => setAll(v === 'all')} options={[{ value: 'campus', label: '当前校区' }, { value: 'all', label: '全部校区' }]} />
       <div class="list fav-list">
         {list.map(b => (
@@ -267,7 +267,7 @@ function Results() {
   }
   if (!r) return (
     <div class="rooms-results">
-      <EmptyState compact icon="rooms" title="选好条件后查询">选择日期、节次和校区，点「查询空教室」。不选楼宇时查整个校区。</EmptyState>
+      <EmptyState compact icon="rooms" title="选好条件后查询">选择日期、节次和校区后点击查询。</EmptyState>
     </div>
   );
   const f = r.form;
@@ -300,7 +300,6 @@ function Results() {
           </ListGroup>
         );
       })}
-      <p class="note">点教室查看所在楼宇的全天占用。</p>
     </div>
   );
 }
@@ -361,7 +360,7 @@ function RoomsPage({ active }: PageProps) {
   );
   return (
     <div class="page rooms" data-active={active ? '' : undefined}>
-      <PageHeader title="教室" subtitle={st.demo ? '演示模式' : canQuery ? '查询空闲教室' : undefined} />
+      <PageHeader title="教室" subtitle={st.demo ? '演示模式' : undefined} />
       {canQuery && !st.network.online && <Banner kind="offline" title="当前离线">空教室需要联网查询；联网后再试。</Banner>}
       {expired && !queryErr.value && <Banner kind="warn" title="登录已过期" action={{ label: '重新登录', run: () => void openLogin({ reason: 'expired' }) }}>重新登录后才能查询空教室。</Banner>}
       {body}
@@ -428,7 +427,7 @@ function DayPage({ route }: PageProps) {
               </table>
             </div>
           ) : <EmptyState compact icon="rooms" title="这一天没有空闲教室">这栋楼当天所有教室都被占用，或教务没有返回记录。</EmptyState>}
-          <p class="note">全天都被占用的教室不在表中。教室名称来自最近的查询结果，没查到过的显示教务编号。</p>
+          <p class="note">仅显示当天有空闲的教室。</p>
         </>
       )}
     </div>
