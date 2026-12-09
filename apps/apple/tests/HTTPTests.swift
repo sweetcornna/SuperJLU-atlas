@@ -219,7 +219,8 @@ extension HTTPTests {
                 XCTFail("Expected \(code)")
             } catch let error as HostFailure {
                 XCTAssertEqual(error.code, code, error.message)
-                if code == "tls" { XCTAssertLessThan(start.duration(to: .now), .seconds(2)) }
+                // TLS 失败要立即报错而不是等满 5 秒超时；CI 机器偶尔慢到 2.7 秒，上限放到 4 秒仍能区分
+                if code == "tls" { XCTAssertLessThan(start.duration(to: .now), .seconds(4)) }
             } catch { XCTFail("\(error)") }
         }
         await expect("timeout", url: "http://127.0.0.1:\(server.port)/silent", port: server.port, timeout: 150)
