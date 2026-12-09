@@ -1,7 +1,7 @@
 <!-- bench:begin（由 node bench/report.mjs 生成，勿手改） -->
 # SuperJLU v1.3.4 基线测量（全部打学校模拟器，不访问真实学校服务器）
 
-> 由 `node bench/report.mjs` 根据 `bench/results/v1-*.json` 生成；数值为中位数（括号内 最小–最大）。生成时间 2026-12-08T08:09:08.795Z。
+> 由 `node bench/report.mjs` 根据 `bench/results/v1-*.json` 生成；数值为中位数（括号内 最小–最大）。生成时间 2026-12-09T00:16:07.996Z。
 
 ## 0. 环境与口径
 

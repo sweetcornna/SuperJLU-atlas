@@ -1,10 +1,8 @@
 {
  "target": "atlas-ui",
- "status": "unavailable",
- "reason": "packages/ui/dist/index.html 尚不存在（前端未构建/未合入）",
  "env": {
-  "date": "2026-12-08T07:43:04.124Z",
-  "git": "dc81534",
+  "date": "2026-12-09T00:15:55.840Z",
+  "git": "c14bf61",
   "node": "v26.3.0",
   "python": "3.13.12 OpenSSL 3.5.5 27 Jan 2026",
   "os": "Darwin 27.0.0 arm64",
@@ -12,9 +10,101 @@
   "cpus": 15,
   "memGB": 24,
   "loadavg": [
-   8.28,
-   10.77,
-   10.96
+   4.68,
+   3.54,
+   3
   ]
+ },
+ "engines": {
+  "chromium": {
+   "version": "159.0.8154.6（bundled）",
+   "interactiveMs": {
+    "n": 5,
+    "median": 106.1,
+    "min": 104.3,
+    "max": 122.7,
+    "mean": 109.48,
+    "p90": 122.7
+   },
+   "switchMs": {
+    "n": 63,
+    "median": 33.2,
+    "min": 30.9,
+    "max": 36.4,
+    "mean": 33.21,
+    "p90": 35.1
+   },
+   "switchLayoutMs": {
+    "n": 63,
+    "median": 0.3,
+    "min": 0.1,
+    "max": 0.7,
+    "mean": 0.34,
+    "p90": 0.5
+   },
+   "switchSettledMs": {
+    "n": 63,
+    "median": 66.7,
+    "min": 64.2,
+    "max": 69,
+    "mean": 66.69,
+    "p90": 68.1
+   },
+   "firstVisitMs": {
+    "n": 6,
+    "median": 33,
+    "min": 31.4,
+    "max": 33.5,
+    "mean": 32.63,
+    "p90": 33.5
+   },
+   "missingTabs": [],
+   "blocked": []
+  },
+  "webkit": {
+   "version": "27.2（bundled）",
+   "interactiveMs": {
+    "n": 5,
+    "median": 103,
+    "min": 94,
+    "max": 107,
+    "mean": 101.8,
+    "p90": 107
+   },
+   "switchMs": {
+    "n": 63,
+    "median": 33,
+    "min": 32,
+    "max": 36,
+    "mean": 33.32,
+    "p90": 34
+   },
+   "switchLayoutMs": {
+    "n": 63,
+    "median": 0,
+    "min": 0,
+    "max": 1,
+    "mean": 0.4,
+    "p90": 1
+   },
+   "switchSettledMs": {
+    "n": 63,
+    "median": 67,
+    "min": 65,
+    "max": 68,
+    "mean": 66.62,
+    "p90": 68
+   },
+   "firstVisitMs": {
+    "n": 6,
+    "median": 34,
+    "min": 31,
+    "max": 39,
+    "mean": 34,
+    "p90": 39
+   },
+   "missingTabs": [],
+   "blocked": []
+  }
  }
 }
