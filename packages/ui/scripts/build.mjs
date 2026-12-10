@@ -27,7 +27,13 @@ export const DIST = join(UI, 'dist');
 // 首屏少 1 KB、总计多约 1 KB（拆块的重复导入）。各页改版（范围按钮 ScopeButton、学业 / 考试主数字、「账号」子页、教室条件摘要）在懒加载块里约 +1 KB；
 // 同时删掉了不再使用的 --hero / --rise 与筛选胶囊样式。首帧与交互耗时用 npm run perf 新旧交替各跑两轮，在噪声内相同（见 docs/rewrite/redesign/05-result.md）；
 // 启动必需字节（真实核心）目标 100 KB 不变。体积“不比现在差”这条底线没达到，在 05 文档里列为未达标。
-export const BUDGET = { initial: 47.5 * 1024, total: 132 * 1024, startup: 100 * 1024, startupCeiling: 105 * 1024 };
+// 各端原生皮肤（2026-12，在重设计之上）：首屏 47.5 → 48.5 KB、总计 132 → 133 KB。每端多带一份自己平台的样式层（src/skins；Apple 一个包带 iOS + macOS 两份），
+// 五份皮肤在 mock 构建里各是一个按需文件，报告里单列「皮肤」；首屏 / 启动必需 / 总计都按「带得最多的那一端」（skinMax）计，不是五份相加。
+// 实测：原来写在共用样式里的 Android / iOS / macOS 专属规则搬进各自的皮肤后，共用部分首屏 47.3 → 47.2 KB；皮肤 Android 1.0、Windows 0.7、Linux 0.6、Apple 0.5 KB，
+// 所以带得最多的 Android 端首屏 48.2 KB（+0.9）、总计 132.3 KB（+0.8），其余各端更小。skin：任何一端带的皮肤合计不超过 2 KB。
+export const BUDGET = { initial: 48.5 * 1024, total: 133 * 1024, startup: 100 * 1024, startupCeiling: 105 * 1024, skin: 2 * 1024 };
+/** 每个发布端带哪几份皮肤（与 scripts/build-* 传的 skin 一致）。 */
+const SKIN_SETS = { android: ['android'], apple: ['ios', 'macos'], linux: ['linux'], windows: ['windows'] };
 
 const args = process.argv.slice(2);
 const flag = n => args.includes('--' + n);
@@ -121,20 +127,31 @@ const textCssPlugin = dev => ({
 });
 
 /**
+ * 各端原生皮肤：src/skins/<端>.css，只写 html[data-platform=<端>] 下的规则，叠在共用样式之后。
+ * 发布构建（scripts/build-*）传 skin，只把本端的一份并进 main.css（Apple 传 'apple' = iOS + macOS）；不传时五份都并进去（'all'）。
+ * packages/ui 自己的 mock 构建不并进首屏，各自输出 dist/skins/<端>.css，由 main.tsx 按 ?platform 在首帧前加载（__SJ_SKINS__）。
+ */
+export const SKINS = ['android', 'ios', 'linux', 'macos', 'windows'];
+
+/**
  * mock：是否保留 main.tsx 里只给浏览器 mock 宿主用的 ?seed/now/latency 与 hash 同步分支（__SJ_MOCK__）。
  * 默认 false——平台脚本（scripts/build-*）直接调 options() 得到的发布构建会剔除这段；packages/ui 自己的 CLI 构建传 true。
  */
-export function options({ dev = false, core = 'fake', mock = false } = {}) {
+export function options({ dev = false, core = 'fake', mock = false, skin } = {}) {
   const pkg = JSON.parse(readFileSync(join(UI, 'package.json'), 'utf8'));
   const pages = pageCss();
+  // 没指定皮肤的 mock 构建：五份皮肤各自成块，按 ?platform 运行时加载；其余构建把 #skin 指到要打进 main.css 的那一份
+  const lazySkins = mock && !skin, skinFile = n => join(UI, 'src/skins', n + '.css');
+  if (skin && !existsSync(skinFile(skin))) throw new Error('没有这个皮肤：' + skin + '（可选 ' + [...SKINS, 'apple', 'all'].join(' / ') + '）');
   return {
-    entryPoints: { main: join(UI, 'src/main.tsx'), ...Object.fromEntries(pages.map(n => ['pages/' + n, join(UI, 'src/pages', n, n + '.css')])) },
+    entryPoints: { main: join(UI, 'src/main.tsx'), ...Object.fromEntries(pages.map(n => ['pages/' + n, join(UI, 'src/pages', n, n + '.css')])), ...(lazySkins ? Object.fromEntries(SKINS.map(n => ['skins/' + n, skinFile(n)])) : {}) },
+    alias: { '#skin': skinFile(lazySkins ? 'none' : skin ?? 'all') },
     outdir: DIST, bundle: true, format: 'esm', splitting: true, platform: 'browser',
     target: ['es2022', 'safari16', 'chrome111', 'edge111'],
     entryNames: '[dir]/[name]', chunkNames: 'chunks/[name]-[hash]', assetNames: 'assets/[name]-[hash]',
     jsx: 'automatic', jsxImportSource: 'preact', minify: !dev, sourcemap: dev ? 'linked' : false,
     legalComments: 'none', charset: 'utf8', metafile: true, logLevel: 'silent',
-    define: { __SJ_DEV__: String(dev), __SJ_MOCK__: String(mock), __SJ_VERSION__: JSON.stringify(pkg.version), __SJ_PAGE_CSS__: JSON.stringify(pages) },
+    define: { __SJ_DEV__: String(dev), __SJ_MOCK__: String(mock), __SJ_VERSION__: JSON.stringify(pkg.version), __SJ_PAGE_CSS__: JSON.stringify(pages), __SJ_SKINS__: String(lazySkins) },
     external: [...WEBVIEW_EXTERNAL],
     plugins: [corePlugin(core), entitiesPlugin(), textCssPlugin(dev)],
   };
@@ -202,6 +219,7 @@ const br = buf => brotliCompressSync(buf, { params: { [constants.BROTLI_PARAM_QU
  *   core-boot = #core 入口块及其静态闭包（启动时一定下载，首帧数据要等它）
  *   core      = 其余含核心代码的块（按需：同步、导入、演示、验证码…）
  *   mock-host / lazy = 浏览器 mock 宿主 / 懒加载页面
+ *   skin      = 各端原生皮肤（mock 构建里五份各一个文件；一个发布端只带自己的，按最大的一端 skinMax 计入首屏 / 启动必需 / 总计）
  * startup（启动必需字节）= initial + core-boot，另报不含 index.html 的值。真实核心下的预算 BUDGET.startup 由 smoke:real 校验。
  */
 export function sizeReport(meta) {
@@ -213,14 +231,16 @@ export function sizeReport(meta) {
   for (const k of Object.keys(outs)) {
     if (k.endsWith('.map')) continue;
     const ins = Object.keys(outs[k].inputs ?? {});
-    tag[rel(k)] = initial.has(k) ? 'initial' : coreBoot.has(k) ? 'core-boot' : ins.some(i => /(^|\/)(src\/fake|core\/src)\//.test(i)) ? 'core' : ins.some(i => /(^|\/)bridge\/mock\.ts$/.test(i)) ? 'mock-host' : 'lazy';
+    tag[rel(k)] = /(^|\/)skins\/[^/]+\.css$/.test(k) ? 'skin' : initial.has(k) ? 'initial' : coreBoot.has(k) ? 'core-boot' : ins.some(i => /(^|\/)(src\/fake|core\/src)\//.test(i)) ? 'core' : ins.some(i => /(^|\/)bridge\/mock\.ts$/.test(i)) ? 'mock-host' : 'lazy';
   }
   tag['index.html'] = 'initial';
   const rows = Object.entries(files).map(([f, buf]) => ({ file: f, kind: tag[f] ?? 'lazy', raw: buf.length, br: br(buf) })).sort((a, b) => a.kind.localeCompare(b.kind) || b.br - a.br);
   const sum = k => rows.filter(r => !k || r.kind === k).reduce((s, r) => s + r.br, 0);
   const html = rows.find(r => r.file === 'index.html')?.br ?? 0;
-  const initialSum = sum('initial'), coreBootSum = sum('core-boot');
-  return { rows, initial: initialSum, coreBoot: coreBootSum, core: coreBootSum + sum('core'), coreLazy: sum('core'), mock: sum('mock-host'), lazy: sum('lazy'), total: sum(),
+  const skinBr = n => rows.find(r => r.file === 'skins/' + n + '.css')?.br ?? 0;
+  const skins = Object.fromEntries(Object.entries(SKIN_SETS).map(([k, v]) => [k, v.reduce((s, n) => s + skinBr(n), 0)])), skinMax = Math.max(0, ...Object.values(skins));
+  const initialSum = sum('initial') + skinMax, coreBootSum = sum('core-boot');
+  return { rows, initial: initialSum, coreBoot: coreBootSum, core: coreBootSum + sum('core'), coreLazy: sum('core'), mock: sum('mock-host'), lazy: sum('lazy'), skins, skinMax, total: sum() - sum('skin') + skinMax,
     startup: initialSum + coreBootSum, startupNoHtml: initialSum + coreBootSum - html, html };
 }
 
@@ -228,7 +248,8 @@ const kb = n => (n / 1024).toFixed(1) + ' KB';
 export function printReport(r) {
   const lines = ['文件'.padEnd(44) + '类型'.padEnd(11) + '原始'.padStart(10) + 'brotli'.padStart(10)];
   for (const x of r.rows) lines.push(x.file.padEnd(44) + x.kind.padEnd(11) + kb(x.raw).padStart(10) + kb(x.br).padStart(10));
-  lines.push('', `首屏（外壳+课表）: ${kb(r.initial)} / 预算 ${kb(BUDGET.initial)}`,
+  lines.push('', `皮肤（每端只带自己的）: ${Object.entries(r.skins).map(([k, v]) => k + ' ' + kb(v)).join('   ')} / 每端预算 ${kb(BUDGET.skin)}`,
+    `首屏（外壳+课表+最大的一端皮肤）: ${kb(r.initial)} / 预算 ${kb(BUDGET.initial)}`,
     `启动必需（首屏 + 核心启动闭包）: ${kb(r.startup)}（不含 index.html ${kb(r.startupNoHtml)}）/ 目标 ${kb(BUDGET.startup)}（真实核心下校验）`,
     `核心·启动: ${kb(r.coreBoot)}   核心·按需: ${kb(r.coreLazy)}   mock 宿主: ${kb(r.mock)}   懒加载页面: ${kb(r.lazy)}`, `总计: ${kb(r.total)} / 预算 ${kb(BUDGET.total)}`);
   return lines.join('\n');
@@ -245,6 +266,7 @@ export async function buildAll({ dev = false, core = 'fake', quiet = false, budg
   if (!quiet) console.log(printReport(report) + `\n构建耗时 ${ms.toFixed(0)} ms（core=${core}）`);
   const over = [];
   if (report.initial > BUDGET.initial) over.push(`首屏 ${kb(report.initial)} 超过 ${kb(BUDGET.initial)}`);
+  if (report.skinMax > BUDGET.skin) over.push(`皮肤 ${kb(report.skinMax)} 超过 ${kb(BUDGET.skin)}`);
   if (report.total > BUDGET.total) over.push(`总计 ${kb(report.total)} 超过 ${kb(BUDGET.total)}`);
   if (budget && over.length) { console.error('体积预算超标：' + over.join('；')); process.exitCode = 1; }
   return { report, ms };

@@ -1,0 +1,57 @@
+/* Android：Material 3。贴底的色调导航栏加胶囊指示，顶部应用栏是左对齐的常规字重标题和单个返回箭头，
+   设置列表分段成组，控件是全圆角按钮、描边输入框和 M3 开关，对话框右下角是文字按钮，提示是贴底的 snackbar。只用 tokens 变量。 */
+html[data-platform=android]{--hit:var(--l-hit-target-android);--tabbar-h:max(var(--l-tab-bar-android),calc(44px + 1rem));--nav-h:var(--l-nav-bar-android);--font-serif:var(--font-sans);
+  --r-field:4px;--tone:color-mix(in srgb,var(--bg),var(--ink) 5%)}
+html[data-platform=android]{
+  /* 按钮：全圆角；次要按钮是色调填充 */
+  .btn{border-radius:var(--r-pill);font-weight:500;letter-spacing:.01em}
+  .btn-secondary{background:var(--accent-soft);box-shadow:none}
+  /* 顶部应用栏：实色，滚动后换成色调底；小标题左对齐，子页只留返回箭头 */
+  .nav-bar.scrolled{background:var(--tone);box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none}
+  .nav-title{left:var(--pad);transform:none;font-size:1.375rem;font-weight:400}
+  .pushed .nav-title{left:calc(var(--hit) + var(--sp-3))}
+  .page-title{font:400 1.75rem/2.25rem var(--font-sans);letter-spacing:0}
+  .back-btn{width:var(--hit);padding:0;justify-content:center;border-radius:var(--r-pill);color:var(--ink)}
+  .back-btn span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  /* 导航栏：贴底通栏的色调容器；选中项是图标后的胶囊 */
+  .tabbar{left:0;right:0;bottom:0;height:calc(var(--tabbar-h) + var(--safe-bottom));padding:0 var(--sp-2) var(--safe-bottom);border:0;border-radius:0;background:var(--tone);box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none}
+  .tab{gap:4px;font-size:.75rem;line-height:1rem;color:var(--ink2)}
+  .tab-icon{width:56px;height:32px;border-radius:var(--r-pill);transition:background-color var(--dur-base) var(--ease-standard)}
+  .tab-icon .badge-dot{top:3px;right:13px}
+  .tab.on{background:none;color:var(--ink);font-weight:600}
+  .tab.on .tab-icon{background:var(--accent-soft);color:var(--accent)}
+  /* 卡片与列表：不描边不投影；列表分段成组，组内每行各自成块，首尾大圆角 */
+  .card,.list{border:0;box-shadow:none}
+  .list{background:none;border-radius:0;overflow:visible;display:flex;flex-direction:column;gap:2px}
+  .list>*{background:var(--surface);border-radius:var(--r-xs)}
+  .list>:first-child{border-top-left-radius:var(--r-xl);border-top-right-radius:var(--r-xl)}
+  .list>:last-child{border-bottom-left-radius:var(--r-xl);border-bottom-right-radius:var(--r-xl)}
+  .row{min-height:56px}
+  .row+.row::before{content:none}
+  .row-btn:focus-visible{border-radius:inherit}
+  .row-icon{background:none}
+  .row-chev{display:none}
+  .list-head{color:var(--accent);font-weight:500;letter-spacing:.01em;font-size:var(--fs-callout)}
+  /* 选择：筛选 chip 和范围按钮是 8dp 圆角加描边；分段按钮的选中项是色调填充 */
+  .chip,.scope-btn{border-radius:8px;background:none;box-shadow:inset 0 0 0 1px var(--control)}
+  .chip:is([aria-pressed=true],[aria-checked=true],.on){background:var(--accent-soft);color:var(--ink);box-shadow:none}
+  .seg-thumb{background:var(--accent-soft);box-shadow:none}
+  .seg-opt[aria-checked=true]{color:var(--accent)}
+  .switch{width:52px;height:32px;background:var(--tone);box-shadow:inset 0 0 0 2px var(--control)}
+  .switch[aria-checked=true]{background:var(--accent-fill);box-shadow:none}
+  .switch-thumb{top:8px;left:8px;width:16px;height:16px;background:var(--control);box-shadow:none}
+  .switch[aria-checked=true] .switch-thumb{top:4px;left:4px;width:24px;height:24px;background:var(--on-accent)}
+  /* 输入：描边输入框，聚焦时描边换成强调色，不用外发光 */
+  .field-input{min-height:56px;padding:0 var(--sp-4);background:none}
+  .field-input:focus{box-shadow:inset 0 0 0 1px var(--focus)}
+  .search-input{min-height:48px;background:var(--tone);box-shadow:none}
+  /* 浮层：sheet 把手更短；对话框右下角文字按钮；snackbar 小圆角、通栏 */
+  .sheet-close{background:none}
+  .sheet-grip span{width:32px;height:4px}
+  .layer-dialog .panel{border-radius:var(--r-sheet)}
+  .dialog-title{font:400 1.5rem/2rem var(--font-sans)}
+  .dialog-actions .btn{background:none;box-shadow:none;color:var(--accent);padding:0 var(--sp-3)}
+  .dialog-actions .btn-danger{color:var(--bad)}
+  .toasts{width:calc(100% - 32px)}
+  .toast{width:100%;min-height:48px;border-radius:var(--r-xs)}
+}

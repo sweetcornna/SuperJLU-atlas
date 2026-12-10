@@ -18,7 +18,6 @@
 .btn-danger:hover:not(:disabled){background:color-mix(in srgb,var(--bad-soft),var(--bad) 10%)}
 .btn-plain{color:var(--accent);padding:0 var(--sp-2);min-height:var(--hit)}
 .btn-plain:hover:not(:disabled){text-decoration:underline;text-underline-offset:3px}
-html[data-platform=android] .btn{border-radius:var(--r-pill);font-weight:500;letter-spacing:.01em}
 
 .ibtn{display:inline-grid;place-items:center;width:var(--hit);height:var(--hit);border-radius:var(--r-pill);color:var(--ink2);flex:none;transition:background-color var(--dur-fast),color var(--dur-fast),transform var(--dur-instant)}
 .ibtn-sm{width:30px;height:30px}
@@ -102,8 +101,6 @@ html[data-form=desktop] .row{min-height:var(--l-row-min-height-desktop)}
 html[data-big-text] .seg-opt{white-space:normal;overflow-wrap:anywhere;text-align:center;padding:var(--sp-1) var(--sp-2)}
 .seg-sm .seg-opt{min-height:30px;padding:0 var(--sp-2-5);font-size:var(--fs-footnote)}
 html[data-form=desktop] .seg-opt{min-height:26px}
-html[data-platform=android] .seg-thumb{background:var(--accent-soft);box-shadow:none}
-html[data-platform=android] .seg-opt[aria-checked=true]{color:var(--accent)}
 .switch{position:relative;width:51px;height:31px;border-radius:var(--r-pill);background:var(--control);flex:none;transition:background-color var(--dur-base) var(--ease-standard)}
 .switch[aria-checked=true]{background:var(--accent-fill)}
 .switch-thumb{position:absolute;top:2px;left:2px;width:27px;height:27px;border-radius:50%;background:#fff;box-shadow:var(--sh-sm);transition:transform var(--dur-base) var(--ease-spring)}
@@ -151,7 +148,6 @@ html[data-kb] .panel-sheet{padding-bottom:0}
 .sheet-close{color:var(--ink2);background:radial-gradient(circle,var(--bg-sunken) 14.5px,transparent 15px)}
 html[data-form=mobile] .sheet-close{width:var(--hit);height:var(--hit);margin:calc((30px - var(--hit)) / 2)}
 .sheet-close .icon{width:16px;height:16px;stroke-width:2}
-html[data-platform=android] .sheet-close{background:transparent}
 .sheet-head h2{min-width:0}
 .sheet-body{padding:0 var(--sp-5) var(--sp-5);overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
 /* 桌面 sheet 与所有对话框：网格居中（不占用 transform，transform 留给弹簧缩放） */
@@ -199,17 +195,11 @@ html[data-form=mobile] .dialog-actions{display:grid;grid-template-columns:1fr 1f
 .tab-icon{position:relative;display:grid;place-items:center}
 .tab-icon .badge-dot{position:absolute;top:-1px;right:-4px}
 html[data-big-text] .tabbar{left:4px;right:4px;bottom:var(--safe-bottom);padding:2px}
-html[data-platform=android] .tab{gap:3px;font-size:.75rem;line-height:1rem;color:var(--ink2)}
-html[data-platform=android] .tab-icon{width:54px;height:30px;border-radius:var(--r-pill);transition:background-color var(--dur-base) var(--ease-standard)}
-html[data-platform=android] .tab-icon .badge-dot{top:2px;right:12px}
-html[data-platform=android] .tab.on{background:transparent;color:var(--ink);font-weight:600}
-html[data-platform=android] .tab.on .tab-icon{background:var(--accent-soft);color:var(--accent)}
 
 /* —— 侧边栏（桌面 / 平板，玻璃材质） —— */
 .sidebar{display:flex;flex-direction:column;gap:var(--sp-1);height:100%;padding:calc(var(--top-inset) + var(--sp-2-5)) var(--sp-2-5) var(--sp-3);background:color-mix(in srgb,var(--bg-sunken) 85%,transparent);border-right:1px solid var(--glass-border);overflow:hidden auto}
 .side-brand{display:flex;align-items:center;gap:var(--sp-2);padding:var(--sp-1) var(--sp-2-5) var(--sp-3);color:var(--accent)}
 .side-brand-name{font:600 1.0625rem/1 var(--font-serif);color:var(--ink);letter-spacing:-.015em}
-html[data-platform=macos] .side-brand{display:none}
 .side-items,.side-foot{display:flex;flex-direction:column;gap:3px}
 .side-items{flex:1}
 .side-item{display:flex;align-items:center;gap:var(--sp-2-5);min-height:2.25rem;padding:0 var(--sp-3);border-radius:var(--r-md);color:var(--ink2);font-size:var(--fs-callout);font-weight:500;position:relative;transition:background-color var(--dur-fast),color var(--dur-fast),box-shadow var(--dur-fast),transform var(--dur-instant)}
@@ -236,7 +226,6 @@ html[data-platform=macos] .side-brand{display:none}
 /* —— 导航栏 + 大标题（PageHeader）——
    导航栏吸顶：顶部时透明只放操作；内容滚到下面时出现材质底与细线（.scrolled）；大标题滚出后小标题淡入（.stuck）。 */
 html{--nav-h:var(--l-nav-bar-ios)}
-html[data-platform=android]{--nav-h:var(--l-nav-bar-android)}
 html[data-form=desktop]{--nav-h:var(--l-nav-bar-desktop)}
 .nav-bar{position:sticky;top:0;z-index:var(--z-sticky);display:flex;align-items:center;gap:var(--sp-1);height:calc(var(--safe-top) + var(--top-inset) + var(--nav-h));padding:calc(var(--safe-top) + var(--top-inset)) calc(var(--pad) - 6px) 0 var(--pad);margin:0 calc(-1 * var(--pad));
   background:transparent;box-shadow:0 1px 0 transparent;transition:background-color var(--dur-fast) var(--ease-standard),box-shadow var(--dur-fast) var(--ease-standard)}
@@ -255,16 +244,11 @@ html[data-form=desktop]{--nav-h:var(--l-nav-bar-desktop)}
 /* 200% 大字号：导航栏不吸顶，把纵向空间留给内容（UI4-P2-5） */
 html[data-big-text] .nav-bar{position:static}
 html[data-big-text] .page-actions{flex-wrap:wrap;justify-content:flex-end}
-/* Android：顶部应用栏——小标题左对齐，大标题无衬线（Material type scale headline） */
-html[data-platform=android] .nav-title{left:var(--pad);transform:none;font-size:1.375rem;font-weight:500}
-html[data-platform=android] .nav-bar.scrolled{background:var(--bg-sunken);box-shadow:none}
-html[data-platform=android] .page-title{font:500 1.75rem/2.25rem var(--font-sans);letter-spacing:0}
 /* 桌面：工具栏行；大标题收成 title1 */
 html[data-form=desktop] .nav-title{left:var(--pad);transform:none;font-size:.9375rem}
+html[data-form=desktop] .pushed .nav-title{left:calc(var(--pad) + 88px)} /* 子页：小标题让开返回按钮 */
 html[data-form=desktop] .page-head{padding:0 0 var(--sp-5)}
 html[data-form=desktop] .page-title{font:var(--fw-title1) var(--fs-title1)/var(--lh-title1) var(--ff-title1);letter-spacing:-.02em}
-html[data-platform=macos] .nav-sidebar .nav-bar{--top-inset:0px;height:var(--l-title-bar)}
-html[data-platform=macos] .nav-sidebar .nav-title{height:var(--l-title-bar)}
 @supports not (backdrop-filter:blur(1px)){.tabbar,.layer-menu .panel{background:var(--surface-raised)}.sidebar{background:var(--bg-sunken)}.nav-bar.scrolled{background:var(--bg)}}
 
 .brand-mark{flex:none}

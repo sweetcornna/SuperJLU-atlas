@@ -21,7 +21,7 @@ const { guard } = await import('../build-common/guard.mjs');
 const { genIcons, ROOT } = await import('../../packages/design/scripts/gen.mjs');
 const uiOutput = join(output, 'ui');
 mkdirSync(uiOutput, { recursive: true });
-const ui = options({ core: 'real' });
+const ui = options({ core: 'real', skin: 'windows' });
 const result = await build({
   ...ui,
   outdir: uiOutput,

@@ -1,0 +1,45 @@
+name: Preview shots
+
+# 设计迭代用：在分支提交信息里带 [shots] 时，用 macOS runner 上的 Chrome 重拍 docs/rewrite/shots/final 并提交回该分支。
+# 也可以在 Actions 页面手动触发。平时的推送不会跑。
+on:
+  push:
+    branches: ['claude/**']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: preview-shots-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  shots:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[shots]')
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26'
+          cache: npm
+      - name: Install WebP encoder
+        run: command -v cwebp || brew install webp
+      - name: Build the UI and retake the final shots
+        env:
+          SJ_CHROMIUM_CHANNEL: chrome
+        run: |
+          npm ci
+          npm run build --workspace packages/core
+          npm run build --workspace packages/ui
+          npm run shots --workspace packages/ui -- --only=final
+      - name: Commit the shots back to the branch
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add docs/rewrite/shots/final
+          if git diff --cached --quiet; then echo 'shots unchanged'; exit 0; fi
+          git commit -m 'docs(shots): retake final shots'
+          git push origin "HEAD:${GITHUB_REF_NAME}"

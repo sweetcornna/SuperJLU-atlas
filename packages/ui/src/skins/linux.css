@@ -1,0 +1,32 @@
+/* Linux：GNOME（libadwaita）。系统字体、特粗标题、实色侧边栏、带细边的盒装列表、9px 圆角的粗体按钮、
+   居中排版的提示框、胶囊形提示条。只用 tokens 变量。 */
+html[data-platform=linux]{--ps:1;--font-sans:system-ui,"Adwaita Sans","Cantarell","Noto Sans CJK SC","Source Han Sans SC",sans-serif;--font-serif:var(--font-sans);
+  --r-xs:6px;--r-sm:6px;--r-md:9px;--r-field:9px;--r-lg:12px;--r-xl:12px;--r-sheet:15px;
+  --fill:color-mix(in srgb,currentColor 10%,transparent)}
+html[data-platform=linux]{
+  /* 侧边栏：实色，选中项是一块浅色填充 */
+  .sidebar{background:var(--bg-sunken);border-right:1px solid var(--line);-webkit-backdrop-filter:none;backdrop-filter:none}
+  .side-brand-name{font-weight:700;letter-spacing:0}
+  .side-item{border-radius:var(--r-sm);color:var(--ink)}
+  .side-item.on{background:var(--press);box-shadow:none}
+  .side-item.on .icon{color:inherit}
+  .page-title{font-weight:800;letter-spacing:0}
+  .back-btn{color:var(--ink)}
+  /* 控件：粗体字、9px 圆角 */
+  .btn,.seg-opt[aria-checked=true],.list-head{font-weight:700}
+  .btn-secondary,.ibtn-secondary,.seg,.chip,.scope-btn{background:var(--fill);box-shadow:none}
+  .ibtn,.chip,.scope-btn,.seg,.search-input{border-radius:var(--r-md)}
+  .chip:is([aria-pressed=true],[aria-checked=true],.on){background:color-mix(in srgb,currentColor 30%,transparent);color:var(--ink);font-weight:700}
+  .seg-thumb{border-radius:var(--r-sm)}
+  .switch{width:46px;height:26px}
+  .switch-thumb{width:22px;height:22px}
+  .switch[aria-checked=true] .switch-thumb{transform:translateX(20px)}
+  /* 盒装列表与卡片：细边、不投影，分隔线通栏；组标题是粗体 */
+  .card,.list{box-shadow:0 0 0 1px color-mix(in srgb,var(--ink) 6%,transparent),0 1px 3px 1px color-mix(in srgb,var(--ink) 5%,transparent);border:0}
+  .row+.row::before{left:0}
+  .list-head{font-size:var(--fs-body);color:var(--ink);letter-spacing:0}
+  /* 浮层 */
+  .layer-dialog .panel{text-align:center}
+  .dialog-actions{display:grid;grid-auto-flow:column;grid-auto-columns:1fr}
+  .toast{border-radius:var(--r-pill)}
+}

@@ -1,0 +1,9 @@
+/* iOS：v2.0.3 的界面本身就是按 iOS 做的（悬浮玻璃底栏、大标题、行内标签的登录表单、跟手的返回手势），
+   这里只收平台专属的几条：推入页左缘的投影，按钮收成胶囊，提示框居中排版、两枚按钮并排。只用 tokens 变量。 */
+html[data-platform=ios]{
+  .stack-page.pushed{touch-action:pan-y;box-shadow:var(--sh-edge)}
+  .btn{border-radius:var(--r-pill)}
+  .layer-dialog .panel{width:min(300px,calc(100% - 48px));padding:var(--sp-5) var(--sp-4) var(--sp-4);border-radius:var(--r-sheet);text-align:center}
+  .dialog-actions{display:grid;grid-auto-flow:column;grid-auto-columns:1fr}
+  .dialog-actions .btn{min-height:var(--hit)}
+}

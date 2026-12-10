@@ -127,7 +127,8 @@ const id = toast('登录成功，正在同步…', { key: 'login' }); toast('同
 ## 平台差异怎么表达
 
 - 宿主 `AppInfo.platform` → `<html data-platform="ios|android|macos|windows|linux|web-dev">`，派生 `data-form="mobile|desktop"`；`reduceMotion` → `data-reduce-motion`；安全区 → `--host-safe-*`（CSS 再与 `env(safe-area-inset-*)` 取最大）。
-- **观感差异只写 CSS**：`html[data-platform=android] .btn{border-radius:var(--r-pill)}` 这类选择器。组件不按平台分叉。
+- **观感差异只写在皮肤里**：`src/skins/<端>.css`，每个平台一份（Android = Material 3，iOS / macOS = Apple 规范，Windows = Fluent，Linux = GNOME），全部规则嵌在 `html[data-platform=<端>]{…}` 下，只用 tokens 变量。共用样式（`styles/`）不出现 `data-platform`；只有某一页才用到的平台规则留在那一页的 CSS 里（目前只有 iOS 登录表单的行内标签），随页面按需加载。组件不按平台分叉。
+- **皮肤怎么进包**：发布构建（`scripts/build-*`）调 `options({ core: 'real', skin })`，只把本端的一份并进 `main.css`（Apple 传 `apple` = iOS + macOS）；本包的 mock 构建把五份各输出成 `dist/skins/<端>.css`，`main.tsx` 按 `?platform` 在首帧前加载。体积报告单列「皮肤」，首屏 / 总计按带得最多的一端计（见 `scripts/build.mjs` 的 `SKINS` 与 `BUDGET.skin`）。
 - **结构差异用 signals**：`navMode`（tabs / sidebar；桌面宿主恒为 sidebar）、`sidebarCompact`、`isMobile`、`hasCap('haptics' | 'file-save' | …)`。
 - **交互差异在外壳**：返回键顺序（浮层 → 出栈 → 回课表 → `back.handled(false)`）、iOS 边缘右滑、桌面快捷键（⌘/Ctrl）、原生菜单命令（`{type:'command', name:'sync'|'settings'|'open-tab:<id>'}`）。
 - 触感：`haptic('selection')`，宿主没声明 `haptics` 能力时自动忽略。

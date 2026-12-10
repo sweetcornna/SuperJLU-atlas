@@ -48,6 +48,16 @@ async function openFirst(page) {
   await detail.locator('.ndetail-body .card-pad:not([aria-busy])').waitFor();
   return (await detail.locator('h1').innerText()).trim();
 }
+/**
+ * 列表第一条通知的标题（去掉读屏用的「未读，」和「置顶」标记）。
+ * 用 textContent 而不是 innerText：列表块是 content-visibility:auto，刚显示、浏览器还没判定它在视口内的那一帧里
+ * innerText 读到的是空串；空标题会让 hasText 过滤失效，「不再显示原通知的标题」就误匹配到页标题。
+ */
+async function rowTitle(row) {
+  const title = ((await row.locator('.nrow-title').textContent()) ?? '').replace(/^未读，/, '').replace(/^置顶/, '').trim();
+  assert.ok(title, '前提：读到了第一条通知的标题');
+  return title;
+}
 async function logout(page) {
   await tab(page, 'more');
   await page.locator('.account-card .account-row').click(); // 退出登录在「账号」子页
@@ -87,7 +97,7 @@ test('R13-UI1 正文还在读取时退出登录：之后读到的结果被丢弃
   });
   await toNotices(page);
   const row = page.locator('.notices .nrow-btn').first();
-  const title = (await row.locator('.nrow-title').innerText()).replace(/^未读，/, '').replace(/^置顶/, '').trim();
+  const title = await rowTitle(row);
   await row.click();
   await view(page, 'notices').locator('.ndetail [aria-label="正在读取正文"]').waitFor();
   await logout(page);
@@ -104,7 +114,7 @@ test('R13-UI1 正文页「登录已过期」→ 重新登录时换了另一个�
     n.detail = id => { window.__details.push(id); return window.__details.length === 1 ? Promise.reject(Object.assign(new Error('登录已过期'), { site: 'oa' })) : detail(id); };
   });
   await toNotices(page);
-  const title = (await page.locator('.notices .nrow-btn').first().locator('.nrow-title').innerText()).replace(/^未读，/, '').replace(/^置顶/, '').trim();
+  const title = await rowTitle(page.locator('.notices .nrow-btn').first());
   await page.locator('.notices .nrow-btn').first().click();
   const expired = view(page, 'notices').locator('.ndetail .banner', { hasText: '登录已过期' });
   await expired.waitFor();
