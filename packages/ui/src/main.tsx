@@ -6,6 +6,7 @@ import './styles/base.css';
 import './styles/components.css';
 import './styles/shell.css';
 import './pages/schedule/schedule.css';
+import '#skin';
 import type { FakeSeed } from './fake/index.ts';
 import type { AppInfo, HostBridge, HostEvent } from './types.ts';
 import { detectHostKind, createHost } from './bridge/index.ts';
@@ -33,6 +34,13 @@ function applyPlatform(i: AppInfo) {
   root.toggleAttribute('data-reduce-motion', i.reduceMotion);
   applySafe(i.safeArea);
 }
+
+/** mock 构建里五端皮肤各是一份按需样式，首帧前等它就位；发布构建已把本端皮肤并进 main.css，这段被剔除（见 scripts/build.mjs 的 SKINS）。 */
+const loadSkin = (p: string) => /^(android|ios|linux|macos|windows)$/.test(p) && new Promise<void>(done => {
+  const l = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: './skins/' + p + '.css' });
+  l.onload = l.onerror = () => done();
+  document.head.append(l);
+});
 
 /** 宿主事件 → UI 行为。返回键顺序：浮层 → 子页出栈 → 回课表 → 交还原生（退到后台）。 */
 function onHostEvent(host: HostBridge, e: HostEvent, tick: () => void) {
@@ -76,6 +84,7 @@ async function boot() {
   // 只有 iOS WKWebView 的软键盘不缩布局视口，按需加载，不占首屏预算
   if (i.platform === 'ios') void import('./app/keyboard.ts').then(m => m.startKeyboardInset(window, root), () => {});
   applyPlatform(i);
+  if (__SJ_SKINS__) await loadSkin(i.platform);
   // 字号档位与核心并行读取，首帧前生效（UI4-P2-5）
   const textSizeLoaded = loadTextSize(host);
   startTextScale();

@@ -1,0 +1,6 @@
+/* 没指定皮肤的发布构建：五端都带上。 */
+@import "./android.css";
+@import "./ios.css";
+@import "./linux.css";
+@import "./macos.css";
+@import "./windows.css";

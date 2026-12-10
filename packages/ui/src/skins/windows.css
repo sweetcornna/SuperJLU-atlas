@@ -1,0 +1,54 @@
+/* Windows 11：Fluent。导航窗格直接落在窗口底色上，内容区是左上圆角的一层；选中项左侧一条强调色短杠；
+   控件 4px 圆角、带下沿描边，浮层 8px 圆角；对话框底部是一条按钮栏。只用 tokens 变量。 */
+html[data-platform=windows]{--ps:1;--font-serif:var(--font-sans);--r-xs:4px;--r-sm:4px;--r-md:4px;--r-field:4px;--r-lg:4px;--r-xl:8px;--r-sheet:8px;
+  --edge:inset 0 0 0 1px var(--line),inset 0 -1px 0 var(--line-strong)}
+html[data-platform=windows]{
+  /* 结构：窗格 + 内容层 */
+  .shell{background:var(--bg-sunken)}
+  .sidebar{background:none;border-right:0;-webkit-backdrop-filter:none;backdrop-filter:none}
+  .nav-sidebar .main{border-top-left-radius:var(--r-xl);box-shadow:0 0 0 1px var(--line)}
+  .side-brand-name{font:600 .875rem/1 var(--font-sans);letter-spacing:0}
+  .side-items,.side-foot{gap:4px}
+  .side-item{min-height:2.25rem;font-size:var(--fs-body);font-weight:400}
+  .side-item.on{background:var(--hover);font-weight:400}
+  .side-item.on::before{content:"";position:absolute;left:0;top:calc(50% - 8px);width:3px;height:16px;border-radius:2px;background:var(--accent-fill)}
+  .sidebar.compact .side-item.on::before{left:2px}
+  .page-title{font:600 1.75rem/2.25rem "Segoe UI Variable Display",var(--font-sans);letter-spacing:0}
+  .back-btn{color:var(--ink)}
+  /* 控件 */
+  .btn{font-weight:400;font-size:var(--fs-body)}
+  .btn-primary{box-shadow:inset 0 -1px 0 color-mix(in srgb,var(--ink) 24%,transparent)}
+  .btn-secondary,.chip{background:var(--surface-raised);box-shadow:var(--edge)}
+  .btn-secondary:hover:not(:disabled){background:var(--surface)}
+  .ibtn{border-radius:var(--r-md)}
+  .chip{border-radius:var(--r-md);color:var(--ink);font-weight:400}
+  .chip[aria-pressed=true],.chip[aria-checked=true],.chip.on{background:var(--accent-fill);color:var(--on-accent);font-weight:400;box-shadow:none}
+  .seg{border-radius:var(--r-md)}
+  .seg-thumb{border-radius:3px;box-shadow:inset 0 0 0 1px var(--line)}
+  .seg-opt{position:relative;border-radius:3px}
+  .seg-opt[aria-checked=true]{font-weight:400}
+  .seg-opt[aria-checked=true]::after{content:"";position:absolute;bottom:1px;left:calc(50% - 8px);width:16px;height:3px;border-radius:2px;background:var(--accent-fill)}
+  .switch{width:40px;background:none;box-shadow:inset 0 0 0 1px var(--control)}
+  .switch[aria-checked=true]{background:var(--accent-fill);box-shadow:none}
+  .switch-thumb{top:4px;left:4px;width:12px;height:12px;background:var(--control);box-shadow:none}
+  .switch[aria-checked=true] .switch-thumb{background:var(--on-accent);transform:translateX(20px)}
+  .field-input{min-height:32px;border-color:var(--line);border-bottom-color:var(--control)}
+  .field-input:focus{border-color:var(--line);border-bottom-color:var(--accent-fill);box-shadow:inset 0 -1px 0 var(--accent-fill)}
+  .search-input{min-height:32px;border-radius:var(--r-md);background:var(--surface-raised);box-shadow:var(--edge)}
+  .search-input:focus{box-shadow:inset 0 0 0 1px var(--line),inset 0 -2px 0 var(--accent-fill)}
+  /* 卡片与列表：细描边，分隔线通栏 */
+  .card,.list{box-shadow:inset 0 0 0 1px var(--line)}
+  .row{min-height:48px}
+  .row+.row::before{left:0}
+  .list-head{color:var(--ink);font-size:var(--fs-body);letter-spacing:0}
+  /* 浮层 */
+  .layer-menu .panel{border-radius:var(--r-xl)}
+  .layer-dialog .panel{border-radius:var(--r-xl);overflow:hidden}
+  .dialog-title{font:600 1.25rem/1.75rem var(--font-sans)}
+  .dialog-actions{display:grid;grid-template-columns:1fr 1fr;margin:0 calc(-1 * var(--sp-6)) calc(-1 * var(--sp-5));padding:var(--sp-6);background:var(--bg);border-top:1px solid var(--line)}
+  /* 页面里的选择控件跟着同一套形状与选中色 */
+  .gr-chip,.wk-title{border-radius:var(--r-md)}
+  .gr-chip{background:var(--surface-raised);box-shadow:var(--edge)}
+  .pcell[aria-pressed=true]{background:var(--accent-fill);color:var(--on-accent)}
+  .rooms-date .field-input{min-height:32px}
+}

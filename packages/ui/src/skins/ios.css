@@ -1,0 +1,40 @@
+/* iOS：系统字体的粗体大标题、悬浮的玻璃胶囊底栏、圆形玻璃工具按钮、内嵌分组列表、胶囊按钮与开关、
+   四周留边的底部 sheet 和双胶囊按钮的提示框。只用 tokens 变量。 */
+html[data-platform=ios]{--font-serif:var(--font-sans);--r-sm:8px;--r-md:14px;--r-field:14px;--r-lg:26px;--r-xl:26px;--r-sheet:34px;
+  --fs-body:1.0625rem;--lh-body:1.375rem;--fs-callout:.9375rem;--lh-callout:1.25rem;
+  --tabbar-h:max(70px,calc(var(--icon) + .75rem + 30px));--glass-edge:0 0 0 .5px var(--glass-border),var(--sh-sm)}
+html[data-platform=ios]{
+  /* 标题与工具按钮 */
+  .page-title{font:700 2.125rem/2.5625rem var(--font-sans);letter-spacing:-.02em}
+  .pushed .page-title{font-size:1.75rem;line-height:2.125rem}
+  .page-actions{gap:var(--sp-2)}
+  .page-actions .ibtn,.back-btn{background:var(--glass);box-shadow:var(--glass-edge);color:var(--ink);-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur)}
+  .back-btn{width:var(--hit);padding:0;justify-content:center;border-radius:var(--r-pill);left:calc(var(--safe-left) + var(--pad))}
+  .back-btn span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .stack-page.pushed{touch-action:pan-y;box-shadow:-8px 0 24px color-mix(in srgb,var(--ink) 8%,transparent)}
+  /* 底栏：悬浮玻璃胶囊，选中项是一枚浅色胶囊加强调色 */
+  .tabbar{left:max(21px,var(--safe-left));right:max(21px,var(--safe-right));bottom:max(calc(var(--safe-bottom) - 13px),12px);height:calc(var(--tabbar-h) - 8px);padding:4px;border:0;border-radius:var(--r-pill);background:color-mix(in srgb,var(--surface) 92%,transparent);box-shadow:0 0 0 .5px var(--glass-border),var(--sh-md)}
+  .tab.on{background:var(--press)}
+  /* 按钮：胶囊；次要按钮是灰色填充 */
+  .btn{border-radius:var(--r-pill)}
+  .btn-secondary{background:var(--press)}
+  /* 列表：内嵌分组，大圆角，分隔线从文字起头 */
+  .row-icon{border-radius:7px}
+  .row:has(.row-icon)+.row::before{left:calc(var(--sp-4) + 30px + var(--sp-3))}
+  .list-head{font-weight:400;letter-spacing:0;font-size:var(--fs-subhead)}
+  /* 开关：更宽的胶囊 */
+  .switch{width:64px;height:28px}
+  .switch-thumb{width:39px;height:24px;border-radius:var(--r-pill)}
+  .switch[aria-checked=true] .switch-thumb{transform:translateX(21px)}
+  .field-input{min-height:50px}
+  /* 浮层：sheet 四周留边、圆角与屏幕同心；提示框两枚并排胶囊按钮 */
+  .panel-sheet{left:8px;right:8px;bottom:calc(var(--kb,0px) + 8px);border:0;border-radius:var(--r-sheet);padding-bottom:max(calc(var(--safe-bottom) - 8px),0px)}
+  .closing .panel-sheet{transform:translateY(calc(100% + 16px))!important}
+  .sheet-grip span{width:36px}
+  .layer-dialog .panel{width:min(320px,calc(100% - 48px));border:0;border-radius:var(--r-sheet);padding:var(--sp-5) var(--sp-4) var(--sp-4);background:var(--glass);-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur)}
+  .dialog-title{font:600 1.0625rem/1.375rem var(--font-sans);padding:0 var(--sp-2)}
+  .dialog-msg{padding:0 var(--sp-2)}
+  .dialog-actions .btn{min-height:48px}
+  .toast{border-radius:var(--r-lg)}
+  .rooms-date .field-input{min-height:36px}
+}

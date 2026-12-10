@@ -1,6 +1,5 @@
 /* 外壳层：导航形态、tab 容器、子页栈、全局胶囊提示。 */
 html{--top-inset:0px;--toast-offset:24px}
-html[data-platform=macos]{--top-inset:var(--l-title-bar)}
 .shell{position:fixed;inset:0;display:grid;grid-template-columns:1fr;min-width:0}
 .shell.nav-sidebar{grid-template-columns:var(--l-sidebar) minmax(0,1fr)}
 html:has(.sidebar.compact) .shell.nav-sidebar{grid-template-columns:var(--l-sidebar-compact) minmax(0,1fr)}
@@ -10,15 +9,12 @@ html:has(.nav-tabs){--toast-offset:calc(var(--tabbar-h) + 14px)}
 .stack-page{position:absolute;inset:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior-y:contain;-webkit-overflow-scrolling:touch;scrollbar-gutter:stable}
 html[data-form=mobile] .stack-page{scrollbar-width:none}
 .stack-page.pushed{background:var(--bg);animation:sj-push-in var(--dur-page) var(--ease-emphasized)}
-html[data-platform=android] .stack-page.pushed{animation:sj-rise var(--dur-base) var(--ease-decelerate)}
-html[data-platform=ios] .stack-page.pushed{touch-action:pan-y;box-shadow:-8px 0 24px rgba(0,0,0,.08)}
 html[data-form=desktop] .stack-page.pushed{animation:sj-fade-in var(--dur-base) var(--ease-standard)}
 @keyframes sj-push-in{from{transform:translateX(28%);opacity:.6}to{transform:none;opacity:1}}
 .stack-bar{position:sticky;top:0;z-index:calc(var(--z-sticky) + 1);height:0}
 .back-btn{position:absolute;top:calc(var(--safe-top) + var(--top-inset) + 6px);left:calc(var(--safe-left) + var(--sp-2));display:flex;align-items:center;gap:2px;height:var(--hit);padding:0 var(--sp-2) 0 2px;color:var(--accent);font-size:var(--fs-body);border-radius:var(--r-md)}
 .back-btn:hover{background:var(--hover)}
 html[data-form=desktop] .back-btn{font-size:var(--fs-callout);top:calc(var(--top-inset) + 12px);left:var(--sp-4)}
-html[data-platform=macos] .back-btn{top:10px}
 .pushed .page-head{padding-top:calc(var(--safe-top) + var(--hit) + var(--sp-3))}
 html[data-form=desktop] .pushed .page-head{padding-top:calc(var(--top-inset) + 56px)}
 .pushed>.page:not(:has(>.page-head)){padding-top:calc(var(--safe-top) + var(--top-inset) + var(--hit) + var(--sp-4))} /* 有 PageHeader 的子页由 .pushed .page-head 让出返回栏，不再叠加 */

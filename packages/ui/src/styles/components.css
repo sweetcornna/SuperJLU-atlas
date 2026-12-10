@@ -1,4 +1,4 @@
-/* 组件层：与 src/components/*.tsx 一一对应。只用 tokens 变量；平台差异写成 html[data-platform]/[data-form] 选择器。 */
+/* 组件层：与 src/components/*.tsx 一一对应。只用 tokens 变量；手机 / 桌面的差异写成 html[data-form] 选择器，各端原生观感在 skins/<端>.css。 */
 
 /* —— 按钮 —— */
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:var(--sp-1-5);min-height:var(--hit);padding:0 var(--sp-4);border-radius:var(--r-md);
@@ -18,7 +18,6 @@
 .btn-danger:hover:not(:disabled){background:color-mix(in srgb,var(--bad-soft),var(--bad) 10%)}
 .btn-plain{color:var(--accent);padding:0 var(--sp-2);min-height:var(--hit)}
 .btn-plain:hover:not(:disabled){text-decoration:underline;text-underline-offset:3px}
-html[data-platform=android] .btn{border-radius:var(--r-pill);font-weight:500;letter-spacing:.01em}
 
 .ibtn{display:inline-grid;place-items:center;width:var(--hit);height:var(--hit);border-radius:var(--r-pill);color:var(--ink2);flex:none;transition:background-color var(--dur-fast),color var(--dur-fast),transform var(--dur-instant)}
 .ibtn-sm{width:30px;height:30px}
@@ -101,8 +100,6 @@ html[data-form=desktop] .row{min-height:var(--l-row-min-height-desktop)}
 html[data-big-text] .seg-opt{white-space:normal;overflow-wrap:anywhere;text-align:center;padding:var(--sp-1) var(--sp-2)}
 .seg-sm .seg-opt{min-height:30px;padding:0 var(--sp-2-5);font-size:var(--fs-footnote)}
 html[data-form=desktop] .seg-opt{min-height:26px}
-html[data-platform=android] .seg-thumb{background:var(--accent-soft);box-shadow:none}
-html[data-platform=android] .seg-opt[aria-checked=true]{color:var(--accent)}
 .switch{position:relative;width:51px;height:31px;border-radius:var(--r-pill);background:var(--control);flex:none;transition:background-color var(--dur-base) var(--ease-standard)}
 .switch[aria-checked=true]{background:var(--accent-fill)}
 .switch-thumb{position:absolute;top:2px;left:2px;width:27px;height:27px;border-radius:50%;background:#fff;box-shadow:var(--sh-sm);transition:transform var(--dur-base) var(--ease-spring)}
@@ -185,24 +182,18 @@ html[data-form=mobile] .dialog-actions{display:grid;grid-template-columns:1fr 1f
 .toast-ok .icon{color:color-mix(in srgb,var(--ok) 55%,var(--bg))}
 .toast-error .icon{color:color-mix(in srgb,var(--bad) 55%,var(--bg))}
 
-/* —— 贴底底栏：整宽、一条发丝线、半透明材质（iOS / Android 同一结构，选中态各随平台） —— */
+/* —— 贴底底栏：整宽、一条发丝线、半透明材质（各端的形态与选中态在 skins/<端>.css） —— */
 .tabbar{position:fixed;left:0;right:0;bottom:0;z-index:var(--z-nav);display:grid;grid-auto-flow:column;grid-auto-columns:1fr;height:calc(var(--tabbar-h) + var(--safe-bottom));padding:3px max(var(--sp-2),var(--safe-right)) calc(3px + var(--safe-bottom)) max(var(--sp-2),var(--safe-left));background:color-mix(in srgb,var(--bg) 94%,transparent);border-top:1px solid var(--line)}
 .tab{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;border-radius:var(--r-pill);color:var(--ink3);font-size:.625rem;font-weight:500;line-height:.75rem;padding:2px;transition:background-color var(--dur-base) var(--ease-standard),color var(--dur-fast),transform var(--dur-instant)}
 .tab.on{color:var(--accent);font-weight:600}
 .tab.on .icon,.side-item.on .icon{fill:color-mix(in srgb,currentColor 24%,transparent);stroke-width:1.9}
 .tab-icon{position:relative;display:grid;place-items:center}
 .tab-icon .badge-dot{position:absolute;top:-1px;right:-4px}
-html[data-platform=android] .tab{gap:3px;font-size:.75rem;line-height:1rem;color:var(--ink2)}
-html[data-platform=android] .tab-icon{width:54px;height:30px;border-radius:var(--r-pill);transition:background-color var(--dur-base) var(--ease-standard)}
-html[data-platform=android] .tab-icon .badge-dot{top:2px;right:12px}
-html[data-platform=android] .tab.on{color:var(--ink)}
-html[data-platform=android] .tab.on .tab-icon{background:var(--accent-soft);color:var(--accent)}
 
 /* —— 侧边栏（桌面 / 平板，玻璃材质） —— */
 .sidebar{display:flex;flex-direction:column;gap:var(--sp-1);height:100%;padding:calc(var(--top-inset) + var(--sp-2-5)) var(--sp-2-5) var(--sp-3);background:color-mix(in srgb,var(--bg-sunken) 85%,transparent);border-right:1px solid var(--glass-border);overflow:hidden auto}
 .side-brand{display:flex;align-items:center;gap:var(--sp-2);padding:var(--sp-1) var(--sp-2-5) var(--sp-3);color:var(--accent)}
 .side-brand-name{font:600 1.0625rem/1 var(--font-serif);color:var(--ink);letter-spacing:-.015em}
-html[data-platform=macos] .side-brand{display:none}
 .side-items,.side-foot{display:flex;flex-direction:column;gap:3px}
 .side-items{flex:1}
 .side-item{display:flex;align-items:center;gap:var(--sp-2-5);min-height:2.25rem;padding:0 var(--sp-3);border-radius:var(--r-md);color:var(--ink2);font-size:var(--fs-callout);font-weight:500;position:relative;transition:background-color var(--dur-fast),color var(--dur-fast),transform var(--dur-instant)}
@@ -237,13 +228,10 @@ html[data-big-text] .page-head-row{display:flex;flex-wrap:wrap;align-items:cente
 html[data-big-text] .page-title{flex:0 1 auto}
 html[data-big-text] .page-actions{margin-left:auto;flex-wrap:wrap;order:1}
 html[data-big-text] .page-sub{flex:1 0 100%;order:2}
-html[data-platform=android] .page-title{font:600 1.5rem/1.875rem var(--font-sans);letter-spacing:-.015em}
 html[data-form=desktop] .page-head{padding:calc(var(--top-inset) + var(--sp-4)) var(--pad) var(--sp-3-5)}
 html[data-form=desktop] .page-sub{grid-column:1}
 html[data-form=desktop] .page-actions{grid-row:1 / span 2;align-self:center}
 html[data-form=desktop] .page-title{font:var(--fw-title1) var(--fs-title1)/var(--lh-title1) var(--ff-title1);letter-spacing:-.02em}
-html[data-platform=macos] .page-head{padding-top:var(--sp-3)}
-html[data-platform=macos] .nav-sidebar .page-head{padding-top:14px;min-height:var(--top-inset)}
 @supports not (backdrop-filter:blur(1px)){.tabbar,.layer-menu .panel{background:var(--surface-raised)}.sidebar{background:var(--bg-sunken)}.page-head{background:var(--bg)}}
 
 .brand-mark{flex:none}

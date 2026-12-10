@@ -10,7 +10,7 @@ import { coreDefine } from '../build-common/version.mjs';
 
 const debug = process.argv[2] === 'debug';
 const output = resolve(process.argv[3]);
-const config = options({ core: 'real' });
+const config = options({ core: 'real', skin: 'linux' });
 const versionDefine = coreDefine();
 config.outdir = join(output, 'ui');
 config.write = false;
