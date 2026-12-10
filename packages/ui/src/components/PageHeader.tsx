@@ -17,7 +17,8 @@ export function PageHeader({ title, compactTitle, subtitle, actions, leading, ch
   useEffect(() => {
     const b = bar.current, h = big.current;
     if (inline || !b || !h || typeof IntersectionObserver !== 'function') return;
-    const io = new IntersectionObserver(([e]) => { if (e) setStage(e.intersectionRatio >= 0.99 ? 0 : e.isIntersecting ? 1 : 2); },
+    // 一次回调可能带着同一目标的多条记录（两帧之间来不及派发时），只有最后一条是当前状态；取第一条会停在过时的「已收起」上
+    const io = new IntersectionObserver(es => { const e = es[es.length - 1]; if (e) setStage(e.intersectionRatio >= 0.99 ? 0 : e.isIntersecting ? 1 : 2); },
       { root: b.closest('.stack-page'), rootMargin: `-${b.offsetHeight}px 0px 0px 0px`, threshold: [0, 0.99] });
     io.observe(h);
     return () => io.disconnect();
