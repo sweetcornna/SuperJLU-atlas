@@ -8,7 +8,7 @@ import { toast, errorText } from '../../app/toast.ts';
 import { hm, monthDay } from '../../app/time.ts';
 import type { PageProps } from '../../app/tabs.tsx';
 import type { CompletionGroup, ModuleId } from '../../types.ts';
-import { PageHeader, IconButton, Button, Card, EmptyState, Skeleton, Banner, Badge, Progress, Icon, Segmented, confirmDialog, openMenu } from '../../components/index.ts';
+import { PageHeader, IconButton, Button, ScopeButton, Card, ListGroup, ListRow, EmptyState, Skeleton, Banner, Progress, Icon, confirmDialog, openMenu } from '../../components/index.ts';
 import { SyncBanner } from '../_shared/SyncBanner.tsx';
 import { allCodes, classifyJob, countCourses, credit, progressOf, ratio, remaining, showsSubmitted, statusCounts, type CourseFilter, type JobPhase } from './logic.ts';
 
@@ -116,6 +116,9 @@ function RecalcCard() {
   );
 }
 
+const STATUS_KEY: Record<string, string> = { 已修: 'done', 在修: 'doing', 未修: 'todo', 未通过: 'fail' };
+const FILTERS: CourseFilter[] = ['all', '已修', '在修', '未修', '未通过'];
+
 function GroupRow({ g, depth, filter, open, toggle }: { g: CompletionGroup; depth: number; filter: CourseFilter; open: Set<string>; toggle(code: string): void }) {
   const isOpen = open.has(g.code), left = remaining(g), done = g.required > 0 && left === 0;
   const shown = countCourses(g, filter);
@@ -142,10 +145,9 @@ function GroupRow({ g, depth, filter, open, toggle }: { g: CompletionGroup; dept
           {g.courses.length > 0 && (
             <ul class="ac-courses">
               {g.courses.filter(c => filter === 'all' || c.status === filter).map(c => (
-                <li class="ac-course" key={c.code + c.name}>
-                  <Badge tone={c.status === '已修' ? 'ok' : c.status === '在修' ? 'accent' : c.status === '未通过' ? 'bad' : 'neutral'}>{c.status}</Badge>
-                  <span class="ac-course-name">{c.name}<span class="t-caption ink3">{c.code ? ' ' + c.code : ''}{c.term ? ' · ' + c.term : ''}</span></span>
-                  <span class="ac-course-num num t-footnote">{c.score ? <span class={c.status === '未通过' ? 'bad' : ''}>{c.score}</span> : null}<span class="ink3">{credit(c.credit)} 学分</span></span>
+                <li class="ac-course" key={c.code + c.name} data-st={STATUS_KEY[c.status] ?? 'todo'}>
+                  <span class="ac-course-name"><span class="ac-course-title">{c.name}</span><span class="t-footnote ink2 num">{[c.term, credit(c.credit) + ' 学分', c.code].filter(Boolean).join(' · ')}</span></span>
+                  <span class="ac-course-num num">{c.score && c.status !== '在修' && c.status !== '未修' ? <><span class="vh">{c.status} </span>{c.score}</> : c.status}</span>
                 </li>
               ))}
             </ul>
@@ -159,8 +161,8 @@ function GroupRow({ g, depth, filter, open, toggle }: { g: CompletionGroup; dept
 function Loading() {
   return (
     <div aria-busy="true" aria-label="正在加载学业数据">
-      <Card padded={false} class="ac-sum"><Skeleton w={140} h={14} /><Skeleton w={200} h={34} /><Skeleton h={6} /></Card>
-      <Card class="ac-ogpa"><Skeleton w={120} h={14} /><div class="ac-ogpa-grid">{[0, 1, 2, 3].map(i => <Skeleton key={i} h={40} />)}</div></Card>
+      <div class="ac-sum"><Skeleton w={90} h={14} /><Skeleton w={180} h={56} r={12} /><Skeleton h={4} /></div>
+      <div class="list-group"><div class="list">{[0, 1, 2, 3].map(i => <div class="row" key={i}><Skeleton w="40%" h={16} /></div>)}</div></div>
     </div>
   );
 }
@@ -197,7 +199,7 @@ function Body() {
     else if (v === 'jwxt') void openJwxt();
   };
 
-  const subtitle = c ? <>{c.plan || '培养方案'} · {monthDay(c.fetchedAt)} {hm(c.fetchedAt)}</> : undefined;
+  const subtitle = c?.plan || undefined;
   return (
     <div class="page academic">
       <PageHeader title="学业" subtitle={subtitle} actions={st.account || st.demo ? <>
@@ -207,57 +209,49 @@ function Body() {
       <RecalcCard />
       <SyncBanner errors={errs} what="学业数据" hasData={!!(c || og)} retry={() => void refresh()} />
       {!c && !og && running ? <Loading /> : !c && !og ? (
-        <Card>
-          <EmptyState icon="academic" title="还没有学业数据"
-            actions={st.account ? <Button variant="primary" icon="sync" onClick={() => void refresh()}>从教务更新</Button> : <Button variant="primary" icon="user" onClick={() => goTab('more')}>去登录</Button>}>
-            {st.account ? '点「从教务更新」读取培养方案、学业完成情况与教务官方绩点。' : '登录后可以查看培养方案完成情况和教务官方绩点。'}
-          </EmptyState>
-        </Card>
+        <EmptyState icon="academic" title="还没有学业数据"
+          actions={st.account ? <Button variant="primary" icon="sync" onClick={() => void refresh()}>从教务更新</Button> : <Button variant="primary" icon="user" onClick={() => goTab('more')}>去登录</Button>}>
+          {st.account ? '点「从教务更新」读取培养方案、学业完成情况与教务官方绩点。' : '登录后可以查看培养方案完成情况和教务官方绩点。'}
+        </EmptyState>
       ) : (
-        <>
+        <div class="ac-cols">
           {c && (
-            <Card padded={false} class="ac-sum" label="学业完成情况">
-              <div class="ac-sum-head">
-                <div>
-                  <p class="t-footnote ink2">已修学分 / 毕业要求</p>
-                  <p class="ac-sum-big num"><span>{credit(c.totalEarned)}</span><span class="ink3"> / {credit(c.totalRequired)}</span></p>
-                </div>
-                <div class="ac-sum-side">
-                  {left === 0 && c.totalRequired > 0 ? <Badge tone="ok">已满足毕业学分</Badge> : <Badge tone="neutral">还差 {credit(left)} 学分</Badge>}
-                  <span class="ac-ring" style={{ '--p': pct * 100 + '%' }} aria-hidden="true"><span class="num">{Math.round(pct * 100)}%</span></span>
-                </div>
-              </div>
-              <div class="ac-sum-prog">
-                <Progress value={pct} label="毕业学分完成进度" />
-                {inProgress > 0 && <span class="t-caption ink3 num ac-inprog">在修 {credit(inProgress)} 学分</span>}
-              </div>
-            </Card>
+            <section class="ac-sum" aria-label="学业完成情况">
+              <p class="ac-label t-footnote">已修学分</p>
+              <p class="ac-big"><span class="ac-num num">{credit(c.totalEarned)}</span> <span class="ac-of num">/ {credit(c.totalRequired)} 学分</span></p>
+              <Progress value={pct} label="毕业学分完成进度" />
+              <p class="ac-sum-foot t-footnote num">
+                {left === 0 && c.totalRequired > 0 ? <span class="ac-ok">已满足毕业学分</span> : <span>还差 {credit(left)} 学分</span>}
+                {inProgress > 0 && <span class="ac-inprog"> · 在修 {credit(inProgress)} 学分</span>}
+                <span class="ink3"> · {Math.round(pct * 100)}%</span>
+              </p>
+            </section>
           )}
-          <Card class="ac-ogpa" label="教务官方绩点">
-            <div class="ac-card-head"><h2 class="t-title3">教务官方绩点</h2><Badge tone="neutral">只读</Badge></div>
-            {og && og.items.length ? (
-              <>
-                <dl class="ac-ogpa-grid">{og.items.map(it => <div class="ac-ogpa-item" key={it.key}><dt class="t-footnote ink2">{it.label}</dt><dd class="num">{it.value}</dd></div>)}</dl>
-                <p class="t-caption ink3">教务{st.demo || /示例/.test(og.source) ? '（示例）' : ''} · {monthDay(og.fetchedAt)} {hm(og.fetchedAt)}</p>
-              </>
-            ) : <p class="t-callout ink2">教务暂未提供官方绩点，可在「成绩」页查看估算绩点。</p>}
-          </Card>
+          <ListGroup class="ac-ogpa" header="教务官方绩点"
+            footer={og && og.items.length ? `教务${st.demo || /示例/.test(og.source) ? '（示例）' : ''} · ${monthDay(og.fetchedAt)} ${hm(og.fetchedAt)}` : undefined}>
+            {og && og.items.length
+              ? og.items.map(it => <ListRow key={it.key} title={it.label} value={<span class="num">{it.value}</span>} />)
+              : <div class="row"><span class="row-text t-callout ink2">教务暂未提供官方绩点，可在「成绩」页查看估算绩点。</span></div>}
+          </ListGroup>
           {c && (
             <section class="ac-tree" aria-labelledby="ac-tree-h">
               <div class="ac-tree-head">
-                <h2 id="ac-tree-h" class="t-title3">培养方案课组</h2>
+                <h2 id="ac-tree-h" class="list-head t-footnote">培养方案课组</h2>
                 {counts && counts.all > 0 && (
-                  <Segmented<CourseFilter> size="sm" label="按课程状态筛选" value={filter} onChange={pickFilter}
-                    options={[{ value: 'all', label: '全部' }, { value: '已修', label: `已修 ${counts.已修}` }, { value: '在修', label: `在修 ${counts.在修}` }, { value: '未修', label: `未修 ${counts.未修}` }, { value: '未通过', label: `未通过 ${counts.未通过}` }]} />
+                  <ScopeButton popup="menu" label={'按课程状态筛选：' + (filter === 'all' ? '全部' : filter)} onClick={e => void openMenu<CourseFilter>(e.currentTarget as Element,
+                    FILTERS.map(f => ({ value: f, label: f === 'all' ? `全部 ${counts.all}` : `${f} ${counts[f]}`, checked: f === filter })), '按课程状态筛选').then(v => { if (v) pickFilter(v); })}>
+                    {filter === 'all' ? '全部' : filter} · {filter === 'all' ? counts.all : counts[filter]} 门
+                  </ScopeButton>
                 )}
               </div>
               {c.groups.length ? (
-                <ul class="ac-groups card">{c.groups.map(g => <GroupRow key={g.code} g={g} depth={0} filter={filter} open={filter === 'all' ? open : filteredOpen} toggle={toggle} />)}</ul>
+                <ul class="ac-groups ac-root">{c.groups.map(g => <GroupRow key={g.code} g={g} depth={0} filter={filter} open={filter === 'all' ? open : filteredOpen} toggle={toggle} />)}</ul>
               ) : <p class="t-callout ink2">暂无课组明细，可点「从教务更新」重试。</p>}
               {filter !== 'all' && counts && !counts[filter] && <p class="t-callout ink2 ac-none" role="status">没有「{filter}」的课程。</p>}
+              <p class="list-foot t-footnote">{c.plan || '培养方案'} · {monthDay(c.fetchedAt)} {hm(c.fetchedAt)} 更新</p>
             </section>
           )}
-        </>
+        </div>
       )}
     </div>
   );

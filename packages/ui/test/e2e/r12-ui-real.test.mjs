@@ -157,11 +157,13 @@ test('R12-UI4（真实核心）只公布了日期的未来考试：考试页页�
   const head = await page.locator('.page.exams .page-head').innerText();
   assert.doesNotMatch(head, /没有待考的考试/);
   assert.match(head, /1 场待考/, '11 月 10 日的考试算待考；10 月 20 日（已过）的不算');
-  assert.match(head, /最近：线性代数 11月10日 周二 · 时间待定/, '「最近」不编倒计时');
-  const row = page.locator('.exam', { hasText: '线性代数' });
-  assert.match(await row.innerText(), /11月10日 周二 · 时间待定/);
-  assert.equal(await row.getByRole('button', { name: /加入日历/ }).count(), 0, '时段公布前不给导出');
-  assert.equal(await page.getByRole('button', { name: '全部加入日历' }).count(), 0);
+  // 页首“下一场”只写日期，不编倒计时，也不给加入日历
+  const next = page.locator('.page.exams .exam-next');
+  assert.match(await next.innerText(), /线性代数/);
+  assert.match(await next.innerText(), /11月10日 周二\s*时间待定/, '「下一场」不编倒计时');
+  assert.doesNotMatch(await next.innerText(), /天后|小时后|分钟后/);
+  assert.equal(await page.getByRole('button', { name: /加入日历/ }).count(), 0, '时段公布前不给导出');
+  assert.equal(await page.getByRole('button', { name: '更多考试操作' }).count(), 0, '没有可导出的考试，页头不放空菜单');
   assert.deepEqual(errors, []);
 });
 

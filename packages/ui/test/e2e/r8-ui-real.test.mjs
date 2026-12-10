@@ -87,8 +87,8 @@ test('UI8-3（真实核心）教务成绩：新建自定义方案后「只选必
   ]);
   const { page, errors } = await open(t, { schoolGrades });
   await page.locator('.side-item[data-tab="grades"]').click();
-  await page.locator('.gr-chip', { hasText: '方案' }).click();
-  await page.getByRole('menuitem', { name: '新建自定义方案…' }).click();
+  await page.locator('.gr-scope').click();
+  await page.locator('.gr-scope-sheet').getByRole('button', { name: '新建自定义方案…' }).click();
   const bar = page.locator('.gr-editbar');
   await bar.getByRole('button', { name: '只选必修' }).click();
   assert.match(await bar.locator('.gr-editbar-n').innerText(), /已勾选 2 \/ 4 门/);

@@ -4,7 +4,7 @@
 // 任何方式关闭（取消、遮罩、Esc、Android 返回、下拉）都会调用对应流程的 cancel()（ui-B18：取消立即生效，不等进行中的请求）。
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { LoginStep } from '../../types.ts';
-import { ctx, state, loginDone } from '../../app/context.ts';
+import { ctx, state, loginDone, isMobile } from '../../app/context.ts';
 import { goTab, push } from '../../app/nav.ts';
 import { toast } from '../../app/toast.ts';
 import { SYNC_TOAST, syncAll } from '../../app/syncResult.ts';
@@ -179,11 +179,6 @@ function LoginForm({ opts, close, onRoute }: { opts: LoginOptions; close(v?: 'su
     <form class="login" onSubmit={onSubmit} noValidate aria-busy={busy ? 'true' : undefined}>
       {opts.reason === 'expired' && !mine && <Banner kind="warn" title="登录已过期">请重新登录；保存过密码的账号可以直接点「登录」。</Banner>}
       {st.demo && !mine && <Banner kind="info">登录后会退出演示模式。</Banner>}
-      <div class="login-form">
-        <Segmented label="连接方式" value={route} onChange={switchRoute}
-          options={[{ value: 'direct', label: '校园网直连' }, { value: 'webvpn', label: '校外 WebVPN' }]} />
-        {route === 'webvpn' && <p class="note login-mode-hint">校外、流量或热点时经学校 WebVPN 访问。</p>}
-      </div>
 
       {view.phase === 'form' && (
         <div class="login-form">
@@ -200,12 +195,14 @@ function LoginForm({ opts, close, onRoute }: { opts: LoginOptions; close(v?: 'su
               </div>
             </div>
           )}
+          <div class="login-fields">
           <TextField label="账号" id="login-user" value={username} onInput={v => { setUsername(v); setFieldErr({}); }} autoComplete="username" autoCapitalize="none" autoCorrect="off" spellcheck={false} placeholder="邮箱前缀，不是学号" disabled={busy}
             error={fieldErr.user} hint={looksLikeStudentId(username) ? '这看起来像学号，请填邮箱前缀。' : undefined} />
           <div class="login-pw" ref={pwRef}>
             <TextField label="密码" id="login-pw" type={showPw ? 'text' : 'password'} value={password} onInput={v => { setPassword(v); setFieldErr({}); }} autoComplete="current-password" disabled={busy}
               placeholder={saved ? '已保存，可留空直接登录' : ''} error={fieldErr.pw} />
             <IconButton icon="eye-off" label="显示密码" pressed={showPw} size="sm" onClick={() => setShowPw(!showPw)} />
+          </div>
           </div>
           <div class="login-remember">
             <label class="grow t-callout" for="login-remember">记住密码</label>
@@ -248,6 +245,14 @@ function LoginForm({ opts, close, onRoute }: { opts: LoginOptions; close(v?: 'su
         </div>
       )}
 
+      {/* 连接方式是高级选项：放在输入之后（默认按“更多”里的设置） */}
+      <div class="login-route">
+        <span class="field-label t-footnote" id="login-route-l">连接方式</span>
+        <Segmented label="连接方式" value={route} onChange={switchRoute}
+          options={[{ value: 'direct', label: '校园网直连' }, { value: 'webvpn', label: '校外 WebVPN' }]} />
+        {route === 'webvpn' && <p class="note login-mode-hint">校外、流量或热点时经学校 WebVPN 访问。</p>}
+      </div>
+
       {busy && view.progress && (
         <div class="login-progress" role="status" aria-live="polite"><Progress value={null} label={view.progress} /><span>{view.progress}</span></div>
       )}
@@ -258,7 +263,8 @@ function LoginForm({ opts, close, onRoute }: { opts: LoginOptions; close(v?: 'su
       )}
 
       <div class="login-actions">
-        <Button variant="secondary" onClick={() => close()}>取消</Button>
+        {/* 手机上 sheet 自带关闭（× / 下拉），不再放整宽「取消」；桌面对话框保留 */}
+        {!isMobile.value && <Button variant="secondary" onClick={() => close()}>取消</Button>}
         <Button variant="primary" type="submit" loading={busy}>{view.primary.label}</Button>
       </div>
       <p class="note login-foot">仅支持本科生教务</p>

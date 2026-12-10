@@ -22,6 +22,11 @@ const cssColor = h => { const c = parseHex(h); return c.a === 255 ? h.toUpperCas
 const androidColor = h => { const c = parseHex(h); return '#' + (c.a === 255 ? '' : c.a.toString(16).padStart(2, '0').toUpperCase()) + h.slice(1, 7).toUpperCase(); };
 const hex6 = n => n.toString(16).padStart(6, '0').toUpperCase();
 const px = n => (n === 0 ? '0' : n + 'px');
+/** motion.spring 去掉注释键。 */
+const springs = t => Object.fromEntries(Object.entries(t.motion.spring).filter(([k]) => !k.startsWith('$')));
+/** motion.gesture 去掉注释键。 */
+const gestures = t => Object.fromEntries(Object.entries(t.motion.gesture).filter(([k]) => !k.startsWith('$')));
+export const stiffness = s => Math.round((2 * Math.PI / s.response) ** 2);
 const fontStack = list => list.map(f => (/^[a-z-]+$/.test(f) ? f : JSON.stringify(f))).join(',');
 
 /** 课程色板展开为平铺键：c0 / c0Ink / c0Bar … */
@@ -188,6 +193,16 @@ ${nums('SJLayout', t.layout)}
 public enum SJMotion {
 ${Object.entries(t.motion.duration).map(([k, n]) => `    public static let ${k}: Double = ${n / 1000}`).join('\n')}
 }
+
+/// 弹簧预设（response 秒 / dampingFraction），与 Web UI 同一组数：\`.spring(response:dampingFraction:)\`。
+public enum SJSpring {
+${Object.entries(springs(t)).flatMap(([p, set]) => Object.entries(set).map(([k, s]) => `    public static let ${p}${k[0].toUpperCase() + k.slice(1)}: (response: Double, dampingFraction: Double) = (${s.response}, ${s.damping})`)).join('\n')}
+}
+
+/// 手势与转场的几何参数（比例或 pt），与 Web UI 同一组数。
+public enum SJGesture {
+${Object.entries(gestures(t)).map(([k, n]) => `    public static let ${k}: Double = ${n}`).join('\n')}
+}
 `;
 }
 
@@ -199,7 +214,10 @@ export function genAndroid(t) {
     + Object.entries(t.space).map(([k, n]) => `    <dimen name="sj_space_${k}">${n}dp</dimen>`).join('\n') + '\n'
     + Object.entries(t.radius).map(([k, n]) => `    <dimen name="sj_radius_${snake(k)}">${n}dp</dimen>`).join('\n') + '\n'
     + Object.entries(t.type.mobile).map(([k, [s]]) => `    <dimen name="sj_text_${snake(k)}">${s}sp</dimen>`).join('\n') + '\n'
-    + Object.entries(t.motion.duration).map(([k, n]) => `    <integer name="sj_duration_${snake(k)}">${n}</integer>`).join('\n') + '\n</resources>\n';
+    + Object.entries(t.motion.duration).map(([k, n]) => `    <integer name="sj_duration_${snake(k)}">${n}</integer>`).join('\n') + '\n'
+    // Compose spring(dampingRatio, stiffness)：stiffness = (2π / response)²（质量 1）
+    + Object.entries(springs(t)).flatMap(([p, set]) => Object.entries(set).map(([k, s]) => `    <item name="sj_spring_${p}_${snake(k)}_damping" format="float" type="dimen">${s.damping}</item>\n    <item name="sj_spring_${p}_${snake(k)}_stiffness" format="float" type="dimen">${stiffness(s)}</item>`)).join('\n') + '\n'
+    + Object.entries(gestures(t)).map(([k, n]) => `    <item name="sj_gesture_${snake(k)}" format="float" type="dimen">${n}</item>`).join('\n') + '\n</resources>\n';
   return { 'android/values/sj_colors.xml': colors('light'), 'android/values-night/sj_colors.xml': colors('dark'), 'android/values/sj_dimens.xml': dimens };
 }
 
@@ -274,6 +292,8 @@ export const background = ${JSON.stringify({ light: t.color.light.bg, dark: t.co
 export type CourseKey = (typeof COURSE_KEYS)[number];
 export const layout = ${JSON.stringify(t.layout)} as const;
 export const motion = ${JSON.stringify(t.motion.duration)} as const;
+export const spring = ${JSON.stringify(springs(t))} as const;
+export const gesture = ${JSON.stringify(gestures(t))} as const;
 export const widgetTheme: { light: Record<string, string>; dark: Record<string, string> } = ${JSON.stringify(theme)};
 export const widgetStrings: Record<string, string> = ${JSON.stringify(t.widget.strings)};
 export const ICON_NAMES = ${JSON.stringify(icons.names)} as const;

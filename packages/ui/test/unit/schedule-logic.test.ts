@@ -1,34 +1,37 @@
 // 课表纯逻辑：node --test（Node 类型剥离直接跑 .ts）。v1 向量移植自 tests/js_swipe_widget_test.js 与 tests/js_schedule_edit_test.js。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { blankSeed, clampWeek, courseKey, dragAxis, maxPeriod, nowInfo, nowLine, occupied, periodsText, placeSessions, swipeDecision, timeRange, weekCount, weekDates, weekOfDate, weeksText } from '../../src/pages/schedule/logic.ts';
+import { blankSeed, clampWeek, courseKey, dragAxis, maxPeriod, nowInfo, nowLine, occupied, periodsText, placeSessions, pageDecision, timeRange, weekCount, weekDates, weekOfDate, weeksText } from '../../src/pages/schedule/logic.ts';
 import type { Period, Session } from '../../src/types.ts';
 import { rng } from './prng.ts';
 
 const PERIODS: Period[] = [['08:00', '08:45'], ['08:55', '09:40'], ['10:00', '10:45'], ['10:55', '11:40'], ['13:30', '14:15'], ['14:25', '15:10'], ['15:30', '16:15'], ['16:25', '17:10'], ['18:30', '19:15'], ['19:25', '20:10'], ['20:20', '21:05']].map(([start, end], i) => ({ n: i + 1, start: start!, end: end! }));
 const S = (o: Partial<Session> & { date: string; periods: [number, number] }): Session => ({ slotId: 'x', start: '', end: '', week: 8, name: '课', place: '', teacher: '', color: 'c0', ...o });
 
-test('翻周判定：v1 kbSwipe 向量全部保持', () => {
-  assert.equal(swipeDecision(-200, 10, 300, 400), 1);
-  assert.equal(swipeDecision(200, -10, 300, 400), -1);
-  assert.equal(swipeDecision(-90, 0, 150, 400), 0);
-  assert.equal(swipeDecision(-130, 0, 200, 400), 0); // < 35% × 400
-  assert.equal(swipeDecision(-200, 100, 300, 400), 0); // 斜划
-  assert.equal(swipeDecision(-10, -300, 300, 400), 0); // 竖滑
-  assert.equal(swipeDecision(-200, 0, 1200, 400), 0); // 太慢
-  assert.equal(swipeDecision(-200, 0, 800, 400), 0);
-  assert.equal(swipeDecision(0, 0, 80, 400), 0);
-  assert.equal(swipeDecision(3, 2, 0, 400), 0);
-  assert.equal(swipeDecision(-125, 0, 200, 0), 0);
-  assert.equal(swipeDecision(-130, 0, 200, 0), 1);
+// 2026-12 重设计：跟手分页。拖过一半就翻（任意速度）；没过一半时沿用 v1 kbSwipe 的快划阈值（≥ 120px 且 ≥ 35% 宽、≥ 0.3 px/ms）
+test('翻周判定（跟手分页）：过半即翻；快划沿用 v1 阈值；斜划、竖滑、轻扫回弹', () => {
+  assert.equal(pageDecision(-200, 10, -300, 400), 1); // 过半
+  assert.equal(pageDecision(200, -10, 0, 400), -1); // 过半后停住再松手也翻
+  assert.equal(pageDecision(-150, 0, -800, 400), 1); // 没过半，但够远够快
+  assert.equal(pageDecision(-150, 0, -200, 400), 0); // 没过半且慢
+  assert.equal(pageDecision(-150, 0, 800, 400), 0); // 甩回去了
+  assert.equal(pageDecision(-90, 0, -3000, 400), 0); // 轻扫：再快也不够远
+  assert.equal(pageDecision(-130, 0, -900, 400), 0); // < 35% × 400
+  assert.equal(pageDecision(-200, 100, -900, 400), 0); // 斜划
+  assert.equal(pageDecision(-10, -300, 0, 400), 0); // 竖滑
+  assert.equal(pageDecision(0, 0, 0, 400), 0);
+  assert.equal(pageDecision(-125, 0, -900, 0), 0);
+  assert.equal(pageDecision(-130, 0, -900, 0), 1);
 });
 
-test('翻周判定性质：竖向为主、慢拖、短距离永不翻周；翻周方向与 dx 相反', () => {
+test('翻周判定性质：竖向为主、短距离永不翻周；没过半的慢拖不翻；翻周方向与 dx 相反', () => {
   const r = rng(7);
   for (let i = 0; i < 20000; i++) {
-    const w = 200 + r() * 1200, dx = (r() - 0.5) * 2 * w, dy = (r() - 0.5) * 2 * w, dt = r() * 1500;
-    const d = swipeDecision(dx, dy, dt, w);
-    if (Math.abs(dy) * 2.5 >= Math.abs(dx) || dt > 900 || Math.abs(dx) < 120 || Math.abs(dx) / dt < 0.3) assert.equal(d, 0, JSON.stringify({ dx, dy, dt, w }));
+    const w = 200 + r() * 1200, dx = (r() - 0.5) * 2 * w, dy = (r() - 0.5) * 2 * w, v = (r() - 0.5) * 4000;
+    const d = pageDecision(dx, dy, v, w), ax = Math.abs(dx);
+    if (Math.abs(dy) * 2.5 >= ax || ax < Math.min(w / 2, Math.max(120, 0.35 * w))) assert.equal(d, 0, JSON.stringify({ dx, dy, v, w }));
+    if (ax < w / 2 && Math.abs(v) < 300) assert.equal(d, 0, JSON.stringify({ dx, dy, v, w }));
+    if (ax >= w / 2 && Math.abs(dy) * 2.5 < ax) assert.notEqual(d, 0);
     if (d !== 0) assert.equal(d, dx < 0 ? 1 : -1);
   }
 });

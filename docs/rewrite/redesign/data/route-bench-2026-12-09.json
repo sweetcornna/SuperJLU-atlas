@@ -1,0 +1,1178 @@
+{
+ "date": "2026-12-09",
+ "env": "MacBook（本机）+ Xcode 27.2，iPhone 17 模拟器 iOS 27.2；Release 构建（-Osize），模拟器帧数据只作路线间相对比较",
+ "builds": {
+  "r2": "ProtoR2-iOS（SwiftUI + JSC 核心，原型 worktree proto-swiftui）",
+  "r1web": "ProtoR3-iOS 的 web 模式 = WKWebView 载入 route1 新版 packages/ui（真实核心）",
+  "r3": "ProtoR3-iOS 的 r3 模式 = 原生课表/成绩 + WebView 其余页",
+  "old": "ProtoR3-iOS 改 bundle id（proto.r3old）后 web 模式载入 rewrite/v2 现状 UI（419d3fc）。注意：第一次的 old-1 / startupOld 在同一 bundle id 下被新 UI 覆盖，无效，已弃用"
+ },
+ "flow": "BenchUITests/BenchFlow.swift：同一组 XCUITest 真触摸：翻周左右各 3 次、点课打开详情再下拉关闭、切成绩页上下滑各 3 次",
+ "frames": [
+  {
+   "tag": "r2-1",
+   "ok": true,
+   "marks": [
+    [
+     "flip.start",
+     1796806396164
+    ],
+    [
+     "flip.end",
+     1796806407192
+    ],
+    [
+     "sheet.start",
+     1796806410849
+    ],
+    [
+     "sheet.end",
+     1796806415883
+    ],
+    [
+     "scroll.start",
+     1796806421135
+    ],
+    [
+     "scroll.end",
+     1796806438781
+    ]
+   ],
+   "stats": {
+    "flip.native": {
+     "frames": 607,
+     "secs": 11,
+     "fps": 55.1,
+     "dropped": 55,
+     "hitches": 26,
+     "p99": 71.8,
+     "max": 91.4
+    },
+    "sheet.native": {
+     "frames": 250,
+     "secs": 5,
+     "fps": 49.8,
+     "dropped": 51,
+     "hitches": 12,
+     "p99": 100.8,
+     "max": 339.9
+    },
+    "scroll.native": {
+     "frames": 1045,
+     "secs": 17.6,
+     "fps": 59.3,
+     "dropped": 14,
+     "hitches": 9,
+     "p99": 19.8,
+     "max": 85.7
+    }
+   }
+  },
+  {
+   "tag": "r1web-1",
+   "ok": true,
+   "marks": [
+    [
+     "flip.start",
+     1796806456907
+    ],
+    [
+     "flip.end",
+     1796806466689
+    ],
+    [
+     "sheet.start",
+     1796806468799
+    ],
+    [
+     "sheet.end",
+     1796806472713
+    ],
+    [
+     "scroll.start",
+     1796806476101
+    ],
+    [
+     "scroll.end",
+     1796806493331
+    ]
+   ],
+   "stats": {
+    "flip.native": {
+     "frames": 587,
+     "secs": 9.8,
+     "fps": 60.1,
+     "dropped": 0,
+     "hitches": 0,
+     "p99": 16.7,
+     "max": 16.7
+    },
+    "flip.web": {
+     "frames": 587,
+     "secs": 9.8,
+     "fps": 60.1,
+     "dropped": 4,
+     "hitches": 3,
+     "p99": 24,
+     "max": 28
+    },
+    "sheet.native": {
+     "frames": 226,
+     "secs": 3.9,
+     "fps": 57.9,
+     "dropped": 9,
+     "hitches": 1,
+     "p99": 16.7,
+     "max": 163.4
+    },
+    "sheet.web": {
+     "frames": 225,
+     "secs": 3.9,
+     "fps": 57.7,
+     "dropped": 13,
+     "hitches": 5,
+     "p99": 38,
+     "max": 146
+    },
+    "scroll.native": {
+     "frames": 1033,
+     "secs": 17.2,
+     "fps": 60,
+     "dropped": 1,
+     "hitches": 1,
+     "p99": 16.7,
+     "max": 33.5
+    },
+    "scroll.web": {
+     "frames": 1033,
+     "secs": 17.2,
+     "fps": 60,
+     "dropped": 2,
+     "hitches": 2,
+     "p99": 20,
+     "max": 34
+    }
+   }
+  },
+  {
+   "tag": "r3-1",
+   "ok": true,
+   "marks": [
+    [
+     "flip.start",
+     1796806512009
+    ],
+    [
+     "flip.end",
+     1796806522994
+    ],
+    [
+     "sheet.start",
+     1796806526614
+    ],
+    [
+     "sheet.end",
+     1796806531985
+    ],
+    [
+     "scroll.start",
+     1796806537135
+    ],
+    [
+     "scroll.end",
+     1796806554663
+    ]
+   ],
+   "stats": {
+    "flip.native": {
+     "frames": 608,
+     "secs": 11,
+     "fps": 55.4,
+     "dropped": 51,
+     "hitches": 26,
+     "p99": 61.8,
+     "max": 89.2
+    },
+    "sheet.native": {
+     "frames": 278,
+     "secs": 5.4,
+     "fps": 52,
+     "dropped": 43,
+     "hitches": 15,
+     "p99": 90.1,
+     "max": 172.5
+    },
+    "scroll.native": {
+     "frames": 1040,
+     "secs": 17.5,
+     "fps": 59.4,
+     "dropped": 12,
+     "hitches": 9,
+     "p99": 23.1,
+     "max": 46.6
+    }
+   }
+  },
+  {
+   "tag": "r2-2",
+   "ok": true,
+   "marks": [
+    [
+     "flip.start",
+     1796806575576
+    ],
+    [
+     "flip.end",
+     1796806586585
+    ],
+    [
+     "sheet.start",
+     1796806590211
+    ],
+    [
+     "sheet.end",
+     1796806595573
+    ],
+    [
+     "scroll.start",
+     1796806600756
+    ],
+    [
+     "scroll.end",
+     1796806618273
+    ]
+   ],
+   "stats": {
+    "flip.native": {
+     "frames": 608,
+     "secs": 11,
+     "fps": 55.4,
+     "dropped": 52,
+     "hitches": 25,
+     "p99": 61.5,
+     "max": 90.5
+    },
+    "sheet.native": {
+     "frames": 280,
+     "secs": 5.4,
+     "fps": 53.3,
+     "dropped": 35,
+     "hitches": 9,
+     "p99": 94.9,
+     "max": 187.9
+    },
+    "scroll.native": {
+     "frames": 1037,
+     "secs": 17.5,
+     "fps": 59.3,
+     "dropped": 14,
+     "hitches": 11,
+     "p99": 26,
+     "max": 50.1
+    }
+   }
+  },
+  {
+   "tag": "r1web-2",
+   "ok": true,
+   "marks": [
+    [
+     "flip.start",
+     1796806636189
+    ],
+    [
+     "flip.end",
+     1796806645955
+    ],
+    [
+     "sheet.start",
+     1796806648064
+    ],
+    [
+     "sheet.end",
+     1796806651999
+    ],
+    [
+     "scroll.start",
+     1796806655373
+    ],
+    [
+     "scroll.end",
+     1796806672573
+    ]
+   ],
+   "stats": {
+    "flip.native": {
+     "frames": 586,
+     "secs": 9.8,
+     "fps": 60.1,
+     "dropped": 0,
+     "hitches": 0,
+     "p99": 16.7,
+     "max": 16.7
+    },
+    "flip.web": {
+     "frames": 586,
+     "secs": 9.8,
+     "fps": 60.1,
+     "dropped": 3,
+     "hitches": 2,
+     "p99": 22,
+     "max": 30
+    },
+    "sheet.native": {
+     "frames": 226,
+     "secs": 3.9,
+     "fps": 57.7,
+     "dropped": 10,
+     "hitches": 1,
+     "p99": 16.7,
+     "max": 181.1
+    },
+    "sheet.web": {
+     "frames": 225,
+     "secs": 3.9,
+     "fps": 57.5,
+     "dropped": 13,
+     "hitches": 4,
+     "p99": 28,
+     "max": 178
+    },
+    "scroll.native": {
+     "frames": 1031,
+     "secs": 17.2,
+     "fps": 60,
+     "dropped": 1,
+     "hitches": 1,
+     "p99": 16.7,
+     "max": 33.3
+    },
+    "scroll.web": {
+     "frames": 1031,
+     "secs": 17.2,
+     "fps": 60,
+     "dropped": 1,
+     "hitches": 1,
+     "p99": 19,
+     "max": 34
+    }
+   }
+  },
+  {
+   "tag": "r3-2",
+   "ok": true,
+   "marks": [
+    [
+     "flip.start",
+     1796806691510
+    ],
+    [
+     "flip.end",
+     1796806702520
+    ],
+    [
+     "sheet.start",
+     1796806706114
+    ],
+    [
+     "sheet.end",
+     1796806711477
+    ],
+    [
+     "scroll.start",
+     1796806716718
+    ],
+    [
+     "scroll.end",
+     1796806734024
+    ]
+   ],
+   "stats": {
+    "flip.native": {
+     "frames": 613,
+     "secs": 11,
+     "fps": 55.7,
+     "dropped": 48,
+     "hitches": 20,
+     "p99": 66.7,
+     "max": 95.7
+    },
+    "sheet.native": {
+     "frames": 279,
+     "secs": 5.4,
+     "fps": 53.1,
+     "dropped": 37,
+     "hitches": 9,
+     "p99": 94.4,
+     "max": 186.6
+    },
+    "scroll.native": {
+     "frames": 1021,
+     "secs": 17.3,
+     "fps": 59.1,
+     "dropped": 17,
+     "hitches": 13,
+     "p99": 29,
+     "max": 50.6
+    }
+   }
+  },
+  {
+   "tag": "oldtrue-1",
+   "ok": true,
+   "marks": [
+    [
+     "flip.start",
+     1796807810497
+    ],
+    [
+     "flip.end",
+     1796807820183
+    ],
+    [
+     "sheet.start",
+     1796807822293
+    ],
+    [
+     "sheet.end",
+     1796807826210
+    ],
+    [
+     "scroll.start",
+     1796807829587
+    ],
+    [
+     "scroll.end",
+     1796807846693
+    ]
+   ],
+   "stats": {
+    "flip.native": {
+     "frames": 582,
+     "secs": 9.7,
+     "fps": 60.1,
+     "dropped": 0,
+     "hitches": 0,
+     "p99": 16.7,
+     "max": 16.7
+    },
+    "flip.web": {
+     "frames": 574,
+     "secs": 9.7,
+     "fps": 59.3,
+     "dropped": 17,
+     "hitches": 15,
+     "p99": 30,
+     "max": 39
+    },
+    "sheet.native": {
+     "frames": 225,
+     "secs": 3.9,
+     "fps": 57.7,
+     "dropped": 10,
+     "hitches": 2,
+     "p99": 16.7,
+     "max": 174.7
+    },
+    "sheet.web": {
+     "frames": 223,
+     "secs": 3.9,
+     "fps": 57.2,
+     "dropped": 15,
+     "hitches": 5,
+     "p99": 33,
+     "max": 168
+    },
+    "scroll.native": {
+     "frames": 1025,
+     "secs": 17.1,
+     "fps": 60,
+     "dropped": 1,
+     "hitches": 1,
+     "p99": 16.7,
+     "max": 34.4
+    },
+    "scroll.web": {
+     "frames": 1024,
+     "secs": 17.1,
+     "fps": 59.9,
+     "dropped": 4,
+     "hitches": 3,
+     "p99": 21,
+     "max": 43
+    }
+   }
+  },
+  {
+   "tag": "oldtrue-2",
+   "ok": true,
+   "marks": [
+    [
+     "flip.start",
+     1796807864305
+    ],
+    [
+     "flip.end",
+     1796807874152
+    ],
+    [
+     "sheet.start",
+     1796807876268
+    ],
+    [
+     "sheet.end",
+     1796807880112
+    ],
+    [
+     "scroll.start",
+     1796807883493
+    ],
+    [
+     "scroll.end",
+     1796807900594
+    ]
+   ],
+   "stats": {
+    "flip.native": {
+     "frames": 591,
+     "secs": 9.8,
+     "fps": 60.1,
+     "dropped": 0,
+     "hitches": 0,
+     "p99": 16.7,
+     "max": 16.7
+    },
+    "flip.web": {
+     "frames": 586,
+     "secs": 9.8,
+     "fps": 59.6,
+     "dropped": 16,
+     "hitches": 15,
+     "p99": 28,
+     "max": 36
+    },
+    "sheet.native": {
+     "frames": 224,
+     "secs": 3.8,
+     "fps": 58.7,
+     "dropped": 6,
+     "hitches": 1,
+     "p99": 16.7,
+     "max": 109.3
+    },
+    "sheet.web": {
+     "frames": 224,
+     "secs": 3.8,
+     "fps": 58.7,
+     "dropped": 7,
+     "hitches": 3,
+     "p99": 26,
+     "max": 92
+    },
+    "scroll.native": {
+     "frames": 1026,
+     "secs": 17.1,
+     "fps": 60.1,
+     "dropped": 0,
+     "hitches": 0,
+     "p99": 16.7,
+     "max": 16.7
+    },
+    "scroll.web": {
+     "frames": 1026,
+     "secs": 17.1,
+     "fps": 60.1,
+     "dropped": 0,
+     "hitches": 0,
+     "p99": 18,
+     "max": 21
+    }
+   }
+  }
+ ],
+ "video": {
+  "r2-1": {
+   "flip": {
+    "frames": 270,
+    "dropped": 20,
+    "rate": 6.9
+   },
+   "sheet": {
+    "frames": 155,
+    "dropped": 3,
+    "rate": 1.9
+   },
+   "scroll": {
+    "frames": 691,
+    "dropped": 85,
+    "rate": 11
+   }
+  },
+  "r1web-1": {
+   "flip": {
+    "frames": 574,
+    "dropped": 20,
+    "rate": 3.4
+   },
+   "sheet": {
+    "frames": 229,
+    "dropped": 8,
+    "rate": 3.4
+   },
+   "scroll": {
+    "frames": 549,
+    "dropped": 67,
+    "rate": 10.9
+   }
+  },
+  "r3-1": {
+   "flip": {
+    "frames": 275,
+    "dropped": 15,
+    "rate": 5.2
+   },
+   "sheet": {
+    "frames": 168,
+    "dropped": 6,
+    "rate": 3.4
+   },
+   "scroll": {
+    "frames": 662,
+    "dropped": 80,
+    "rate": 10.8
+   }
+  },
+  "r2-2": {
+   "flip": {
+    "frames": 273,
+    "dropped": 15,
+    "rate": 5.2
+   },
+   "sheet": {
+    "frames": 167,
+    "dropped": 8,
+    "rate": 4.6
+   },
+   "scroll": {
+    "frames": 658,
+    "dropped": 78,
+    "rate": 10.6
+   }
+  },
+  "r1web-2": {
+   "flip": {
+    "frames": 573,
+    "dropped": 20,
+    "rate": 3.4
+   },
+   "sheet": {
+    "frames": 229,
+    "dropped": 8,
+    "rate": 3.4
+   },
+   "scroll": {
+    "frames": 552,
+    "dropped": 56,
+    "rate": 9.2
+   }
+  },
+  "r3-2": {
+   "flip": {
+    "frames": 273,
+    "dropped": 17,
+    "rate": 5.9
+   },
+   "sheet": {
+    "frames": 155,
+    "dropped": 14,
+    "rate": 8.3
+   },
+   "scroll": {
+    "frames": 644,
+    "dropped": 85,
+    "rate": 11.7
+   }
+  },
+  "oldtrue-1": {
+   "flip": {
+    "frames": 188,
+    "dropped": 7,
+    "rate": 3.6
+   },
+   "sheet": {
+    "frames": 94,
+    "dropped": 5,
+    "rate": 5.1
+   },
+   "scroll": {
+    "frames": 551,
+    "dropped": 56,
+    "rate": 9.2
+   }
+  },
+  "oldtrue-2": {
+   "flip": {
+    "frames": 188,
+    "dropped": 9,
+    "rate": 4.6
+   },
+   "sheet": {
+    "frames": 101,
+    "dropped": 5,
+    "rate": 4.7
+   },
+   "scroll": {
+    "frames": 554,
+    "dropped": 64,
+    "rate": 10.4
+   }
+  }
+ },
+ "startupMs": {
+  "r2_firstContent": [
+   {
+    "firstContent": 460.998,
+    "core": 295.483
+   },
+   {
+    "firstContent": 450.799,
+    "core": 294.736
+   },
+   {
+    "firstContent": 418.112,
+    "core": 267.067
+   },
+   {
+    "firstContent": 455.844,
+    "core": 268.562
+   },
+   {
+    "firstContent": 438.712,
+    "core": 270.873
+   }
+  ],
+  "r1web": [
+   {
+    "firstContent": null,
+    "uiReady": 951.124,
+    "demo": 1006.153,
+    "core": null
+   },
+   {
+    "firstContent": null,
+    "uiReady": 816.096,
+    "demo": 870.193,
+    "core": null
+   },
+   {
+    "firstContent": null,
+    "uiReady": 832.463,
+    "demo": 866.292,
+    "core": null
+   },
+   {
+    "firstContent": null,
+    "uiReady": 926.025,
+    "demo": 979.619,
+    "core": null
+   },
+   {
+    "firstContent": null,
+    "uiReady": 841.71,
+    "demo": 898.92,
+    "core": null
+   }
+  ],
+  "r3_firstContent": [
+   {
+    "firstContent": 525.379,
+    "uiReady": null,
+    "demo": null,
+    "core": null
+   },
+   {
+    "firstContent": 573.345,
+    "uiReady": null,
+    "demo": null,
+    "core": null
+   },
+   {
+    "firstContent": 528.381,
+    "uiReady": null,
+    "demo": null,
+    "core": null
+   },
+   {
+    "firstContent": 510.37,
+    "uiReady": null,
+    "demo": null,
+    "core": null
+   },
+   {
+    "firstContent": 502.464,
+    "uiReady": null,
+    "demo": null,
+    "core": null
+   }
+  ],
+  "old_web": [
+   {
+    "uiReady": 836.991,
+    "demo": 876.875
+   },
+   {
+    "uiReady": 838.609,
+    "demo": 895.247
+   },
+   {
+    "uiReady": 827.907,
+    "demo": 870.252
+   },
+   {
+    "uiReady": 837.067,
+    "demo": 875.089
+   },
+   {
+    "uiReady": 815.219,
+    "demo": 853.959
+   }
+  ],
+  "median": {
+   "r2": 450.799,
+   "r1web_uiReady": 841.71,
+   "r1web_demo": 898.92,
+   "r3": 525.379,
+   "old_uiReady": 836.991,
+   "old_demo": 875.089
+  },
+  "interleaved": {
+   "note": "新旧交替启动 7 轮（每轮两次，先后顺序轮换）；每轮第二个启动的明显更快（WebContent 预热），按同一位置比较",
+   "raw": {
+    "old": [
+     {
+      "uiReady": 861.179,
+      "demo": 904.102
+     },
+     {
+      "uiReady": 719.58,
+      "demo": 760.781
+     },
+     {
+      "uiReady": 827.888,
+      "demo": 868.575
+     },
+     {
+      "uiReady": 720.091,
+      "demo": 761.473
+     },
+     {
+      "uiReady": 836.816,
+      "demo": 875.638
+     },
+     {
+      "uiReady": 698.839,
+      "demo": 739.666
+     },
+     {
+      "uiReady": 824.065,
+      "demo": 862.793
+     }
+    ],
+    "new": [
+     {
+      "uiReady": 700.967,
+      "demo": 729.521
+     },
+     {
+      "uiReady": 821.379,
+      "demo": 874.256
+     },
+     {
+      "uiReady": 704.762,
+      "demo": 740.126
+     },
+     {
+      "uiReady": 834.885,
+      "demo": 868.249
+     },
+     {
+      "uiReady": 711.59,
+      "demo": 746.708
+     },
+     {
+      "uiReady": 841.281,
+      "demo": 896.892
+     },
+     {
+      "uiReady": 705.81,
+      "demo": 735.284
+     }
+    ]
+   },
+   "firstPos": {
+    "old": [
+     861.179,
+     827.888,
+     836.816,
+     824.065
+    ],
+    "new": [
+     821.379,
+     834.885,
+     841.281
+    ]
+   },
+   "secondPos": {
+    "old": [
+     719.58,
+     720.091,
+     698.839
+    ],
+    "new": [
+     700.967,
+     704.762,
+     711.59,
+     705.81
+    ]
+   }
+  }
+ },
+ "memoryMB": {
+  "note": "footprint：App 进程 + 新起的 WebContent 进程；不含 WebKit GPU / Networking 进程（R1/R3 因此偏低）",
+  "r2": [
+   {
+    "app": 39,
+    "web": []
+   },
+   {
+    "app": 38,
+    "web": []
+   },
+   {
+    "app": 39,
+    "web": []
+   },
+   {
+    "app": 38,
+    "web": []
+   },
+   {
+    "app": 39,
+    "web": []
+   }
+  ],
+  "r1web": [
+   {
+    "app": 20,
+    "web": [
+     34
+    ]
+   },
+   {
+    "app": 20,
+    "web": [
+     35
+    ]
+   },
+   {
+    "app": 20,
+    "web": [
+     34
+    ]
+   },
+   {
+    "app": 20,
+    "web": [
+     35
+    ]
+   },
+   {
+    "app": 20,
+    "web": [
+     35
+    ]
+   }
+  ],
+  "r3": [
+   {
+    "app": 42,
+    "web": [
+     24
+    ]
+   },
+   {
+    "app": 41,
+    "web": [
+     24
+    ]
+   },
+   {
+    "app": 42,
+    "web": [
+     24
+    ]
+   },
+   {
+    "app": 41,
+    "web": [
+     24
+    ]
+   },
+   {
+    "app": 42,
+    "web": [
+     24
+    ]
+   }
+  ],
+  "old": [
+   {
+    "app": 20,
+    "web": [
+     35
+    ]
+   },
+   {
+    "app": 20,
+    "web": [
+     35
+    ]
+   },
+   {
+    "app": 20,
+    "web": [
+     35
+    ]
+   },
+   {
+    "app": 20,
+    "web": [
+     35
+    ]
+   },
+   {
+    "app": 20,
+    "web": [
+     35
+    ]
+   }
+  ]
+ },
+ "sizeBytes": {
+  "r2_arm64_binary": 617376,
+  "r3_arm64_binary": 1109056,
+  "core_iife": 445901,
+  "ui_dir_kb": {
+   "new": 888,
+   "old": 872
+  }
+ },
+ "macWeb": {
+  "note": "headless Playwright，本机 Mac，页面 rAF 采样，键盘 / 点击驱动（不是真触摸，也不是 WKWebView 宿主）",
+  "webkit": {
+   "kind": "webkit",
+   "desktop": {
+    "flip": {
+     "frames": 589,
+     "dropped": 0,
+     "rate": 0,
+     "worst": 20
+    },
+    "sheet": {
+     "frames": 1542,
+     "dropped": 0,
+     "rate": 0,
+     "worst": 22
+    },
+    "push": {
+     "frames": 851,
+     "dropped": 0,
+     "rate": 0,
+     "worst": 22
+    }
+   },
+   "iphone": {
+    "flip": {
+     "frames": 653,
+     "dropped": 0,
+     "rate": 0,
+     "worst": 18
+    },
+    "sheet": {
+     "frames": 1170,
+     "dropped": 1,
+     "rate": 0.09,
+     "worst": 32
+    },
+    "push": {
+     "frames": 656,
+     "dropped": 1,
+     "rate": 0.15,
+     "worst": 25
+    }
+   }
+  },
+  "chromium": {
+   "kind": "chromium",
+   "desktop": {
+    "flip": {
+     "frames": 588,
+     "dropped": 0,
+     "rate": 0,
+     "worst": 16.8
+    },
+    "sheet": {
+     "frames": 1526,
+     "dropped": 0,
+     "rate": 0,
+     "worst": 16.8
+    },
+    "push": {
+     "frames": 831,
+     "dropped": 0,
+     "rate": 0,
+     "worst": 16.8
+    }
+   },
+   "iphone": {
+    "flip": {
+     "frames": 649,
+     "dropped": 0,
+     "rate": 0,
+     "worst": 16.8
+    },
+    "sheet": {
+     "frames": 1695,
+     "dropped": 0,
+     "rate": 0,
+     "worst": 16.8
+    },
+    "push": {
+     "frames": 1023,
+     "dropped": 0,
+     "rate": 0,
+     "worst": 16.8
+    }
+   }
+  }
+ },
+ "consistency": {
+  "r2LogicSwiftLines": {
+   "GradesLogic.swift": 60,
+   "ScheduleLogic.swift": 154,
+   "ShanghaiTime.swift": 77
+  },
+  "note": "R2 原型要在 Swift 里重写 packages/ui 的展示逻辑（课块排布与重叠、周次计算、上海时区换算、学期分组、成绩四舍六入格式化），每个原生端各写一份"
+ },
+ "loc": {
+  "r2SwiftUI_iosmacos_2pages": 1623,
+  "r2Compose_partial": 900,
+  "r2Gtk_partial": 1195,
+  "r1Web_2pages_incl_motion_overlay": 2197
+ },
+ "prototypeCommits": {
+  "proto/proto-swiftui": "399f7b8",
+  "proto/proto-compose": "3ab9535",
+  "proto/proto-desktop": "53bf5a6"
+ }
+}

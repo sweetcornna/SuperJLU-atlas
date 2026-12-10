@@ -1,23 +1,24 @@
 /* 更多页：账号卡、设置分组、检测结果、关于/许可。只用 tokens 变量。 */
 .more .list-group{margin-top:var(--l-section-gap)}
-.account-card{display:flex;align-items:center;gap:var(--sp-3);margin-top:var(--sp-2);flex-wrap:wrap}
+.account-card{margin-top:var(--sp-2);background:var(--surface)}
+.account-row{min-height:76px;padding-top:var(--sp-3);padding-bottom:var(--sp-3)}
+.account-go{color:var(--accent);font-weight:500;flex:none}
 .avatar{display:grid;place-items:center;width:3.25rem;height:3.25rem;border-radius:50%;background:var(--accent-soft);color:var(--accent);font:600 1.0625rem/1 var(--font-serif);flex:none}
+.avatar.big{width:5rem;height:5rem;font-size:1.5rem}
+.account-hero{display:flex;flex-direction:column;align-items:center;gap:var(--sp-1);padding:var(--sp-6) 0 var(--sp-2);text-align:center}
+.account-hero .avatar{margin-bottom:var(--sp-2)}
+html[data-form=desktop] .page.more>:not(.nav-bar){max-width:640px}
 .about-hero{display:flex;flex-direction:column;align-items:center;gap:var(--sp-2);padding:var(--sp-8) 0 var(--sp-4);color:var(--accent);text-align:center}
 .about-hero h1{color:var(--ink)}
 .account-text{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
-.account-text strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.account-text strong{font-size:var(--fs-title3);line-height:var(--lh-title3);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 html[data-big-text] .account-text{flex-basis:8em;overflow-wrap:anywhere}
 html[data-big-text] .account-text strong{white-space:normal}
-.account-actions{display:flex;gap:var(--sp-2);flex-wrap:wrap}
-html[data-form=mobile] .account-actions{width:100%;padding-left:calc(3rem + var(--sp-3))}
-html[data-big-text] .account-actions{padding-left:0}
 .more-seg{padding:var(--sp-3-5) var(--sp-4)}
 .more-seg .seg{width:100%}
 .more-row-switch{display:flex;align-items:center;gap:var(--sp-3);padding:var(--sp-2-5) var(--sp-4);min-height:max(calc(var(--hit) + 8px),var(--l-row-min-height))}
 .more-row-switch label{flex:1;min-width:0}
 .more-row-switch+.more-row-switch,.row+.more-row-switch,.more-row-switch+.row,.more-seg+.row,.row+.more-seg{border-top:1px solid var(--line)}
-.campus-title{display:inline-flex;align-items:center;gap:var(--sp-2);max-width:100%}
-html[data-big-text] .campus-title{flex-wrap:wrap}
 .net-list .row-value{font-variant-numeric:tabular-nums}
 .net-actions{display:flex;align-items:center;gap:var(--sp-3);flex-wrap:wrap;margin-top:var(--sp-4)}
 .guide{margin:0;padding-left:1.4em;display:flex;flex-direction:column;gap:var(--sp-2)}

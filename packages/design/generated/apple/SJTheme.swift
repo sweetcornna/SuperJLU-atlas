@@ -119,6 +119,7 @@ public enum SJType {
         public static let subhead = SJTypeStyle(size: 13, lineHeight: 18, weight: 400, serif: false)
         public static let footnote = SJTypeStyle(size: 12, lineHeight: 16, weight: 400, serif: false)
         public static let caption = SJTypeStyle(size: 11, lineHeight: 14, weight: 500, serif: false)
+        public static let display = SJTypeStyle(size: 56, lineHeight: 60, weight: 600, serif: true)
     }
     public enum Desktop {
         public static let largeTitle = SJTypeStyle(size: 30, lineHeight: 36, weight: 600, serif: true)
@@ -130,6 +131,7 @@ public enum SJType {
         public static let subhead = SJTypeStyle(size: 12, lineHeight: 16, weight: 400, serif: false)
         public static let footnote = SJTypeStyle(size: 11.5, lineHeight: 15, weight: 400, serif: false)
         public static let caption = SJTypeStyle(size: 11, lineHeight: 14, weight: 500, serif: false)
+        public static let display = SJTypeStyle(size: 48, lineHeight: 52, weight: 600, serif: true)
     }
 }
 
@@ -185,6 +187,10 @@ public enum SJLayout {
     public static let sectionGap: Double = 24
     public static let rowMinHeight: Double = 52
     public static let rowMinHeightDesktop: Double = 44
+    public static let navBarIos: Double = 44
+    public static let navBarAndroid: Double = 64
+    public static let navBarDesktop: Double = 52
+    public static let edgeSwipe: Double = 24
 }
 
 public enum SJMotion {
@@ -194,4 +200,29 @@ public enum SJMotion {
     public static let slow: Double = 0.28
     public static let page: Double = 0.32
     public static let sheet: Double = 0.38
+}
+
+/// 弹簧预设（response 秒 / dampingFraction），与 Web UI 同一组数：`.spring(response:dampingFraction:)`。
+public enum SJSpring {
+    public static let iosNav: (response: Double, dampingFraction: Double) = (0.5, 1)
+    public static let iosSheet: (response: Double, dampingFraction: Double) = (0.42, 0.86)
+    public static let iosSnap: (response: Double, dampingFraction: Double) = (0.36, 0.9)
+    public static let iosFade: (response: Double, dampingFraction: Double) = (0.3, 1)
+    public static let androidNav: (response: Double, dampingFraction: Double) = (0.3, 0.9)
+    public static let androidSheet: (response: Double, dampingFraction: Double) = (0.36, 0.9)
+    public static let androidSnap: (response: Double, dampingFraction: Double) = (0.24, 0.9)
+    public static let androidFade: (response: Double, dampingFraction: Double) = (0.16, 1)
+    public static let desktopNav: (response: Double, dampingFraction: Double) = (0.28, 1)
+    public static let desktopSheet: (response: Double, dampingFraction: Double) = (0.26, 1)
+    public static let desktopSnap: (response: Double, dampingFraction: Double) = (0.24, 1)
+    public static let desktopFade: (response: Double, dampingFraction: Double) = (0.16, 1)
+}
+
+/// 手势与转场的几何参数（比例或 pt），与 Web UI 同一组数。
+public enum SJGesture {
+    public static let sheetMedium: Double = 0.56
+    public static let parallax: Double = 0.3
+    public static let androidEnter: Double = 0.15
+    public static let androidUnder: Double = 0.1
+    public static let desktopEnter: Double = 24
 }

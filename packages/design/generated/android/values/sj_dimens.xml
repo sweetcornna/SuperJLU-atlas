@@ -34,10 +34,40 @@
     <dimen name="sj_text_subhead">13sp</dimen>
     <dimen name="sj_text_footnote">12sp</dimen>
     <dimen name="sj_text_caption">11sp</dimen>
+    <dimen name="sj_text_display">56sp</dimen>
     <integer name="sj_duration_instant">80</integer>
     <integer name="sj_duration_fast">140</integer>
     <integer name="sj_duration_base">200</integer>
     <integer name="sj_duration_slow">280</integer>
     <integer name="sj_duration_page">320</integer>
     <integer name="sj_duration_sheet">380</integer>
+    <item name="sj_spring_ios_nav_damping" format="float" type="dimen">1</item>
+    <item name="sj_spring_ios_nav_stiffness" format="float" type="dimen">158</item>
+    <item name="sj_spring_ios_sheet_damping" format="float" type="dimen">0.86</item>
+    <item name="sj_spring_ios_sheet_stiffness" format="float" type="dimen">224</item>
+    <item name="sj_spring_ios_snap_damping" format="float" type="dimen">0.9</item>
+    <item name="sj_spring_ios_snap_stiffness" format="float" type="dimen">305</item>
+    <item name="sj_spring_ios_fade_damping" format="float" type="dimen">1</item>
+    <item name="sj_spring_ios_fade_stiffness" format="float" type="dimen">439</item>
+    <item name="sj_spring_android_nav_damping" format="float" type="dimen">0.9</item>
+    <item name="sj_spring_android_nav_stiffness" format="float" type="dimen">439</item>
+    <item name="sj_spring_android_sheet_damping" format="float" type="dimen">0.9</item>
+    <item name="sj_spring_android_sheet_stiffness" format="float" type="dimen">305</item>
+    <item name="sj_spring_android_snap_damping" format="float" type="dimen">0.9</item>
+    <item name="sj_spring_android_snap_stiffness" format="float" type="dimen">685</item>
+    <item name="sj_spring_android_fade_damping" format="float" type="dimen">1</item>
+    <item name="sj_spring_android_fade_stiffness" format="float" type="dimen">1542</item>
+    <item name="sj_spring_desktop_nav_damping" format="float" type="dimen">1</item>
+    <item name="sj_spring_desktop_nav_stiffness" format="float" type="dimen">504</item>
+    <item name="sj_spring_desktop_sheet_damping" format="float" type="dimen">1</item>
+    <item name="sj_spring_desktop_sheet_stiffness" format="float" type="dimen">584</item>
+    <item name="sj_spring_desktop_snap_damping" format="float" type="dimen">1</item>
+    <item name="sj_spring_desktop_snap_stiffness" format="float" type="dimen">685</item>
+    <item name="sj_spring_desktop_fade_damping" format="float" type="dimen">1</item>
+    <item name="sj_spring_desktop_fade_stiffness" format="float" type="dimen">1542</item>
+    <item name="sj_gesture_sheet_medium" format="float" type="dimen">0.56</item>
+    <item name="sj_gesture_parallax" format="float" type="dimen">0.3</item>
+    <item name="sj_gesture_android_enter" format="float" type="dimen">0.15</item>
+    <item name="sj_gesture_android_under" format="float" type="dimen">0.1</item>
+    <item name="sj_gesture_desktop_enter" format="float" type="dimen">24</item>
 </resources>

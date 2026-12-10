@@ -2,12 +2,12 @@
 // 绩点规则切换与对比（未核实标签；新版停用时明确写"细则待提供"）、入学年级、方案（内置三种 + 自定义勾选/保存/删除）、
 // 成绩单导入与数据源切换。列表 200 门以上分批渲染 + content-visibility，切 tab 不重渲染（见 GradesPage）。
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import { state, ctx } from '../../app/context.ts';
+import { state, ctx, navMode } from '../../app/context.ts';
 import { goTab } from '../../app/nav.ts';
 import { toast, errorText } from '../../app/toast.ts';
 import type { PageProps } from '../../app/tabs.tsx';
 import type { GpaRuleId, Grade, GradeTotals, Scheme } from '../../types.ts';
-import { PageHeader, IconButton, Button, Card, EmptyState, Skeleton, Banner, Badge, Icon, SearchField, Spinner, confirmDialog, openMenu } from '../../components/index.ts';
+import { PageHeader, IconButton, Button, ScopeButton, Card, EmptyState, Skeleton, Banner, Icon, SearchField, Spinner, ListGroup, ListRow, confirmDialog, openMenu, openSheet } from '../../components/index.ts';
 import { REASON, excludedGroups, filterGrades, fmtCredit, fmtGpa, fmtPoint, fmtScore, groupByTerm, isFail, isRequired, previewTotals, retakeLabel, ruleState, selectedBy, sortTerms, termLabel, type ExcludeReason, type Preview } from './logic.ts';
 import { openExcluded, openImport, openRules, openSaveScheme, setSource } from './sheets.tsx';
 import { SyncBanner } from '../_shared/SyncBanner.tsx';
@@ -39,46 +39,49 @@ export function startEdit(base: Scheme, asNew: boolean) {
   editing.value = { from: asNew ? { ...base, id: '', name: '', builtin: false } : base, initial: new Set(selected), selected, owner: ownerOf(st) };
 }
 
-async function schemeMenu(el: Element) {
-  const st = state.value, cur = currentScheme(st.schemes, st.prefs.defaultScheme);
-  type V = { kind: 'use' | 'new' | 'edit' | 'delete'; id?: string };
-  const v = await openMenu<V>(el, [
-    ...st.schemes.map(s => ({ value: { kind: 'use' as const, id: s.id }, label: s.name, checked: s.id === cur.id, ...(s.builtin ? {} : { hint: '自定义' }) })),
-    { value: { kind: 'new' }, label: '新建自定义方案…', icon: 'plus' },
-    ...(cur.builtin ? [] : [
-      { value: { kind: 'edit' as const }, label: '编辑「' + cur.name + '」', icon: 'edit' as const },
-      { value: { kind: 'delete' as const }, label: '删除「' + cur.name + '」…', icon: 'trash' as const, danger: true },
-    ]),
-  ], '成绩方案');
-  if (!v) return;
-  if (v.kind === 'use' && v.id && v.id !== cur.id) await app().settings.set('defaultScheme', v.id).catch(e => toast(errorText(e), { kind: 'error' }));
-  else if (v.kind === 'new') startEdit(cur, true);
-  else if (v.kind === 'edit') startEdit(cur, false);
-  else if (v.kind === 'delete') {
+/**
+ * 计算范围 sheet：方案 / 学期 / 来源三组单选，点了立即生效（不需要“确定”）。
+ * 新建、编辑方案会关掉 sheet 进入列表勾选态；删除自定义方案先确认。
+ */
+function ScopeBody({ terms, close }: { terms: string[]; close(): void }) {
+  const st = state.value, cur = currentScheme(st.schemes, st.prefs.defaultScheme), term = termOf(st.grades);
+  const use = (id: string) => { if (id !== cur.id) void app().settings.set('defaultScheme', id).catch(e => toast(errorText(e), { kind: 'error' })); };
+  const del = async () => {
     const ok = await confirmDialog({ title: '删除方案「' + cur.name + '」？', message: '只删除这个自定义方案的勾选记录，不影响成绩本身。删除后改用「所有课程」方案。', confirm: '删除', danger: true });
     if (!ok) return;
     try { await app().grades.deleteScheme(cur.id); toast('已删除方案「' + cur.name + '」', { kind: 'ok' }); }
     catch (e) { toast(errorText(e), { kind: 'error' }); }
-  }
+  };
+  return (
+    <div class="gr-scope-sheet">
+      <ListGroup header="方案" footer="方案决定哪些课计入绩点。自定义方案可以逐门勾选。">
+        {st.schemes.map(s => <ListRow key={s.id} title={s.name} subtitle={s.builtin ? undefined : '自定义'} checked={s.id === cur.id} onClick={() => use(s.id)} />)}
+        <ListRow icon="plus" title="新建自定义方案…" onClick={() => { close(); startEdit(cur, true); }} />
+        {!cur.builtin && <ListRow icon="edit" title={'编辑「' + cur.name + '」'} onClick={() => { close(); startEdit(cur, false); }} />}
+        {!cur.builtin && <ListRow icon="trash" danger title={'删除「' + cur.name + '」…'} onClick={() => void del()} />}
+      </ListGroup>
+      {terms.length > 1 && (
+        <ListGroup header="学期">
+          {['all', ...terms].map(t => <ListRow key={t} title={t === 'all' ? '全部学期' : termLabel(t)} checked={t === term} onClick={() => { termSel.value = t; }} />)}
+        </ListGroup>
+      )}
+      {st.importedFile && (
+        <ListGroup header="成绩来源">
+          <ListRow title="教务成绩" subtitle="从教务同步" checked={st.gradeSource === 'school'} onClick={() => { if (st.gradeSource !== 'school') void setSource('school'); }} />
+          <ListRow title="导入的成绩单" subtitle={st.importedFile} checked={st.gradeSource === 'import'} onClick={() => { if (st.gradeSource !== 'import') void setSource('import'); }} />
+        </ListGroup>
+      )}
+    </div>
+  );
 }
-
-async function termMenu(el: Element, terms: string[], cur: string) {
-  const v = await openMenu<string>(el, [{ value: 'all', label: '全部学期', checked: cur === 'all' }, ...terms.map(t => ({ value: t, label: termLabel(t), checked: cur === t }))], '选择学期');
-  if (v !== undefined) termSel.value = v;
-}
-
-async function sourceMenu(el: Element) {
-  const st = state.value;
-  const v = await openMenu<'school' | 'import'>(el, [
-    { value: 'school', label: '教务成绩', checked: st.gradeSource === 'school', hint: '从教务同步' },
-    { value: 'import', label: '导入的成绩单', checked: st.gradeSource === 'import', ...(st.importedFile ? { hint: st.importedFile } : {}) },
-  ], '成绩来源');
-  if (v && v !== st.gradeSource) void setSource(v);
+function openScope(terms: string[]) {
+  openSheet({ title: '计算范围', detents: true, content: close => <ScopeBody terms={terms} close={() => close()} /> });
 }
 
 async function moreMenu(el: Element) {
-  const st = state.value;
+  const st = state.value, canSync = st.gradeSource !== 'import' && !!st.account && navMode.value !== 'sidebar';
   const v = await openMenu<string>(el, [
+    ...(canSync ? [{ value: 'sync', label: st.sync.grades.status === 'running' ? '正在同步成绩…' : '同步成绩', icon: 'sync' as const, disabled: st.sync.grades.status === 'running' }] : []),
     { value: 'import', label: '导入成绩单…', icon: 'file' },
     ...(st.importedFile ? [
       { value: 'school', label: '查看教务成绩', checked: st.gradeSource === 'school' },
@@ -86,15 +89,16 @@ async function moreMenu(el: Element) {
     ] : []),
     { value: 'rules', label: '绩点规则与对比…', icon: 'sliders' },
   ], '更多成绩操作');
-  if (v === 'import') openImport();
+  if (v === 'sync') void doSync();
+  else if (v === 'import') openImport();
   else if (v === 'school') void setSource('school');
   else if (v === 'imported') void setSource('import');
   else if (v === 'rules') openRules();
 }
 
-// ---------- 汇总卡 ----------
+// ---------- 汇总（主数字 + 三个次要数字 + 范围按钮 + 规则脚注；不包卡片） ----------
 function Stat({ label, value, sub, big }: { label: string; value: string; sub?: string; big?: boolean }) {
-  return <div class={'gr-stat' + (big ? ' big' : '')}><dt class="t-footnote ink2">{label}</dt><dd class="num">{value}{sub && <span class="gr-stat-sub t-caption ink3">{sub}</span>}</dd></div>;
+  return <div class={'gr-stat' + (big ? ' big' : '')}><dt>{label}</dt><dd class="num">{value}{sub && <span class="gr-stat-sub">{sub}</span>}</dd></div>;
 }
 
 function Summary({ t, preview, scheme, rule, terms, term, gradeCount }: { t: GradeTotals | null; preview: Preview | null; scheme: Scheme; rule: GpaRuleId; terms: string[]; term: string; gradeCount: number }) {
@@ -106,41 +110,27 @@ function Summary({ t, preview, scheme, rule, terms, term, gradeCount }: { t: Gra
   const exCount = x ? new Set(x.excluded.filter(e => e.reason !== 'unparseable').map(e => e.key)).size : 0;
   const wantNew = st.prefs.gpaRule === 'jlu-new' && rule !== 'jlu-new';
   const auto = st.prefs.gpaRule === 'auto';
+  const scope = [preview ? (editing.value?.from.name || '新方案') + '（编辑中）' : scheme.name, term === 'all' ? (terms.length > 1 ? '全部学期' : '') : termLabel(term, true), st.importedFile && st.gradeSource === 'import' ? '导入的成绩单' : ''].filter(Boolean).join(' · ');
   return (
-    <Card padded={false} class={'gr-sum' + (preview ? ' previewing' : '')} label="绩点汇总">
-      <div class="gr-chips" role="group" aria-label="计算条件">
-        <button type="button" class="gr-chip" aria-haspopup="menu" onClick={e => schemeMenu(e.currentTarget)} disabled={!!preview}>
-          <span class="ink3">方案</span><span class="gr-chip-v">{preview ? (preview && editing.value?.from.name ? editing.value.from.name : '新方案') + '（编辑中）' : scheme.name}</span><Icon name="chevron-down" size="sm" />
-        </button>
-        <button type="button" class="gr-chip" aria-haspopup="dialog" title={rs === 'unverified' ? '换算未对照学校正式文件核实，点按查看规则说明' : undefined} onClick={() => openRules()}>
-          <span class="ink3">规则</span><span class="gr-chip-v">{auto ? '自动 · ' : ''}{RULE_SHORT[rule]}</span>
-          {rs === 'unverified' && <Badge tone="warn">未核实</Badge>}<Icon name="chevron-down" size="sm" />
-        </button>
-        {st.importedFile && (
-          <button type="button" class="gr-chip" aria-haspopup="menu" onClick={e => sourceMenu(e.currentTarget)} disabled={!!preview}>
-            <span class="ink3">来源</span><span class="gr-chip-v">{st.gradeSource === 'import' ? '导入的成绩单' : '教务成绩'}</span><Icon name="chevron-down" size="sm" />
-          </button>
-        )}
-        {terms.length > 1 && (
-          <button type="button" class="gr-chip" aria-haspopup="menu" onClick={e => termMenu(e.currentTarget, terms, term)}>
-            <span class="ink3">学期</span><span class="gr-chip-v">{term === 'all' ? '全部' : termLabel(term, true)}</span><Icon name="chevron-down" size="sm" />
-          </button>
-        )}
-      </div>
-      {preview && <p class="gr-preview-note t-footnote" role="status"><Icon name="edit" size="sm" />预览中 · 保存后成为方案</p>}
+    <section class={'gr-sum' + (preview ? ' previewing' : '')} aria-label="绩点汇总">
       <dl class="gr-stats" aria-live="polite">
         <Stat big label={rule === 'reported' ? '平均学分绩点（教务绩点优先）' : '平均学分绩点'} value={fmtGpa(x?.gpa ?? null)} />
         <Stat label="加权平均分" value={fmtScore(x?.weightedScore ?? null)} />
         <Stat label="计入学分" value={x ? fmtCredit(x.credits) : '—'} />
         <Stat label="计入门数" value={x ? String(x.courses) : '—'} sub={gradeCount ? ' / ' + gradeCount : undefined} />
       </dl>
-      <div class="gr-notes t-footnote">
-        {wantNew && <p class="gr-warn"><Icon name="alert" size="sm" />「吉大新版」细则待提供，现按「{RULE_SHORT[rule]}」计算。</p>}
-        {exCount > 0 && (
-          <p><button type="button" class="gr-link" onClick={() => openExcluded(x!, st.grades)}>未计入 {exCount} 门：{groups.filter(g => g.reason !== 'unparseable').map(g => ({ 'not-selected': '方案未选', 'pass-fail': '通过制', 'zero-credit': '0 学分', unparseable: '' } as Record<ExcludeReason, string>)[g.reason] + ' ' + g.keys.length).join('、')}<Icon name="chevron-right" size="sm" /></button></p>
-        )}
+      {exCount > 0 && (
+        <button type="button" class="gr-link t-footnote" onClick={() => openExcluded(x!, st.grades)}>未计入 {exCount} 门：{groups.filter(g => g.reason !== 'unparseable').map(g => ({ 'not-selected': '方案未选', 'pass-fail': '通过制', 'zero-credit': '0 学分', unparseable: '' } as Record<ExcludeReason, string>)[g.reason] + ' ' + g.keys.length).join('、')}<Icon name="chevron-right" size="sm" /></button>
+      )}
+      <div class="gr-scope-row">
+        <ScopeButton class="gr-scope" label={'计算范围：' + scope} onClick={() => openScope(terms)} disabled={!!preview}>{scope}</ScopeButton>
+        <button type="button" class="gr-rule-foot t-footnote" aria-haspopup="dialog" onClick={() => openRules()}>
+          {auto ? '自动 · ' : ''}{RULE_SHORT[rule]}规则{rs === 'unverified' && <span class="gr-unv"> · 未核实</span>}<Icon name="info" size="sm" />
+        </button>
       </div>
-    </Card>
+      {preview && <p class="gr-preview-note t-footnote" role="status"><Icon name="edit" size="sm" />预览中 · 保存后成为方案</p>}
+      {wantNew && <p class="gr-warn t-footnote"><Icon name="alert" size="sm" />「吉大新版」细则待提供，现按「{RULE_SHORT[rule]}」计算。</p>}
+    </section>
   );
 }
 
@@ -157,10 +147,8 @@ function Row({ g, rule, reason, selected }: { g: Grade; rule: GpaRuleId; reason?
   const body = (
     <>
       <span class="gr-main">
-        <span class="gr-name"><span class="gr-title">{g.name}</span>
-          {g.passFail && <Badge tone="neutral">通过制</Badge>}{rt && <Badge tone="accent">{rt}</Badge>}
-        </span>
-        <span class="gr-meta t-footnote">{g.nature} · {fmtCredit(g.credit)} 学分{g.code ? ' · ' + g.code : ''}{reason ? ' · ' + (reason === 'unparseable' ? '不计入加权均分' : '不计入') : ''}</span>
+        <span class="gr-name"><span class="gr-title">{g.name}</span></span>
+        <span class="gr-meta t-footnote">{[g.nature, fmtCredit(g.credit) + ' 学分', g.passFail ? '通过制' : '', rt ?? '', reason ? (reason === 'unparseable' ? '不计入加权均分' : '不计入') : ''].filter(Boolean).join(' · ')}</span>
       </span>
       <span class="gr-score">
         <span class={'gr-val num' + (fail ? ' bad' : '')}>{g.scoreText || '—'}</span>
@@ -251,7 +239,7 @@ function EditBar({ visible }: { visible: Grade[] }) {
 function Loading() {
   return (
     <div aria-busy="true" aria-label="正在加载成绩">
-      <Card padded={false} class="gr-sum"><Skeleton w={220} h={28} r={14} /><div class="gr-stats">{[0, 1, 2, 3].map(i => <Skeleton key={i} h={44} />)}</div></Card>
+      <div class="gr-sum"><Skeleton w={160} h={56} r={12} /><div class="gr-stats">{[0, 1, 2].map(i => <Skeleton key={i} h={36} />)}</div></div>
       <ul class="gr-rows card">{[0, 1, 2, 3, 4].map(i => <li class="gr-row" key={i}><div class="gr-row-in"><span class="gr-main"><Skeleton w="50%" h={16} /><Skeleton w="30%" h={12} /></span><Skeleton w={36} h={20} /></div></li>)}</ul>
     </div>
   );
@@ -300,13 +288,13 @@ function Body() {
   const sync = st.sync.grades, running = sync.status === 'running';
   const err = sync.status === 'error' ? sync.error : undefined;
   const imported = st.gradeSource === 'import';
-  const subtitle = grades.length ? (imported ? '导入的成绩单' + (st.importedFile ? '「' + st.importedFile + '」' : '') : '教务成绩') + ' · ' + grades.length + ' 门' : undefined;
+  // 来源只在看导入的成绩单时写出来（教务成绩是默认，不占一行）
+  const subtitle = grades.length && imported ? '导入的成绩单' + (st.importedFile ? '「' + st.importedFile + '」' : '') + ' · ' + grades.length + ' 门' : undefined;
 
   return (
     <div class={'page grades' + (ed ? ' is-editing' : '')}>
       <PageHeader title="成绩" subtitle={subtitle} actions={<>
-        {!imported && st.account && <IconButton icon="sync" label={running ? '正在同步成绩' : '同步成绩'} disabled={running} onClick={() => void doSync()} />}
-        <IconButton icon="file" label="导入成绩单" onClick={() => openImport()} />
+        {!imported && st.account && navMode.value === 'sidebar' && <IconButton icon="sync" label={running ? '正在同步成绩' : '同步成绩'} disabled={running} onClick={() => void doSync()} />}
         <IconButton icon="dots" label="更多成绩操作" onClick={e => moreMenu(e.currentTarget as Element)} />
       </>} />
       {imported && (
@@ -327,8 +315,9 @@ function Body() {
           </EmptyState>
         </Card>
       ) : (
-        <>
+        <div class="gr-cols">
           <Summary t={totals} preview={preview} scheme={scheme} rule={rule} terms={terms} term={term} gradeCount={visible.length === grades.length ? grades.length : 0} />
+          <div class="gr-main-col">
           <div class="gr-tools">
             <SearchField value={q} onInput={v => { query.value = v; }} placeholder="搜索课程、课程号、性质" label="搜索成绩" />
           </div>
@@ -337,8 +326,9 @@ function Body() {
               {q ? '没有找到「' + q + '」。' : '这个学期没有成绩。'}
             </EmptyState>
           )}
+          </div>
           {ed && <EditBar visible={visible} />}
-        </>
+        </div>
       )}
     </div>
   );

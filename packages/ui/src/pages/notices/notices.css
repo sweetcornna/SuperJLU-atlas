@@ -1,6 +1,7 @@
 /* 通知：列表（2000 条也流畅：分批渲染 + content-visibility）、筛选胶囊、下拉刷新、详情、附件、频道管理。只用 tokens 变量。 */
 .notices .search{margin:var(--sp-1) 0 var(--sp-3-5)}
-.nchips{margin-bottom:var(--sp-3-5)}
+html[data-form=desktop] .page.notices:not(.ndetail)>:not(.nav-bar){max-width:760px}
+.nscope-row{display:flex;align-items:center;gap:var(--sp-3);margin-bottom:var(--sp-3)}
 .nlist{list-style:none;margin:0;padding:0;background:var(--surface);border-radius:var(--r-lg);overflow:hidden}
 .nchunk{content-visibility:auto;contain-intrinsic-size:auto 3800px} /* 窗口内但在视口外的块也跳过布局与绘制；auto 记住上次真实高度 */
 .nrow{border-top:1px solid var(--line)}
@@ -16,12 +17,11 @@
 html[data-big-text] .nrow-title{display:block;-webkit-line-clamp:unset;overflow:visible}
 .nrow.unread .nrow-title{font-weight:600}
 .nrow.read .nrow-title{color:var(--ink2)}
-.nrow-title .pill-warn{margin-right:6px;vertical-align:1px}
-.nrow-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;color:var(--ink3);min-width:0}
-.nrow-meta .nrow-dept{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:14em}
-html[data-big-text] .nrow-meta .nrow-dept{white-space:normal;max-width:none}
-.nrow-meta time{margin-left:auto;font-variant-numeric:tabular-nums;white-space:nowrap}
-.nrow-src{font-weight:600;color:var(--ink2)}
+.nrow-meta{display:flex;align-items:baseline;gap:var(--sp-3);color:var(--ink2);min-width:0}
+.nrow-info{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+html[data-big-text] .nrow-info{white-space:normal}
+.nrow-meta time{flex:none;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--ink3)}
+.nrow-pin,.nrow-kw{color:var(--accent)}
 .nmore{display:flex;justify-content:center;padding:var(--sp-4) 0}
 .nskel{display:flex;flex-direction:column;gap:var(--sp-2);padding:var(--sp-3) var(--sp-4)}
 .nskel+.nskel{border-top:1px solid var(--line)}

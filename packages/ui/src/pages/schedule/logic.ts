@@ -4,16 +4,20 @@ import { COURSE_KEYS, COURSE_HUES, type CourseKey } from '../../tokens.ts';
 import { addDays, diffDays, hm, isoMs, shDate, toMinutes, weekdayLabel, weekdayOf } from '../../app/time.ts';
 
 // ---------- 翻周手势 ----------
-/** 与 v1 kbSwipe 相同的阈值：只认明确、完整、够快的水平快划。 */
-export const SWIPE = { maxMs: 900, minPx: 120, minFrac: 0.35, ratio: 2.5, minSpeed: 0.3 } as const;
-/** 返回 1 = 下一周（向左划），-1 = 上一周（向右划），0 = 不翻。 */
-export function swipeDecision(dx: number, dy: number, dt: number, width: number): -1 | 0 | 1 {
+/** 阈值沿用 v1 kbSwipe：明确的水平手势（横向 > 纵向 2.5 倍）；快划要够远（≥ 120px 且 ≥ 35% 宽）、够快（≥ 0.3 px/ms）。 */
+export const SWIPE = { minPx: 120, minFrac: 0.35, ratio: 2.5, minSpeed: 300 } as const;
+/**
+ * 跟手分页松手时的判定（2026-12 重设计）：1 = 下一周（向左），-1 = 上一周（向右），0 = 回弹。
+ * 拖过一半就翻（任意速度，和系统分页一样）；没过一半时只有够远够快的快划才翻；斜向、竖向、轻扫都回弹。
+ * dx / dy：从按下到松手的总位移；v：松手时的横向速度（px/s）；width：课表宽度。
+ */
+export function pageDecision(dx: number, dy: number, v: number, width: number): -1 | 0 | 1 {
   const w = width > 0 ? width : 360, ax = Math.abs(dx), ay = Math.abs(dy);
-  if (!(dt > 0) || dt > SWIPE.maxMs) return 0;
-  if (ax < Math.max(SWIPE.minPx, w * SWIPE.minFrac)) return 0;
-  if (ax <= SWIPE.ratio * ay) return 0;
-  if (ax / dt < SWIPE.minSpeed) return 0;
-  return dx < 0 ? 1 : -1;
+  if (!(ax > SWIPE.ratio * ay)) return 0;
+  const dir = dx < 0 ? 1 : -1;
+  if (ax >= w / 2) return dir;
+  if (ax >= Math.max(SWIPE.minPx, w * SWIPE.minFrac) && Math.abs(v) >= SWIPE.minSpeed && Math.sign(v) === Math.sign(dx)) return dir;
+  return 0;
 }
 /** 拖动中是否已能判定为水平手势（用于跟手反馈与取消长按）；竖向优先交给浏览器滚动。 */
 export function dragAxis(dx: number, dy: number): 'x' | 'y' | null {

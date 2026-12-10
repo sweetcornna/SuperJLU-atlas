@@ -60,7 +60,8 @@ async function rowTitle(row) {
 }
 async function logout(page) {
   await tab(page, 'more');
-  await page.locator('.account-card').getByRole('button', { name: '退出登录' }).click();
+  await page.locator('.account-card .account-row').click(); // 退出登录在「账号」子页
+  await page.locator('.stack-page.pushed').getByRole('button', { name: '退出登录' }).click();
   await page.locator('.panel').getByRole('button', { name: '退出登录' }).click();
   await page.locator('.account-card', { hasText: '未登录' }).waitFor();
 }

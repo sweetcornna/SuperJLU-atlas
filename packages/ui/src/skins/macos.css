@@ -1,44 +1,13 @@
-/* macOS：悬浮的玻璃侧边栏（红绿灯落在它里面）、工具栏式的小标题与成组的玻璃工具按钮、13px 正文、
-   胶囊按钮、紧凑的分组列表、强调色高亮的菜单。只用 tokens 变量。 */
-html[data-platform=macos]{--top-inset:var(--l-title-bar);--font-serif:var(--font-sans);--r-xs:5px;--r-sm:7px;--r-md:8px;--r-field:7px;--r-lg:12px;--r-xl:16px;--r-sheet:20px;
-  --fs-body:.8125rem;--lh-body:1.125rem;--hit:28px;--glass-edge:0 0 0 .5px var(--glass-border),var(--sh-sm)}
+/* macOS：红绿灯所在的标题栏高度留给窗口，侧边栏不放品牌名，选中项是一块浅色填充（不是浮起的卡片），
+   菜单的悬停项用强调色填充，按钮收成胶囊。只用 tokens 变量。 */
+html[data-platform=macos]{--top-inset:var(--l-title-bar)}
 html[data-platform=macos]{
-  /* 侧边栏：悬浮玻璃面板 */
-  .sidebar{height:auto;margin:8px 0 8px 8px;padding:calc(var(--top-inset) - 8px) 8px 8px;border:0;border-radius:18px;background:var(--glass);box-shadow:var(--glass-edge)}
   .side-brand{display:none}
-  .side-items,.side-foot{gap:1px}
-  .side-item{min-height:2rem;padding:0 var(--sp-2-5);font-size:var(--fs-body);font-weight:400}
-  .side-item.on{font-weight:500}
-  .side-item .icon{color:var(--accent);width:18px;height:18px}
-  /* 工具栏：小标题 + 副标题，右侧一组玻璃胶囊里的工具按钮 */
-  .page-head{padding-top:var(--sp-3)}
-  .nav-sidebar .page-head{padding-top:10px;min-height:var(--top-inset)}
-  .page-title{font:700 .9375rem/1.25rem var(--font-sans);letter-spacing:0}
-  .page-sub{margin-top:0;font-size:.6875rem;line-height:.875rem}
-  .page-actions{gap:0;padding:2px;border-radius:var(--r-pill);background:var(--glass);box-shadow:var(--glass-edge)}
-  .page-actions:empty{display:none}
-  .back-btn{top:12px;height:28px;padding:0 var(--sp-2-5) 0 var(--sp-1);border-radius:var(--r-pill);color:var(--ink);background:var(--glass);box-shadow:var(--glass-edge)}
-  /* 控件：胶囊按钮、紧凑高度 */
-  .btn{border-radius:var(--r-pill);font-size:var(--fs-body);font-weight:500;padding:0 var(--sp-3-5)}
-  .btn-lg{min-height:36px;padding:0 var(--sp-5)}
-  .btn-secondary{background:var(--press)}
-  .ibtn{width:30px;height:30px}
-  .chip{min-height:26px}
-  .seg-opt{min-height:22px}
-  .field-input{min-height:28px;font-size:var(--fs-body)}
-  .search-input{min-height:30px;font-size:var(--fs-body)}
-  /* 列表：紧凑分组 */
-  .row{min-height:40px}
-  .row-icon{width:24px;height:24px;border-radius:6px}
-  .row-icon .icon{width:16px;height:16px}
-  .row:has(.row-icon)+.row::before{left:calc(var(--sp-4) + 24px + var(--sp-3))}
-  .list-head{letter-spacing:0;font-size:var(--fs-body);color:var(--ink)}
-  /* 菜单：悬停项用强调色填充 */
-  .layer-menu .panel{padding:5px}
-  .menu-item{min-height:24px;border-radius:var(--r-sm);font-size:var(--fs-body)}
-  .menu-item:hover:not(:disabled),.menu-item:focus-visible{background:var(--accent-fill);color:var(--on-accent)}
-  .menu-item:hover:not(:disabled) :is(.icon,.menu-check,.menu-hint),.menu-item:focus-visible :is(.icon,.menu-check,.menu-hint){color:inherit}
-  .layer-dialog .panel{width:min(340px,calc(100% - 48px));border-radius:var(--r-sheet)}
-  .dialog-title{font:700 .9375rem/1.25rem var(--font-sans)}
-  .rooms-date .field-input{min-height:28px}
+  .side-item.on{background:var(--press);box-shadow:none}
+  .nav-sidebar .back-btn{top:calc((var(--l-title-bar) - var(--hit)) / 2)}
+  .nav-sidebar .nav-bar{--top-inset:0px;height:var(--l-title-bar)}
+  .nav-sidebar .nav-title{height:var(--l-title-bar)}
+  .btn{border-radius:var(--r-pill)}
+  .menu-item:is(:hover:not(:disabled),:focus-visible){background:var(--accent-fill);color:var(--on-accent)}
+  .menu-item:is(:hover:not(:disabled),:focus-visible) :is(.icon,.menu-check,.menu-hint){color:inherit}
 }

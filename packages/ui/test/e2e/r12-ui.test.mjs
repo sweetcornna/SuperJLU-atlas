@@ -186,12 +186,12 @@ test('R15-UI2 按学院频道筛选后在「频道与订阅」退订该频道：
   const { page, errors } = await openDev(t, { platform: 'macos' });
   await toNotices(page);
   const all = await page.locator('.notices .nrow').count();
-  const chips = page.locator('.nchips .chip');
-  await chips.nth(4).click(); // 全部、未读、订阅命中、校内通知、学院频道
+  await page.locator('.nscope').click();
+  await page.getByRole('menuitemradio').nth(4).click(); // 全部、未读、订阅命中、校内通知、学院频道
   await page.waitForFunction(k => document.querySelectorAll('.notices .nrow').length < k, all);
   await page.evaluate(() => window.__sj.app.settings.set('noticeChannels', ['oa']));
   await page.waitForTimeout(300);
-  assert.equal(await page.locator('.nchips .chip[aria-pressed="true"]').innerText(), '全部');
+  assert.match(await page.locator('.nscope').innerText(), /^全部通知/);
   assert.equal(await page.locator('.notices .nrow').count(), all);
   assert.deepEqual(errors, []);
 });

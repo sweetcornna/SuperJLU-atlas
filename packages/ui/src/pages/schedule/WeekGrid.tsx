@@ -1,31 +1,28 @@
 // 周视图网格：节次 × 星期；今天高亮、当前时间线、重叠课并排、调/停/自标记；
-// 手势：明确的横向快划翻周（轻扫/斜划/竖滑不触发，竖向交给浏览器滚动）、双击/双击触摸/长按空白格加课（修 ui-B1）、触控板横向滚动翻周。
+// 手势：双击/双击触摸/长按空白格加课（修 ui-B1）。横向翻周（触摸拖动、触控板）由外层 WeekPager 跟手处理，这里只在横向拖动开始时取消长按。
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Period, Session } from '../../types.ts';
-import { blankSeed, cellKey, courseKey, dragAxis, isCancelled, nowLine, occupied, placeSessions, swipeDecision, type BlankSeed, type Placed } from './logic.ts';
+import { blankSeed, cellKey, courseKey, dragAxis, isCancelled, nowLine, occupied, placeSessions, type BlankSeed, type Placed } from './logic.ts';
 import { WEEKDAY_CN, shortDate, hm } from '../../app/time.ts';
 
 export interface WeekGridProps {
   week: number; dates: string[] | null; today: string; nowMinutes: number; sessions: Session[]; periods: Period[]; maxP: number;
-  highlight?: string | null; dir?: -1 | 0 | 1; userIds?: ReadonlySet<string>;
-  onFlip(d: -1 | 1): void; onOpen(s: Session): void; onAdd(seed: BlankSeed): void; onHint?(kind: 'mouse' | 'touch'): void;
+  highlight?: string | null; userIds?: ReadonlySet<string>;
+  onOpen(s: Session): void; onAdd(seed: BlankSeed): void; onHint?(kind: 'mouse' | 'touch'): void;
 }
 
 const LONG_PRESS_MS = 500, DOUBLE_TAP_MS = 350;
 
-/** 表头日期：常规显示「10/26」「今天」；大字号只显示日（「26」，今天也是日 + 强调底），见 schedule.css 的 .hd-pre / .hd-alt（UI4-P2-5） */
+/** 表头日期：只显示日（「26」）；今天是强调色实心圆里的日（像系统日历）。月份在页头副标题里。 */
 function HeadDate({ date, today }: { date: string; today: boolean }) {
-  const sd = shortDate(date), cut = sd.indexOf('/') + 1, day = sd.slice(cut);
-  return today
-    ? <span class="hdate num"><span class="hd-pre">今天</span><span class="hd-alt">{day}</span></span>
-    : <span class="hdate num"><span class="hd-pre">{sd.slice(0, cut)}</span>{day}</span>;
+  const sd = shortDate(date), day = sd.slice(sd.indexOf('/') + 1);
+  return <span class={'hdate num' + (today ? ' on' : '')}>{today && <span class="vh">今天，</span>}{day}</span>;
 }
 
 export function WeekGrid(p: WeekGridProps) {
-  const ref = useRef<HTMLDivElement>(null), track = useRef<HTMLDivElement>(null);
+  const ref = useRef<HTMLDivElement>(null);
   const g = useRef<{ id: number; x: number; y: number; t: number; type: string; cell: HTMLElement | null; axis: 'x' | 'y' | null; timer: ReturnType<typeof setTimeout> | undefined; fired: boolean } | null>(null);
   const lastTap = useRef<{ key: string; t: number } | null>(null);
-  const wheel = useRef({ acc: 0, last: 0, flip: -Infinity });
   // 触摸打开表单后吞掉这次触摸合成的 click（否则会落在刚弹出的 sheet 遮罩上把它关掉）
   const swallow = useRef(false);
   const [hint, setHint] = useState<string | null>(null);
@@ -49,10 +46,9 @@ export function WeekGrid(p: WeekGridProps) {
   };
   const add = (el: HTMLElement | null) => { const s = seedFor(el); if (s) { setHint(null); p.onAdd(s); } };
   const cellOf = (t: EventTarget | null) => (t as Element | null)?.closest?.('.cell') as HTMLElement | null;
-  const resetTrack = () => { const t = track.current; if (t) { t.style.transition = ''; t.style.transform = ''; } };
 
   const down = (e: PointerEvent) => {
-    if (e.button !== 0 || !e.isPrimary) { if (g.current) { clearTimeout(g.current.timer); g.current = null; resetTrack(); } return; }
+    if (e.button !== 0 || !e.isPrimary) { if (g.current) { clearTimeout(g.current.timer); g.current = null; } return; }
     const cell = cellOf(e.target);
     const st = { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp, type: e.pointerType, cell, axis: null as 'x' | 'y' | null, timer: undefined as ReturnType<typeof setTimeout> | undefined, fired: false };
     if (cell && e.pointerType !== 'mouse' && seedFor(cell)) st.timer = setTimeout(() => { st.fired = true; swallow.current = true; add(cell); }, LONG_PRESS_MS);
@@ -64,49 +60,29 @@ export function WeekGrid(p: WeekGridProps) {
     const dx = e.clientX - s.x, dy = e.clientY - s.y;
     if (!s.axis) s.axis = dragAxis(dx, dy);
     if (s.axis) clearTimeout(s.timer);
-    if (s.axis === 'x' && s.type !== 'mouse' && track.current) {
-      const r = Math.sign(dx) * Math.min(56, Math.abs(dx) * 0.3);
-      track.current.style.transition = 'none';
-      track.current.style.transform = `translateX(${r}px)`;
-    }
   };
   const up = (e: PointerEvent) => {
     const s = g.current;
     if (!s || e.pointerId !== s.id) return;
     g.current = null;
     clearTimeout(s.timer);
-    resetTrack();
     if (s.fired) return;
-    const dx = e.clientX - s.x, dy = e.clientY - s.y, dt = e.timeStamp - s.t;
-    if (s.type !== 'mouse') {
-      const d = swipeDecision(dx, dy, dt, ref.current?.clientWidth ?? innerWidth);
-      if (d) { lastTap.current = null; p.onFlip(d); return; }
-    }
+    const dx = e.clientX - s.x, dy = e.clientY - s.y;
     if (Math.abs(dx) > 10 || Math.abs(dy) > 10 || !s.cell || s.type === 'mouse') return;
     // 触摸：同一格 350 ms 内点两次 = 加课；点一次 = 提示
     const key = s.cell.dataset.d + '-' + s.cell.dataset.p, now = e.timeStamp;
     if (lastTap.current && lastTap.current.key === key && now - lastTap.current.t < DOUBLE_TAP_MS) { lastTap.current = null; swallow.current = true; add(s.cell); }
     else { lastTap.current = { key, t: now }; if (seedFor(s.cell)) showHint(s.cell, 'touch'); }
   };
-  const cancel = () => { if (g.current) { clearTimeout(g.current.timer); g.current = null; } resetTrack(); };
+  const cancel = () => { if (g.current) { clearTimeout(g.current.timer); g.current = null; } };
 
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    // 触控板横向滚动翻周（桌面）：累计 deltaX，超过阈值且冷却 700 ms
-    const onWheel = (e: WheelEvent) => {
-      if (Math.abs(e.deltaX) < Math.abs(e.deltaY) * 1.5 || e.ctrlKey) return;
-      e.preventDefault();
-      const w = wheel.current, t = e.timeStamp;
-      if (t - w.last > 250) w.acc = 0;
-      w.last = t; w.acc += e.deltaX;
-      if (Math.abs(w.acc) > 140 && t - w.flip > 700) { w.flip = t; const d = w.acc > 0 ? 1 : -1; w.acc = 0; p.onFlip(d); }
-    };
     const onTouchEnd = (e: TouchEvent) => { if (swallow.current) { swallow.current = false; if (e.cancelable) e.preventDefault(); } };
-    el.addEventListener('wheel', onWheel, { passive: false });
     el.addEventListener('touchend', onTouchEnd, { passive: false });
-    return () => { el.removeEventListener('wheel', onWheel); el.removeEventListener('touchend', onTouchEnd); };
-  }, [p.onFlip]);
+    return () => el.removeEventListener('touchend', onTouchEnd);
+  }, []);
 
   const rows = `var(--hdr) repeat(${p.maxP}, var(--row))`;
   const cells = [];
@@ -127,14 +103,13 @@ export function WeekGrid(p: WeekGridProps) {
       onDblClick={e => { const c = cellOf(e.target); if (c && !(e.target as Element).closest('.course')) { e.preventDefault(); add(c); } }}
       onClick={e => { const c = cellOf(e.target); if (c && (e as MouseEvent).detail === 1 && seedFor(c) && !matchMedia('(pointer: coarse)').matches) showHint(c, 'mouse'); }}
       onContextMenu={e => { if (cellOf(e.target) && (g.current?.type ?? 'mouse') !== 'mouse') e.preventDefault(); }}>
-      <div class={'wk-track' + (p.dir ? (p.dir > 0 ? ' from-right' : ' from-left') : '')} ref={track} key={p.week}>
         {/* UI4-P3-4：不声明 role=grid（没有 row/gridcell，也没有方向键漫游，读屏按表格模式找不到单元格反而更糟）；
             作为一组按钮呈现，每个课块的名称自带星期与节次 */}
         <div class="wk-grid" data-sat={weekend[0] ? '1' : '0'} data-sun={weekend[1] ? '1' : '0'} style={{ gridTemplateRows: rows }} role="group" aria-label={`第 ${p.week} 周课表`}>
-          <div class="hcell corner" style={{ gridRow: 1, gridColumn: 1 }} aria-hidden="true">{p.dates ? <span class="t-caption ink3">{+p.dates[0]!.slice(5, 7)}月</span> : null}</div>
+          <div class="hcell corner" style={{ gridRow: 1, gridColumn: 1 }} aria-hidden="true" />
           {WEEKDAY_CN.map((w, i) => (
             <div class={'hcell' + (i === todayIdx ? ' today' : '')} data-d={i + 1} style={{ gridRow: 1, gridColumn: i + 2 }}>
-              <span class="hday"><span class="hd-pre">周</span>{w}</span>{p.dates && <HeadDate date={p.dates[i]!} today={i === todayIdx} />}
+              <span class="hday"><span class="vh">周</span>{w}</span>{p.dates && <HeadDate date={p.dates[i]!} today={i === todayIdx} />}
             </div>
           ))}
           {todayIdx >= 0 && <div class="today-col" data-d={todayIdx + 1} style={{ gridRow: `1 / ${p.maxP + 2}`, gridColumn: todayIdx + 2 }} aria-hidden="true" />}
@@ -146,7 +121,6 @@ export function WeekGrid(p: WeekGridProps) {
             </div>
           )}
         </div>
-      </div>
     </div>
   );
 }

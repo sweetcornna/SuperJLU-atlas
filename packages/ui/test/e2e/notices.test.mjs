@@ -25,21 +25,32 @@ async function clean(diag, ctx) {
   await ctx.close();
 }
 
+// 筛选：一个范围按钮，点开是单选菜单
+async function pickScope(page, name) { await page.locator('.nscope').click(); await page.getByRole('menuitemradio', { name }).click(); }
+async function scopeItems(page) {
+  await page.locator('.nscope').click();
+  await page.getByRole('menuitemradio').first().waitFor();
+  const t = (await page.getByRole('menuitemradio').allInnerTexts()).map(s => s.split('\n')[0].trim());
+  await page.keyboard.press('Escape');
+  await page.locator('[role=menu]').waitFor({ state: 'detached' });
+  return t;
+}
+
 test('列表：来源/置顶/未读/时间；搜索与筛选；打开详情标记已读；附件与原文经宿主打开', async () => {
   const { page, ctx, diag } = await open(browser, srv.url, { platform: 'macos' });
   await notices(page);
   assert.equal(await rows(page).count(), 10);
   const first = rows(page).first();
-  assert.match(await first.textContent(), /置顶[\s\S]*国庆节[\s\S]*OA[\s\S]*9月24日/);
+  assert.match(await first.textContent(), /国庆节[\s\S]*置顶[\s\S]*OA[\s\S]*9月24日/);
   assert.equal(await page.locator('.nrow.unread').count(), 10);
   await page.getByRole('searchbox', { name: '搜索通知' }).fill('推免');
   await page.waitForFunction(() => document.querySelectorAll('.notices .nrow').length === 1);
   assert.match(await rows(page).first().textContent(), /订阅：推免/); // 行用 content-visibility:auto，刚插入时 innerText 为空，取 textContent
   await page.getByRole('searchbox', { name: '搜索通知' }).fill('');
-  await page.getByRole('button', { name: /订阅命中/ }).click();
+  await pickScope(page, /订阅命中/);
   assert.equal(await rows(page).count(), 1);
-  await page.getByRole('button', { name: /订阅命中/ }).click();
-  assert.equal(await rows(page).count(), 10, '再点一次取消筛选');
+  await pickScope(page, '全部通知');
+  assert.equal(await rows(page).count(), 10, '回到全部');
   await page.locator('.nrow-btn', { hasText: '期末考试安排' }).click();
   await page.waitForSelector('.stack-page.pushed .ndetail h1');
   await page.waitForSelector('.stack-page.pushed iframe.safehtml');
@@ -57,7 +68,9 @@ test('列表：来源/置顶/未读/时间；搜索与筛选；打开详情标�
   await page.locator('.stack-page.pushed .back-btn').click();
   await page.waitForSelector('.stack-page.pushed', { state: 'detached' });
   assert.equal(await page.locator('.nrow.read').count(), 1, '打开过的通知变为已读');
-  assert.match(await page.locator('.nchips .chip', { hasText: '未读' }).textContent(), /9/);
+  await page.locator('.nscope').click();
+  assert.match(await page.getByRole('menuitemradio', { name: /未读/ }).textContent(), /9/);
+  await page.keyboard.press('Escape');
   await clean(diag, ctx);
 });
 
@@ -135,11 +148,10 @@ test('ui-B6：频道勾选追加到末尾、上下移动保持顺序并持久化
   assert.deepEqual((await lastPrefs(page)).noticeChannels, ['oa', 'college:math', 'college:phy']);
   await page.locator('.stack-page.pushed .back-btn').click();
   await page.waitForSelector('.stack-page.pushed', { state: 'detached' });
-  const chips = await page.locator('.nchips .chip').allInnerTexts();
-  assert.deepEqual(chips.slice(3), ['校内通知', '数学学院', '物理学院'], '筛选胶囊按频道顺序');
+  assert.deepEqual((await scopeItems(page)).slice(3), ['校内通知', '数学学院', '物理学院'], '筛选菜单按频道顺序');
   await page.reload();
   await notices(page);
-  assert.deepEqual((await page.locator('.nchips .chip').allInnerTexts()).slice(3), ['校内通知', '数学学院', '物理学院'], '刷新页面后顺序仍在');
+  assert.deepEqual((await scopeItems(page)).slice(3), ['校内通知', '数学学院', '物理学院'], '刷新页面后顺序仍在');
   await clean(diag, ctx);
 });
 

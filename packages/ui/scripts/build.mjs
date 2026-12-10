@@ -20,10 +20,18 @@ export const DIST = join(UI, 'dist');
 // 123 → 125 KB（R8 前端修复，实测 122.6 → 124.2）：同步结果按模块判定（app/syncResult.ts，首屏与登录共用，+0.6）；成绩页复用核心的课程性质归类，
 // 核心 grades/index.ts 从 FakeApp 块拆成共用块（+0.5，真实核心下本来就在核心里）；「更多」与考试页共用考试纯逻辑（+0.3）。
 // 125 → 126 KB（core-B6 导出日历时说明哪些课缺上课时间未写入，app/files.ts + 两处导出入口，约 +0.25 KB）：总计含 15.3 KB 的 FakeApp 测试核心，产品口径看 smoke:real 的启动必需（85 KB / 目标 100 KB）。
-// 126 → 128 KB（各端原生皮肤）：每端多带一份自己平台的样式层（src/skins，各 0.8–1.2 KB；Apple 一个包带 iOS + macOS 两份，约 1.6 KB）。
-//   五份皮肤在 mock 构建里各是一个按需文件，报告里单列「皮肤」；首屏 / 启动必需 / 总计都按「带得最多的那一端」（skinMax）计，不是五份相加。
-//   skin：任何一端带的皮肤合计不超过 2 KB。首屏 45 → 47 KB 同理：皮肤是首帧样式，按最大的一端（Apple 1.6 KB）计入；共用样式本身没有变大（44.6 KB）。
-export const BUDGET = { initial: 47 * 1024, total: 128 * 1024, startup: 100 * 1024, startupCeiling: 105 * 1024, skin: 2 * 1024 };
+// 2026-12 重设计（路线仍是共享 Web UI，见 docs/rewrite/redesign/03-route-decision.md）：首屏 45.0 → 47.5 KB、总计 126 → 132 KB。
+// 实测首屏 45.0 → 47.3 KB（+2.3）、总计 126.0 → 131.4 KB（+5.4）；真实核心的启动必需 85.7 → 88.0 KB（smoke:real，目标 100 KB）。新增的是弹簧动效引擎（app/motion.ts：解析解弹簧、
+// 速度跟踪、橡皮筋、惯性投影，+2.6 KB 原始）、跟手翻周（WeekPager，+2.3）、iOS 可交互返回与推入转场（Shell，+1.3）、
+// 导航栏大标题收起（PageHeader，+0.7）。sheet / 对话框 / 菜单的实现拆成懒加载块（components/OverlayLayer.tsx，空闲时预取），
+// 首屏少 1 KB、总计多约 1 KB（拆块的重复导入）。各页改版（范围按钮 ScopeButton、学业 / 考试主数字、「账号」子页、教室条件摘要）在懒加载块里约 +1 KB；
+// 同时删掉了不再使用的 --hero / --rise 与筛选胶囊样式。首帧与交互耗时用 npm run perf 新旧交替各跑两轮，在噪声内相同（见 docs/rewrite/redesign/05-result.md）；
+// 启动必需字节（真实核心）目标 100 KB 不变。体积“不比现在差”这条底线没达到，在 05 文档里列为未达标。
+// 各端原生皮肤（2026-12，在重设计之上）：首屏 47.5 → 48.5 KB、总计 132 → 133 KB。每端多带一份自己平台的样式层（src/skins；Apple 一个包带 iOS + macOS 两份），
+// 五份皮肤在 mock 构建里各是一个按需文件，报告里单列「皮肤」；首屏 / 启动必需 / 总计都按「带得最多的那一端」（skinMax）计，不是五份相加。
+// 实测：原来写在共用样式里的 Android / iOS / macOS 专属规则搬进各自的皮肤后，共用部分首屏 47.5 → 47.2 KB；皮肤 Android 1.0、Windows 0.7、Linux 0.6、Apple 0.5 KB，
+// 所以带得最多的 Android 端首屏 48.2 KB（+0.7）、总计 132.4 KB（+0.7），其余各端更小。skin：任何一端带的皮肤合计不超过 2 KB。
+export const BUDGET = { initial: 48.5 * 1024, total: 133 * 1024, startup: 100 * 1024, startupCeiling: 105 * 1024, skin: 2 * 1024 };
 /** 每个发布端带哪几份皮肤（与 scripts/build-* 传的 skin 一致）。 */
 const SKIN_SETS = { android: ['android'], apple: ['ios', 'macos'], linux: ['linux'], windows: ['windows'] };
 

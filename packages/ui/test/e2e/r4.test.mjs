@@ -80,7 +80,11 @@ test('UI4-P2-3 错误边界：页面渲染抛异常时显示可恢复的错误�
 test('UI4-P2-1 课程名带 /：考试「加入日历」交给宿主的文件名不含路径分隔符', async () => {
   const { page, ctx, diag } = await open(browser, srv.url, { platform: 'windows', fake: { exams: 'slash' } });
   await page.locator('.side-item[data-tab="exams"]').click();
-  await page.getByRole('button', { name: '加入日历：C/C++程序设计' }).click();
+  // 下一场在页首（有“加入日历”按钮）；其余在行菜单里
+  const row = page.locator('.exam', { hasText: 'C/C++程序设计' });
+  await page.locator('.page.exams .exam-next, .page.exams .exam').first().waitFor();
+  if (await row.count()) { await row.locator('button').click(); await page.getByRole('menuitem', { name: '加入日历' }).click(); }
+  else await page.getByRole('button', { name: '加入日历：C/C++程序设计' }).click();
   await page.waitForFunction(() => window.__mockHost.calls.some(c => c.op === 'file.save'));
   const [name] = (await calls(page, 'file.save')).at(-1);
   assert.doesNotMatch(name, /[\/\\:*?"<>|]/);
@@ -173,7 +177,7 @@ test('UI4-P3-4 课表网格不再声明 role=grid（没有行/单元格）；课
 // ---------------- UI4-P3-5 正在上 / 下一节随调课更新 ----------------
 test('UI4-P3-5 调课同步完成后「正在上」卡片立刻更新（不等下一分钟）', async () => {
   const { page, ctx, diag } = await open(browser, srv.url, { platform: 'windows', now: '', clock: '2026-10-28T15:40:00+08:00', fake: { adjustments: 'late' } });
-  const title = () => page.locator('.now-card .now-title').innerText();
+  const title = () => page.locator('.now-strip .now-title').innerText();
   assert.equal(await title(), '体育（羽毛球）');
   await page.keyboard.press('Control+r');
   await page.clock.runFor(2000);
@@ -203,7 +207,8 @@ test('UI4-P3-7 学业：选了筛选后，点课组头仍然能收起 / 展开',
   const { page, ctx, diag } = await open(browser, srv.url, { platform: 'macos' });
   await page.locator('.side-item[data-tab="academic"]').click();
   await page.waitForSelector('.ac-groups');
-  await page.getByRole('radio', { name: /^已修/ }).click();
+  await page.getByRole('button', { name: /^按课程状态筛选/ }).click();
+  await page.getByRole('menuitemradio', { name: /^已修/ }).click();
   const head = page.locator('.ac-groups > .ac-group > button.ac-group-head').first();
   assert.equal(await head.getAttribute('aria-expanded'), 'true', '筛选时默认全部展开');
   await head.click();
@@ -313,7 +318,7 @@ const settled = page => page.waitForFunction(() => document.getAnimations().ever
 const audit = async page => { await settled(page); return page.evaluate(contrastAudit); };
 
 for (const scheme of ['light', 'dark']) {
-  test(`UI4-P3-2 课表（含停课课块）、课程详情、空教室（含已选节次）、通知筛选胶囊：DOM 实测文字对比度达标（${scheme}）`, async () => {
+  test(`UI4-P3-2 课表（含停课课块）、课程详情、空教室（含已选节次）、通知筛选菜单：DOM 实测文字对比度达标（${scheme}）`, async () => {
     for (const [platform, view] of [['macos', VIEW.desktop], ['ios', VIEW.iphone]]) {
       const { page, ctx } = await open(browser, srv.url, { platform, scheme }, view);
       const where = s => scheme + '/' + platform + ' ' + s;
@@ -322,12 +327,12 @@ for (const scheme of ['light', 'dark']) {
       assert.ok(a.checked > 30, where('课表检查的文字太少：' + a.checked));
       assert.deepEqual(a.bad, [], where('课表'));
       await page.locator('.course.cancelled').first().click();
-      await page.waitForSelector('.layer .cd-rows');
+      await page.waitForSelector('.layer .course-detail .list');
       assert.deepEqual((await audit(page)).bad, [], where('停课课程详情'));
       await page.keyboard.press('Escape');
       await page.waitForSelector('.layer', { state: 'detached' });
       await page.locator('.course:not(.cancelled)').first().click();
-      await page.waitForSelector('.layer .cd-rows');
+      await page.waitForSelector('.layer .course-detail .list');
       assert.deepEqual((await audit(page)).bad, [], where('课程详情'));
       await page.keyboard.press('Escape');
       await page.waitForSelector('.layer', { state: 'detached' });
@@ -342,8 +347,13 @@ for (const scheme of ['light', 'dark']) {
         await page.mouse.move(0, 0);
       }
       await page.evaluate(() => { location.hash = '#/notices'; });
-      await page.waitForSelector('.chip-count');
+      await page.waitForSelector('.nscope');
       assert.deepEqual((await audit(page)).bad, [], where('通知'));
+      // 筛选菜单（带未读 / 订阅命中计数）
+      await page.locator('.nscope').click();
+      await page.getByRole('menuitemradio').first().waitFor();
+      assert.deepEqual((await audit(page)).bad, [], where('通知筛选菜单'));
+      await page.keyboard.press('Escape');
       await ctx.close();
     }
   });
@@ -500,18 +510,24 @@ for (const kind of ['chromium', 'webkit']) test(`UI4-P2-5 200% 文字 × 320×56
   assert.deepEqual(problems, []);
 });
 
-for (const kind of ['chromium', 'webkit']) test(`UI4-P2-5 课表表头：大字号只在网格窄时缩写成「一」「26」，宽桌面仍是「周一」「10/26」（${kind}）`, async t => {
+// 2026-12 重设计：表头统一为「星期（小字）+ 日（大字，今天是实心圆）」——像系统日历，任何字号都不再需要缩写；
+// 读屏仍读完整的「周一」「今天，27」（视觉隐藏文字）
+for (const kind of ['chromium', 'webkit']) test(`UI4-P2-5 课表表头：显示「一」「26」，今天实心圆；读屏读「周一」「今天」；大字号宽窄窗口都不截断（${kind}）`, async t => {
   const b = kind === 'webkit' ? wk : browser;
   if (!b) return t.skip('没有 WebKit');
-  const head = page => page.evaluate(() => [...document.querySelectorAll('.wk-grid .hcell:not(.corner)')].slice(0, 2).map(h => h.innerText.replace(/\s+/g, ' ').trim()));
+  // 看得见的文字（去掉 .vh）与读屏文字（textContent）分开取
+  const head = page => page.evaluate(() => [...document.querySelectorAll('.wk-grid .hcell:not(.corner)')].slice(0, 2).map(h => { const c = h.cloneNode(true); c.querySelectorAll('.vh').forEach(v => v.remove()); return c.textContent.replace(/\s+/g, ' ').trim(); }));
+  const spoken = page => page.evaluate(() => [...document.querySelectorAll('.wk-grid .hcell:not(.corner)')].slice(0, 2).map(h => h.textContent.replace(/\s+/g, '')));
   const wide = await open(b, srv.url, { platform: kind === 'webkit' ? 'macos' : 'windows', extra: 'textScale=1.4' }, { viewport: { width: 1280, height: 800 } });
   await wide.page.waitForSelector('.wk-grid .hcell');
   assert.equal(await wide.page.evaluate(() => document.documentElement.hasAttribute('data-big-text')), true);
-  assert.deepEqual(await head(wide.page), ['周一 10/26', '周二 今天']);
+  assert.deepEqual(await head(wide.page), ['一26', '二27']);
+  assert.deepEqual(await spoken(wide.page), ['周一26', '周二今天，27']);
+  assert.match(await wide.page.locator('.hdate.on').innerText(), /27$/, '今天是实心圆里的日');
   await wide.ctx.close();
   const narrow = await open(b, srv.url, { platform: kind === 'webkit' ? 'ios' : 'android', extra: 'textScale=2' }, { viewport: { width: 320, height: 568 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
   await narrow.page.waitForSelector('.wk-grid .hcell');
-  assert.deepEqual(await head(narrow.page), ['一 26', '二 27']);
+  assert.deepEqual(await head(narrow.page), ['一26', '二27']);
   await clean(narrow.diag);
   await narrow.ctx.close();
 });

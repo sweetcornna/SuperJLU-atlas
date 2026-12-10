@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// npm run shots：最终截图与 v1 对照，全部有损压缩成 WebP（每张 ≤ 80 KB；整个 docs/rewrite/shots 必须 < 3 MB）。
+// npm run shots：最终截图与 v1 对照，全部有损压缩成 WebP（每张 ≤ 80 KB；docs/rewrite/shots 的图片合计必须 < 6 MB，录屏 recordings/ 另算，见 test/unit/shots.test.ts）。
 //   最终 → docs/rewrite/shots/final/<设备>-<主题>-<状态>.webp（FE-R4：合并原 fe1 / fe-pages-a / fe-pages-b）
 //     设备：iphone15(393×852 @2x, iOS) / pixel8(412×915 @2x, Android) / macos / windows（1280×800）
 //     状态：schedule（有课，第 8 周周二 10:20）/ sheet（课程详情）/ grades / exams / academic（展开第一个课组）
 //           rooms（查询结果）/ notices / more / login（未登录 › 更多 › 登录）
-//     另有 iphone15-light-text200-<schedule|grades>：宿主系统字号 200%（AppInfo.textScale = 2，UI4-P2-5）
+//     另有 iphone15-light-text200-<状态>：宿主系统字号 200%（AppInfo.textScale = 2，UI4-P2-5）；2026-12 重设计起覆盖全部 9 个状态
 //   v1   → docs/rewrite/shots/v1/<设备>-<主题>-<状态>.webp（v1 是同一网页，桌面三平台只截一份 desktop）
 // v1 启动方式见 scripts/v1-server.mjs（临时 HOME、不碰钥匙串、只连回环、uv --frozen --offline）。
 // 浏览器时区固定 Asia/Shanghai：v1 用设备本地时间算“今天/正在上”（在美西时区的机器上会显示成周一晚上），新 UI 固定按上海时间。
@@ -26,7 +26,7 @@ const flag = n => process.argv.includes('--' + n);
 const only = arg('only');
 const OUT = join(REPO, 'docs/rewrite/shots');
 const NOW = '2026-10-27T10:20:00+08:00';
-export const LIMIT = 80 * 1024, DIR_LIMIT = 3 * 1024 * 1024;
+export const LIMIT = 80 * 1024, DIR_LIMIT = 6 * 1024 * 1024;
 const DEVICES = [
   { id: 'iphone15', platform: 'ios', viewport: { width: 393, height: 852 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true },
   { id: 'pixel8', platform: 'android', viewport: { width: 412, height: 915 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true },
@@ -34,7 +34,7 @@ const DEVICES = [
   { id: 'windows', platform: 'windows', viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 },
 ];
 const STATES = ['schedule', 'sheet', 'grades', 'exams', 'academic', 'rooms', 'notices', 'more', 'login'];
-const TEXT200 = ['schedule', 'grades'];
+const TEXT200 = STATES;
 const V1_STATES = ['schedule', 'empty', 'loading', 'nav', 'sheet'];
 const THEMES = ['light', 'dark'];
 const settle = page => page.evaluate(() => document.fonts.ready.then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))));
@@ -189,7 +189,7 @@ for (const k of ['final', 'v1']) {
     console.log(`${k}: ${files.length} 张，${(dirBytes(join(OUT, k)) / 1024 / 1024).toFixed(2)} MB`);
   } catch { /* 未截 */ }
 }
-const total = dirBytes(OUT);
-console.log(`docs/rewrite/shots 合计 ${(total / 1024 / 1024).toFixed(2)} MB / 上限 3 MB`);
+const total = dirBytes(OUT) - (() => { try { return dirBytes(join(OUT, 'recordings')); } catch { return 0; } })();
+console.log(`docs/rewrite/shots 图片合计 ${(total / 1024 / 1024).toFixed(2)} MB / 上限 6 MB（不含 recordings/）`);
 console.log(JSON.stringify(report, null, 1), `\n耗时 ${((performance.now() - t0) / 1000).toFixed(1)} s`);
 if (total >= DIR_LIMIT || Object.values(report).some(r => r.problems?.length)) process.exitCode = 1;

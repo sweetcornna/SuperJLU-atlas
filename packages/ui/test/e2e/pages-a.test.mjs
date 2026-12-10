@@ -28,6 +28,9 @@ const goMobile = async (page, name) => {
   await page.locator('.tabview[data-tab="more"] button', { hasText: name }).first().click();
 };
 const gpaText = page => page.locator('.gr-stat.big dd').innerText();
+/** 成绩页的「计算范围」按钮（方案 · 学期 · 来源）与规则脚注 */
+const scopeText = page => page.locator('.gr-scope').innerText();
+const openScope = async page => { await page.locator('.gr-scope').click(); await page.locator('.gr-scope-sheet').waitFor(); };
 const utf8b64 = s => Buffer.from(s, 'utf8').toString('base64');
 
 // ---------------- 成绩 ----------------
@@ -36,9 +39,9 @@ test('成绩：汇总、规则面板（新版未启用写明「细则待提供�
   await goDesk(page, 'grades');
   await page.waitForSelector('.gr-sum');
   assert.match(await gpaText(page), /^\d\.\d{3}/);
-  const ruleChip = page.locator('.gr-chip', { hasText: '规则' });
+  const ruleChip = page.locator('.gr-rule-foot');
   assert.match(await ruleChip.innerText(), /自动/);
-  assert.match(await ruleChip.innerText(), /未核实/, '规则选择器保留未核实徽标');
+  assert.match(await ruleChip.innerText(), /未核实/, '规则脚注保留未核实字样');
   const sumText = await page.locator('.gr-sum').innerText();
   assert.doesNotMatch(sumText, /换算未对照学校正式文件核实|从分数换算，不是教务给出的数值|无法换算的成绩未计入加权分/, '摘要卡不再堆叠三行说明');
   assert.match(sumText, /未计入 \d+ 门/, '摘要卡保留未计入入口');
@@ -56,7 +59,7 @@ test('成绩：汇总、规则面板（新版未启用写明「细则待提供�
   assert.ok(await sheet.locator('.gr-table tbody tr').count() >= 2, '规则对比表');
   const before = await gpaText(page);
   await sheet.locator('.gr-rule', { hasText: '教务' }).first().click();
-  await page.waitForFunction(() => !document.querySelector('.gr-chip:nth-child(2)')?.textContent?.includes('自动'));
+  await page.waitForFunction(() => !document.querySelector('.gr-rule-foot')?.textContent?.includes('自动'));
   assert.doesNotMatch(await ruleChip.innerText(), /自动/);
   assert.equal(await sheet.locator('.gr-table tr[aria-current]').count(), 1, '对比表标出当前规则');
   await page.keyboard.press('Escape');
@@ -69,10 +72,11 @@ test('成绩：新建自定义方案 → 勾选即时预览 → 保存并使用 
   const { page, ctx, diag } = await open(browser, srv.url, { platform: 'windows' });
   await goDesk(page, 'grades');
   await page.waitForSelector('.gr-sum');
-  const schemeChip = page.locator('.gr-chip', { hasText: '方案' });
-  const base = await schemeChip.locator('.gr-chip-v').innerText();
-  await schemeChip.click();
-  await page.getByRole('menuitem', { name: '新建自定义方案…' }).click();
+  const scheme = async () => (await scopeText(page)).split(' · ')[0];
+  const base = await scheme();
+  await openScope(page);
+  await page.locator('.gr-scope-sheet').getByRole('button', { name: '新建自定义方案…' }).click();
+  await page.locator('.gr-scope-sheet').waitFor({ state: 'detached' });
   const bar = page.locator('.gr-editbar');
   await bar.waitFor();
   assert.ok(await page.locator('.gr-check').count() > 10);
@@ -85,13 +89,15 @@ test('成绩：新建自定义方案 → 勾选即时预览 → 保存并使用 
   await page.getByRole('textbox').last().fill('只算必修');
   await page.getByRole('button', { name: '保存并使用' }).click();
   await bar.waitFor({ state: 'detached' });
-  assert.equal(await schemeChip.locator('.gr-chip-v').innerText(), '只算必修');
-  await schemeChip.click();
-  await page.getByRole('menuitem', { name: /删除「只算必修」/ }).click();
+  assert.equal(await scheme(), '只算必修');
+  await openScope(page);
+  assert.equal(await page.getByRole('radio', { name: '只算必修' }).getAttribute('aria-checked'), 'true', '范围面板里勾的是新方案');
+  await page.locator('.gr-scope-sheet').getByRole('button', { name: /删除「只算必修」/ }).click();
   await page.locator('.dialog-actions button', { hasText: '删除' }).click();
-  await page.waitForFunction(() => !document.querySelector('.gr-chip-v')?.textContent?.includes('只算必修'));
-  assert.notEqual(await schemeChip.locator('.gr-chip-v').innerText(), '只算必修');
-  console.log('方案：' + base + ' → 只算必修 → ' + await schemeChip.locator('.gr-chip-v').innerText());
+  await page.waitForFunction(() => !document.querySelector('.gr-scope')?.textContent?.includes('只算必修'));
+  await page.keyboard.press('Escape');
+  assert.notEqual(await scheme(), '只算必修');
+  console.log('方案：' + base + ' → 只算必修 → ' + await scheme());
   await clean(diag);
   await ctx.close();
 });
@@ -109,17 +115,16 @@ test('成绩：导入 CSV 成绩单出导入报告；ui-B5 回归：导入模式
   assert.match(await page.locator('.gr-import-ok').innerText(), /3\s*门课程/);
   assert.ok(await page.locator('.gr-import-notes li').count() >= 1, '导入报告列出识别情况');
   await page.getByRole('button', { name: '查看导入的成绩' }).click();
-  const srcChip = page.locator('.gr-chip', { hasText: '来源' });
   await page.waitForFunction(() => document.querySelectorAll('.gr-row').length === 3);
-  assert.match(await srcChip.innerText(), /导入的成绩单/);
+  assert.match(await scopeText(page), /导入的成绩单/);
   // ui-B5：v1 在导入预览模式下保存设置会重新加载教务成绩；这里改入学年级后仍应停留在导入的成绩
-  await page.locator('.gr-chip', { hasText: '规则' }).click();
+  await page.locator('.gr-rule-foot').click();
   const year = page.locator('.gr-cohort input');
   await year.fill('2023');
   await page.locator('.gr-cohort').getByRole('button', { name: '保存' }).click();
   await page.keyboard.press('Escape');
   await page.waitForTimeout(200);
-  assert.match(await srcChip.innerText(), /导入的成绩单/);
+  assert.match(await scopeText(page), /导入的成绩单/);
   assert.equal(await page.locator('.gr-row').count(), 3);
   assert.deepEqual(await calls(page, 'file.pick'), [[]]);
   await clean(diag);
@@ -173,13 +178,17 @@ test('成绩 200 门：分批渲染最终画全；首次进入每个主线程任
 test('考试（iPhone）：最近一场倒计时、分组、全部加入日历（ICS 经宿主 file.save）', async () => {
   const { page, ctx, diag } = await open(browser, srv.url, { platform: 'ios' }, VIEW.iphone);
   await goMobile(page, '考试');
+  // 页首只讲下一场（主数字倒计时），列表里不再重复这一场
   const next = page.locator('.exam-next');
   await next.waitFor();
-  assert.match(await next.innerText(), /数据结构 7 天后/);
-  assert.match(await page.locator('.exam', { hasText: '数据结构' }).first().locator('.exam-cd').innerText(), /7\s*天后/);
+  assert.match(await next.innerText(), /下一场\s*7\s*天后\s*数据结构/);
+  assert.equal(await page.locator('.exam', { hasText: '数据结构' }).count(), 0);
+  assert.match(await page.locator('.exam', { hasText: '操作系统' }).first().locator('.exam-cd').innerText(), /62\s*天后/);
   const heads = await page.locator('.page.exams .exam-sec').allInnerTexts();
   assert.ok(heads.some(h => /即将开考/.test(h)) && heads.some(h => /时间待定/.test(h)) && heads.some(h => /已结束/.test(h)), heads.join('|'));
-  await page.getByRole('button', { name: /全部加入日历/ }).click();
+  // 页头只有一个“⋯”：全部加入日历、同步都在菜单里
+  await page.getByRole('button', { name: '更多考试操作' }).click();
+  await page.getByRole('menuitem', { name: /全部加入日历/ }).click();
   await page.waitForFunction(() => window.__mockHost.calls.some(c => c.op === 'file.save'));
   const [[name, mime]] = await calls(page, 'file.save');
   assert.match(name, /\.ics$/);
@@ -191,12 +200,13 @@ test('考试（iPhone）：最近一场倒计时、分组、全部加入日历�
 test('ui-B13：开考后显示「进行中 · 还剩 N 分钟」而不是「已结束」，每分钟自动刷新，到结束时间才进「已结束」', async () => {
   const { page, ctx, diag } = await open(browser, srv.url, { platform: 'macos', now: '', clock: '2026-11-03T08:30:00+08:00' });
   await goDesk(page, 'exams');
-  const card = page.locator('.exam', { hasText: '数据结构' }).first();
+  // 正在考的那场就是页首的“下一场”
+  const card = page.locator('.exam-next', { hasText: '数据结构' });
   await card.waitFor();
-  assert.match(await card.innerText(), /进行中/);
+  assert.match(await card.innerText(), /正在考\s*进行中/);
   assert.match(await card.innerText(), /还剩 90 分钟/);
   await page.clock.runFor(61_000);
-  await page.waitForFunction(() => [...document.querySelectorAll('.exam')].some(e => e.textContent.includes('数据结构') && e.textContent.includes('还剩 89 分钟')));
+  await page.waitForFunction(() => document.querySelector('.exam-next')?.textContent.includes('还剩 89 分钟'));
   await page.clock.runFor(89 * 60_000);
   await page.waitForFunction(() => {
     const d = document.querySelector('.exam-done');
@@ -260,16 +270,19 @@ test('学业：课组进度可展开；重新计算在「…」菜单中二次�
   await ctx.close();
 });
 
-test('学业（iPhone）：标题与右上角刷新/「…」按钮在同一行', async () => {
+// 2026-12 重设计：iOS 大标题导航——操作按钮在顶部导航栏一行（与返回 / 小标题同一行），大标题在它下面独占一行，两者不重叠
+test('学业（iPhone）：刷新/「…」按钮在导航栏，大标题在其下方且不重叠', async () => {
   const { page, ctx, diag } = await open(browser, srv.url, { platform: 'ios' }, VIEW.iphone);
   await goMobile(page, '学业');
   await page.waitForSelector('.ac-sum');
   const pos = await page.evaluate(() => {
     const h = document.querySelector('.page.academic .page-title').getBoundingClientRect();
     const a = document.querySelector('.page.academic .page-actions').getBoundingClientRect();
-    return { hTop: h.top, hBottom: h.bottom, aTop: a.top, aBottom: a.bottom };
+    const n = document.querySelector('.page.academic .nav-bar').getBoundingClientRect();
+    return { hTop: h.top, hBottom: h.bottom, aTop: a.top, aBottom: a.bottom, nTop: n.top, nBottom: n.bottom };
   });
-  assert.ok(pos.aTop < pos.hBottom && pos.hTop < pos.aBottom, '操作按钮应与标题同行：' + JSON.stringify(pos));
+  assert.ok(pos.aTop >= pos.nTop - 1 && pos.aBottom <= pos.nBottom + 1, '操作按钮在导航栏内：' + JSON.stringify(pos));
+  assert.ok(pos.aBottom <= pos.hTop + 1, '大标题在操作按钮下方、不重叠：' + JSON.stringify(pos));
   await clean(diag);
   await ctx.close();
 });
@@ -441,7 +454,7 @@ test('WebKit · iPhone 尺寸：成绩（规则面板）、考试、学业三页
   await stubHost(page);
   await page.locator('button[data-tab="grades"]').first().click();
   await page.waitForSelector('.gr-sum');
-  await page.locator('.gr-chip', { hasText: '规则' }).click();
+  await page.locator('.gr-rule-foot').click();
   await page.locator('.gr-rule-sheet').waitFor();
   await page.keyboard.press('Escape');
   await page.locator('.gr-rule-sheet').waitFor({ state: 'detached' });

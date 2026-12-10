@@ -3,21 +3,20 @@ html{--top-inset:0px;--toast-offset:24px}
 .shell{position:fixed;inset:0;display:grid;grid-template-columns:1fr;min-width:0}
 .shell.nav-sidebar{grid-template-columns:var(--l-sidebar) minmax(0,1fr)}
 html:has(.sidebar.compact) .shell.nav-sidebar{grid-template-columns:var(--l-sidebar-compact) minmax(0,1fr)}
-html:has(.nav-tabs){--toast-offset:calc(var(--tabbar-h) + 14px)}
+html:has(.nav-tabs){--toast-offset:calc(var(--tabbar-h) + 22px)}
 .main{position:relative;min-width:0;overflow:hidden;background:var(--bg)}
 .tabview{position:absolute;inset:0}
 .stack-page{position:absolute;inset:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior-y:contain;-webkit-overflow-scrolling:touch;scrollbar-gutter:stable}
 html[data-form=mobile] .stack-page{scrollbar-width:none}
-.stack-page.pushed{background:var(--bg);animation:sj-push-in var(--dur-page) var(--ease-emphasized)}
-html[data-form=desktop] .stack-page.pushed{animation:sj-fade-in var(--dur-base) var(--ease-standard)}
-@keyframes sj-push-in{from{transform:translateX(28%);opacity:.6}to{transform:none;opacity:1}}
+/* 子页转场由 app/motion.ts 的弹簧驱动（Shell.tsx），这里只给底色与 iOS 推入时左缘的投影 */
+.stack-page.pushed{background:var(--bg)}
 .stack-bar{position:sticky;top:0;z-index:calc(var(--z-sticky) + 1);height:0}
-.back-btn{position:absolute;top:calc(var(--safe-top) + var(--top-inset) + 6px);left:calc(var(--safe-left) + var(--sp-2));display:flex;align-items:center;gap:2px;height:var(--hit);padding:0 var(--sp-2) 0 2px;color:var(--accent);font-size:var(--fs-body);border-radius:var(--r-md)}
+.back-btn{position:absolute;top:calc(var(--safe-top) + var(--top-inset) + (var(--nav-h) - var(--hit)) / 2);left:calc(var(--safe-left) + var(--sp-1));display:flex;align-items:center;gap:2px;height:var(--hit);padding:0 var(--sp-2) 0 2px;color:var(--accent);font-size:var(--fs-body);border-radius:var(--r-md)}
 .back-btn:hover{background:var(--hover)}
-html[data-form=desktop] .back-btn{font-size:var(--fs-callout);top:calc(var(--top-inset) + 12px);left:var(--sp-4)}
-.pushed .page-head{padding-top:calc(var(--safe-top) + var(--hit) + var(--sp-3))}
-html[data-form=desktop] .pushed .page-head{padding-top:calc(var(--top-inset) + 56px)}
-.pushed>.page:not(:has(>.page-head)){padding-top:calc(var(--safe-top) + var(--top-inset) + var(--hit) + var(--sp-4))} /* 有 PageHeader 的子页由 .pushed .page-head 让出返回栏，不再叠加 */
+html[data-form=desktop] .back-btn{font-size:var(--fs-callout);left:var(--sp-3)}
+/* 子页导航栏给返回按钮让位；没有 PageHeader 的子页整体下移一个导航栏高度 */
+.pushed .nav-bar{padding-left:calc(var(--pad) + 88px)}
+.pushed>.page:not(:has(>.nav-bar)){padding-top:calc(var(--safe-top) + var(--top-inset) + var(--nav-h) + var(--sp-2))}
 
 .page{padding:0 calc(var(--pad) + var(--safe-right)) var(--sp-8) calc(var(--pad) + var(--safe-left));max-width:var(--l-content-max);margin:0 auto;min-height:100%}
 .nav-tabs .page{padding-bottom:calc(var(--tabbar-h) + var(--safe-bottom) + var(--sp-8))}

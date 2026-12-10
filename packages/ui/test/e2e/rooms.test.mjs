@@ -131,7 +131,14 @@ test('ui-B3 / ui-B10：收藏楼宇写入 prefs.roomFavorites、刷新后仍在�
     return window.__mockHost.prefs.set('fake_prefs', { ...p, roomFavorites: [...p.roomFavorites, ...Array.from({ length: 78 }, (_, i) => 'x' + i)] });
   });
   await page.reload();
-  await rooms(page);
+  // 不用 rooms()：刷新后恢复到教室页、自动查询可能先完成并收起表单；点导航按钮而不是 [data-tab] 的第一个匹配（可能是页面本身，点中央会点进结果行）
+  await page.locator('button[data-tab="rooms"]').first().click();
+  // 记住了校区：进入页面按上次的条件自动查一次；手机上查到结果后条件收成摘要按钮，摘要写的是这份结果的条件
+  await page.waitForSelector('.rooms-results .row');
+  const scopeBtn = page.locator('.rooms-scope');
+  assert.match(await scopeBtn.innerText(), /前卫南区 · 全部楼宇 · 50 座以上/);
+  assert.equal(await scopeBtn.getAttribute('aria-expanded'), 'false');
+  await scopeBtn.click();
   assert.equal(await page.getByRole('radio', { name: '前卫南区' }).getAttribute('aria-checked'), 'true', 'ui-B10：校区记得');
   assert.equal(await page.getByRole('radio', { name: '50 座以上', exact: true }).getAttribute('aria-checked'), 'true');
   assert.deepEqual((await chips()).slice(1, 3), ['逸夫楼', '经信楼']);
