@@ -174,7 +174,9 @@ const t0 = performance.now();
 const report = {};
 if (flag('recompress-v1')) report.v1 = recompressV1();
 else {
-  const browser = await chromium.launch();
+  // CI 的 runner 没装 Playwright 自带的 Chromium：SJ_CHROMIUM_CHANNEL=chrome 时改用系统 Chrome（与 test/e2e/helpers.mjs 一致）。
+  const channel = process.env.SJ_CHROMIUM_CHANNEL;
+  const browser = await chromium.launch(channel ? { channel } : {});
   try {
     if (only !== 'v1') report.final = await shootFinal(browser);
     if (only !== 'final') report.v1 = await shootV1(browser);
