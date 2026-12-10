@@ -1,0 +1,74 @@
+name: Android emulator
+
+# 应用内登录验收：在 Android 模拟器上对着 packages/sim 走完整登录，确认全程不离开 App、冷启动后登录态还在。
+# 提交信息带 [emu] 时在 claude/** 分支上跑；也可以在 Actions 页面手动触发。
+on:
+  push:
+    branches: ['claude/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-emulator-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  inapp-login:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[emu]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26'
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+          cache-dependency-path: apps/android/**/*.gradle*
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-36 build-tools;36.0.0'
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Build the debug APK
+        working-directory: apps/android
+        run: ./gradlew --no-daemon assembleDebug
+      - name: Run the in-app login acceptance on an emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          disable-animations: true
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: |
+            adb install -r apps/android/app/build/outputs/apk/debug/app-debug.apk
+            node apps/android/tests/inapp_login.mjs "$RUNNER_TEMP/inapp-login"
+      - name: Print the screenshots into the log
+        if: always()
+        run: |
+          sudo apt-get install -y --no-install-recommends webp >/dev/null
+          cd "$RUNNER_TEMP/inapp-login/shots"
+          for f in *.png; do
+            cwebp -quiet -q 55 -resize 405 0 "$f" -o "${f%.png}.webp"
+            echo "::group::shot ${f%.png}"
+            echo "SHOT-BEGIN ${f%.png}"
+            base64 -w 120 "${f%.png}.webp"
+            echo "SHOT-END ${f%.png}"
+            echo "::endgroup::"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: inapp-login
+          path: ${{ runner.temp }}/inapp-login
