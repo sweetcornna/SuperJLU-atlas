@@ -262,6 +262,10 @@ test('iOS 软键盘：visual viewport 变矮时登录 sheet 抬到键盘上方�
   await page.reload();
   await openLoginFromEmpty(page);
   const H = await page.evaluate(() => innerHeight), KB = 336;
+  // iOS 皮肤的 sheet 四周留 8px 边（悬浮），所以「回到底部」按键盘弹出前的位置比，而不是贴住视口底边
+  await page.waitForTimeout(500);
+  const rest = await sheet(page).boundingBox();
+  assert.ok(H - (rest.y + rest.height) >= 0 && H - (rest.y + rest.height) <= 8 + 1, `sheet 静止时底边 ${rest.y + rest.height} 应在视口底部 8px 以内`);
   await page.evaluate(h => window.__kb(h), KB);
   await page.waitForFunction(() => document.documentElement.hasAttribute('data-kb'));
   await page.waitForTimeout(400);
@@ -277,7 +281,7 @@ test('iOS 软键盘：visual viewport 变矮时登录 sheet 抬到键盘上方�
   await page.waitForFunction(() => !document.documentElement.hasAttribute('data-kb'));
   await page.waitForTimeout(400);
   const back = await sheet(page).boundingBox();
-  assert.ok(Math.abs(back.y + back.height - H) <= 1, '键盘收起后 sheet 回到底部');
+  assert.ok(Math.abs(back.y + back.height - (rest.y + rest.height)) <= 1, '键盘收起后 sheet 回到底部（弹出前的位置）');
   await clean(diag, ctx);
 });
 

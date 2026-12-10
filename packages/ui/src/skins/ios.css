@@ -12,9 +12,9 @@ html[data-platform=ios]{
   .back-btn{width:var(--hit);padding:0;justify-content:center;border-radius:var(--r-pill);left:calc(var(--safe-left) + var(--pad))}
   .back-btn span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
   .stack-page.pushed{touch-action:pan-y;box-shadow:-8px 0 24px color-mix(in srgb,var(--ink) 8%,transparent)}
-  /* 底栏：悬浮玻璃胶囊，选中项是一枚浅色胶囊加强调色 */
+  /* 底栏：悬浮玻璃胶囊，选中项是一枚浅色胶囊加强调色。胶囊只用最浅一级（--hover）：强调色文字在它上面深浅两套都 ≥ 4.5:1，--press 深色下只有 4.39 */
   .tabbar{left:max(21px,var(--safe-left));right:max(21px,var(--safe-right));bottom:max(calc(var(--safe-bottom) - 13px),12px);height:calc(var(--tabbar-h) - 8px);padding:4px;border:0;border-radius:var(--r-pill);background:color-mix(in srgb,var(--surface) 92%,transparent);box-shadow:0 0 0 .5px var(--glass-border),var(--sh-md)}
-  .tab.on{background:var(--press)}
+  .tab.on{background:var(--hover)}
   /* 按钮：胶囊；次要按钮是灰色填充 */
   .btn{border-radius:var(--r-pill)}
   .btn-secondary{background:var(--press)}
@@ -29,6 +29,7 @@ html[data-platform=ios]{
   .field-input{min-height:50px}
   /* 浮层：sheet 四周留边、圆角与屏幕同心；提示框两枚并排胶囊按钮 */
   .panel-sheet{left:8px;right:8px;bottom:calc(var(--kb,0px) + 8px);border:0;border-radius:var(--r-sheet);padding-bottom:max(calc(var(--safe-bottom) - 8px),0px)}
+  &[data-kb] .panel-sheet{padding-bottom:0}
   .closing .panel-sheet{transform:translateY(calc(100% + 16px))!important}
   .sheet-grip span{width:36px}
   .layer-dialog .panel{width:min(320px,calc(100% - 48px));border:0;border-radius:var(--r-sheet);padding:var(--sp-5) var(--sp-4) var(--sp-4);background:var(--glass);-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur)}
