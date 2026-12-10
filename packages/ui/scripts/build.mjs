@@ -29,8 +29,8 @@ export const DIST = join(UI, 'dist');
 // 启动必需字节（真实核心）目标 100 KB 不变。体积“不比现在差”这条底线没达到，在 05 文档里列为未达标。
 // 各端原生皮肤（2026-12，在重设计之上）：首屏 47.5 → 48.5 KB、总计 132 → 133 KB。每端多带一份自己平台的样式层（src/skins；Apple 一个包带 iOS + macOS 两份），
 // 五份皮肤在 mock 构建里各是一个按需文件，报告里单列「皮肤」；首屏 / 启动必需 / 总计都按「带得最多的那一端」（skinMax）计，不是五份相加。
-// 实测：原来写在共用样式里的 Android / iOS / macOS 专属规则搬进各自的皮肤后，共用部分首屏 47.5 → 47.2 KB；皮肤 Android 1.0、Windows 0.7、Linux 0.6、Apple 0.5 KB，
-// 所以带得最多的 Android 端首屏 48.2 KB（+0.7）、总计 132.4 KB（+0.7），其余各端更小。skin：任何一端带的皮肤合计不超过 2 KB。
+// 实测：原来写在共用样式里的 Android / iOS / macOS 专属规则搬进各自的皮肤后，共用部分首屏 47.3 → 47.2 KB；皮肤 Android 1.0、Windows 0.7、Linux 0.6、Apple 0.5 KB，
+// 所以带得最多的 Android 端首屏 48.2 KB（+0.9）、总计 132.3 KB（+0.8），其余各端更小。skin：任何一端带的皮肤合计不超过 2 KB。
 export const BUDGET = { initial: 48.5 * 1024, total: 133 * 1024, startup: 100 * 1024, startupCeiling: 105 * 1024, skin: 2 * 1024 };
 /** 每个发布端带哪几份皮肤（与 scripts/build-* 传的 skin 一致）。 */
 const SKIN_SETS = { android: ['android'], apple: ['ios', 'macos'], linux: ['linux'], windows: ['windows'] };
