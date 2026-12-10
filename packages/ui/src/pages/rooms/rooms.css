@@ -1,17 +1,20 @@
 /* 空教室：查询表单（节次 1–14 网格、校区/楼宇/座位胶囊）、结果分组、全天视图表格。桌面两栏（表单固定在左）。只用 tokens 变量。 */
-.rooms-form{display:flex;flex-direction:column;gap:var(--sp-4-5)}
+.rooms-form{display:flex;flex-direction:column;gap:var(--sp-4)}
+/* 手机：校区 / 楼宇 / 座位各占一行、横向滑动，「查询」不用滚动就能点到 */
+html[data-form=mobile] .rooms-form fieldset>.chips{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:0 calc(-1 * var(--l-card-pad));padding:0 var(--l-card-pad)}
+html[data-form=mobile] .rooms-form fieldset>.chips::-webkit-scrollbar{display:none}
 .rooms-form fieldset{border:0;margin:0;padding:0;min-width:0}
 .rooms-form legend{display:flex;align-items:center;justify-content:space-between;width:100%;margin-bottom:var(--sp-2);color:var(--ink3);font-weight:600;letter-spacing:.04em;font-size:var(--fs-footnote)}
 .rooms-form legend .note{font-weight:400;letter-spacing:0}
 .pgrid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
 html[data-big-text] .pgrid{grid-template-columns:repeat(auto-fill,minmax(3.5em,1fr))}
-.pcell{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:44px;padding:2px 0;border-radius:var(--r-md);background:var(--surface-raised);box-shadow:inset 0 0 0 1px var(--glass-border),var(--sh-sm);color:var(--ink);font-variant-numeric:tabular-nums;transition:background-color var(--dur-fast),transform var(--dur-instant),box-shadow var(--dur-fast)}
+.pcell{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:44px;padding:2px 0;border-radius:var(--r-sm);background:var(--bg-sunken);color:var(--ink);font-variant-numeric:tabular-nums;transition:background-color var(--dur-fast),transform var(--dur-instant)}
 .pcell:active{transform:scale(var(--ps))}
 .pcell b{font-size:var(--fs-callout);font-weight:600;line-height:1.1}
 .pcell small{font-size:var(--fs-caption);color:var(--ink3);line-height:1.2}
-.pcell:hover{background:color-mix(in srgb,var(--surface-raised),var(--ink) 4%)}
+.pcell:hover{background:color-mix(in srgb,var(--bg-sunken),var(--ink) 5%)}
 .pcell:hover:not([aria-pressed=true]) small{color:var(--ink2)} /* UI4-P3-2：深色下悬停底色变亮，ink3 只剩 4.16:1 */
-.pcell[aria-pressed=true]{background:var(--accent-fill);color:var(--on-accent);box-shadow:0 2px 8px var(--accent-glow)}
+.pcell[aria-pressed=true]{background:var(--ink);color:var(--bg)}
 /* UI4-P3-2：选中节次的开始时间直接用 onAccent（原先 opacity .85 叠在 accentFill 上只有 4.06:1） */
 .pcell[aria-pressed=true] small{color:inherit}
 .ppresets{margin-top:var(--sp-2)}

@@ -4,7 +4,7 @@ html[data-platform=macos]{--top-inset:var(--l-title-bar)}
 .shell{position:fixed;inset:0;display:grid;grid-template-columns:1fr;min-width:0}
 .shell.nav-sidebar{grid-template-columns:var(--l-sidebar) minmax(0,1fr)}
 html:has(.sidebar.compact) .shell.nav-sidebar{grid-template-columns:var(--l-sidebar-compact) minmax(0,1fr)}
-html:has(.nav-tabs){--toast-offset:calc(var(--tabbar-h) + 22px)}
+html:has(.nav-tabs){--toast-offset:calc(var(--tabbar-h) + 14px)}
 .main{position:relative;min-width:0;overflow:hidden;background:var(--bg)}
 .tabview{position:absolute;inset:0}
 .stack-page{position:absolute;inset:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior-y:contain;-webkit-overflow-scrolling:touch;scrollbar-gutter:stable}

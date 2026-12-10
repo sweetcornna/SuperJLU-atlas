@@ -20,6 +20,8 @@ html[data-form=desktop] .login-code .field-input{font-size:1.25rem;min-height:44
 #login-captcha::placeholder{font:400 var(--fs-body)/1 var(--font-sans);letter-spacing:normal}
 .login-resend{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-2);flex-wrap:wrap}
 .login-actions{display:flex;flex-direction:column-reverse;gap:var(--sp-2)}
+/* 手机上 sheet 自带关闭与下滑手势，不再重复一颗「取消」；桌面对话框保留 */
+html[data-form=mobile] .login-actions .btn-secondary{display:none}
 html[data-form=desktop] .login-actions{flex-direction:row;justify-content:flex-end}
 html[data-form=desktop] .login-actions .btn{min-width:96px}
 .login .banner{margin:0}

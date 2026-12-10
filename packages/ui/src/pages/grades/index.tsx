@@ -107,7 +107,7 @@ function Summary({ t, preview, scheme, rule, terms, term, gradeCount }: { t: Gra
   const wantNew = st.prefs.gpaRule === 'jlu-new' && rule !== 'jlu-new';
   const auto = st.prefs.gpaRule === 'auto';
   return (
-    <Card class={'gr-sum' + (preview ? ' previewing' : '')} label="绩点汇总">
+    <Card padded={false} class={'gr-sum' + (preview ? ' previewing' : '')} label="绩点汇总">
       <div class="gr-chips" role="group" aria-label="计算条件">
         <button type="button" class="gr-chip" aria-haspopup="menu" onClick={e => schemeMenu(e.currentTarget)} disabled={!!preview}>
           <span class="ink3">方案</span><span class="gr-chip-v">{preview ? (preview && editing.value?.from.name ? editing.value.from.name : '新方案') + '（编辑中）' : scheme.name}</span><Icon name="chevron-down" size="sm" />
@@ -251,7 +251,7 @@ function EditBar({ visible }: { visible: Grade[] }) {
 function Loading() {
   return (
     <div aria-busy="true" aria-label="正在加载成绩">
-      <Card class="gr-sum"><Skeleton w={220} h={28} r={14} /><div class="gr-stats">{[0, 1, 2, 3].map(i => <Skeleton key={i} h={44} />)}</div></Card>
+      <Card padded={false} class="gr-sum"><Skeleton w={220} h={28} r={14} /><div class="gr-stats">{[0, 1, 2, 3].map(i => <Skeleton key={i} h={44} />)}</div></Card>
       <ul class="gr-rows card">{[0, 1, 2, 3, 4].map(i => <li class="gr-row" key={i}><div class="gr-row-in"><span class="gr-main"><Skeleton w="50%" h={16} /><Skeleton w="30%" h={12} /></span><Skeleton w={36} h={20} /></div></li>)}</ul>
     </div>
   );

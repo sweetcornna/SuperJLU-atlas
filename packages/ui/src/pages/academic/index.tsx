@@ -159,7 +159,7 @@ function GroupRow({ g, depth, filter, open, toggle }: { g: CompletionGroup; dept
 function Loading() {
   return (
     <div aria-busy="true" aria-label="正在加载学业数据">
-      <Card class="ac-sum"><Skeleton w={140} h={14} /><Skeleton w={200} h={34} /><Skeleton h={6} /></Card>
+      <Card padded={false} class="ac-sum"><Skeleton w={140} h={14} /><Skeleton w={200} h={34} /><Skeleton h={6} /></Card>
       <Card class="ac-ogpa"><Skeleton w={120} h={14} /><div class="ac-ogpa-grid">{[0, 1, 2, 3].map(i => <Skeleton key={i} h={40} />)}</div></Card>
     </div>
   );
@@ -216,7 +216,7 @@ function Body() {
       ) : (
         <>
           {c && (
-            <Card class="ac-sum" label="学业完成情况">
+            <Card padded={false} class="ac-sum" label="学业完成情况">
               <div class="ac-sum-head">
                 <div>
                   <p class="t-footnote ink2">已修学分 / 毕业要求</p>

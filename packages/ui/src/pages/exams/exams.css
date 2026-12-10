@@ -1,22 +1,22 @@
 /* 考试页（按页懒加载：dist/pages/exams.css） */
 .exams .exam-sec{display:flex;align-items:center;gap:var(--sp-1);margin:var(--l-section-gap) 0 var(--sp-2-5);padding:0 var(--sp-1);color:var(--ink3);font-weight:600;letter-spacing:.04em}
 .exams .page-head+.exam-sec,.exams section:first-of-type .exam-sec{margin-top:var(--sp-2)}
-.exam-list{display:flex;flex-direction:column;gap:var(--sp-3)}
-.exam{display:flex;align-items:center;gap:var(--sp-3-5);padding:var(--sp-3-5) var(--sp-3-5) var(--sp-3-5) var(--sp-4);background:var(--surface);border:1px solid var(--glass-border);border-radius:var(--r-xl);box-shadow:var(--sh-card);animation:var(--rise)}
-.exam-cd{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;width:68px;min-height:62px;flex:none;padding:var(--sp-1-5);border-radius:var(--r-field);background:var(--bg-sunken);color:var(--ink2);text-align:center}
+/* 一组考试是一张纸面上的几行：倒计时数字不再装盒子，最近一场用更大的数字当这一屏的重心 */
+.exam-list{display:flex;flex-direction:column;background:var(--surface);border-radius:var(--r-lg);overflow:hidden;animation:var(--rise)}
+.exam{position:relative;display:flex;align-items:center;gap:var(--sp-3);padding:var(--sp-3-5) var(--sp-2) var(--sp-3-5) var(--sp-4)}
+.exam+.exam::before{content:"";position:absolute;top:0;right:0;left:var(--sp-4);border-top:1px solid var(--line)}
+.exam-cd{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:2px;width:3.25rem;flex:none;color:var(--ink2)}
 .exam-big{font:600 1.625rem/1.05 var(--font-serif);color:var(--ink);letter-spacing:-.025em}
 .exam-big.word{font:600 var(--fs-callout)/1.2 var(--font-sans);letter-spacing:0}
 .exam-unit{font-size:var(--fs-caption);line-height:var(--lh-caption);color:var(--ink3);white-space:nowrap}
-.exam[data-hero]{padding:var(--sp-4-5) var(--sp-4);background:var(--hero),var(--surface);border-color:var(--accent-ring)}
-.exam[data-hero] .exam-cd{width:78px;min-height:72px;box-shadow:inset 0 0 0 1px var(--accent-ring)}
-.exam[data-hero] .exam-big{font-size:2.125rem}
+.exam[data-hero]{padding-block:var(--sp-5)}
+.exam[data-hero] .exam-cd{width:4rem}
+.exam[data-hero] .exam-big{font-size:2.75rem}
 .exam[data-hero] .exam-big.word,.exam[data-hero] .exam-title{font-size:var(--fs-title3);line-height:var(--lh-title3)}
 .exam[data-hero] .exam-unit{font-weight:600}
-.exam:is([data-hero],[data-soon]) .exam-cd{background:var(--accent-soft)}
 .exam:is([data-hero],[data-soon]) :is(.exam-big,.exam-unit){color:var(--accent)}
-.exam[data-phase=ongoing]{border-color:var(--accent-ring);background:var(--hero),var(--accent-soft)}
-.exam[data-phase=ongoing] .exam-cd{background:var(--accent-fill);box-shadow:none}
-.exam[data-phase=ongoing] .exam-big,.exam[data-phase=ongoing] .exam-unit{color:var(--on-accent)}
+.exam[data-phase=ongoing]{background:var(--accent-soft)}
+.exam[data-phase=ongoing] .exam-big,.exam[data-phase=ongoing] .exam-unit{color:var(--accent)}
 .exam[data-phase=finished] .exam-big{color:var(--ink3)}
 .exam[data-phase=finished] .exam-title{color:var(--ink2);font-weight:500}
 .exam-main{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
@@ -33,4 +33,5 @@ html[data-big-text] .exam-title{overflow:visible;overflow-wrap:anywhere}
 .exam-done>summary:hover{color:var(--ink)}
 .exam-chev{transition:transform var(--dur-fast) var(--ease-standard)}
 .exam-done[open] .exam-chev{transform:rotate(90deg)}
-html[data-form=desktop] .exam{padding:var(--sp-4)}
+html[data-form=desktop] .exam{padding-inline:var(--sp-5) var(--sp-3)}
+html[data-form=desktop] .exam+.exam::before{left:var(--sp-5)}

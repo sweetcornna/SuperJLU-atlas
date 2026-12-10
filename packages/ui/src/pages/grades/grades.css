@@ -1,12 +1,13 @@
 /* 成绩页（按页懒加载：dist/pages/grades.css） */
 .grades .banner+.card,.grades .banner+.gr-sum{margin-top:var(--sp-3)}
 .gr-syncing{display:flex;align-items:center;gap:var(--sp-2);margin:0 var(--sp-1) var(--sp-2)}
-/* 汇总卡（Hero 主视觉） */
-.gr-sum{display:flex;flex-direction:column;gap:var(--sp-4);background:var(--hero),var(--surface)}
-.gr-sum.previewing{box-shadow:inset 0 0 0 2px var(--accent-fill),var(--sh-card)}
+/* 汇总：绩点数字直接落在纸面上，是这一屏唯一的重心；计算条件收成它下面一行安静的胶囊 */
+.gr-sum{display:flex;flex-direction:column;gap:var(--sp-4);background:none;padding:var(--sp-1) var(--sp-1) 0;border-radius:0}
+.gr-sum.previewing{background:var(--accent-soft);padding:var(--l-card-pad);border-radius:var(--r-xl)}
 .gr-chips{display:flex;flex-wrap:wrap;gap:var(--sp-2)}
-.gr-chip{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:0 var(--sp-2) 0 var(--sp-3);border-radius:var(--r-pill);background:var(--surface-raised);box-shadow:inset 0 0 0 1px var(--glass-border);color:var(--ink);font-size:var(--fs-footnote);max-width:100%;transition:background-color var(--dur-fast),transform var(--dur-instant)}
-.gr-chip:hover:not(:disabled){background:var(--bg-sunken)}
+.gr-chip{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:0 var(--sp-2) 0 var(--sp-3);border-radius:var(--r-pill);background:var(--bg-sunken);color:var(--ink);font-size:var(--fs-footnote);max-width:100%;transition:background-color var(--dur-fast),transform var(--dur-instant)}
+.gr-chip:hover:not(:disabled){background:color-mix(in srgb,var(--bg-sunken),var(--ink) 5%)}
+.previewing .gr-chip{background:var(--surface)}
 .gr-chip:active:not(:disabled){transform:scale(var(--ps))}
 .gr-chip:disabled{cursor:default}
 .gr-chip:disabled .icon{display:none}
@@ -16,18 +17,15 @@
 html[data-big-text] .gr-chip{flex-wrap:wrap;padding-block:var(--sp-1);border-radius:var(--r-lg)}
 html[data-big-text] .gr-chip-v{white-space:normal}
 .gr-preview-note{display:flex;align-items:center;gap:6px;color:var(--accent)}
-.gr-stats{display:grid;grid-template-columns:1.5fr repeat(3,1fr);gap:var(--sp-2-5);margin:0}
-.gr-stat{display:flex;flex-direction:column;gap:4px;padding:var(--sp-3-5);border-radius:var(--r-field);background:var(--bg-sunken);border:1px solid var(--glass-border);min-width:0}
-.gr-stat dd{margin:0;font:600 1.375rem/1.15 var(--font-serif);letter-spacing:-.02em;color:var(--ink);white-space:nowrap}
-.gr-stat.big{background:var(--accent-soft);border-color:var(--accent-ring)}
-.gr-stat.big dd{font-size:2.5rem;line-height:1.05;letter-spacing:-.03em}
+.gr-stats{order:-1;display:grid;grid-template-columns:1.6fr repeat(3,1fr);align-items:end;gap:var(--sp-4) var(--sp-5);margin:0}
+.gr-stat{display:flex;flex-direction:column;gap:2px;min-width:0}
+.gr-stat dd{margin:0;font:600 1.25rem/1.2 var(--font-serif);letter-spacing:-.02em;color:var(--ink);white-space:nowrap}
+.gr-stat.big dd{font-size:3.5rem;line-height:1.05;letter-spacing:-.035em}
 .gr-stat-sub{font-family:var(--font-sans);font-weight:400}
-html[data-form=desktop] .gr-stats{gap:var(--sp-3)}
-html[data-form=desktop] .gr-stat{padding:var(--sp-4) var(--sp-4-5);gap:var(--sp-1)}
 html[data-form=mobile] .gr-stats{grid-template-columns:repeat(3,1fr)}
 html[data-form=mobile] .gr-stat.big{grid-column:1/-1}
 html[data-big-text] .gr-stats{grid-template-columns:repeat(auto-fit,minmax(min(100%,6.5em),1fr))}
-html[data-big-text] .gr-stat.big dd{font-size:2rem}
+html[data-big-text] .gr-stat.big dd{font-size:2.25rem}
 .gr-notes{display:flex;flex-direction:column;gap:var(--sp-1);color:var(--ink2)}
 .gr-notes:empty{display:none}
 .gr-notes p{display:flex;align-items:flex-start;gap:6px;margin:0}
@@ -61,12 +59,12 @@ label.gr-row-in:hover{background:var(--hover)}
 .gr-check:disabled{cursor:not-allowed}
 .gr-more{text-align:center}
 /* 编辑方案工具条（贴底） */
-.gr-editbar{position:sticky;bottom:var(--sp-3);z-index:2;display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-2) var(--sp-3);margin-top:var(--sp-4);padding:var(--sp-2-5) var(--sp-3-5);border-radius:var(--r-xl);background:var(--surface-raised);box-shadow:var(--sh-md),inset 0 0 0 1px var(--glass-border)}
+.gr-editbar{position:sticky;bottom:var(--sp-3);z-index:2;display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-2) var(--sp-3);margin-top:var(--sp-4);padding:var(--sp-2-5) var(--sp-3-5);border-radius:var(--r-xl);background:var(--surface-raised);box-shadow:var(--sh-md)}
 .gr-editbar-n{flex:1 1 100%;color:var(--ink2)}
 .gr-editbar-bulk{display:flex;flex-wrap:wrap;gap:var(--sp-1);flex:1}
 .gr-editbar-main{display:flex;gap:var(--sp-2);margin-left:auto}
 /* 手机底栏是悬浮胶囊：贴底条要停在底栏上方 */
-.nav-tabs .gr-editbar{bottom:calc(var(--tabbar-h) + var(--safe-bottom) + var(--sp-5))}
+.nav-tabs .gr-editbar{bottom:calc(var(--tabbar-h) + var(--safe-bottom) + var(--sp-3))}
 html[data-form=mobile] .gr-editbar-bulk{flex-basis:100%;flex-wrap:nowrap}
 /* 规则面板 */
 .gr-rule-sheet{display:flex;flex-direction:column;gap:var(--sp-5)}
