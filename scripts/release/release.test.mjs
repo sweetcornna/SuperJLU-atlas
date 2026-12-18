@@ -152,9 +152,20 @@ test('release assets have a checksum and a download row for each file', async ()
       }
     }
     match(markdown, /未签名，请核对 sha256/);
-    match(markdown, /TestFlight · Public Beta/);
+    match(markdown, /\[TestFlight · Public Beta\]\(https:\/\/testflight\.apple\.com\/join\/6uMPNnpf\)（`SuperJLU-iOS\.ipa`）/);
+    match(markdown, /\[TestFlight\]\(https:\/\/testflight\.apple\.com\/join\/6uMPNnpf\)/);
+    ok(!markdown.includes('macOS 版暂未经过 Apple 公证'));
     match(markdown, /SmartScreen/);
     match(markdown, /https:\/\/github\.com\/Runa-Asahi\/SuperJLU/);
+
+    await writeRelease(directory, notes, {
+      ...env,
+      MACOS_STATUS: '未签名、未公证',
+      TESTFLIGHT_PUBLIC_LINK: 'https://testflight.apple.com/join/customLink',
+    });
+    const customMarkdown = await readFile(notes, 'utf8');
+    match(customMarkdown, /\[TestFlight · Public Beta\]\(https:\/\/testflight\.apple\.com\/join\/customLink\)（`SuperJLU-iOS\.ipa`）/);
+    match(customMarkdown, /macOS 版暂未经过 Apple 公证/);
 
     await rename(join(directory, 'SuperJLU-iOS.ipa'), join(directory, 'SuperJLU-iOS.xcarchive.zip'));
     await writeRelease(directory, notes, { ...env, DRY_RUN: 'true', IOS_STATUS: '未签名' });
@@ -171,6 +182,7 @@ test('R5L-10 the release job forwards the tag and verifies the assembled Linux p
   const assemble = workflow.split('\n  assemble:')[1].split('\n  publish:')[0];
   match(linux, /RELEASE_VERSION: \$\{\{ needs\.version\.outputs\.version \}\}/);
   match(assemble, /build-linux\.sh --verify dist\/release "\$RELEASE_VERSION"/);
+  match(assemble, /TESTFLIGHT_PUBLIC_LINK: \$\{\{ vars\.TESTFLIGHT_PUBLIC_LINK \}\}/);
 });
 
 

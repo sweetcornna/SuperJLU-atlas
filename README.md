@@ -208,7 +208,7 @@
    | | `SuperJLU-<版本>-x86_64-system-webkit.AppImage` | 免安装，需要系统已装 GTK 4 和 WebKitGTK 6.0。 |
    | | `SuperJLU-<版本>-x86_64.flatpak` | 依赖 Flathub 的 GNOME Platform 49。添加 Flathub 源后，用 `flatpak install --user SuperJLU-<版本>-x86_64.flatpak` 安装。 |
    | **Android** 7.0 及以上 | `SuperJLU-<版本>.apk` | 下载后点开安装。Atlas 使用新的包名，会作为新应用安装，可以和旧版共存。 |
-   | **iPhone** iOS 17 及以上 | [TestFlight 公开测试](https://testflight.apple.com/join/6uMPNnpf) | 先在 App Store 安装 TestFlight，再点链接加入。链接在 Apple 的 Beta 审核通过后可用。 |
+   | **iPhone** iOS 17 及以上 | [TestFlight 公开测试](https://testflight.apple.com/join/6uMPNnpf) | 先在 App Store 安装 TestFlight，再在 Safari 里打开链接加入（微信 / QQ 内置浏览器可能无法跳转）。 |
 
    每个版本的发布说明里都有一张下载表，「发布状态」一栏写明了各安装包的签名情况。未签名的 `superjlu.exe` 可能触发 Windows SmartScreen 提示，请先确认是从本仓库下载并核对 SHA-256；未签名的 MSIX 无法按常规流程安装，这时请改用便携版。
 

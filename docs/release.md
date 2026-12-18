@@ -24,7 +24,7 @@ GitHub 首次手动触发要先登记工作流。新入口合入默认分支后�
 | Android | APK |
 | iOS | App Store 签名 IPA，通过 TestFlight 分发。试跑生成未签名的 `.xcarchive.zip`。 |
 
-下载表由 `scripts/release/release-notes.mjs` 生成，包含原作者署名、原仓库、非吉林大学官方应用声明、校验方法和已知限制。可在 Linux 上执行 `sha256sum -c SHA256SUMS`，或在 macOS 上执行 `shasum -a 256 -c SHA256SUMS`。Windows 可用 `Get-FileHash -Algorithm SHA256 .\superjlu.exe` 与表中的值核对。未签名的 Windows 便携 EXE 可能触发 SmartScreen 提示。
+下载表由 `scripts/release/release-notes.mjs` 生成，包含原作者署名、原仓库、非吉林大学官方应用声明、iOS TestFlight 公开测试链接（默认 `https://testflight.apple.com/join/6uMPNnpf`，可通过 Actions Variable `TESTFLIGHT_PUBLIC_LINK` 覆盖）、校验方法和已知限制。可在 Linux 上执行 `sha256sum -c SHA256SUMS`，或在 macOS 上执行 `shasum -a 256 -c SHA256SUMS`。Windows 可用 `Get-FileHash -Algorithm SHA256 .\superjlu.exe` 与表中的值核对。未签名的 Windows 便携 EXE 可能触发 SmartScreen 提示。
 
 ## 签名凭据
 

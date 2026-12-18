@@ -221,6 +221,7 @@ jobs:
           IOS_STATUS: ${{ needs.ios.outputs.status }}
           ANDROID_STATUS: ${{ needs.android.outputs.status }}
           WINDOWS_STATUS: ${{ needs.windows.outputs.status }}
+          TESTFLIGHT_PUBLIC_LINK: ${{ vars.TESTFLIGHT_PUBLIC_LINK }}
         run: |
           node scripts/release/release-notes.mjs dist/release dist/release/release-notes.md
           (cd dist/release && sha256sum --check SHA256SUMS)
