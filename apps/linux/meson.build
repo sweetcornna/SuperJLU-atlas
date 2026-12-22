@@ -30,7 +30,7 @@ if get_option('prepared_assets')
 else
   npm = find_program('npm')
   thumbnailer = find_program('gdk-pixbuf-thumbnailer')
-  vector = configure_file(input: [design / 'brand-mark.svg', design / 'widget-theme.json', root / 'packages/design/tokens.json'],
+  vector = configure_file(input: [design / 'brand-mark.svg', design / 'widget-theme.json'],
     output: 'io.github.sweetcornna.SuperJLU.svg', command: [python, files('tools/brand.py'), '@INPUT@', '@OUTPUT@'])
   icon = configure_file(input: vector, output: 'io.github.sweetcornna.SuperJLU.png',
     command: [thumbnailer, '-s', '256', '@INPUT@', '@OUTPUT@'])
