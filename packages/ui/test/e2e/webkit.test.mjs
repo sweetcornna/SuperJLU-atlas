@@ -35,3 +35,18 @@ test('WebKit · iOS 尺寸：课程详情 sheet 打开、返回事件关闭，CS
   assert.deepEqual(diag.errors, []);
   await ctx.close();
 });
+
+test('WebKit · 通知：未读点不压住标题第一个字，标题折行时第二行回到页边', async t => {
+  if (!ok) { t.skip('webkit 未安装'); return; }
+  const { page, ctx, diag } = await open(browser, srv.url, { platform: 'ios' }, { ...VIEW.iphone, isMobile: false });
+  await page.locator('[data-tab=notices]').first().click();
+  await page.locator('.nrow.unread').first().waitFor();
+  const gaps = await page.locator('.nrow.unread').evaluateAll(rows => rows.map(r => {
+    const range = document.createRange(); range.selectNodeContents(r.querySelector('.nrow-t'));
+    const lines = [...range.getClientRects()], dot = r.querySelector('.nrow-dot').getBoundingClientRect(), left = r.getBoundingClientRect().left;
+    return { gap: lines[0].left - dot.right, second: lines[1] ? lines[1].left - left : 0 };
+  }));
+  assert.ok(gaps.length > 3 && gaps.every(g => g.gap >= 6 && Math.abs(g.second) < 1), JSON.stringify(gaps));
+  assert.deepEqual(diag.errors, []);
+  await ctx.close();
+});

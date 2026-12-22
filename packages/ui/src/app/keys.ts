@@ -16,11 +16,15 @@ export function registerKeys(tab: TabId, h: Handler): () => void {
 export const SHORTCUT_ORDER: TabId[] = ['schedule', 'grades', 'exams', 'academic', 'rooms', 'notices', 'more'];
 const typing = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
+/** 搜索浮层（⌘/Ctrl+K、底栏圆钮、侧栏第一行）：按需加载，不进首屏。 */
+export const openAsk = () => { import('../pages/ask/index.tsx').then(m => m.toggleAsk(), e => toast(errorText(e, '搜索没能打开，请重试'), { kind: 'error' })); };
+
 export async function runCommand(name: string) {
   if (name === 'sync') {
     toast('正在同步教务数据…', { key: SYNC_TOAST });
     await syncAll(errorText);
   } else if (name === 'settings') goTab('more');
+  else if (name === 'search') openAsk();
   else if (name.startsWith('open-tab:')) { const t = name.slice(9); if ((TAB_IDS as readonly string[]).includes(t)) goTab(t as TabId); }
 }
 
@@ -31,6 +35,7 @@ export function startKeys(isMac: boolean) {
     if (e.key === 'Escape') { if (closeTop()) e.preventDefault(); return; }
     if (mod && !e.shiftKey && !e.altKey && /^[1-7]$/.test(e.key)) { e.preventDefault(); goTab(SHORTCUT_ORDER[+e.key - 1]!); return; }
     if (mod && (e.key === 'r' || e.key === 'R') && !e.shiftKey) { e.preventDefault(); void runCommand('sync'); return; }
+    if (mod && (e.key === 'k' || e.key === 'K') && !e.shiftKey && !e.altKey) { e.preventDefault(); openAsk(); return; }
     if (mod && e.key === ',') { e.preventDefault(); goTab('more'); return; }
     if ((mod && e.key === '[') || (e.altKey && e.key === 'ArrowLeft')) { if (!anyOverlay() && navBackFn()) e.preventDefault(); return; }
     if (anyOverlay()) return;

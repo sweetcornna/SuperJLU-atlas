@@ -3,7 +3,7 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect } from 'preact/hooks';
 import { signal } from '@preact/signals';
 import { overlays, openOverlay, type OverlayItem } from '../app/overlay.ts';
-import { isMobile } from '../app/context.ts';
+import { ctx, hasCap, isMobile } from '../app/context.ts';
 import type { IconName } from '../tokens.ts';
 import { Icon } from './Icon.tsx';
 import { Button } from './Button.tsx';
@@ -15,6 +15,9 @@ export function openSheet<T = unknown>(o: { title?: string; label?: string; wide
 
 /** 确认对话框：resolve true/false。 */
 export async function confirmDialog(o: { title: string; message?: ComponentChildren; confirm?: string; cancel?: string; danger?: boolean }): Promise<boolean> {
+  if (hasCap('native-menu') && (o.message === undefined || typeof o.message === 'string')) {
+    try { return await ctx.host.ui.confirm!({ title: o.title, ...(o.message ? { message: o.message } : {}), confirm: o.confirm ?? '确定', cancel: o.cancel ?? '取消', danger: !!o.danger }); } catch { /* 原生提醒框没弹出来：用自己画的 */ }
+  }
   const r = openOverlay<boolean>({
     kind: 'dialog', title: o.title, dismissible: true,
     render: close => (
@@ -32,10 +35,14 @@ export async function confirmDialog(o: { title: string; message?: ComponentChild
 }
 
 export interface MenuItem<T = string> { value: T; label: string; icon?: IconName; danger?: boolean; checked?: boolean; disabled?: boolean; hint?: string }
-/** 锚定菜单（触屏设备上以 action sheet 呈现）。resolve 选中的 value 或 undefined。 */
-export function openMenu<T = string>(anchor: Element | null, items: MenuItem<T>[], label = '菜单'): Promise<T | undefined> {
+/** 锚定菜单：贴着触发它的按钮展开（iOS 下拉菜单、Android dropdown、桌面弹出菜单都是如此）；没有锚点时手机上用底部 sheet。resolve 选中的 value 或 undefined。 */
+export async function openMenu<T = string>(anchor: Element | null, items: MenuItem<T>[], label = '菜单'): Promise<T | undefined> {
+  if (anchor && hasCap('native-menu')) {
+    const { x, y, width, height } = anchor.getBoundingClientRect();
+    try { const i = await ctx.host.ui.menu!({ anchor: { x, y, width, height }, label, items: items.map(({ value: _, ...m }) => m) }); return i === null ? undefined : items[i]?.value; } catch { /* 原生菜单没弹出来：用自己画的 */ }
+  }
   const r = openOverlay<T>({
-    kind: isMobile.value ? 'sheet' : 'menu', label, dismissible: true, anchor: anchor?.getBoundingClientRect() ?? null,
+    kind: isMobile.value && !anchor ? 'sheet' : 'menu', label, dismissible: true, anchor: anchor?.getBoundingClientRect() ?? null,
     render: close => (
       <div class="menu" role="menu" aria-label={label} onKeyDown={e => {
         const els = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>('[role=menuitem]:not([disabled]),[role=menuitemradio]:not([disabled])')];

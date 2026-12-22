@@ -10,8 +10,8 @@ Preact + @preact/signals + esbuild。iOS / Android / macOS / Windows / Linux 五
 
 | 命令 | 作用 |
 |---|---|
-| `npm run build` | 生产构建到 `dist/`（`#core` = FakeApp），打印 brotli 体积并按预算校验（首屏 ≤ 45 KB、总计 ≤ 120 KB，超标退出码 1） |
-| `npm run build:real` | 同上，但 `#core` 指向真实核心 `packages/core/src/index.ts`（合入 rewrite/v2 之后可用；当前真实核心块 104.6 KB brotli，总计 148.9 KB 超出 120 KB 预算，会以退出码 1 报出） |
+| `npm run build` | 生产构建到 `dist/`（`#core` = FakeApp），打印 brotli 体积并按预算校验（首屏 ≤ 49 KB、总计 ≤ 145 KB，超标退出码 1；数值在 `scripts/build.mjs` 的 `BUDGET`） |
+| `npm run build:real` | 同上，但 `#core` 指向真实核心 `packages/core/src/index.ts`（真实核心下总计约 253 KB，超出按 FakeApp 定的总计预算，会以退出码 1 报出；真实核心另按“启动必需 ≤ 100 KB”校验，见 `smoke:real`） |
 | `npm run smoke:real` | 真实核心 + mock 宿主集成冒烟（Chromium + WebKit × iOS/Windows 外壳）：首帧、启动期零 http、零 CSP 违规/控制台错误/外部请求、空状态、懒加载页（含成绩/考试/学业）、演示数据出课块；另断言**发布构建**（`options({ core: 'real' })`，平台脚本用的那份）不含 mock 专用的 `?seed/now/latency` 分支；`-- --out=<目录>` 存截图 |
 | `npm run dev` | esbuild watch + `http://127.0.0.1:5173/`（改完手动刷新；CSP 禁内联脚本，不注入热更新） |
 | `npm test` | 单元测试 ×3 个时区（Asia/Shanghai、America/Los_Angeles、UTC）→ 生产构建（含预算）→ Playwright e2e |
@@ -47,7 +47,9 @@ src/
   components/         通用组件（无业务）；index.ts 是唯一出口
   fake/               FakeApp：api.ts 的完整内存实现 + 一学期演示数据
   pages/<tab>/        每个 tab 一个目录；index.tsx 默认导出根页面，可导出 routes 子页
+  app/ask.ts          搜索的解析与匹配（纯函数，不联网）；界面在 pages/ask（⌘/Ctrl+K、底栏圆钮，按需加载）
   pages/_shared/      页面间共享的小件（占位页等）
+  platform/           系统级部件按平台分开：ios / android / macos 的 css + ts，启动时只载入当前平台那一份
   styles/             base（重置/字阶/图标）、components、shell
 scripts/              build / dev / serve（测试用静态服务）/ test / perf / smoke-real / shots / shots-pages-a / v1-server
 test/unit/*.test.ts   node --test（类型剥离）；纯逻辑、性质测试与模糊测试（mulberry32 种子）
@@ -62,6 +64,8 @@ test/v1/              v1 对照复现（不在默认 npm test 里）
 - 所有时间按 Asia/Shanghai 计算（`app/time.ts`），不要用 `Date#getHours` 这类本地时区方法。
 - 只用对象 style（Preact 走 CSSOM，不受 CSP 限制）；不要往 innerHTML 里拼 `style="…"`、不要 `eval`/`new Function`、不要内联脚本。远端 HTML 一律用 `<SafeHtml>`。
 - 颜色、间距、字号只用 tokens 变量；不写裸 hex。
+- 用色两条规则：黑（`--accent-fill`）= 可操作 / 已选；蓝（`--now-line`、`--accent`）= 此刻 / 未读 / 链接。课程色一律用 `courseVars(colorOf(slots, 课名))`，不自己取色。
+- 数据列表平铺（细线分行，不套 `Card`）；`ListGroup` 只用于设置类分组。彩色大块只有 `.moment` 一种，平涂课程色，不用渐变。
 
 ## 组件用法
 
@@ -85,7 +89,7 @@ import { toast } from '../../app/toast.ts';
 
 const { close, result } = openSheet({ title: '课程详情', content: close => <Detail onDone={close} /> }); // 移动端底部 sheet，桌面居中对话框
 if (await confirmDialog({ title: '删除？', confirm: '删除', danger: true })) { … }
-const v = await openMenu(anchorEl, [{ value: 'a', label: '导出', icon: 'download' }]);       // 触屏上是 action sheet
+const v = await openMenu(anchorEl, [{ value: 'a', label: '导出', icon: 'download' }]);       // 贴着 anchorEl 展开；宿主有 native-menu 时是系统菜单
 toast('已保存', { kind: 'ok', action: { label: '撤销', run: undo } });
 // 同一时间只显示一条：新提示替换当前那条（带操作的不被顶掉，新提示排队）；同一流程用 key 原位更新，不叠加
 const id = toast('登录成功，正在同步…', { key: 'login' }); toast('同步完成', { key: 'login', kind: 'ok' }); // 或 { replace: id }
@@ -106,10 +110,10 @@ const id = toast('登录成功，正在同步…', { key: 'login' }); toast('同
    ```
 2. 不用改注册表：`app/tabs.tsx` 已对每个 tab 做了 `import()` 懒加载（课表是唯一静态打进首屏的页面）。新增 tab id 才需要改 `TABS` 与 `app/router.ts` 的 `TAB_IDS`，并同步 PROTOCOL.md。
 3. 页面快捷键：`useEffect(() => registerKeys('grades', e => { … return true; }), [])`（只在该 tab 可见且无浮层、焦点不在输入框时触发）。
-4. 深链：`superjlu://grades/term/2026-2027-1` → `intent.value = { tab: 'grades', path: ['term', '2026-2027-1'], query }`。页面在渲染时读 `intent.value`（这样才会订阅），在 effect 里消费后置 `null`。
+4. 深链（现有：`schedule/week/<n>`、`schedule/today`、`schedule/day/<日期>`、`grades/find?q=`、`rooms/day/<楼>?d=`、`rooms/find/<日期>/<起>-<止>`、`more/<子页>`）：`superjlu://grades/term/2026-2027-1` → `intent.value = { tab: 'grades', path: ['term', '2026-2027-1'], query }`。页面在渲染时读 `intent.value`（这样才会订阅），在 effect 里消费后置 `null`。
 5. 样式按页懒加载：把页面样式写在 `src/pages/<名>/<名>.css`，**不要在 JS 里 import 它**（import 了就进首屏）。构建会自动发现这类文件，单独输出 `dist/pages/<名>.css`
    （课表除外——它是首屏页面，样式在 `main.css` 里；`_` 开头的共享目录除外）。tab 页由 `app/tabs.tsx` 的 `loadTab` 与页面块并行插入 `<link>`，加载完才渲染，不闪无样式内容；
-   非 tab 的页面/浮层（如登录）自己 `await loadPageCss('<名>')`。首屏现为 42.8 KB / 45 KB brotli，`npm test` 的构建步骤会在超标时失败。
+   非 tab 的页面/浮层（如登录）自己 `await loadPageCss('<名>')`。首屏现为 48.7 KB / 49 KB brotli，`npm test` 的构建步骤会在超标时失败。
 6. e2e：在 `test/e2e/` 加用例，用 `helpers.mjs` 的 `open()`（自带 CSP 违规、外部请求、控制台错误收集；`fake` / `clock` 选项见上）。
 7. 渲染约定：外壳每次切 tab 都会重渲染所有访问过的页面。页面默认导出写成 `export default function XPage() { return useMemo(() => <Body />, []); }`，
    返回同一个 vnode 让 Preact 跳过，`Body` 只随自己读的 signal 更新（成绩/考试/学业页都是这样，tab 切换因此不随页面数据量变慢）。长列表分批渲染（见成绩页 `GradeList`）。
@@ -127,8 +131,7 @@ const id = toast('登录成功，正在同步…', { key: 'login' }); toast('同
 ## 平台差异怎么表达
 
 - 宿主 `AppInfo.platform` → `<html data-platform="ios|android|macos|windows|linux|web-dev">`，派生 `data-form="mobile|desktop"`；`reduceMotion` → `data-reduce-motion`；安全区 → `--host-safe-*`（CSS 再与 `env(safe-area-inset-*)` 取最大）。
-- **观感差异只写在皮肤里**：`src/skins/<端>.css`，每个平台一份（Android = Material 3，iOS / macOS = Apple 规范，Windows = Fluent，Linux = GNOME），全部规则嵌在 `html[data-platform=<端>]{…}` 下，只用 tokens 变量。共用样式（`styles/`）不出现 `data-platform`；只有某一页才用到的平台规则留在那一页的 CSS 里（目前只有 iOS 登录表单的行内标签），随页面按需加载。组件不按平台分叉。
-- **皮肤怎么进包**：发布构建（`scripts/build-*`）调 `options({ core: 'real', skin })`，只把本端的一份并进 `main.css`（Apple 传 `apple` = iOS + macOS）；本包的 mock 构建把五份各输出成 `dist/skins/<端>.css`，`main.tsx` 按 `?platform` 在首帧前加载。体积报告单列「皮肤」，首屏 / 总计按带得最多的一端计（见 `scripts/build.mjs` 的 `SKINS` 与 `BUDGET.skin`）。
+- **系统级部件的样式按平台分开**：`src/platform/<端>.css`，由同名 `.ts` 在启动时载入（iOS / macOS = Apple 规范，Android = Material 3，Windows = Fluent，Linux = GNOME），只下载本平台那一份，规则都在 `html[data-platform=<端>]` 下、只用 tokens 变量。配色与内容排版是五端共用的品牌层，不在这里改；组件不按平台分叉。
 - **结构差异用 signals**：`navMode`（tabs / sidebar；桌面宿主恒为 sidebar）、`sidebarCompact`、`isMobile`、`hasCap('haptics' | 'file-save' | …)`。
 - **交互差异在外壳**：返回键顺序（浮层 → 出栈 → 回课表 → `back.handled(false)`）、iOS 边缘右滑、桌面快捷键（⌘/Ctrl）、原生菜单命令（`{type:'command', name:'sync'|'settings'|'open-tab:<id>'}`）。
 - 触感：`haptic('selection')`，宿主没声明 `haptics` 能力时自动忽略。

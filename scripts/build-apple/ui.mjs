@@ -7,7 +7,7 @@ import { guard } from '../build-common/guard.mjs';
 
 const [outdir, configuration] = process.argv.slice(2);
 const debug = configuration === 'Debug';
-const config = options({ core: 'real', skin: 'apple' });
+const config = options({ core: 'real' });
 const core = coreEntry('real');
 const apple = {
   name: 'apple-host',

@@ -7,6 +7,7 @@ final class DesktopController: NSObject, HostUI, NSWindowDelegate {
                          elapsed: superjlu_launch_elapsed_ms)
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 980, height: 690),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+    private lazy var chrome = NativeChrome(window: window)
     private let launchCover = NSView()
     private var notifications: Notifications { shell.bridge.notifications }
     private lazy var status = StatusMenu(target: self)
@@ -14,7 +15,7 @@ final class DesktopController: NSObject, HostUI, NSWindowDelegate {
     private lazy var clipboard = DesktopClipboard(BridgeTestMode.active ? NSPasteboard.withUniqueName() : .general)
     private let startupError = NSTextField(wrappingLabelWithString: "")
 
-    var capabilities: [String] { ["tray", "menu-bar", "notifications", "schedule-notifications", "file-save", "file-pick"] }
+    var capabilities: [String] { ["tray", "menu-bar", "notifications", "schedule-notifications", "file-save", "file-pick", "native-menu", "native-sidebar"] }
 
     private var scheme: String {
         NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? "dark" : "light"
@@ -26,7 +27,8 @@ final class DesktopController: NSObject, HostUI, NSWindowDelegate {
 
     private var safeArea: [String: CGFloat] {
         let insets = window.contentView?.safeAreaInsets ?? NSEdgeInsets()
-        return ["top": insets.top, "right": insets.right, "bottom": insets.bottom, "left": insets.left]
+        // 标题栏那一行由界面的 titleBar 令牌让出来，这里不重复计算
+        return ["top": 0, "right": insets.right, "bottom": insets.bottom, "left": insets.left]
     }
 
     override init() {
@@ -39,6 +41,7 @@ final class DesktopController: NSObject, HostUI, NSWindowDelegate {
         }
         notifications.connect()
         window.title = "SuperJLU"
+        _ = chrome
         window.contentMinSize = NSSize(width: SJLayout.windowMinWidth, height: SJLayout.windowMinHeight)
         window.center()
         let frameName = NSWindow.FrameAutosaveName("SuperJLU")
@@ -51,6 +54,9 @@ final class DesktopController: NSObject, HostUI, NSWindowDelegate {
         launchCover.wantsLayer = true
         applyLaunchColor()
         shell.web.underPageBackgroundColor = .clear
+        chrome.installSidebar(in: content)
+        // 侧栏区域透出下面的系统材质；内容区由页面自己铺底色
+        if shell.web.responds(to: NSSelectorFromString("_setDrawsBackground:")) { shell.web.setValue(false, forKey: "drawsBackground") }
         for child in [shell.web, launchCover] {
             child.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(child)
@@ -59,6 +65,7 @@ final class DesktopController: NSObject, HostUI, NSWindowDelegate {
                 child.leadingAnchor.constraint(equalTo: content.leadingAnchor), child.trailingAnchor.constraint(equalTo: content.trailingAnchor)
             ])
         }
+        chrome.installDragStrip(in: content)
         startupError.alignment = .center
         startupError.drawsBackground = true
         startupError.backgroundColor = .windowBackgroundColor
@@ -94,7 +101,10 @@ final class DesktopController: NSObject, HostUI, NSWindowDelegate {
         ).cgColor
     }
 
-    func windowDidResize(_ notification: Notification) { shell.safeArea(safeArea) }
+    func windowDidResize(_ notification: Notification) {
+        chrome.resized()
+        shell.safeArea(safeArea)
+    }
     func windowDidChangeScreen(_ notification: Notification) { shell.safeArea(safeArea) }
 
     func showWindow() {
@@ -147,6 +157,11 @@ final class DesktopController: NSObject, HostUI, NSWindowDelegate {
             let (r, g, b) = try rgb(background)
             window.appearance = NSAppearance(named: scheme == "dark" ? .darkAqua : .aqua)
             window.backgroundColor = NSColor(srgbRed: r, green: g, blue: b, alpha: 1)
+        case "ui.menu": return try chrome.menu(args.require(0), in: shell.web)
+        case "ui.confirm":
+            guard window.attachedSheet == nil else { throw HostFailure("cancelled", "A sheet is already open") }
+            return try await chrome.confirm(args.require(0))
+        case "ui.dragWindow": chrome.drag(args.optional(0) ?? "move")
         case "ui.setBadge":
             // The schedule owns the Dock badge on macOS.
             let _: Int = try args.require(0)

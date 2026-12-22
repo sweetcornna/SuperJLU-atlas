@@ -114,7 +114,7 @@ function NoticeList({ items, names, subs, day }: ListProps) {
           <button type="button" class="nrow-btn" onClick={() => openNotice(it.id)}>
             <span class="nrow-dot" aria-hidden="true" />
             <span class="nrow-main">
-              <span class="nrow-title">{!it.read && <span class="vh">未读，</span>}{it.title}</span>
+              <span class="nrow-title">{!it.read && <span class="vh">未读，</span>}<span class="nrow-t">{it.title}</span></span>
               <span class="nrow-meta t-footnote">
                 <span class="nrow-info">
                   {it.pinned && <span class="nrow-pin">置顶 · </span>}
@@ -271,8 +271,8 @@ function NoticesPage({ active }: PageProps) {
       <OutcomeBanner />
       {st.notices.length > 0 && (
         <>
-          <SearchField value={q} onInput={v => { query.value = v; }} placeholder="搜索标题或发布单位" label="搜索通知" />
           <div class="nscope-row">
+            <SearchField value={q} onInput={v => { query.value = v; }} placeholder="搜索通知" label="搜索通知" />
             <ScopeButton class="nscope" popup="menu" label={'筛选通知：' + cur.label} onClick={pick}>{cur.label}{cur.hint ? ' · ' + cur.hint : ''}</ScopeButton>
             {f !== 'all' && <span class="t-footnote ink2 num" role="status">{items.length} 条</span>}
           </div>

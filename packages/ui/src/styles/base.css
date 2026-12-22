@@ -1,4 +1,5 @@
-/* 基础层：重置、排版、焦点、平台差异的全局变量。颜色/尺寸一律来自 tokens.css（packages/design 生成）。 */
+/* 基础层：重置、排版、焦点、平台差异的全局变量。颜色/尺寸一律来自 tokens.css（packages/design 生成）。
+   用色只有两条：黑（accentFill / ink）= 你可以操作；蓝（accent / nowLine）= 此刻、未读、正文链接。其余彩色只属于课程与状态。 */
 *,*::before,*::after{box-sizing:border-box}
 /* 根字号 = 浏览器默认（16px）× --text-scale（应用内字号档位 × 宿主系统倍率，见 app/fontScale.ts）。字号 / 行高 / 课表格子都是 rem（UI4-P2-5） */
 html{-webkit-text-size-adjust:100%;text-size-adjust:100%;font-size:calc(var(--text-scale, 1) * 100%);height:100%;background:var(--bg);
@@ -6,12 +7,18 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%;font-size:calc(var(--te
   --safe-bottom:max(env(safe-area-inset-bottom,0px),var(--host-safe-bottom,0px));
   --safe-left:max(env(safe-area-inset-left,0px),var(--host-safe-left,0px));
   --safe-right:max(env(safe-area-inset-right,0px),var(--host-safe-right,0px));
-  --hit:var(--l-hit-target);--pad:var(--sp-4);--tabbar-h:max(var(--l-tab-bar-ios),calc(var(--icon) + .75rem + 18px));--blur:saturate(1.7) blur(20px);--accent-ring:color-mix(in srgb,var(--accent) 22%,transparent);--accent-glow:color-mix(in srgb,var(--accent-fill) 26%,transparent);--ps:.97}
-/* 底栏高度：1× 时等于令牌值；放大字号时随标签行高增长（UI4-P2-5） */
-html[data-form=desktop]{--hit:32px;--pad:var(--sp-6)}
+  --hit:var(--l-hit-target);--pad:var(--sp-5);--nav-h:var(--l-nav-bar-ios);--top-inset:0px;--ps:.97;
+  --tabbar-h:max(var(--l-tab-bar-ios),calc(var(--icon) + .75rem + 20px));
+  --thumb:var(--surface-raised);--side-bg:var(--surface);--hl:1px}
+/* 分隔线：高分屏上是一个物理像素 */
+@media (min-resolution:1.5dppx){html{--hl:.5px}}
+/* 深色：侧边栏比内容区更暗，浮起来的更亮 */
+:root[data-theme=dark]{--thumb:color-mix(in srgb,var(--bg-sunken),var(--ink) 16%);--side-bg:color-mix(in srgb,var(--bg),black 28%)}
+html[data-platform=android]{--hit:var(--l-hit-target-android);--nav-h:var(--l-nav-bar-android);--tabbar-h:max(var(--l-tab-bar-android),calc(var(--icon) + .75rem + 24px))}
+html[data-form=desktop]{--hit:36px;--pad:var(--sp-8);--nav-h:var(--l-nav-bar-desktop)}
+html[data-platform=macos]{--top-inset:var(--l-title-bar)}
 body{margin:0;min-height:100%;background:var(--bg);color:var(--ink);font-family:var(--font-sans);font-size:var(--fs-body);line-height:var(--lh-body);
-  -webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;font-feature-settings:"tnum" 0;overflow:hidden;overscroll-behavior:none;
-  -webkit-tap-highlight-color:transparent}
+  -webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;overflow:hidden;overscroll-behavior:none;-webkit-tap-highlight-color:transparent}
 html[data-form=mobile] body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 input,textarea,select,button{font:inherit;color:inherit}
 button{background:none;border:0;padding:0;margin:0;cursor:pointer;text-align:inherit;-webkit-user-select:none;user-select:none}
@@ -20,6 +27,7 @@ a{color:var(--accent);text-decoration:none}
 a:hover{text-decoration:underline;text-underline-offset:2px}
 h1,h2,h3,h4,p,ul,ol,figure{margin:0;padding:0}
 ul,ol{list-style:none}
+strong{font-weight:600}
 ::selection{background:var(--accent-soft);color:var(--ink)}
 :focus{outline:none}
 :focus-visible{outline:var(--bw-focus) solid var(--focus);outline-offset:var(--bw-focus-offset);border-radius:var(--r-sm)}
@@ -27,16 +35,19 @@ ul,ol{list-style:none}
 .sj-sprite{position:absolute;width:0;height:0;overflow:hidden}
 .vh{position:absolute!important;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
 
-/* 字阶：.t-* 对应 tokens.type */
-.t-large-title{font:var(--fw-large-title) var(--fs-large-title)/var(--lh-large-title) var(--ff-large-title);letter-spacing:-.025em}
-.t-title1{font:var(--fw-title1) var(--fs-title1)/var(--lh-title1) var(--ff-title1);letter-spacing:-.02em}
-.t-title2{font:var(--fw-title2) var(--fs-title2)/var(--lh-title2) var(--ff-title2);letter-spacing:-.015em}
-.t-title3{font:var(--fw-title3) var(--fs-title3)/var(--lh-title3) var(--ff-title3)}
+/* 字阶：.t-* 对应 tokens.type。大字收紧字距，正文不动 */
+.t-large-title{font:var(--fw-large-title) var(--fs-large-title)/var(--lh-large-title) var(--ff-large-title);letter-spacing:-.02em}
+.t-title1{font:var(--fw-title1) var(--fs-title1)/var(--lh-title1) var(--ff-title1);letter-spacing:-.025em}
+.t-title2{font:var(--fw-title2) var(--fs-title2)/var(--lh-title2) var(--ff-title2);letter-spacing:-.018em}
+.t-title3{font:var(--fw-title3) var(--fs-title3)/var(--lh-title3) var(--ff-title3);letter-spacing:-.01em}
 .t-body{font:var(--fw-body) var(--fs-body)/var(--lh-body) var(--ff-body)}
 .t-callout{font:var(--fw-callout) var(--fs-callout)/var(--lh-callout) var(--ff-callout)}
 .t-subhead{font:var(--fw-subhead) var(--fs-subhead)/var(--lh-subhead) var(--ff-subhead)}
 .t-footnote{font:var(--fw-footnote) var(--fs-footnote)/var(--lh-footnote) var(--ff-footnote)}
-.t-caption{font:var(--fw-caption) var(--fs-caption)/var(--lh-caption) var(--ff-caption);letter-spacing:.01em}
+.t-caption{font:var(--fw-caption) var(--fs-caption)/var(--lh-caption) var(--ff-caption)}
+/* 一屏一个主数字（绩点、学分、倒计时） */
+.big-num{font:var(--fw-display) var(--fs-display)/var(--lh-display) var(--ff-display);letter-spacing:-.05em;font-variant-numeric:tabular-nums;color:var(--ink)}
+html[data-big-text] .big-num{font-size:2.5rem;line-height:1.1}
 .ink2{color:var(--ink2)}.ink3{color:var(--ink3)}.accent{color:var(--accent)}
 .num{font-variant-numeric:tabular-nums}
 
@@ -44,7 +55,6 @@ ul,ol{list-style:none}
 .icon.sm{width:var(--icon-sm);height:var(--icon-sm)}
 .icon.lg{width:var(--icon-lg);height:var(--icon-lg)}
 
-/* 滚动条：细、暖灰，只在桌面显示 */
 html[data-form=desktop] ::-webkit-scrollbar{width:10px;height:10px}
 html[data-form=desktop] ::-webkit-scrollbar-thumb{background:var(--line-strong);border-radius:10px;border:3px solid transparent;background-clip:content-box}
 html[data-form=desktop] ::-webkit-scrollbar-track{background:transparent}

@@ -31,11 +31,14 @@ async function tab(id) {
   if (!selected()) {
     const nav = [...document.querySelectorAll(`button[data-tab="${id}"]`)].find(shown);
     if (nav) nav.click();
-    else {
+    else if (!document.querySelector('.dock, .sidebar') && !mobileRows[id]) {
+      // iOS 26+ 的标签栏由宿主画，发的就是这条命令
+      window.dispatchEvent(new CustomEvent('superjlu:host-event', { detail: { type: 'command', name: 'open-tab:' + id } }));
+    } else {
       await tab('more');
       const more = document.querySelector('section.tabview[data-tab="more"]:not([hidden])');
       const row = [...more.querySelectorAll('button')].find(node => shown(node) && (
-        node.textContent.trim() === mobileRows[id] || node.querySelector('.row-title')?.textContent === mobileRows[id]
+        node.matches('.more-tile') && node.textContent.includes(mobileRows[id])
       ));
       if (!row) throw Error(`Missing mobile menu row ${id}`);
       row.click();
@@ -91,7 +94,7 @@ async function exercise() {
 
 async function refreshWidget() {
   const more = await tab('more');
-  const row = [...more.querySelectorAll('button')].find(node => shown(node) && node.querySelector('.row-title')?.textContent === '小组件');
+  const row = [...more.querySelectorAll('button')].find(node => shown(node) && ['小组件', '菜单栏入口'].includes(node.querySelector('.row-title')?.textContent));
   if (!row) throw Error('未找到小组件入口');
   row.click();
   const refresh = await wait(() => button('刷新小组件内容'), '刷新小组件内容');

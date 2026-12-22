@@ -1,12 +1,20 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root" android:orientation="vertical"
     android:layout_width="match_parent" android:layout_height="match_parent"
-    android:padding="@dimen/sj_space_3" android:background="@drawable/widget_background">
-    <TextView android:id="@+id/widget_heading" android:layout_width="match_parent"
-        android:layout_height="wrap_content" android:maxLines="1" android:textColor="@color/widget_text"
-        android:textStyle="bold" android:fontFamily="serif" android:textSize="@dimen/sj_text_body" />
-    <ListView android:id="@+id/widget_rows" android:layout_width="match_parent"
-        android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="@dimen/sj_space_1" android:divider="@android:color/transparent" android:dividerHeight="@dimen/sj_space_1" />
-    <TextView android:id="@+id/widget_empty" android:layout_width="match_parent"
-        android:layout_height="wrap_content" android:textColor="@color/widget_text" android:textSize="@dimen/sj_text_callout" />
+    android:paddingStart="@dimen/sj_space_3" android:paddingEnd="@dimen/sj_space_3" android:paddingTop="@dimen/sj_space_3"
+    android:background="@drawable/widget_background">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal"
+        android:baselineAligned="true" android:paddingStart="@dimen/sj_space_1" android:paddingEnd="@dimen/sj_space_1">
+        <TextView android:id="@+id/widget_heading" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:maxLines="1" android:textColor="@color/widget_text"
+            android:fontFamily="sans-serif-medium" android:textSize="@dimen/sj_text_body" />
+        <TextView android:id="@+id/widget_date" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:layout_marginStart="@dimen/sj_space_2" android:gravity="end" android:maxLines="1" android:ellipsize="end"
+            android:textColor="@color/sj_ink2" android:textSize="@dimen/sj_text_caption" />
+    </LinearLayout>
+    <ListView android:id="@+id/widget_rows" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+        android:layout_marginTop="@dimen/sj_space_2" android:paddingBottom="@dimen/sj_space_3" android:clipToPadding="false"
+        android:scrollbars="none" android:divider="@android:color/transparent" android:dividerHeight="@dimen/sj_space_1" />
+    <TextView android:id="@+id/widget_empty" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:gravity="center" android:paddingBottom="@dimen/sj_space_6" android:textColor="@color/sj_ink2" android:textSize="@dimen/sj_text_subhead" />
 </LinearLayout>

@@ -12,12 +12,13 @@ import { ErrorBoundary } from './ErrorBoundary.tsx';
 const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
 
 function placeMenu(el: HTMLElement, a: DOMRect) {
-  const r = el.getBoundingClientRect(), vw = innerWidth, vh = innerHeight, m = 8;
-  let top = a.bottom + 6, left = Math.min(Math.max(m, a.left), vw - r.width - m);
-  if (top + r.height > vh - m) top = Math.max(m, a.top - r.height - 6);
+  // 靠右的按钮让菜单右缘对齐按钮右缘，从那个角展开
+  const w = el.offsetWidth, h = el.offsetHeight, vw = innerWidth, vh = innerHeight, m = 8, end = a.left + a.width / 2 > vw / 2;
+  let top = a.bottom + 6;
+  if (top + h > vh - m) top = Math.max(m, a.top - h - 6);
   el.style.top = top + 'px';
-  el.style.left = left + 'px';
-  el.style.transformOrigin = top < a.top ? 'bottom left' : 'top left';
+  el.style.left = Math.max(m, Math.min(end ? a.right - w : a.left, vw - w - m)) + 'px';
+  el.style.transformOrigin = (top < a.top ? 'bottom ' : 'top ') + (end ? 'right' : 'left');
 }
 
 export function Layer({ o, top }: { o: OverlayItem; top: boolean }) {
@@ -36,7 +37,8 @@ export function Layer({ o, top }: { o: OverlayItem; top: boolean }) {
       set(el, { y: h });
       void animate(el, { y: stops.current.medium }, { spring: 'sheet' });
     } else if (o.kind === 'menu') {
-      set(el, { s: 0.96, o: 0 });
+      if (o.anchor) placeMenu(el, o.anchor);
+      set(el, { s: isMobile.value ? 0.8 : 0.96, o: 0 });
       void animate(el, { s: 1, o: 1 }, { spring: 'fade' });
     } else {
       set(el, { s: 0.94, o: 0 });
@@ -55,12 +57,13 @@ export function Layer({ o, top }: { o: OverlayItem; top: boolean }) {
     void animate(sc, { o: 0 }, { spring: 'fade' });
     void out.then(() => finishOverlay(o.id));
   }, [o.closing]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = panel.current;
     if (!el) return;
-    if (o.kind === 'menu' && o.anchor) placeMenu(el, o.anchor);
-    // useEffect 在绘制之后才运行：焦点若已在浮层里（用户/测试已点进某个输入框），不要再抢回到第一个输入框
+    // 首次绘制前就聚焦：⌘K 之后马上打字不丢第一个字母。焦点若已在浮层里，不要再抢回到第一个输入框
     if (el.contains(document.activeElement)) return;
+    const picked = o.kind === 'menu' ? el.querySelector<HTMLElement>('[role=menuitemradio][aria-checked=true]') : null;
+    if (picked) { picked.focus({ preventScroll: true }); picked.scrollIntoView({ block: 'nearest' }); return; } // 单选菜单从当前项开始（周次这类长列表直接看到它）
     const first = el.querySelector<HTMLElement>('[autofocus],' + (o.kind === 'menu' ? '[role^=menuitem]' : 'input,textarea,select') ) ?? el;
     first.focus({ preventScroll: true });
   }, []);

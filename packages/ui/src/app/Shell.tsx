@@ -1,14 +1,15 @@
 // 应用外壳：平台自适应导航（底部 tab / 侧边栏）、按 tab 保留 DOM 的页面容器、子页栈、全局横幅、浮层与提示。
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { nav, goTab, pop, dispatch, navHint } from './nav.ts';
-import { TABS, loadTab, type PageModule } from './tabs.tsx';
-import { navMode, sidebarCompact, state, ctx, platform, haptic } from './context.ts';
+import { nav, goTab, pop, dispatch, navHint, rehome } from './nav.ts';
+import { TABS, loadTab, type PageModule, type PageProps } from './tabs.tsx';
+import { navMode, sidebarCompact, state, ctx, platform, haptic, hasCap, viewport } from './context.ts';
+import { overlays } from './overlay.ts';
 import { animate, set, clear, read, tracker, project, reduced } from './motion.ts';
 import { gesture as G, layout } from '../tokens.ts';
 import { scheme } from './theme.ts';
-import { SHORTCUT_ORDER, runCommand } from './keys.ts';
+import { SHORTCUT_ORDER, openAsk, runCommand } from './keys.ts';
 import { lastSuccess, type OkMemo } from './syncResult.ts';
-import { lookupRoute, type Route, type TabId } from './router.ts';
+import { isChild, lookupRoute, type Route, type TabId } from './router.ts';
 import { hm } from './time.ts';
 import { Sidebar, TabBar, OverlayHost, ToastHost, Banner, IconButton, Spinner, Skeleton, ErrorBoundary, openMenu, openSheet, type NavItem } from '../components/index.ts';
 
@@ -31,13 +32,22 @@ function poses(w: number): { enter: Pose; under: Pose } {
 }
 let swipedOut = false;
 
+/** 压在「更多」栈里的考试 / 学业页。 */
+function ChildPage({ active, route }: PageProps) {
+  const id = route!.name as TabId, [mod, setMod] = useState<PageModule | null>(() => { const m = loadTab(id); return m instanceof Promise ? null : m; }), [err, setErr] = useState<unknown>(null);
+  useEffect(() => { if (!mod) Promise.resolve(loadTab(id)).then(setMod, setErr); }, [id]);
+  if (err) throw err;
+  return mod ? <mod.default tab={id} active={active} /> : <div class="page" aria-busy="true"><div class="nav-bar"><Skeleton w={96} h={24} /></div><Skeleton h={120} r={24} /></div>;
+}
+const subPage = (mod: PageModule, id: TabId, name: string) => lookupRoute(mod.routes, name) ?? (id === 'more' && isChild(name) ? ChildPage : undefined);
+
 function TabView({ id, active, stack }: { id: TabId; active: boolean; stack: Route[] }) {
   const [mod, setMod] = useState<PageModule | null>(() => { const m = loadTab(id); return m instanceof Promise ? null : m; });
   const [err, setErr] = useState<unknown>(null);
   useEffect(() => { if (!mod) Promise.resolve(loadTab(id)).then(setMod, setErr); }, [id]);
   const label = TABS.find(t => t.id === id)!.label;
   // UI4-P2-3：栈里有本页不认识的子路由（外部深链、将来别的 push 来源）→ 回落到这个 tab 的首页。只在提交后清栈，不在渲染中派发。
-  const known = !mod || stack.every(r => lookupRoute(mod.routes, r.name) !== undefined);
+  const known = !mod || stack.every(r => subPage(mod, id, r.name));
   useEffect(() => { if (!known) dispatch({ type: 'root', tab: id }); }, [known, id]);
   const shown = known && mod ? stack : [];
   const els = useRef<(HTMLDivElement | null)[]>([]);
@@ -73,7 +83,7 @@ function TabView({ id, active, stack }: { id: TabId; active: boolean; stack: Rou
     const out = els.current[exiting.i], top = els.current[shown.length];
     if (!out || !top) { setExiting(null); return; }
     const w = out.clientWidth || innerWidth, p = poses(w);
-    set(top, p.under);
+    if (navHint.peeked) navHint.peeked = false; else set(top, p.under);
     void animate(top, { x: 0, o: 1 }, { spring: 'nav' });
     void animate(out, p.enter, { spring: 'nav' }).then(() => setExiting(null));
   }, [exiting]);
@@ -108,15 +118,15 @@ function TabView({ id, active, stack }: { id: TabId; active: boolean; stack: Rou
   };
 
   if (err) return <section class="tabview" hidden={!active} data-tab={id}><div class="page"><Banner title="页面加载失败" action={{ label: '重试', run: () => { setErr(null); Promise.resolve(loadTab(id)).then(setMod, setErr); } }}>请重试；如果一直失败，请重新打开 SuperJLU。</Banner></div></section>;
-  if (!mod) return <section class="tabview" hidden={!active} data-tab={id} aria-busy="true"><div class="page"><div class="page-head"><Skeleton w={96} h={28} /></div><Skeleton h={120} r={12} /></div></section>;
+  if (!mod) return <section class="tabview" hidden={!active} data-tab={id} aria-busy="true"><div class="page"><div class="nav-bar"><Skeleton w={96} h={24} /></div><Skeleton h={120} r={24} /></div></section>;
   const Root = mod.default;
   const n = shown.length;
   const vis = (i: number) => i === n || ((reveal || pushing) && i === n - 1);
   const sub = (r: Route, i: number, exit?: boolean) => {
-    const Sub = lookupRoute(mod.routes, r.name)!;
+    const Sub = subPage(mod, id, r.name)!;
     return (
       <div class="stack-page pushed" key={r.name + i} ref={el => { els.current[i] = el; }} hidden={!exit && !vis(i)} inert={exit || i !== n ? true : undefined} data-depth={i} onPointerDown={exit ? undefined : edge}>
-        <div class="stack-bar"><button type="button" class="back-btn" onClick={pop}><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chevron-left" /></svg><span>{i === 1 ? label : '返回'}</span></button></div>
+        <div class="stack-bar"><button type="button" class="back-btn" onClick={pop}><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href={platform.value === 'android' ? '#i-arrow-right' : '#i-chevron-left'} /></svg><span class="vh">{i === 1 ? '返回' + label : '返回'}</span></button></div>
         <ErrorBoundary exit={{ label: '返回' + label, run: () => dispatch({ type: 'root', tab: id }) }}>
           <Sub tab={id} active={!exit && active && i === n} route={r} />
         </ErrorBoundary>
@@ -134,6 +144,16 @@ function TabView({ id, active, stack }: { id: TabId; active: boolean; stack: Rou
       {[...shown.map((r, i) => sub(r, i + 1)), ...(out ? [sub(out.r, out.i, true)] : [])]}
     </section>
   );
+}
+
+/** 宿主有系统标签栏时（iOS 26+ 的 Liquid Glass）由它画，这里只同步状态；sheet、对话框、搜索盖上来时收起。 */
+function NativeTabs({ items, active, off }: { items: NavItem[]; active: string; off: boolean }) {
+  const hidden = off || overlays.value.some(o => !o.closing && o.kind !== 'menu'), w = viewport.value.w;
+  const s = { items: items.map(i => ({ id: i.id, label: i.label, badge: !!i.badge })), active, hidden };
+  useEffect(() => {
+    ctx.host.ui.setTabBar?.(s).then(r => { const p = document.documentElement; if (!hidden && r?.inset > 0) p.style.setProperty('--tabbar-h', `calc(${r.inset}px - var(--safe-bottom))`); }).catch(() => {});
+  }, [JSON.stringify(s), w]);
+  return null;
 }
 
 let okMemo: OkMemo | null = null;
@@ -183,6 +203,7 @@ const openSaveDetail = () => { openSheet({ title: '修改未保存', label: '修
 
 export function Shell() {
   const n = nav.value, mode = navMode.value, st = state.value;
+  useLayoutEffect(rehome, [mode]);
   const mod = isMac() ? '⌘' : 'Ctrl+';
   const toItem = (id: TabId): NavItem => {
     const t = TABS.find(x => x.id === id)!;
@@ -196,7 +217,7 @@ export function Shell() {
     <>
       <div id="shell" class={'shell nav-' + mode}>
         {mode === 'sidebar' && (
-          <Sidebar compact={sidebarCompact.value} active={n.tab} onSelect={id => goTab(id as TabId)}
+          <Sidebar compact={sidebarCompact.value} active={n.tab} onSelect={id => goTab(id as TabId)} onAsk={openAsk} askKey={mod + 'K'}
             items={TABS.filter(t => t.id !== 'more').map(t => toItem(t.id))} footerItems={[toItem('more')]} footer={<SyncFoot />} />
         )}
         <main class="main" id="main">
@@ -211,7 +232,7 @@ export function Shell() {
           {st.demo && <div class={'demo-pill t-caption' + pillRow((st.network.online ? 0 : 1) + (st.persistence?.state === 'error' ? 1 : 0))} role="status">演示数据</div>}
           {n.visited.map(id => <TabView key={id} id={id} active={id === n.tab} stack={n.stacks[id]} />)}
         </main>
-        {mode === 'tabs' && <TabBar items={mobileTabs} active={activeMobile} onSelect={id => goTab(id as TabId)} />}
+        {hasCap('native-tabbar') ? <NativeTabs items={mobileTabs} active={activeMobile} off={mode !== 'tabs'} /> : mode === 'tabs' && <TabBar items={mobileTabs} active={activeMobile} onSelect={id => goTab(id as TabId)} onAsk={openAsk} />}
       </div>
       <OverlayHost />
       <ToastHost />

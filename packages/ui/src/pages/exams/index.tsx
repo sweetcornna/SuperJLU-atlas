@@ -7,6 +7,7 @@ import { toast, errorText } from '../../app/toast.ts';
 import type { PageProps } from '../../app/tabs.tsx';
 import type { Exam } from '../../types.ts';
 import { PageHeader, IconButton, Button, EmptyState, Skeleton, Icon, Spinner, openMenu } from '../../components/index.ts';
+import { colorOf, courseVars } from '../schedule/logic.ts';
 import { examView, isPending, sortExams, type ExamView } from './logic.ts';
 import { examsIcs, utf8Base64 } from './ics.ts';
 import { SyncBanner } from '../_shared/SyncBanner.tsx';
@@ -28,12 +29,12 @@ function NextExam({ v, canSave }: { v: ExamView; canSave: boolean }) {
   const e = v.exam, tbd = v.phase === 'unscheduled';
   const big = tbd ? v.when.replace(/ · 时间待定$/, '') : v.big, unit = tbd ? '时间待定' : v.unit;
   return (
-    <section class="exam-next" data-phase={v.phase} aria-label={v.phase === 'ongoing' ? '正在进行的考试' : '下一场考试'}>
-      <p class="ex-label t-footnote">{v.phase === 'ongoing' ? '正在考' : '下一场'}</p>
-      <p class="ex-big"><span class={'ex-num num' + (/^\d+$/.test(big) ? '' : ' word')}>{big}</span> <span class="ex-unit">{unit}</span></p>
+    <section class="exam-next moment" style={courseVars(colorOf(state.value.slots, e.name))} data-phase={v.phase} aria-label={v.phase === 'ongoing' ? '正在进行的考试' : '下一场考试'}>
+      <p class="ex-label">{v.phase === 'ongoing' ? '正在考' : '下一场'}</p>
       <p class="ex-name">{e.name}</p>
-      <p class="ex-meta t-subhead">{tbd ? whereOf(e) : v.when + ' · ' + whereOf(e)}{e.kind ? ' · ' + e.kind : ''}</p>
-      {canSave && v.start !== null && <Button size="sm" variant="plain" icon="download" class="ex-save" aria-label={'加入日历：' + e.name} onClick={() => saveOne(e)}>加入日历</Button>}
+      <p class="ex-meta">{!tbd && <><span class="num">{v.when}</span> </>}<span>{whereOf(e)}{e.kind ? ' · ' + e.kind : ''}</span></p>
+      <p class="ex-big"><span class={'ex-num num' + (/^\d+$/.test(big) ? '' : ' word')}>{big}</span> <span class="ex-unit">{unit}</span></p>
+      {canSave && v.start !== null && <Button size="sm" icon="download" class="ex-save" aria-label={'加入日历：' + e.name} onClick={() => saveOne(e)}>加入日历</Button>}
     </section>
   );
 }
@@ -43,10 +44,11 @@ function ExamRow({ v, canSave }: { v: ExamView; canSave: boolean }) {
   const e = v.exam, act = canSave && (v.phase === 'upcoming' || v.phase === 'ongoing');
   const body = (
     <>
+      <i class="cdot" style={courseVars(colorOf(state.value.slots, e.name))} aria-hidden="true" />
       <span class="exam-main">
         <span class="vh">{v.aria}。</span>
         <span class="exam-title">{e.name}</span>
-        <span class="exam-meta t-footnote num">{v.when}{v.phase === 'unscheduled' ? '' : ' · ' + whereOf(e)}{e.kind ? ' · ' + e.kind : ''}</span>
+        <span class="exam-meta t-footnote num">{v.when !== '时间待定' && <span>{v.when}</span>}<span>{[v.phase === 'unscheduled' ? '' : whereOf(e), e.kind].filter(Boolean).join(' · ')}</span></span>
       </span>
       <span class="exam-cd" aria-hidden="true"><span class="exam-big num">{v.big}</span> <span class="exam-unit">{v.phase === 'finished' || v.phase === 'unscheduled' ? '' : v.unit}</span></span>
     </>
@@ -117,11 +119,11 @@ function Body() {
         <div class="exam-cols">
           {next && <NextExam v={next} canSave={canSave} />}
           <div class="exam-lists">
-            {rest(pending).length > 0 && <section aria-labelledby="ex-up"><h2 id="ex-up" class="exam-sec t-footnote">即将开考</h2><ul class="exam-list">{rest(pending).map(v => <ExamRow key={v.exam.id} v={v} canSave={canSave} />)}</ul></section>}
-            {rest(tbd).length > 0 && <section aria-labelledby="ex-tbd"><h2 id="ex-tbd" class="exam-sec t-footnote">时间待定</h2><ul class="exam-list">{rest(tbd).map(v => <ExamRow key={v.exam.id} v={v} canSave={false} />)}</ul></section>}
+            {rest(pending).length > 0 && <section aria-labelledby="ex-up"><h2 id="ex-up" class="exam-sec">即将开考</h2><ul class="exam-list">{rest(pending).map(v => <ExamRow key={v.exam.id} v={v} canSave={canSave} />)}</ul></section>}
+            {rest(tbd).length > 0 && <section aria-labelledby="ex-tbd"><h2 id="ex-tbd" class="exam-sec">时间待定</h2><ul class="exam-list">{rest(tbd).map(v => <ExamRow key={v.exam.id} v={v} canSave={false} />)}</ul></section>}
             {done.length > 0 && (
               <details class="exam-done" open={!pending.length && !tbd.length}>
-                <summary class="exam-sec t-footnote"><Icon name="chevron-right" size="sm" class="exam-chev" />已结束 · {done.length} 场</summary>
+                <summary class="exam-sec"><Icon name="chevron-right" size="sm" class="exam-chev" />已结束 · {done.length} 场</summary>
                 <ul class="exam-list">{done.map(v => <ExamRow key={v.exam.id} v={v} canSave={false} />)}</ul>
               </details>
             )}

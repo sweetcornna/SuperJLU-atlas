@@ -1,5 +1,5 @@
 // 浏览器开发/测试/截图用的内存宿主（不联网）。通过 URL 参数模拟各平台：
-//   ?platform=ios|android|macos|windows|linux|web-dev &scheme=light|dark &reduceMotion=1 &safe=59,0,34,0 &caps=widgets,haptics
+//   ?platform=ios|android|macos|windows|linux|web-dev &scheme=light|dark &reduceMotion=1 &safe=59,0,34,0 &caps=widgets,haptics &tones=f1f0f4,dae2f9,303033,1b1b1f,3e4759
 // window.__mockHost 暴露调用记录与 emit()，供 e2e 测试注入宿主事件（back、deepLink、command…）。
 // FakeApp 开关 __SJ_FAKE__.storageReset（见 fake/index.ts）：模拟宿主启动时发现本机数据无法解密并已重置——
 // 与真实宿主一样把 storageReset 缓冲到 ui.ready 之后再派发（PROTOCOL §3），FakeApp 那边同时以空数据启动。
@@ -12,7 +12,7 @@ const SAFE: Partial<Record<Platform, AppInfo['safeArea']>> = {
 };
 const CAPS: Record<string, Capability[]> = {
   ios: ['widgets', 'notifications', 'schedule-notifications', 'file-save', 'file-pick', 'share', 'haptics', 'background-sync', 'biometric'],
-  android: ['widgets', 'notifications', 'schedule-notifications', 'file-save', 'file-pick', 'share', 'haptics', 'background-sync', 'browser-picker'],
+  android: ['widgets', 'notifications', 'schedule-notifications', 'file-save', 'file-pick', 'share', 'haptics', 'background-sync', 'browser-picker', 'predictive-back'],
   macos: ['widgets', 'menu-bar', 'notifications', 'schedule-notifications', 'file-save', 'file-pick', 'share', 'legacy-import'],
   windows: ['tray', 'notifications', 'schedule-notifications', 'file-save', 'file-pick', 'legacy-import'],
   linux: ['tray', 'notifications', 'schedule-notifications', 'file-save', 'file-pick', 'legacy-import'],
@@ -24,6 +24,8 @@ export interface MockHost extends HostBridge {
   emit(e: HostEvent): void;
   backHandled: boolean[];
   lastWidget: unknown;
+  /** ?caps=native-tabbar,native-menu 时的应答：菜单选第几项（null = 没选）、提醒框点了确定没有 */
+  native: { menu: number | null; confirm: boolean };
   /** e2e：改写之后 info() 返回的字段（模拟宿主能力迟到、系统字号变化等），配合 emit({type:'resume'}) 使用 */
   setInfo(patch: Partial<AppInfo> & { textScale?: number }): void;
 }
@@ -65,12 +67,12 @@ export function createMockHost(params: URLSearchParams = new URLSearchParams(loc
   const checkName = (n: string) => { if (!NAME.test(n)) throw new HostCallError('denied', '非法的存储名：' + n); };
 
   const host: MockHost = {
-    calls, backHandled: [], lastWidget: null,
+    calls, backHandled: [], lastWidget: null, native: { menu: null, confirm: true },
     async info() {
       rec('info');
       return { platform, osVersion: 'mock', appVersion: __SJ_VERSION__, build: 'dev', locale: 'zh-CN', colorScheme: scheme,
         reduceMotion: params.get('reduceMotion') === '1' || (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches),
-        safeArea, capabilities: caps, debug: true, ...(textScale !== undefined ? { textScale } : {}), ...infoPatch };
+        safeArea, capabilities: caps, debug: true, ...(textScale !== undefined ? { textScale } : {}), ...(params.has('tones') ? { tones: params.get('tones')!.split(',').map(c => '#' + c) as AppInfo['tones'] } : {}), ...infoPatch };
     },
     setInfo(patch) { infoPatch = { ...infoPatch, ...patch }; },
     http: { async request(req) { rec('http.request', req.url); throw new HostCallError('denied', '开发宿主不联网（mock）'); } },
@@ -125,6 +127,11 @@ export function createMockHost(params: URLSearchParams = new URLSearchParams(loc
       async setChrome(c) { rec('ui.setChrome', c); },
       async haptic(k) { rec('ui.haptic', k); },
       async setBadge(n) { rec('ui.setBadge', n); },
+      async setTabBar(s) { rec('ui.setTabBar', s); return { inset: 83 }; },
+      async menu(m) { rec('ui.menu', m); return host.native.menu; },
+      async setBack(v) { rec('ui.setBack', v); },
+      async dragWindow(k) { rec('ui.dragWindow', k); },
+      async confirm(c) { rec('ui.confirm', c); return host.native.confirm; },
       async ready() { rec('ui.ready'); for (const e of untilReady.splice(0)) host.emit(e); },
       async failed(code, reason) { rec('ui.failed', code, reason); },
     },

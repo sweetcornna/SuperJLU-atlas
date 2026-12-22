@@ -181,7 +181,7 @@ test('考试（iPhone）：最近一场倒计时、分组、全部加入日历�
   // 页首只讲下一场（主数字倒计时），列表里不再重复这一场
   const next = page.locator('.exam-next');
   await next.waitFor();
-  assert.match(await next.innerText(), /下一场\s*7\s*天后\s*数据结构/);
+  assert.match(await next.innerText(), /下一场\s*数据结构[\s\S]*7\s*天后/);
   assert.equal(await page.locator('.exam', { hasText: '数据结构' }).count(), 0);
   assert.match(await page.locator('.exam', { hasText: '操作系统' }).first().locator('.exam-cd').innerText(), /62\s*天后/);
   const heads = await page.locator('.page.exams .exam-sec').allInnerTexts();
@@ -203,7 +203,7 @@ test('ui-B13：开考后显示「进行中 · 还剩 N 分钟」而不是「已�
   // 正在考的那场就是页首的“下一场”
   const card = page.locator('.exam-next', { hasText: '数据结构' });
   await card.waitFor();
-  assert.match(await card.innerText(), /正在考\s*进行中/);
+  assert.match(await card.innerText(), /正在考\s*数据结构[\s\S]*进行中/);
   assert.match(await card.innerText(), /还剩 90 分钟/);
   await page.clock.runFor(61_000);
   await page.waitForFunction(() => document.querySelector('.exam-next')?.textContent.includes('还剩 89 分钟'));
@@ -270,8 +270,8 @@ test('学业：课组进度可展开；重新计算在「…」菜单中二次�
   await ctx.close();
 });
 
-// 2026-12 重设计：iOS 大标题导航——操作按钮在顶部导航栏一行（与返回 / 小标题同一行），大标题在它下面独占一行，两者不重叠
-test('学业（iPhone）：刷新/「…」按钮在导航栏，大标题在其下方且不重叠', async () => {
+// 2026-12-22 改版：页标题就在导航栏里，操作按钮在它右侧同一行，两者不重叠
+test('学业（iPhone）：标题与刷新/「…」按钮同在导航栏一行且不重叠', async () => {
   const { page, ctx, diag } = await open(browser, srv.url, { platform: 'ios' }, VIEW.iphone);
   await goMobile(page, '学业');
   await page.waitForSelector('.ac-sum');
@@ -279,10 +279,11 @@ test('学业（iPhone）：刷新/「…」按钮在导航栏，大标题在其�
     const h = document.querySelector('.page.academic .page-title').getBoundingClientRect();
     const a = document.querySelector('.page.academic .page-actions').getBoundingClientRect();
     const n = document.querySelector('.page.academic .nav-bar').getBoundingClientRect();
-    return { hTop: h.top, hBottom: h.bottom, aTop: a.top, aBottom: a.bottom, nTop: n.top, nBottom: n.bottom };
+    return { hRight: h.right, hTop: h.top, hBottom: h.bottom, aLeft: a.left, aTop: a.top, aBottom: a.bottom, nTop: n.top, nBottom: n.bottom };
   });
   assert.ok(pos.aTop >= pos.nTop - 1 && pos.aBottom <= pos.nBottom + 1, '操作按钮在导航栏内：' + JSON.stringify(pos));
-  assert.ok(pos.aBottom <= pos.hTop + 1, '大标题在操作按钮下方、不重叠：' + JSON.stringify(pos));
+  assert.ok(pos.hTop >= pos.nTop - 1 && pos.hBottom <= pos.nBottom + 1, '标题在导航栏内：' + JSON.stringify(pos));
+  assert.ok(pos.hRight <= pos.aLeft + 1, '标题在操作按钮左侧、不重叠：' + JSON.stringify(pos));
   await clean(diag);
   await ctx.close();
 });

@@ -140,6 +140,35 @@ export function nowInfo(next: Session | null, now: Date, currentWeek: number | n
   else if (currentWeek !== null && next.week !== currentWeek) when = `第${next.week}周 ${wd} ${time}`;
   return { kind: 'next', label: '下一节', title: next.name || '未命名课程', sub: when + ' · ' + tail, minutes: Math.max(0, Math.round((st - t) / 60000)), progress: 0, session: next };
 }
+/** 一节课相对“现在”：上过了 / 正在上 / 还没上。 */
+export function phaseOf(s: Session, now: number): 'past' | 'now' | 'next' {
+  const a = isoMs(s.date + 'T' + hm(s.start)), b = isoMs(s.date + 'T' + hm(s.end));
+  return now >= b ? 'past' : now >= a ? 'now' : 'next';
+}
+/** 倒计时的大字：60 分钟内按分钟，一天内按小时，再远不显示（日期已经说清楚了）。 */
+export function countdown(minutes: number): { n: number; unit: string } | null {
+  return minutes < 60 ? { n: Math.max(1, minutes), unit: '分钟' } : minutes < 1440 ? { n: Math.floor(minutes / 60), unit: '小时' } : null;
+}
+/** 时长文案：45 分钟 / 2 小时 / 1 小时 40 分钟 */
+export function spanText(minutes: number): string {
+  const h = Math.floor(minutes / 60), m = minutes % 60;
+  return [h ? h + ' 小时' : '', m ? m + ' 分钟' : ''].filter(Boolean).join(' ');
+}
+export type AgendaItem = { kind: 'class'; s: Session } | { kind: 'gap'; from: number; to: number; minutes: number };
+/** 一天的日程：课按时间排，中间空出整节（且 ≥ 45 分钟）时插入空档。停课的课照样列出，但不算占用。 */
+export function agenda(sessions: readonly Session[]): AgendaItem[] {
+  const list = [...sessions].sort((a, b) => a.periods[0] - b.periods[0] || a.periods[1] - b.periods[1]), out: AgendaItem[] = [];
+  let last: Session | null = null;
+  for (const s of list) {
+    if (!isCancelled(s)) {
+      const minutes = last ? toMinutes(s.start) - toMinutes(last.end) : 0;
+      if (last && s.periods[0] > last.periods[1] + 1 && minutes >= 45) out.push({ kind: 'gap', from: last.periods[1] + 1, to: s.periods[0] - 1, minutes });
+      if (!last || s.periods[1] >= last.periods[1]) last = s;
+    }
+    out.push({ kind: 'class', s });
+  }
+  return out;
+}
 /** 当前时刻在节次网格中的位置（0 起的小数行号）；不在任何节次范围内返回 null。课间按下一节开头处理。 */
 export function nowLine(periods: readonly Period[], minutes: number): number | null {
   const ps = [...periods].sort((a, b) => a.n - b.n);
@@ -161,6 +190,8 @@ function oklabHue(hex: string): { h: number; c: number } | null {
   const A = 1.9779984951 * l - 2.428592205 * mm + 0.4505937099 * s, B = 0.0259040371 * l + 0.7827717662 * mm - 0.808675766 * s;
   return { h: ((Math.atan2(B, A) * 180) / Math.PI + 360) % 360, c: Math.hypot(A, B) };
 }
+/** 按课名取色：课表里有这门课就用它的颜色（含用户自选的），没有就按课名哈希——同一门课在课表、考试、搜索里始终同色。 */
+export function colorOf(slots: readonly CourseSlot[], name: string): CourseKey { return courseKey(slots.find(s => s.name === name)?.color, name); }
 export function hashIndex(text: string, n: number): number {
   let h = 2166136261;
   for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 16777619); }
@@ -177,16 +208,23 @@ export function hashIndex(text: string, n: number): number {
  */
 const CORE_AUTO = new Set(['#9b503f', '#566f5d', '#615995', '#906822', '#466d8b', '#9b516f', '#845e41']);
 
+/** 离某个色相最近的一档。 */
+function nearestKey(hue: number): CourseKey {
+  let best = 0, bd = 999;
+  COURSE_HUES.forEach((h, i) => { const d = Math.min(Math.abs(h - hue), 360 - Math.abs(h - hue)); if (d < bd) { bd = d; best = i; } });
+  return COURSE_KEYS[best]!;
+}
+/** 课程色的 CSS 变量：块底、块内字、饱和色，以及“此刻”渐变里的邻近色相（+60°）。 */
+export function courseVars(key: CourseKey): Record<string, string> {
+  return { '--c': `var(--${key})`, '--c-ink': `var(--${key}-ink)`, '--c-bar': `var(--${key}-bar)` };
+}
+
 export function courseKey(color: string | undefined | null, fallback = ''): CourseKey {
   const c = (color ?? '').trim();
   const m = /^c(\d{1,2})$/.exec(c);
   if (m && +m[1]! < COURSE_KEYS.length) return c as CourseKey;
   if (fallback && CORE_AUTO.has(c.toLowerCase())) return COURSE_KEYS[hashIndex(fallback, COURSE_KEYS.length)]!;
   const hue = oklabHue(c);
-  if (hue && hue.c > 0.03) {
-    let best = 0, bd = 999;
-    COURSE_HUES.forEach((h, i) => { const d = Math.min(Math.abs(h - hue.h), 360 - Math.abs(h - hue.h)); if (d < bd) { bd = d; best = i; } });
-    return COURSE_KEYS[best]!;
-  }
+  if (hue && hue.c > 0.03) return nearestKey(hue.h);
   return COURSE_KEYS[hashIndex(c || fallback, COURSE_KEYS.length)]!;
 }

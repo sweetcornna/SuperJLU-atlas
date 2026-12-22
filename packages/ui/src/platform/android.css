@@ -1,0 +1,118 @@
+/* Android：导航、列表、开关、菜单、对话框、输入框按 Material 3（Expressive）。只在 Android 宿主启动时载入（platform/android.ts）。
+   文字、按钮、课程色与内容排版不在这里改：那是五端共用的品牌层。容器颜色在 Android 12+ 跟随壁纸（宿主给的 --tone0–4，见 android.ts）。 */
+html[data-platform=android]{--pill:color-mix(in srgb,var(--ink) 13%,transparent)}
+:root[data-tones]{--bg-sunken:var(--tone0);--surface:color-mix(in srgb,var(--tone0) 60%,var(--bg));--pill:var(--tone1)}
+:root[data-tones][data-theme=dark]{--bg-sunken:color-mix(in srgb,var(--tone2) 75%,var(--bg));--surface:var(--tone3);--pill:var(--tone4)}
+.stack-page.pushed,.panel-sheet{transform-origin:center bottom}
+.stack-page.pushed{transform-origin:center}
+.stack-page{isolation:isolate}
+/* 字阶：顶栏 title-large 22/28，正文 body-large 16/24，按钮与列表值 label-large 14/20；按下不缩放，用涟漪 */
+html[data-platform=android]{--ps:1;--fw-large-title:500;--fs-large-title:1.375rem;--lh-large-title:1.75rem;--fw-title3:500;--fs-callout:.875rem;--lh-callout:1.25rem;--fs-subhead:.875rem;--lh-subhead:1.25rem}
+.ripple{position:fixed;z-index:calc(var(--z-toast) + 1);overflow:hidden;pointer-events:none}
+.ripple i{position:absolute;border-radius:50%;background:color-mix(in srgb,currentColor 12%,transparent)}
+
+/* 顶部应用栏：滚动后换成容器色，不用渐隐；返回是箭头，溢出菜单是竖三点 */
+html[data-platform=android] .page-title{letter-spacing:0}
+html[data-platform=android] .pushed .page-title{font-size:var(--fs-large-title);line-height:var(--lh-large-title)}
+html[data-platform=android] .nav-bar{transition:background-color var(--dur-base)}
+html[data-platform=android] .nav-bar.scrolled{background:var(--bg-sunken)}
+html[data-platform=android] .nav-bar::after{content:none}
+html[data-platform=android] :is(.back-btn,.ask-close) .icon{transform:scaleX(-1)}
+html[data-platform=android] .page-actions .icon:has(>use[href="#i-dots"]){transform:rotate(90deg)}
+
+/* 导航栏：贴底、整宽，选中项是图标后面的胶囊；搜索在顶部应用栏 */
+html[data-platform=android] :is(.ask-btn,.pushed .bar-ask){display:none}
+html[data-platform=android] .dock{left:0;right:0;bottom:0;gap:0;height:calc(var(--tabbar-h) + var(--safe-bottom))}
+html[data-platform=android] .dock::before{content:none}
+html[data-platform=android] .tabbar{padding:0 max(var(--sp-2),var(--safe-right)) var(--safe-bottom) max(var(--sp-2),var(--safe-left));border-radius:0;background:var(--bg-sunken);box-shadow:none}
+html[data-platform=android] .tab{gap:4px;padding:0;border-radius:0;font-size:.75rem;line-height:1rem;color:var(--ink2)}
+html[data-platform=android] .tab.on{background:none;color:var(--ink);font-weight:600}
+html[data-platform=android] .tab-icon{width:56px;height:32px;border-radius:var(--r-pill);transition:background-color var(--dur-base) var(--ease-standard)}
+html[data-platform=android] .tab.on .tab-icon{background:var(--pill)}
+html[data-platform=android] .tab-icon .badge-dot{top:4px;right:14px;box-shadow:0 0 0 2px var(--bg-sunken)}
+html[data-platform=android][data-kb]{--tabbar-h:0px}
+html[data-platform=android][data-kb] .dock{display:none}
+html[data-platform=android][data-big-text] .tab{font-size:min(.75rem,15px)}
+
+/* 宽屏：导航抽屉（胶囊选中项、触控高度）；较窄且够高时是导航栏轨，图标下带文字。快捷键提示不显示，搜索只留侧栏里那一个 */
+html[data-platform=android] :is(.nav-sidebar .bar-ask,.sidebar kbd){display:none}
+html[data-platform=android] .sidebar{--side-bg:var(--surface)}
+html[data-platform=android] .sidebar:not(.compact) :is(.side-item,.side-ask){min-height:52px;padding:0 var(--sp-4);border-radius:var(--r-pill)}
+html[data-platform=android] .side-item.on{background:var(--pill)}
+@media (min-height:721px){
+html[data-platform=android]:has(.sidebar.compact) .shell.nav-sidebar{--sw:88px}
+html[data-platform=android] .sidebar.compact :is(.side-item,.side-ask){flex-direction:column;gap:4px;width:80px;min-height:60px;border-radius:var(--r-field)}
+html[data-platform=android] .sidebar.compact :is(.side-item,.side-ask) .side-label{position:static;flex:none;width:auto;max-width:100%;height:auto;margin:0;clip-path:none;font-size:.75rem;line-height:1rem}
+html[data-platform=android] .sidebar.compact :is(.side-item,.side-ask) .icon{box-sizing:content-box;width:24px;height:24px;padding:4px 16px;border-radius:var(--r-pill)}
+html[data-platform=android] .sidebar.compact .side-item.on{background:none}
+html[data-platform=android] .sidebar.compact .side-item.on .icon{background:var(--pill)}
+html[data-platform=android] .sidebar.compact .side-item .badge-dot{top:6px;right:24px}
+}
+
+/* 设置列表：每行一块，2dp 间隙，外角大内角小；没有分隔线和右箭头 */
+html[data-platform=android] .list:not(.rtiles .list){display:flex;flex-direction:column;gap:2px;background:none}
+html[data-platform=android] .list:not(.account-card,.rtiles .list)>*{background:var(--surface);border-radius:4px}
+html[data-platform=android] .list>.row+.row::before,html[data-platform=android] .list>*+*::before{content:none}
+html[data-platform=android] .row:not(.rtiles .row){min-height:56px}
+html[data-platform=android] .row-chev{display:none}
+
+/* 分段按钮组：各段分开，选中段变成全圆角 */
+html[data-platform=android] .seg{gap:2px;padding:0;background:none;border-radius:0}
+html[data-platform=android] .seg-thumb{display:none}
+html[data-platform=android] .seg-opt{position:relative;min-height:40px;padding:0 var(--sp-4);border-radius:var(--sp-2);background:var(--bg-sunken);transition:border-radius var(--dur-base) var(--ease-emphasized),background-color var(--dur-fast)}
+@media (max-width:379px){html[data-platform=android] .page-actions .seg-opt{padding:0 var(--sp-3)}}
+html[data-platform=android] .seg-opt::after{content:"";position:absolute;inset:-4px 0}
+html[data-platform=android] .seg-thumb+.seg-opt{border-radius:20px var(--sp-2) var(--sp-2) 20px}
+html[data-platform=android] .seg-opt:last-child{border-radius:var(--sp-2) 20px 20px var(--sp-2)}
+html[data-platform=android] .seg .seg-opt[aria-checked=true]{border-radius:20px;background:var(--accent-fill);color:var(--on-accent)}
+html[data-platform=android] .list .seg-opt:not([aria-checked=true]){background:color-mix(in srgb,var(--surface),var(--ink) 7%)}
+
+/* 按钮按下时圆角收紧（shape morph） */
+html[data-platform=android] .btn{transition:border-radius var(--dur-base) var(--ease-emphasized),background-color var(--dur-fast)}
+html[data-platform=android] .btn:active:not(:disabled){border-radius:var(--r-md)}
+html[data-platform=android] .chip{border-radius:var(--sp-2)}
+
+/* 开关：关 = 描边 + 小滑块，开 = 实心 + 大滑块 */
+html[data-platform=android] .switch{width:52px;height:32px;background:var(--bg-sunken);box-shadow:inset 0 0 0 2px var(--control)}
+html[data-platform=android] .switch[aria-checked=true]{background:var(--accent-fill);box-shadow:none}
+html[data-platform=android] .switch .switch-thumb{top:8px;left:8px;width:16px;height:16px;transition:transform var(--dur-base) var(--ease-emphasized),width var(--dur-base),height var(--dur-base),top var(--dur-base),left var(--dur-base)}
+:root[data-platform=android] .switch:not([aria-checked=true]) .switch-thumb{background:var(--control)}
+html[data-platform=android] .switch[aria-checked=true] .switch-thumb{top:4px;left:4px;width:24px;height:24px;background:var(--on-accent);transform:translateX(20px)}
+html[data-platform=android] .switch::after{content:"";position:absolute;inset:-8px 0}
+
+/* 描边输入框：标签嵌在上边框里 */
+html[data-platform=android]{--field-bg:var(--bg)}
+html[data-platform=android] .panel{--field-bg:var(--surface-raised)}
+html[data-platform=android] :is(.card,.list){--field-bg:var(--surface)}
+html[data-platform=android] .field-input{border-radius:var(--sp-1);background-color:transparent}
+html[data-platform=android] .field-label~.field-input{min-height:56px}
+html[data-platform=android] .page.rooms #rooms-date{border-radius:var(--sp-2)}
+html[data-platform=android] .field:has(>.field-label){position:relative;padding-top:6px}
+html[data-platform=android] .field>.field-label{position:absolute;z-index:1;top:-2px;left:12px;max-width:calc(100% - 24px);padding:0 4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:var(--field-bg);color:var(--ink2);font-size:.75rem;line-height:1rem;font-weight:400}
+html[data-platform=android] .field:focus-within>.field-label{color:var(--ink)}
+html[data-platform=android] .field-error>.field-label{color:var(--bad)}
+html[data-platform=android] .login-pw .ibtn{top:calc(6px + var(--lf-h) / 2 - var(--hit) / 2)}
+html[data-platform=android] .search-input{min-height:56px}
+
+/* 菜单、对话框、底部动作条 */
+html[data-platform=android] .layer-menu .panel{min-width:180px;max-width:min(300px,calc(100% - 16px));padding:var(--sp-1);border-radius:var(--r-field);background:var(--surface-raised);box-shadow:var(--sh-md),0 0 0 1px var(--glass-border)}
+html[data-platform=android] .layer-menu .menu-item{min-height:48px;gap:var(--sp-3);border-radius:var(--r-md);font-size:var(--fs-body)}
+html[data-platform=android] .layer-dialog .panel{width:min(400px,calc(100% - 48px));padding:var(--sp-6);border-radius:28px}
+html[data-platform=android] .dialog-title{margin-bottom:var(--sp-4);font-size:1.5rem;line-height:2rem;font-weight:400}
+html[data-platform=android] .dialog-actions{flex-flow:row wrap;justify-content:flex-end;gap:var(--sp-1);margin-right:calc(-1 * var(--sp-2))}
+html[data-platform=android] .dialog-actions .btn{padding:0 var(--sp-3);background:none;color:var(--ink)}
+html[data-platform=android] .dialog-actions .btn-danger{color:var(--bad)}
+html[data-platform=android] .panel-sheet{border-radius:28px 28px 0 0}
+html[data-platform=android] .sheet-grip{height:28px}
+html[data-platform=android] .sheet-grip span{width:32px;background:var(--control)}
+
+/* 消息条：4dp 圆角、整宽 */
+html[data-platform=android] .toast{width:100%;min-height:48px;border-radius:4px;padding:var(--sp-1) var(--sp-2) var(--sp-1) var(--sp-4)}
+html[data-platform=android] .toast-action{min-height:40px;background:none;font-weight:600}
+
+/* 搜索视图：输入框在顶部，返回箭头在前 */
+html[data-platform=android] .layer-ask .ask{flex-direction:column}
+html[data-platform=android] .layer-ask .ask-bar{padding:var(--sp-2) var(--sp-4) var(--sp-2) var(--sp-2)}
+html[data-platform=android] .layer-ask .ask-close{order:-1;width:48px;height:48px;background:none}
+html[data-platform=android] .layer-ask .ask-field{min-height:56px;border-radius:var(--r-pill);background:var(--bg-sunken);box-shadow:none}
+html[data-platform=android] .layer-ask :is(.ask-lens,.ask-hello){display:none}

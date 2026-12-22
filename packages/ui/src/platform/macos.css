@@ -1,0 +1,6 @@
+/* macOS：侧栏透明，露出宿主铺在下面的系统材质（macOS 26 起是 Liquid Glass 面板，四周留 8px）。只在宿主声明 native-sidebar 时载入 */
+html[data-platform=macos]{background:none;--l-sidebar-compact:92px}
+:root[data-platform=macos] .sidebar{--side-bg:transparent}
+html[data-platform=macos] body{background:none}
+html[data-platform=macos] .sidebar{padding-inline:var(--sp-4);padding-bottom:var(--sp-4)}
+html[data-platform=macos] .sidebar.compact{padding-inline:var(--sp-2)}

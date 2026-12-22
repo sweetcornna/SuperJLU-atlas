@@ -1,0 +1,60 @@
+/* iOS：导航、列表、开关、菜单、对话框按 Apple HIG（iOS 26）。只在 iOS 宿主启动时载入（platform/ios.ts）。
+   配色与内容排版不在这里改：那是五端共用的品牌层。 */
+/* 字阶 = Dynamic Type 默认档（Large Title 34/41、Body 17/22、Callout 16/21、Subheadline 15/20、Footnote 13/18、Caption 12/16） */
+html[data-platform=ios]{--fw-large-title:700;--fs-large-title:min(2.125rem,8.7vw);--lh-large-title:2.5625rem;
+  --fs-title3:1.0625rem;--lh-title3:1.375rem;--fs-body:1.0625rem;--lh-body:1.375rem;--fs-callout:1rem;--lh-callout:1.3125rem;--fs-subhead:.9375rem;--lh-subhead:1.25rem;
+  --glass-bg:color-mix(in srgb,var(--surface-raised) 74%,transparent);--glass-ring:0 0 0 .5px var(--glass-border)}
+html[data-platform=ios][data-big-text]{--fs-large-title:min(2.125rem,12vw)}
+@media (prefers-reduced-transparency:reduce){html[data-platform=ios]{--glass-bg:var(--surface-raised)}}
+
+/* 导航栏：根页是大标题，与工具栏按钮同一行；子页标题居中。工具栏按钮是玻璃圆钮 */
+html[data-platform=ios] .page-actions{gap:var(--sp-2)}
+/* 滤镜值写死：iOS 17 的 -webkit-backdrop-filter 不认 CSS 变量 */
+html[data-platform=ios] :is(.page-actions .ibtn,.back-btn){background:var(--glass-bg);-webkit-backdrop-filter:blur(22px) saturate(1.8);backdrop-filter:blur(22px) saturate(1.8);box-shadow:var(--glass-ring),var(--sh-md)}
+html[data-platform=ios] .back-btn{left:calc(var(--safe-left) + var(--sp-4))}
+html[data-platform=ios] .nav-bar{padding-right:var(--pad)}
+html[data-platform=ios] .pushed .nav-bar{display:grid;grid-template-columns:minmax(var(--hit),1fr) minmax(0,auto) minmax(var(--hit),1fr);padding-left:var(--sp-4);padding-right:var(--sp-4)}
+html[data-platform=ios] .pushed .page-head{grid-column:2;text-align:center}
+html[data-platform=ios] .pushed .page-title{font-weight:600;font-size:var(--fs-body);line-height:var(--lh-body)}
+html[data-platform=ios] .pushed .page-actions{grid-column:3;justify-self:end}
+
+/* 标签栏：浮在内容上的玻璃胶囊，搜索是右侧单独的圆（系统的 search 标签就是这个位置）；内容从它下面透过来 */
+html[data-platform=ios] :is(.tabbar,.ask-btn){background:var(--glass-bg);-webkit-backdrop-filter:blur(22px) saturate(1.8);backdrop-filter:blur(22px) saturate(1.8);box-shadow:var(--glass-ring),var(--sh-md)}
+html[data-platform=ios] .dock::before{background:linear-gradient(transparent,color-mix(in srgb,var(--bg) 72%,transparent))}
+html[data-platform=ios] :is(.tab,.ask-btn){color:var(--ink)}
+html[data-platform=ios] .tab.on{background:var(--press);font-weight:600}
+html[data-platform=ios] .tab-icon .badge-dot{box-shadow:none}
+
+/* 系统标签栏（iOS 26+ 原生 Liquid Glass）由宿主画，这里只留底部的渐隐 */
+html[data-platform=ios] .nav-tabs:not(:has(.dock)) .main::after{content:"";position:absolute;z-index:var(--z-sticky);left:0;right:0;bottom:0;height:calc(var(--tabbar-h) + var(--safe-bottom));background:linear-gradient(transparent,color-mix(in srgb,var(--bg) 78%,transparent));pointer-events:none}
+
+/* 分组列表：分隔线从文字左缘开始，一直画到右边距 */
+html[data-platform=ios] .list{border-radius:var(--r-xl)}
+html[data-platform=ios] .account-card{border-radius:0}
+html[data-platform=ios] .row:has(>.row-icon)::before{left:calc(var(--sp-4) + 24px + var(--sp-3))}
+
+/* 开关：宽滑块 */
+html[data-platform=ios] .switch{width:64px;height:28px}
+html[data-platform=ios] .switch-thumb{top:2px;left:2px;width:39px;height:24px;border-radius:var(--r-pill)}
+html[data-platform=ios] .switch[aria-checked=true] .switch-thumb{transform:translateX(21px)}
+html[data-platform=ios] .switch::after{content:"";position:absolute;inset:-8px 0}
+
+/* 下拉菜单：贴着按钮展开的玻璃面板 */
+html[data-platform=ios] .layer-menu .panel{min-width:250px;padding:var(--sp-2);border-radius:26px;background:color-mix(in srgb,var(--surface-raised) 92%,transparent);-webkit-backdrop-filter:blur(22px) saturate(1.8);backdrop-filter:blur(22px) saturate(1.8);box-shadow:var(--glass-ring),var(--sh-lg)}
+html[data-platform=ios] .layer-menu .menu-item{min-height:44px;gap:var(--sp-3);border-radius:18px;font-size:var(--fs-body)}
+
+/* 提醒框：窄、按钮并排；破坏性操作是红字 */
+html[data-platform=ios] .layer-dialog .panel{width:min(304px,calc(100% - 48px));padding:var(--sp-5);border-radius:var(--r-sheet)}
+html[data-platform=ios] .dialog-title,html[data-platform=ios] .dialog-msg{padding:0 var(--sp-1)}
+html[data-platform=ios] .dialog-msg{margin-bottom:var(--sp-5)}
+html[data-platform=ios] .dialog-actions{flex-flow:row wrap}
+html[data-platform=ios] .dialog-actions .btn{flex:1 1 auto;min-height:48px;font-size:var(--fs-body)}
+html[data-platform=ios] .dialog-actions .btn-danger{background:var(--bg-sunken)}
+
+/* 工作表：关闭在左、标题居中、主要操作在右 */
+html[data-platform=ios] .sheet-grip span{height:5px}
+html[data-platform=ios] .sheet-head{display:grid;grid-template-columns:minmax(var(--hit),1fr) minmax(0,auto) minmax(max-content,1fr);padding-left:var(--sp-4)}
+html[data-platform=ios] .sheet-head h2{grid-column:2;grid-row:1;text-align:center}
+html[data-platform=ios] .sheet-tools{display:contents}
+html[data-platform=ios] .sheet-close{grid-column:1;grid-row:1;background:var(--bg-sunken)}
+html[data-platform=ios] .sheet-action{grid-column:3;grid-row:1;justify-self:end;font-size:var(--fs-body);font-weight:600}

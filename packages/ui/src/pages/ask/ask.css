@@ -1,0 +1,53 @@
+/* 搜索浮层 */
+.layer-ask{display:grid;justify-items:center;align-items:start}
+.layer-ask .panel{overflow:hidden}
+:root[data-theme=dark][data-form=desktop] .panel-ask{--surface:color-mix(in srgb,var(--surface-raised),var(--ink) 6%)}
+.layer-ask .panel>div{display:flex;min-height:0;flex:1}
+html[data-form=desktop] .layer-ask .panel{position:relative;margin-top:min(14vh,128px);width:min(640px,calc(100% - 48px));max-height:min(600px,72vh);border-radius:var(--r-xl);box-shadow:var(--sh-lg),0 0 0 1px var(--glass-border)}
+/* 手机：全屏；列表在上，输入框在底部，键盘弹出时贴着键盘 */
+html[data-form=mobile] .layer-ask .panel{inset:0 0 var(--kb,0px);max-height:none;padding:var(--safe-top) var(--safe-right) 0 var(--safe-left);background:var(--bg);transition:bottom var(--dur-base) var(--ease-decelerate)}
+html[data-form=mobile] .layer-ask .panel{overflow:visible}
+html[data-form=mobile] .layer-ask .panel::after{content:"";position:absolute;left:0;right:0;top:100%;height:var(--kb,0px);background:inherit}
+html[data-form=mobile] .ask{flex-direction:column-reverse}
+.ask{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0}
+.ask-bar{display:flex;align-items:center;gap:var(--sp-2);flex:none;padding:var(--sp-2) var(--sp-4)}
+html[data-form=mobile] .ask-bar{padding-bottom:max(var(--sp-3),var(--safe-bottom))}
+html[data-kb] .ask-bar{padding-bottom:var(--sp-2)}
+html[data-form=mobile] .ask-bar .ibtn-md{width:52px;height:52px}
+.ask-field{flex:1;min-width:0;display:flex;align-items:center;gap:var(--sp-2-5);min-height:52px;padding:0 var(--sp-2) 0 var(--sp-4)}
+html[data-form=mobile] .ask-field{border-radius:26px;background:var(--surface-raised);box-shadow:var(--sh-md),0 0 0 1px var(--glass-border)}
+html[data-form=desktop] .ask-bar{border-bottom:var(--hl) solid var(--line);padding:var(--sp-1) var(--sp-2)}
+.ask-lens{color:var(--ink3)}
+.ask-input{flex:1;min-width:0;min-height:48px;border:0;padding:0;background:none;outline:none;font-size:max(16px,1.0625rem);color:var(--ink)}
+.ask-input::placeholder{color:var(--ink3);opacity:1}
+.ask-out{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:var(--sp-2) var(--sp-2) var(--sp-3)}
+html[data-form=mobile] .ask-out{padding:var(--sp-4) var(--sp-3)}
+.ask-hello{font:600 1.75rem/2.125rem var(--font-sans);letter-spacing:-.025em}
+/* 手机、还没输入：问候在中间，例子和常用去处紧挨着底部的输入框，拇指够得到 */
+html[data-form=mobile] .ask-out{display:flex;flex-direction:column}
+html[data-form=mobile] .ask-hello{margin:auto 0;padding:var(--sp-6) var(--sp-3);text-align:center;text-wrap:balance}
+html[data-form=desktop] .ask-hello{display:none}
+.ask-tips{display:flex;flex-wrap:wrap;gap:var(--sp-2);padding:var(--sp-1) var(--sp-3) var(--sp-2)}
+.ask-tip{min-height:36px;padding:0 var(--sp-3-5);border-radius:var(--r-pill);box-shadow:inset 0 0 0 1px var(--line);font-size:var(--fs-callout);color:var(--ink2)}
+html[data-form=mobile] .ask-tip{min-height:var(--hit)}
+.ask-tip:hover{background:var(--hover);color:var(--ink)}
+.ask-group{padding:var(--sp-4) var(--sp-3) var(--sp-1);color:var(--ink3);font-weight:500}
+.ask-row{display:flex;align-items:center;gap:var(--sp-3);min-height:52px;padding:var(--sp-2) var(--sp-3);border-radius:var(--r-field);cursor:pointer}
+html[data-form=desktop] .ask-row{min-height:46px}
+html[data-form=desktop] .ask-row[aria-selected=true]{background:var(--hover)}
+.ask-row:active{background:var(--press)}
+.ask-ico{display:grid;place-items:center;width:24px;flex:none;color:var(--ink2)}
+.ask-ico .icon{width:20px;height:20px}
+.ask-text{display:flex;flex-direction:column;flex:1;min-width:0}
+.ask-title,.ask-sub{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ask-sub{color:var(--ink3)}
+.ask-val{flex:none;max-width:40%;color:var(--ink2);font-size:var(--fs-callout);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+html[data-big-text] :is(.ask-title,.ask-sub,.ask-val){white-space:normal;overflow-wrap:anywhere}
+.ask-answer{display:flex;flex-direction:column;gap:2px;margin:var(--sp-1) var(--sp-1) var(--sp-2);padding:var(--sp-5);border-radius:var(--r-xl);background:var(--surface);cursor:pointer}
+.ask-kicker{font-weight:500;color:var(--ink2)}
+.moment .ask-kicker{color:inherit}
+.ask-main{font:600 1.5rem/1.3 var(--font-sans);letter-spacing:-.022em;overflow-wrap:anywhere}
+.ask-answer.big .ask-main{font-size:3rem;font-weight:500;line-height:1.15;letter-spacing:-.045em;font-variant-numeric:tabular-nums}
+html[data-form=desktop] .ask-answer[aria-selected=true]:not(.moment){background:var(--bg-sunken)}
+html[data-form=desktop] .ask-answer.moment[aria-selected=true]{box-shadow:inset 0 0 0 1.5px color-mix(in srgb,currentColor 24%,transparent)}
+.ask-none{padding:var(--sp-6) var(--sp-3);color:var(--ink2);text-wrap:pretty}

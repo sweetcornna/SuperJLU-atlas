@@ -3,12 +3,12 @@
 // 成绩单导入与数据源切换。列表 200 门以上分批渲染 + content-visibility，切 tab 不重渲染（见 GradesPage）。
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { state, ctx, navMode } from '../../app/context.ts';
-import { goTab } from '../../app/nav.ts';
+import { goTab, intent } from '../../app/nav.ts';
 import { toast, errorText } from '../../app/toast.ts';
 import type { PageProps } from '../../app/tabs.tsx';
 import type { GpaRuleId, Grade, GradeTotals, Scheme } from '../../types.ts';
-import { PageHeader, IconButton, Button, ScopeButton, Card, EmptyState, Skeleton, Banner, Icon, SearchField, Spinner, ListGroup, ListRow, confirmDialog, openMenu, openSheet } from '../../components/index.ts';
-import { REASON, excludedGroups, filterGrades, fmtCredit, fmtGpa, fmtPoint, fmtScore, groupByTerm, isFail, isRequired, previewTotals, retakeLabel, ruleState, selectedBy, sortTerms, termLabel, type ExcludeReason, type Preview } from './logic.ts';
+import { PageHeader, IconButton, Button, ScopeButton, EmptyState, Skeleton, Banner, Icon, SearchField, Spinner, ListGroup, ListRow, confirmDialog, openMenu, openSheet } from '../../components/index.ts';
+import { REASON, excludedGroups, filterGrades, fmtCredit, fmtGpa, fmtPoint, fmtScore, groupByTerm, isFail, isRequired, previewTotals, retakeLabel, ruleState, selectedBy, sortTerms, termLabel, termLine, termTick, type ExcludeReason, type Preview } from './logic.ts';
 import { openExcluded, openImport, openRules, openSaveScheme, setSource } from './sheets.tsx';
 import { SyncBanner } from '../_shared/SyncBanner.tsx';
 import { editing, ownerOf, query, termOf, termSel, RULE_SHORT } from './store.ts';
@@ -101,7 +101,26 @@ function Stat({ label, value, sub, big }: { label: string; value: string; sub?: 
   return <div class={'gr-stat' + (big ? ' big' : '')}><dt>{label}</dt><dd class="num">{value}{sub && <span class="gr-stat-sub">{sub}</span>}</dd></div>;
 }
 
-function Summary({ t, preview, scheme, rule, terms, term, gradeCount }: { t: GradeTotals | null; preview: Preview | null; scheme: Scheme; rule: GpaRuleId; terms: string[]; term: string; gradeCount: number }) {
+/**
+ * 各学期绩点：从 0 起的细柱（刻度上限 4，超过时取最高值），数值直接标在柱顶。它同时是学期筛选——点一根只看那个学期，再点一次回到全部。
+ * 只有一个系列，不需要图例；完整数值在下面列表的学期标题里也有。
+ */
+function TermChart({ terms, term, gpa }: { terms: string[]; term: string; gpa(t: string): number | null }) {
+  const xs = [...terms].reverse().map(t => ({ t, v: gpa(t) })), { y, path } = termLine(xs.map(x => x.v));
+  return (
+    <div class="gr-chart" role="group" aria-label="各学期绩点，点选只看一个学期" style={{ '--n': xs.length }}>
+      <svg class="gr-line" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d={path} vector-effect="non-scaling-stroke" /></svg>
+      {xs.map(({ t, v }, i) => (
+        <button type="button" key={t} class="gr-bar" aria-pressed={t === term ? 'true' : 'false'} title={termLabel(t)} aria-label={termLabel(t) + (v === null ? '，没有绩点' : '，绩点 ' + fmtGpa(v))} onClick={() => { termSel.value = t === term ? 'all' : t; }}>
+          <span class="gr-bar-t"><span class="gr-dot" style={{ top: (y[i] ?? 50) + '%' }}>{v !== null && <i />}<span class="gr-bar-v num">{v === null ? '—' : v.toFixed(2)}</span></span></span>
+          <span class="gr-bar-x num">{termTick(t)}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function Summary({ t, preview, scheme, rule, terms, term, termGpa, gradeCount }: { t: GradeTotals | null; preview: Preview | null; scheme: Scheme; rule: GpaRuleId; terms: string[]; term: string; termGpa(t: string): number | null; gradeCount: number }) {
   const st = state.value, infos = app().grades.rules();
   const info = infos.find(r => r.id === rule)!;
   const rs = ruleState(info, st.grades, app().grades.pointOf);
@@ -122,6 +141,7 @@ function Summary({ t, preview, scheme, rule, terms, term, gradeCount }: { t: Gra
       {exCount > 0 && (
         <button type="button" class="gr-link t-footnote" onClick={() => openExcluded(x!, st.grades)}>未计入 {exCount} 门：{groups.filter(g => g.reason !== 'unparseable').map(g => ({ 'not-selected': '方案未选', 'pass-fail': '通过制', 'zero-credit': '0 学分', unparseable: '' } as Record<ExcludeReason, string>)[g.reason] + ' ' + g.keys.length).join('、')}<Icon name="chevron-right" size="sm" /></button>
       )}
+      {terms.length > 1 && <TermChart terms={terms} term={term} gpa={termGpa} />}
       <div class="gr-scope-row">
         <ScopeButton class="gr-scope" label={'计算范围：' + scope} onClick={() => openScope(terms)} disabled={!!preview}>{scope}</ScopeButton>
         <button type="button" class="gr-rule-foot t-footnote" aria-haspopup="dialog" onClick={() => openRules()}>
@@ -195,11 +215,11 @@ function GradeList({ groups, termGpa, rule, reasons, selected, total }: ListProp
         const id = 'gt-' + gr.term, gpa = termGpa(gr.term); // 学期绩点只给已渲染的学期算
         return (
           <section class="gr-term" key={gr.term} aria-labelledby={id}>
-            <h2 class="gr-term-h t-footnote" id={id}>
+            <h2 class="gr-term-h" id={id}>
               <span>{termLabel(gr.term)}</span>
-              <span class="ink3 num">{gr.items.length} 门{gpa !== null ? ' · 绩点 ' + fmtGpa(gpa) : ''}</span>
+              <span class="t-footnote ink3 num">{gr.items.length} 门{gpa !== null ? ' · 绩点 ' + fmtGpa(gpa) : ''}</span>
             </h2>
-            <ul class="gr-rows card">{items.map(g => <Row key={g.key} g={g} rule={rule} reason={reasons.get(g.key)} selected={selected} />)}</ul>
+            <ul class="gr-rows">{items.map(g => <Row key={g.key} g={g} rule={rule} reason={reasons.get(g.key)} selected={selected} />)}</ul>
           </section>
         );
       })}
@@ -239,8 +259,8 @@ function EditBar({ visible }: { visible: Grade[] }) {
 function Loading() {
   return (
     <div aria-busy="true" aria-label="正在加载成绩">
-      <div class="gr-sum"><Skeleton w={160} h={56} r={12} /><div class="gr-stats">{[0, 1, 2].map(i => <Skeleton key={i} h={36} />)}</div></div>
-      <ul class="gr-rows card">{[0, 1, 2, 3, 4].map(i => <li class="gr-row" key={i}><div class="gr-row-in"><span class="gr-main"><Skeleton w="50%" h={16} /><Skeleton w="30%" h={12} /></span><Skeleton w={36} h={20} /></div></li>)}</ul>
+      <div class="gr-sum"><Skeleton w={180} h={64} r={16} /><div class="gr-stats">{[0, 1, 2].map(i => <Skeleton key={i} h={36} />)}</div></div>
+      <ul class="gr-rows">{[0, 1, 2, 3, 4].map(i => <li class="gr-row" key={i}><div class="gr-row-in"><span class="gr-main"><Skeleton w="50%" h={16} /><Skeleton w="30%" h={12} /></span><Skeleton w={36} h={20} /></div></li>)}</ul>
     </div>
   );
 }
@@ -285,6 +305,14 @@ function Body() {
   }, [grades, ed, scheme, rule, st.prefs.cohort]);
   const list = useMemo(() => <GradeList groups={groups} termGpa={termGpa} rule={rule} reasons={reasons} selected={ed?.selected ?? null} total={visible.length} />, [groups, termGpa, rule, reasons, ed, visible.length]);
 
+  // 深链：superjlu://grades/find?q=课程名（搜索结果点进来）
+  const pending = intent.value;
+  useEffect(() => {
+    if (!pending || pending.tab !== 'grades') return;
+    intent.value = null;
+    if (pending.path[0] === 'find') { query.value = pending.query.q ?? ''; termSel.value = 'all'; }
+  }, [pending]);
+
   const sync = st.sync.grades, running = sync.status === 'running';
   const err = sync.status === 'error' ? sync.error : undefined;
   const imported = st.gradeSource === 'import';
@@ -305,7 +333,6 @@ function Body() {
       {!imported && <SyncBanner errors={[err]} what="成绩" hasData={grades.length > 0} retry={() => void doSync()} />}
       {running && grades.length > 0 && !imported && <p class="gr-syncing t-footnote ink2" role="status"><Spinner size={14} />正在同步成绩…</p>}
       {!grades.length && running ? <Loading /> : !grades.length ? (
-        <Card>
           <EmptyState icon="grades" title={st.account ? '还没有成绩' : '登录后查看成绩'}
             actions={<>
               {st.account ? <Button variant="primary" icon="sync" onClick={() => void doSync()}>同步成绩</Button> : <Button variant="primary" icon="user" onClick={() => goTab('more')}>去登录</Button>}
@@ -313,10 +340,9 @@ function Body() {
             </>}>
             {st.account ? '从教务同步后，这里会显示各学期成绩与绩点；也可以导入教务导出的成绩单（.xlsx / .xls / .csv）。' : '登录后会从教务同步成绩；不登录也可以导入成绩单（.xlsx / .xls / .csv）在本机计算绩点。'}
           </EmptyState>
-        </Card>
       ) : (
         <div class="gr-cols">
-          <Summary t={totals} preview={preview} scheme={scheme} rule={rule} terms={terms} term={term} gradeCount={visible.length === grades.length ? grades.length : 0} />
+          <Summary t={totals} preview={preview} scheme={scheme} rule={rule} terms={terms} term={term} termGpa={termGpa} gradeCount={visible.length === grades.length ? grades.length : 0} />
           <div class="gr-main-col">
           <div class="gr-tools">
             <SearchField value={q} onInput={v => { query.value = v; }} placeholder="搜索课程、课程号、性质" label="搜索成绩" />

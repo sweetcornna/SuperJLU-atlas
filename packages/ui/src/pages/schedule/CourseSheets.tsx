@@ -5,7 +5,7 @@ import { ctx, state, haptic, scopeOf } from '../../app/context.ts';
 import { toast, errorText } from '../../app/toast.ts';
 import { openSheet, confirmDialog, Button, Icon, TextField, Segmented, ListGroup, ListRow } from '../../components/index.ts';
 import { weekdayLabel, weekdayOf, WEEKDAY_CN, monthDay, hm } from '../../app/time.ts';
-import { courseKey, periodsText, timeRange, weeksText } from './logic.ts';
+import { courseKey, courseVars, periodsText, timeRange, weeksText } from './logic.ts';
 import { adoptCss } from '../login/css.ts';
 import sharedCss from '../login/shared.css' with { type: 'text' };
 import sheetsCss from './sheets.css' with { type: 'text' };
@@ -41,10 +41,12 @@ function Detail({ s, week, close }: { s: Session; week: number; close: () => voi
   const tag = slot?.source === 'user' ? '你添加的课' : s.adjusted?.kind === 'moved' ? '调课' : s.adjusted?.kind === 'added' ? '补课' : cancelled ? '本周停课' : !slot && !s.adjusted ? '教务课表' : '';
   const hideWeek = !!slot && !cancelled && slot.weeks.includes(week) && slot.weeks.length > 1;
   return (
-    <div class="course-detail" style={{ '--c-bar': `var(--${key}-bar)` }}>
-      <p class="cd-when"><span class="cd-dot" aria-hidden="true" /><span>{weekdayLabel(weekdayOf(s.date))} · {monthDay(s.date)}</span>
-        {tag && <span class={'cd-tag' + (cancelled ? ' bad' : s.adjusted ? ' warn' : '')}>{tag}</span>}</p>
-      <p class="cd-time num">{time}<span class="ink2"> · {periodsText(s.periods)}</span></p>
+    <div class="course-detail">
+      <div class={'cd-hero moment' + (cancelled ? ' off' : '')} style={courseVars(key)}>
+      <p class="cd-when"><span>{weekdayLabel(weekdayOf(s.date))} · {monthDay(s.date)}</span>
+        {tag && <span class="cd-tag">{tag}</span>}</p>
+      <p class="cd-time num">{time}<span> · {periodsText(s.periods)}</span></p>
+      </div>
       <ListGroup>
         {s.place && <ListRow icon="pin" title={s.place} />}
         {s.teacher && <ListRow icon="user" title={s.teacher} />}
@@ -56,8 +58,8 @@ function Detail({ s, week, close }: { s: Session; week: number; close: () => voi
       {slot && !cancelled && (
         <ListGroup>
           {hideWeek && <ListRow icon="eye-off" title="本周不上" subtitle={`只隐藏第 ${week} 周，其他周照常`} onClick={async () => { if (await run({ op: 'hide', id: slot.id, weeks: [week] }, `第 ${week} 周的「${slot.name}」已标记为不上`)) close(); }} />}
-          <ListRow icon="trash" danger title={slot.source === 'user' ? '删除' : '删除这门课'} onClick={async () => {
-            const ok = await confirmDialog({ title: slot.source === 'user' ? `删除你添加的「${slot.name}」？` : `在课表里隐藏「${slot.name}」的所有周？`, message: slot.source === 'user' ? '可以马上撤销。' : '刷新课表也不会再出现；可以马上撤销，或在设置的「我的课表修改」里恢复。', confirm: '删除', danger: true });
+          <ListRow icon="trash" danger title={slot.source === 'user' ? '删除' : '隐藏这门课'} onClick={async () => {
+            const ok = await confirmDialog({ title: slot.source === 'user' ? `删除你添加的「${slot.name}」？` : `在课表里隐藏「${slot.name}」的所有周？`, message: slot.source === 'user' ? '可以马上撤销。' : '刷新课表也不会再出现；可以马上撤销，或在设置的「我的课表修改」里恢复。', confirm: slot.source === 'user' ? '删除' : '隐藏', danger: true });
             if (ok && await run({ op: 'hide', id: slot.id }, '已删除')) close();
           }} />
         </ListGroup>

@@ -217,9 +217,9 @@ function Body() {
         <div class="ac-cols">
           {c && (
             <section class="ac-sum" aria-label="学业完成情况">
-              <p class="ac-label t-footnote">已修学分</p>
+              <p class="ac-label">已修学分</p>
               <p class="ac-big"><span class="ac-num num">{credit(c.totalEarned)}</span> <span class="ac-of num">/ {credit(c.totalRequired)} 学分</span></p>
-              <Progress value={pct} label="毕业学分完成进度" />
+              <Progress value={pct} more={c.totalRequired > 0 ? Math.min(left, inProgress) / c.totalRequired : 0} label="毕业学分完成进度" />
               <p class="ac-sum-foot t-footnote num">
                 {left === 0 && c.totalRequired > 0 ? <span class="ac-ok">已满足毕业学分</span> : <span>还差 {credit(left)} 学分</span>}
                 {inProgress > 0 && <span class="ac-inprog"> · 在修 {credit(inProgress)} 学分</span>}
@@ -227,16 +227,19 @@ function Body() {
               </p>
             </section>
           )}
-          <ListGroup class="ac-ogpa" header="教务官方绩点"
-            footer={og && og.items.length ? `教务${st.demo || /示例/.test(og.source) ? '（示例）' : ''} · ${monthDay(og.fetchedAt)} ${hm(og.fetchedAt)}` : undefined}>
-            {og && og.items.length
-              ? og.items.map(it => <ListRow key={it.key} title={it.label} value={<span class="num">{it.value}</span>} />)
-              : <div class="row"><span class="row-text t-callout ink2">教务暂未提供官方绩点，可在「成绩」页查看估算绩点。</span></div>}
-          </ListGroup>
+          <section class="ac-ogpa" aria-labelledby="ac-ogpa-h">
+            <h2 id="ac-ogpa-h">教务官方绩点</h2>
+            {og && og.items.length ? (
+              <>
+                <dl class="ac-stats">{og.items.map(it => <div key={it.key}><dt>{it.label}</dt><dd class="num">{it.value}</dd></div>)}</dl>
+                <p class="list-foot t-footnote">{`教务${st.demo || /示例/.test(og.source) ? '（示例）' : ''} · ${monthDay(og.fetchedAt)} ${hm(og.fetchedAt)}`}</p>
+              </>
+            ) : <p class="t-callout ink2">教务暂未提供官方绩点，可在「成绩」页查看估算绩点。</p>}
+          </section>
           {c && (
             <section class="ac-tree" aria-labelledby="ac-tree-h">
               <div class="ac-tree-head">
-                <h2 id="ac-tree-h" class="list-head t-footnote">培养方案课组</h2>
+                <h2 id="ac-tree-h">培养方案课组</h2>
                 {counts && counts.all > 0 && (
                   <ScopeButton popup="menu" label={'按课程状态筛选：' + (filter === 'all' ? '全部' : filter)} onClick={e => void openMenu<CourseFilter>(e.currentTarget as Element,
                     FILTERS.map(f => ({ value: f, label: f === 'all' ? `全部 ${counts.all}` : `${f} ${counts[f]}`, checked: f === filter })), '按课程状态筛选').then(v => { if (v) pickFilter(v); })}>

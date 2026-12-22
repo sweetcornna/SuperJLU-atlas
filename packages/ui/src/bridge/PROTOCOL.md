@@ -13,12 +13,12 @@ JS → 原生   { id: number, op: string, args: unknown[] }
 
 - `op` = HostBridge 上的方法路径：`info`、`http.request`、`store.get|set|delete|list|getVersioned|compareAndSet`（后两个为契约 v1.3，仅声明能力 `store-cas` 的宿主实现，核心按能力调用）、`prefs.get|set`、`legacy.list|read`、
   `image.decodeGray`、`open.url`、`file.save|pick`、`clipboard.write|read|clear`、`notify.permission|schedule|show`、
-  `widget.publish`、`ui.setChrome|haptic|setBadge|ready|failed`、`back.handled`。
+  `widget.publish`、`ui.setChrome|haptic|setBadge|ready|failed`、`ui.setTabBar|menu|confirm|dragWindow`（v1.5，可选，按能力声明）、`back.handled`。
   其中 `ui.failed` 已在契约 v1.3 写入 host.ts（`HostBridge.ui.failed?`，可选；见 §5「启动失败」）。
 - `args` 是位置参数，末尾的 `undefined` 会被去掉（`prefs.get('theme')` → `args: ['theme']`）。
 - 平台不支持的 op 回 `{ ok:false, error:{ code:'unsupported' } }`，并且不要在 `AppInfo.capabilities` 里声明对应能力。
 - 未知 `error.code` 在 JS 侧归为 `internal`；无法解析的消息直接丢弃（`decodeInbound` 对任意输入不抛异常，有模糊测试）。
-- 超时（JS 侧）：`http.request` = `timeoutMs + 5 s`；`file.save`、`file.pick`、`notify.permission`、`legacy.read` 不设；其余 30 s。
+- 超时（JS 侧）：`http.request` = `timeoutMs + 5 s`；`file.save`、`file.pick`、`notify.permission`、`legacy.read`、`ui.menu`、`ui.confirm` 不设；其余 30 s。
 
 ## 2. 各平台通道
 
@@ -46,6 +46,7 @@ Android 与 WebView2 也可以走消息通道发 `{ event: HostEvent }`。
 - **在 `ui.ready` 之前产生的事件请缓冲**，ready 后按序派发（同类 `network`/`colorScheme`/`pause`/`resume` 只保留最后一个）；冷启动的 `deepLink` 与 `storageReset` 必须保留。
 - `back`（Android 返回键）：JS 处理后调用 `back.handled(true|false)`。`false` 表示 UI 已在根页面，原生自行退到后台/退出。
   JS 的处理顺序：关闭最上层浮层（sheet/对话框/菜单）→ 当前 tab 的栈出栈 → 非课表 tab 回到课表 → 未处理。
+- `backProgress`（契约 v1.6，只有声明 `predictive-back` 的宿主发）：`{ type: 'backProgress', progress: 0–1 | null, edge: 'left' | 'right' }`。返回手势途中逐帧发，`null` 表示取消；松手完成时照常发 `back`。
 - `command`：见 §6。
 - `deepLink`：`superjlu://tab/<id>`、`superjlu://schedule/week/<n>`、`superjlu://schedule/today`，其余忽略。
 - `storageReset`（契约 v1.3）：`{ type: 'storageReset', reason: 'key-missing' | 'corrupt' }`。宿主在启动时发现主密钥缺失（换机、从备份恢复）或密文损坏、已隔离旧密文并以空存储启动时发**一次**（缓冲到 `ui.ready` 之后）。
@@ -99,6 +100,23 @@ Android 与 WebView2 也可以走消息通道发 `{ event: HostEvent }`。
 |---|---|
 | `sync` | 同步全部教务数据（等同 ⌘R / Ctrl+R） |
 | `settings` | 打开「更多」（等同 ⌘, / Ctrl+,） |
-| `open-tab:<id>` | 切到某个 tab（id 见 §4） |
+| `open-tab:<id>` | 切到某个 tab（id 见 §4）；系统标签栏被点时也发这个 |
+| `search` | 打开搜索（系统标签栏旁的搜索钮） |
 
 未知命令名 UI 忽略。退出确认之类的命令目前不处理：原生直接退出即可（UI 没有需要保存的未提交状态，核心写入是即时的）。
+
+## 7. 系统控件（v1.5，可选）
+
+宿主在 `capabilities` 里声明后 UI 才调用；没声明就用页面自己画的同形部件，其他宿主不用改。
+
+| 能力 | op | 说明 |
+|---|---|---|
+| `native-tabbar` | `ui.setTabBar({items, active, hidden}) → {inset}` | 状态变化时整份下发，宿主画系统标签栏和搜索钮；`inset` 是标签栏占用的底部高度（含安全区），UI 据此给内容留白。点击回发 `open-tab:<id>` / `search` 命令，选中项以 UI 下发的 `active` 为准 |
+| `native-menu` | `ui.menu({anchor, label, items}) → 下标 \| null` | `anchor` 是按钮在视口里的矩形；没选返回 `null`。`items` 只含显示用字段（label / icon / checked / disabled / hint） |
+| | `ui.confirm({title, message, confirm, cancel, danger}) → boolean` | 系统提醒框 |
+| `native-sidebar` | `ui.dragWindow('move' \| 'zoom')` | macOS：标题栏隐藏、侧栏材质由宿主铺在透明的 WebView 下面，页面侧栏不画底色；页面顶部空白处按下 / 双击时调用 |
+| `predictive-back` | `ui.setBack(canGoBack)` | Android 13+：页面能处理返回时才登记返回回调，不能时撤掉，让系统播放回桌面的预览。状态变化时调用 |
+
+`info.tones`（v1.6，可选）：Android 12+ 的壁纸配色，5 个 `#rrggbb`——浅色容器（neutral1_50）、浅色选中（accent2_100）、深色容器（neutral1_800）、深色分组（neutral1_900）、深色选中（accent2_700）。
+
+`ui.menu` / `ui.confirm` 失败时 UI 退回页面版本。

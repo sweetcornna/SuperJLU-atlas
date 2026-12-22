@@ -170,7 +170,7 @@ test('R12-UI4（真实核心）只公布了日期的未来考试：考试页页�
 test('R12-UI4（真实核心）手机「更多」的考试行显示待考数 1（只有日期的未来考试）', async t => {
   const { page, errors } = await open(t, { ...base(), exams: [tbdExam, pastTbd] }, VIEW.iphone);
   await page.locator('button[data-tab="more"]').first().click();
-  const row = page.locator('.page.more .row', { hasText: '考试' }).first();
+  const row = page.locator('.more-tile', { hasText: '考试' }).first();
   await row.waitFor();
   const value = row.locator('.row-value');
   assert.equal(await value.count() ? (await value.innerText()).trim() : '', '1');

@@ -2,18 +2,20 @@
 // 手势：双击/双击触摸/长按空白格加课（修 ui-B1）。横向翻周（触摸拖动、触控板）由外层 WeekPager 跟手处理，这里只在横向拖动开始时取消长按。
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Period, Session } from '../../types.ts';
-import { blankSeed, cellKey, courseKey, dragAxis, isCancelled, nowLine, occupied, placeSessions, type BlankSeed, type Placed } from './logic.ts';
-import { WEEKDAY_CN, shortDate, hm } from '../../app/time.ts';
+import { blankSeed, cellKey, courseKey, courseVars, dragAxis, isCancelled, nowLine, occupied, phaseOf, placeSessions, type BlankSeed, type Placed } from './logic.ts';
+import { WEEKDAY_CN, shortDate, hm, shMinutes } from '../../app/time.ts';
 
 export interface WeekGridProps {
-  week: number; dates: string[] | null; today: string; nowMinutes: number; sessions: Session[]; periods: Period[]; maxP: number;
+  week: number; dates: string[] | null; today: string; now: Date; sessions: Session[]; periods: Period[]; maxP: number;
   highlight?: string | null; userIds?: ReadonlySet<string>;
   onOpen(s: Session): void; onAdd(seed: BlankSeed): void; onHint?(kind: 'mouse' | 'touch'): void;
+  /** 给了就把表头变成按钮：点星期进入那一天（手机） */
+  onDay?(weekday: number): void;
 }
 
 const LONG_PRESS_MS = 500, DOUBLE_TAP_MS = 350;
 
-/** 表头日期：只显示日（「26」）；今天是强调色实心圆里的日（像系统日历）。月份在页头副标题里。 */
+/** 表头日期：只显示日（「26」）；今天是黑色实心圆里的日。月份在页头副标题里。 */
 function HeadDate({ date, today }: { date: string; today: boolean }) {
   const sd = shortDate(date), day = sd.slice(sd.indexOf('/') + 1);
   return <span class={'hdate num' + (today ? ' on' : '')}>{today && <span class="vh">今天，</span>}{day}</span>;
@@ -31,7 +33,8 @@ export function WeekGrid(p: WeekGridProps) {
   const placed = placeSessions(p.sessions);
   const todayIdx = p.dates ? p.dates.indexOf(p.today) : -1;
   const weekend = [6, 7].map(d => placed.some(x => x.weekday === d));
-  const line = todayIdx >= 0 ? nowLine(p.periods, p.nowMinutes) : null;
+  const inClass = p.sessions.some(s => s.date === p.today && !isCancelled(s) && phaseOf(s, p.now.getTime()) === 'now');
+  const line = todayIdx >= 0 && !inClass ? nowLine(p.periods, shMinutes(p.now)) : null;
 
   const seedFor = (el: HTMLElement | null): BlankSeed | null => {
     if (!el?.dataset.d) return null;
@@ -107,14 +110,17 @@ export function WeekGrid(p: WeekGridProps) {
             作为一组按钮呈现，每个课块的名称自带星期与节次 */}
         <div class="wk-grid" data-sat={weekend[0] ? '1' : '0'} data-sun={weekend[1] ? '1' : '0'} style={{ gridTemplateRows: rows }} role="group" aria-label={`第 ${p.week} 周课表`}>
           <div class="hcell corner" style={{ gridRow: 1, gridColumn: 1 }} aria-hidden="true" />
-          {WEEKDAY_CN.map((w, i) => (
-            <div class={'hcell' + (i === todayIdx ? ' today' : '')} data-d={i + 1} style={{ gridRow: 1, gridColumn: i + 2 }}>
-              <span class="hday"><span class="vh">周</span>{w}</span>{p.dates && <HeadDate date={p.dates[i]!} today={i === todayIdx} />}
-            </div>
-          ))}
+          {WEEKDAY_CN.map((w, i) => {
+            const H = p.onDay ? 'button' : 'div';
+            return (
+              <H class={'hcell' + (i === todayIdx ? ' today' : '')} data-d={i + 1} style={{ gridRow: 1, gridColumn: i + 2 }} {...(p.onDay ? { type: 'button' as const, title: '查看这一天', onClick: () => p.onDay!(i + 1) } : {})}>
+                <span class="hday"><span class="vh">周</span>{w}</span>{p.dates && <HeadDate date={p.dates[i]!} today={i === todayIdx} />}
+              </H>
+            );
+          })}
           {todayIdx >= 0 && <div class="today-col" data-d={todayIdx + 1} style={{ gridRow: `1 / ${p.maxP + 2}`, gridColumn: todayIdx + 2 }} aria-hidden="true" />}
           {cells}
-          {placed.map(x => <Block key={x.s.slotId} x={x} periods={p.periods} highlight={p.highlight === x.s.slotId + x.s.date} user={p.userIds?.has(x.s.slotId) ?? false} onOpen={p.onOpen} />)}
+          {placed.map(x => <Block key={x.s.slotId} x={x} periods={p.periods} highlight={p.highlight === x.s.slotId + x.s.date} user={p.userIds?.has(x.s.slotId) ?? false} now={p.now.getTime()} onOpen={p.onOpen} />)}
           {line !== null && todayIdx >= 0 && (
             <div class="now-wrap" data-d={todayIdx + 1} style={{ gridRow: `2 / ${p.maxP + 2}`, gridColumn: todayIdx + 2 }} aria-hidden="true">
               <div class="now-line" style={{ top: `calc(${line} * var(--row))` }} />
@@ -125,18 +131,18 @@ export function WeekGrid(p: WeekGridProps) {
   );
 }
 
-function Block({ x, periods, highlight, user, onOpen }: { x: Placed; periods: Period[]; highlight: boolean; user: boolean; onOpen(s: Session): void }) {
+function Block({ x, periods, highlight, user, now, onOpen }: { x: Placed; periods: Period[]; highlight: boolean; user: boolean; now: number; onOpen(s: Session): void }) {
   const s = x.s, key = courseKey(s.color, s.name), cancelled = isCancelled(s);
   const mark = cancelled ? '停' : s.adjusted?.kind === 'moved' || s.adjusted?.kind === 'added' ? '调' : user ? '自' : null;
-  const span = x.to - x.from + 1;
+  const span = x.to - x.from + 1, phase = cancelled ? 'next' : phaseOf(s, now);
   const t0 = hm(s.start) || periods.find(p => p.n === x.from)?.start || '', t1 = hm(s.end) || periods.find(p => p.n === x.to)?.end || '';
   return (
-    <button type="button" class={'course' + (cancelled ? ' cancelled' : '') + (mark === '调' ? ' moved' : '') + (highlight ? ' pulse' : '') + (span <= 1 ? ' short' : '')} data-c={key} data-d={x.weekday}
-      style={{ gridRow: `${x.from + 1} / ${x.to + 2}`, gridColumn: x.weekday + 1, '--c': `var(--${key})`, '--c-ink': `var(--${key}-ink)`, '--c-bar': `var(--${key}-bar)`, '--i': x.col, '--n': x.cols }}
-      aria-label={`周${WEEKDAY_CN[x.weekday - 1] ?? ''} 第 ${x.from === x.to ? x.from : x.from + '–' + x.to} 节 ${s.name}，${t0}–${t1}${s.place ? '，' + s.place : ''}${cancelled ? '，本周停课' : mark === '调' ? '，调课' : mark === '自' ? '，你添加的课' : ''}`}
+    <button type="button" class={'course' + (cancelled ? ' cancelled' : '') + (mark === '调' ? ' moved' : '') + (highlight ? ' pulse' : '') + (phase === 'next' ? '' : ' is-' + phase) + (span <= 1 ? ' short' : '')} data-c={key} data-d={x.weekday}
+      style={{ gridRow: `${x.from + 1} / ${x.to + 2}`, gridColumn: x.weekday + 1, ...courseVars(key), '--i': x.col, '--n': x.cols }}
+      aria-label={`周${WEEKDAY_CN[x.weekday - 1] ?? ''} 第 ${x.from === x.to ? x.from : x.from + '–' + x.to} 节 ${s.name}，${t0}–${t1}${s.place ? '，' + s.place : ''}${cancelled ? '，本周停课' : mark === '调' ? '，调课' : mark === '自' ? '，你添加的课' : ''}${phase === 'now' ? '，正在上' : ''}`}
       onClick={e => { e.stopPropagation(); onOpen(s); }}>
       <span class="c-name">{s.name}</span>
-      {s.place && <span class="c-place">{s.place}</span>}
+      {s.place && <span class={'c-place' + (/\d/.test(s.place) ? '' : ' even')}>{s.place}</span>}
       {span >= 3 && t0 && <span class="c-time num">{t0}–{t1}</span>}
       {mark && <span class={'c-mark ' + (mark === '停' ? 'bad' : mark === '调' ? 'warn' : 'own')} aria-hidden="true">{mark}</span>}
     </button>

@@ -13,6 +13,20 @@ export function termLabel(term: string, short = false): string {
   const nth = NTH[+n] ?? `第 ${n} 学期`;
   return short ? `${a.slice(2)}–${b.slice(2)} ${nth.replace('（夏季）', '')}` : `${a}–${b} ${nth}`;
 }
+/** 学期走势图：把各学期绩点换成图上的纵向位置（0 = 顶，100 = 底）与折线路径。折线看的是变化，纵轴不从 0 起，按数据范围上下留白；中间缺绩点的学期处断开。 */
+export function termLine(values: readonly (number | null)[]): { y: (number | null)[]; path: string } {
+  const vs = values.filter((v): v is number => v !== null);
+  if (!vs.length) return { y: values.map(() => null), path: '' };
+  const lo = Math.min(...vs), hi = Math.max(...vs), pad = Math.max(0.1, (hi - lo) * 0.12), span = hi - lo + 2 * pad;
+  const y = values.map(v => (v === null ? null : Math.round(1000 * (1 - (v - lo + pad) / span)) / 10));
+  const path = y.map((v, i) => (v === null ? '' : (i && y[i - 1] !== null ? 'L' : 'M') + Math.round((1000 * (i + 0.5)) / values.length) / 10 + ' ' + v)).join('');
+  return { y, path };
+}
+/** 图上的短标签：'2025-2026-1' → '25秋'、'-2' → '26春'、'-3' → '26夏'。认不出的取末 4 个字。 */
+export function termTick(term: string): string {
+  const m = TERM.exec(term.trim());
+  return m ? (m[3] === '1' ? m[1]!.slice(2) + '秋' : m[2]!.slice(2) + (m[3] === '2' ? '春' : '夏')) : term.trim().slice(-4) || '未标';
+}
 /** 新学期在前；认不出的学期按字符串倒序排在后面。 */
 export function sortTerms(terms: Iterable<string>): string[] {
   return [...new Set(terms)].sort((x, y) => {

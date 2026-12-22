@@ -1,0 +1,18 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="rooms" android:icon="@drawable/shortcut_rooms" android:shortcutShortLabel="@string/shortcut_rooms">
+        <intent android:action="android.intent.action.VIEW" android:data="superjlu://tab/rooms"
+            android:targetPackage="io.github.sweetcornna.superjlu" android:targetClass="io.github.sweetcornna.superjlu.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="grades" android:icon="@drawable/shortcut_grades" android:shortcutShortLabel="@string/shortcut_grades">
+        <intent android:action="android.intent.action.VIEW" android:data="superjlu://tab/grades"
+            android:targetPackage="io.github.sweetcornna.superjlu" android:targetClass="io.github.sweetcornna.superjlu.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="exams" android:icon="@drawable/shortcut_exams" android:shortcutShortLabel="@string/shortcut_exams">
+        <intent android:action="android.intent.action.VIEW" android:data="superjlu://tab/exams"
+            android:targetPackage="io.github.sweetcornna.superjlu" android:targetClass="io.github.sweetcornna.superjlu.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="notices" android:icon="@drawable/shortcut_notices" android:shortcutShortLabel="@string/shortcut_notices">
+        <intent android:action="android.intent.action.VIEW" android:data="superjlu://tab/notices"
+            android:targetPackage="io.github.sweetcornna.superjlu" android:targetClass="io.github.sweetcornna.superjlu.MainActivity" />
+    </shortcut>
+</shortcuts>

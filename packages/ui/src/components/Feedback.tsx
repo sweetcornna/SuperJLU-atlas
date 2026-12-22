@@ -2,7 +2,7 @@ import type { ComponentChildren } from 'preact';
 import type { IconName } from '../tokens.ts';
 import { Icon } from './Icon.tsx';
 
-/** 空状态：柔和图标 + 衬线标题 + 说明 + 至多两个操作。 */
+/** 空状态：图标 + 标题 + 说明 + 至多两个操作。 */
 export function EmptyState({ icon, title, children, actions, compact }: { icon: IconName; title: ComponentChildren; children?: ComponentChildren; actions?: ComponentChildren; compact?: boolean }) {
   return (
     <div class={'empty' + (compact ? ' empty-compact' : '')} role="status">
@@ -38,10 +38,11 @@ export function Badge({ tone = 'neutral', children, dot, title }: { tone?: 'neut
   return <span class={'badge badge-' + tone + (dot ? ' badge-dot' : '')} title={title}>{dot ? null : children}</span>;
 }
 
-/** 线性进度：value 0–1；null = 不确定进度。 */
-export function Progress({ value, label }: { value: number | null; label?: string }) {
+/** 线性进度：value 0–1；null = 不确定进度。more：主段之后较浅的第二段（如在修学分），0–1。 */
+export function Progress({ value, more, label }: { value: number | null; more?: number; label?: string }) {
   return (
     <div class={'progress' + (value == null ? ' progress-indet' : '')} role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={value == null ? undefined : Math.round(value * 100)}>
+      {more ? <span class="progress-bar progress-more" style={{ transform: `scaleX(${Math.min(1, (value ?? 0) + more)})` }} /> : null}
       <span class="progress-bar" style={value == null ? undefined : { transform: `scaleX(${Math.max(0, Math.min(1, value))})` }} />
     </div>
   );

@@ -1,5 +1,5 @@
 // HostBridge —— 核心与各端原生外壳之间唯一的接口（v1，冻结；改动须主 Agent 批准并同步五端）。
-// 版本：v1.1 maxBytes/decodeGray 掩码；v1.2 notify.schedule 覆盖回报、termBoundary；v1.3 store-cas、storeChanged、storageReset、WidgetSnapshot.coveredThrough、store.clearAll；v1.4 HostError 'conflict'、AppInfo.textScale、widget.publish / notify.schedule 的来源修订 basis（均为可选增量）。
+// 版本：v1.1 maxBytes/decodeGray 掩码；v1.2 notify.schedule 覆盖回报、termBoundary；v1.3 store-cas、storeChanged、storageReset、WidgetSnapshot.coveredThrough、store.clearAll；v1.4 HostError 'conflict'、AppInfo.textScale、widget.publish / notify.schedule 的来源修订 basis；v1.5 系统标签栏 / 菜单 / 侧栏；v1.6 'predictive-back'（ui.setBack、backProgress）、AppInfo.tones（均为可选增量）。
 // 传输：WebView 内为异步消息 {id, op, args} -> {id, ok, result | error}；无界面宿主（JavaScriptCore / 隐藏 WebView2）
 // 直接注入同名全局。二进制一律 base64。所有方法可能抛 HostError。
 // 安全约束（原生侧强制，不信任 JS）：
@@ -35,9 +35,13 @@ export interface AppInfo {
   capabilities: Capability[];        // 该宿主实际支持的能力，UI 据此显隐功能
   debug: boolean;
   textScale?: number;                // v1.4：系统字号倍率（1 = 默认；iOS UIFontMetrics、Android fontScale 且 WebView textZoom 固定 100、Windows TextScaleFactor、GTK text-scaling-factor）；UI 夹到 [0.8, 3]，缺省按 1，回到前台时重读 info()
+  tones?: [string, string, string, string, string]; // v1.6：Android 12+ 的壁纸配色 #rrggbb：浅色容器、浅色选中、深色容器、深色分组、深色选中；换壁纸后宿主重建页面
 }
 export type Capability = 'widgets' | 'tray' | 'notifications' | 'schedule-notifications' | 'file-save' | 'file-pick'
   | 'share' | 'haptics' | 'background-sync' | 'legacy-import' | 'menu-bar' | 'browser-picker' | 'biometric'
+  // v1.5：系统标签栏（ui.setTabBar）；系统菜单与提醒框（ui.menu / ui.confirm）；macOS 隐藏标题栏 + 侧栏系统材质（页面侧栏透明，ui.dragWindow 可用）
+  | 'native-tabbar' | 'native-menu' | 'native-sidebar'
+  | 'predictive-back'                  // v1.6：返回手势可预览（ui.setBack + backProgress）
   | 'store-cas';                       // v1.3：实现了 store.getVersioned / compareAndSet（多进程一致性）
 
 export interface NotificationSpec {
@@ -67,6 +71,7 @@ export type HostEvent =
   | { type: 'colorScheme'; value: 'light' | 'dark' }
   | { type: 'deepLink'; url: string }          // superjlu://tab/schedule 等
   | { type: 'command'; name: string }          // 菜单栏/托盘/快捷键命令：sync, open-tab:<id>, quit-confirm …
+  | { type: 'backProgress'; progress: number | null; edge?: 'left' | 'right' } // v1.6：返回手势进行中（0–1，先于 back）；null = 取消。只有声明 'predictive-back' 的宿主会发
   | { type: 'back' }                           // Android 返回键；UI 返回 true 表示已处理（host.back.handled）
   | { type: 'storeChanged'; names: string[] }  // v1.3 可选：其他进程/实例提交了这些 store 记录（桌面文件监视、同进程多 WebView、命名管道通知等）；核心据此重读
   | { type: 'storageReset'; reason: 'key-missing' | 'corrupt' }; // v1.3 可选：宿主发现主密钥缺失（换机/恢复备份）或密文损坏，已隔离旧密文并以空状态启动；UI 提示重新登录
@@ -129,6 +134,14 @@ export interface HostBridge {
     haptic?(kind: 'light' | 'medium' | 'success' | 'warning' | 'error' | 'selection'): Promise<void>;
     setBadge?(n: number): Promise<void>;
     ready(): Promise<void>;                    // 首屏内容可见时调用：原生据此撤掉启动遮罩并打启动耗时点
+    // v1.5：以下几个只在声明了对应能力时调用；没有能力或调用失败时 UI 用自己画的版本
+    // 系统标签栏：点选发 {command:'open-tab:<id>'}，搜索钮发 {command:'search'}。返回 inset = 标签栏上缘到屏幕底边的高度（含安全区），UI 据此给内容让位
+    setTabBar?(s: { items: { id: string; label: string; badge?: boolean }[]; active: string; hidden: boolean }): Promise<{ inset: number }>;
+    // 系统菜单：anchor 是触发按钮在页面里的矩形（CSS px）。返回选中项的下标，没选返回 null
+    menu?(m: { anchor: { x: number; y: number; width: number; height: number }; label: string; items: { label: string; icon?: string; hint?: string; checked?: boolean; danger?: boolean; disabled?: boolean }[] }): Promise<number | null>;
+    setBack?(canGoBack: boolean): Promise<void>;     // v1.6：页面现在能不能处理返回；不能时宿主撤掉返回回调，让系统播放"回到桌面"的预览
+    dragWindow?(kind: 'move' | 'zoom'): Promise<void>; // 页面顶部空白处按下 / 双击
+    confirm?(c: { title: string; message?: string; confirm: string; cancel: string; danger?: boolean }): Promise<boolean>;
     failed?(code: string, reason?: string): Promise<void>; // v1.3：启动失败页已绘制（核心 init 拒绝等）；原生撤遮罩并记录，不要再等 ready
   };
   on(listener: (e: HostEvent) => void): () => void;

@@ -35,6 +35,8 @@ const sortBy = signal<RoomSort>('building');
 const formOpen = signal<boolean | null>(null);
 /** 进入页面时按上次查询记住的校区自动查一次（每次启动只一次）；第一次用、没有记住的校区时等用户自己点查询 */
 let autoQueried = false, savedCampus = '';
+/** 从搜索或日视图的空档带着条件过来：校区与楼宇读到后立即查（没有记住校区时用第一个校区，摘要里看得到、可以改） */
+const findNow = signal(false);
 /** 用户是否手动改过节次（UI4-P2-2）：没改过时，节次随当前时刻滚动到「下一节」；改过就不再覆盖。 */
 let periodsTouched = false;
 /** 最近查到的教室（id → Room），给全天视图取名称（RoomDay 只有 roomId）。 */
@@ -124,6 +126,7 @@ export async function searchRooms() {
     for (const r of rooms) known.set(r.id, r);
     result.value = { rooms, form: f };
     formOpen.value = null; // 手机上查到结果后条件收起，结果上移到首屏
+    document.querySelector('.tabview[data-tab="rooms"] .stack-page')?.scrollTo(0, 0); // 查询按钮在表单底部：回到顶部，先看到「找到 N 间」
   } catch (e) {
     if (id !== seq) return;
     result.value = null; // 任何失败都不留旧结果：旧结果对应的是别的条件，尤其「数据不完整」时绝不能显示残缺列表
@@ -143,7 +146,7 @@ function PeriodPicker({ f }: { f: Form }) {
       <legend><span>节次</span><span class="note" aria-live="polite">{periodsText(f.periods) || '未选择'}</span></legend>
       <div class="pgrid" role="group" aria-label="节次，可多选">
         {ALL_PERIODS.map(n => (
-          <button key={n} type="button" class="pcell" aria-pressed={sel.has(n) ? 'true' : 'false'} aria-label={`第 ${n} 节${start.get(n) ? ' ' + start.get(n) : ''}`} onClick={() => toggle(n)}>
+          <button key={n} type="button" class="rcell" aria-pressed={sel.has(n) ? 'true' : 'false'} aria-label={`第 ${n} 节${start.get(n) ? ' ' + start.get(n) : ''}`} onClick={() => toggle(n)}>
             <b>{n}</b>{start.get(n) && <small>{start.get(n)}</small>}
           </button>
         ))}
@@ -213,7 +216,7 @@ function QueryForm({ f, m }: { f: Form; m: RoomMeta }) {
       </fieldset>
       {f.campusId && (
         <fieldset>
-          <legend><span>楼宇</span><button type="button" class="btn btn-plain btn-sm" onClick={() => openFavorites(m, f.campusId)}><Icon name="star" size="sm" />收藏楼宇</button></legend>
+          <legend><span>楼宇</span><button type="button" class="btn btn-ghost btn-sm rfav-btn" onClick={() => openFavorites(m, f.campusId)}><Icon name="star" size="sm" />收藏楼宇</button></legend>
           <div class="chips" role="group" aria-label="楼宇，可多选；不选为全部">
             <button type="button" class="chip" aria-pressed={selB.size ? 'false' : 'true'} onClick={() => update({ buildingIds: [] })}>全部楼宇</button>
             {bs.map(b => (
@@ -299,9 +302,9 @@ function Results() {
       {groups.map(g => {
         const id = bId(g.building);
         return (
-          <ListGroup key={g.building} header={<span class="rgroup-head">{g.fav && <Icon name="star" size="sm" label="已收藏" />}{g.building} · {g.rooms.length} 间</span>}>
+          <ListGroup key={g.building} class="rtiles" header={<span class="rgroup-head">{g.fav && <Icon name="star" size="sm" label="已收藏" />}{g.building}<span class="ink3 num"> · {g.rooms.length} 间</span></span>}>
             {g.rooms.map(room => (
-              <ListRow key={room.id} title={room.name} subtitle={[room.type, room.freeUntilPeriod ? `空闲到第 ${room.freeUntilPeriod} 节` : ''].filter(Boolean).join(' · ') || undefined}
+              <ListRow key={room.id} title={room.name.length > g.building.length && room.name.startsWith(g.building) ? <><span class="vh">{g.building}</span>{room.name.slice(g.building.length).trim()}</> : room.name} subtitle={[room.type, room.freeUntilPeriod ? `空闲到第 ${room.freeUntilPeriod} 节` : ''].filter(Boolean).join(' · ') || undefined}
                 value={room.seats !== null ? <span class="rseats">{room.seats} 座</span> : undefined} chevron={!!id}
                 onClick={id ? () => push({ name: 'day', params: { b: id, d: f.date, r: room.id } }) : undefined} />
             ))}
@@ -333,8 +336,15 @@ function RoomsPage({ active }: PageProps) {
   useEffect(() => {
     if (!pending || pending.tab !== 'rooms') return;
     intent.value = null;
-    const [name, b] = pending.path;
+    const [name, b, p] = pending.path;
     const d = pending.query?.d;
+    // 搜索、日视图的空档：superjlu://rooms/find/<日期>/<起>-<止>——带着条件过来，能查就直接查
+    if (name === 'find' && b && /^\d{4}-\d{2}-\d{2}$/.test(b)) {
+      const m = /^(\d{1,2})-(\d{1,2})$/.exec(p ?? ''), periods = m ? ALL_PERIODS.filter(n => n >= +m[1]! && n <= +m[2]!) : [];
+      dispatch({ type: 'root', tab: 'rooms' });
+      void initForm().then(() => { update({ date: b, ...(periods.length ? { periods } : {}) }); result.value = null; findNow.value = true; });
+      return;
+    }
     if (name === 'day' && b) push({ name: 'day', params: { b, d: d && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : today.value } });
   }, [pending]);
   // 桌面键盘：Ctrl/⌘+Enter 查询（只在根页可见时；全天视图等子页里不在背后查询）
@@ -350,6 +360,11 @@ function RoomsPage({ active }: PageProps) {
     autoQueried = true;
     void searchRooms();
   }, [active, canQuery, !!f, !!m, f?.campusId]);
+  useEffect(() => {
+    if (!findNow.value || !canQuery || !m || !f?.campusId || busy.value) return;
+    findNow.value = false; autoQueried = true;
+    void searchRooms();
+  }, [findNow.value, canQuery, !!m, f?.campusId, busy.value]);
   const expired = canQuery && st.session.jwxt === 'expired';
   let body;
   if (!st.account && !st.demo) body = (

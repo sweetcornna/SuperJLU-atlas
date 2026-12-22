@@ -1,0 +1,22 @@
+/* Windows 11（Fluent）：窗格落在窗口底色上，内容区是左上圆角的一层；选中项左侧一条短杠；控件 4px 圆角、下沿描边加深，浮层 8px；开关是描边轨道加小圆点。
+   配色与内容排版不在这里改：那是五端共用的品牌层。 */
+html[data-platform=windows]{--ps:1;--font-sans:"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI",system-ui,sans-serif;--r-xs:4px;--r-sm:4px;--r-md:4px;--r-lg:8px;--r-xl:8px;--r-sheet:8px;--side-bg:transparent;
+  --edge:inset 0 0 0 1px var(--line-strong),inset 0 -1px 0 var(--control)}
+html[data-platform=windows]{
+  .nav-sidebar{background:var(--surface)}
+  .nav-sidebar .main{border-top-left-radius:var(--r-xl);box-shadow:0 0 0 1px var(--line)}
+  .side-item{border-radius:var(--r-md)}
+  .side-item.on::before{content:"";position:absolute;left:0;top:calc(50% - 8px);width:3px;height:16px;border-radius:2px;background:var(--ink)}
+  .page-title{font-family:"Segoe UI Variable Display",var(--font-sans);letter-spacing:0}
+  .btn,.ibtn,.back-btn,.chip,.scope-btn,.search-input,.seg{border-radius:var(--r-md)}
+  .btn-secondary,.chip,.scope-btn{background:var(--surface-raised);box-shadow:var(--edge)}
+  .btn-secondary:hover:not(:disabled),.scope-btn:hover{background:var(--surface)}
+  .chip:is([aria-pressed=true],[aria-checked=true],.on){background:var(--accent-fill);color:var(--on-accent);box-shadow:none}
+  .seg-thumb,.seg-opt,.seg-opt:focus-visible{border-radius:3px}
+  .switch{width:40px;height:20px;background:none;box-shadow:inset 0 0 0 1px var(--control)}
+  .switch[aria-checked=true]{background:var(--accent-fill);box-shadow:none}
+  .switch-thumb{top:4px;left:4px;width:12px;height:12px;background:var(--control);box-shadow:none}
+  .switch[aria-checked=true] .switch-thumb{background:var(--on-accent);transform:translateX(20px)}
+  .field-input{border-radius:var(--r-md);border-color:var(--line-strong);border-bottom-color:var(--control)}
+  .field-input:focus{border-color:var(--line-strong);border-bottom-color:var(--ink);box-shadow:inset 0 -1px 0 var(--ink)}
+}

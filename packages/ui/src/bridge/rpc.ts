@@ -40,7 +40,7 @@ export function decodeInbound(raw: unknown): { reply: Reply } | { event: HostEve
 }
 
 // v1.3 新增 storeChanged / storageReset：不在名单里的事件会被丢掉，所以契约每加一种事件都要同步这里（bridge.test.ts 覆盖）
-const EVENT_TYPES = new Set(['resume', 'pause', 'network', 'colorScheme', 'deepLink', 'command', 'back', 'storeChanged', 'storageReset']);
+const EVENT_TYPES = new Set(['resume', 'pause', 'network', 'colorScheme', 'deepLink', 'command', 'back', 'backProgress', 'storeChanged', 'storageReset']);
 export function isHostEvent(e: unknown): e is HostEvent {
   if (!e || typeof e !== 'object') return false;
   const t = (e as { type?: unknown }).type;
@@ -48,6 +48,7 @@ export function isHostEvent(e: unknown): e is HostEvent {
   const o = e as Record<string, unknown>;
   if (t === 'network') return typeof o.online === 'boolean';
   if (t === 'colorScheme') return o.value === 'light' || o.value === 'dark';
+  if (t === 'backProgress') return o.progress === null || typeof o.progress === 'number';
   if (t === 'deepLink') return typeof o.url === 'string';
   if (t === 'command') return typeof o.name === 'string';
   if (t === 'storeChanged') return Array.isArray(o.names) && o.names.every(n => typeof n === 'string');
@@ -58,7 +59,7 @@ export function isHostEvent(e: unknown): e is HostEvent {
 /** 默认超时：http 由请求自带 timeoutMs + 5 s；需要用户操作的（保存/选文件/通知权限）不设超时；其余 30 s。 */
 export function timeoutFor(op: string, args: unknown[]): number {
   if (op === 'http.request') { const t = (args[0] as { timeoutMs?: number } | undefined)?.timeoutMs; return (typeof t === 'number' && t > 0 ? t : 30_000) + 5_000; }
-  if (op === 'file.save' || op === 'file.pick' || op === 'notify.permission' || op === 'legacy.read') return 0;
+  if (op === 'file.save' || op === 'file.pick' || op === 'notify.permission' || op === 'legacy.read' || op === 'ui.menu' || op === 'ui.confirm') return 0;
   return 30_000;
 }
 
@@ -140,7 +141,8 @@ export function createRpcHost(transport: Transport, opts: { setTimeout?: typeof 
     clipboard: { write: c('clipboard.write') as HostBridge['clipboard']['write'], read: c('clipboard.read') as () => Promise<string>, clear: c('clipboard.clear') as () => Promise<void> },
     notify: { permission: c('notify.permission') as HostBridge['notify']['permission'], schedule: c('notify.schedule') as HostBridge['notify']['schedule'], show: c('notify.show') as HostBridge['notify']['show'] },
     widget: { publish: c('widget.publish') as HostBridge['widget']['publish'] },
-    ui: { setChrome: c('ui.setChrome') as HostBridge['ui']['setChrome'], haptic: c('ui.haptic') as NonNullable<HostBridge['ui']['haptic']>, setBadge: c('ui.setBadge') as NonNullable<HostBridge['ui']['setBadge']>, ready: c('ui.ready') as () => Promise<void>, failed: c('ui.failed') as UiFailedExt['failed'] },
+    ui: { setChrome: c('ui.setChrome') as HostBridge['ui']['setChrome'], haptic: c('ui.haptic') as NonNullable<HostBridge['ui']['haptic']>, setBadge: c('ui.setBadge') as NonNullable<HostBridge['ui']['setBadge']>, ready: c('ui.ready') as () => Promise<void>,
+      setTabBar: c('ui.setTabBar') as NonNullable<HostBridge['ui']['setTabBar']>, menu: c('ui.menu') as NonNullable<HostBridge['ui']['menu']>, confirm: c('ui.confirm') as NonNullable<HostBridge['ui']['confirm']>, setBack: c('ui.setBack') as NonNullable<HostBridge['ui']['setBack']>, dragWindow: c('ui.dragWindow') as NonNullable<HostBridge['ui']['dragWindow']>, failed: c('ui.failed') as UiFailedExt['failed'] },
     on(l) { listeners.add(l); return () => { listeners.delete(l); }; },
     back: { handled(v: boolean) { call('back.handled', v).catch(() => {}); } },
     deliver, emit,

@@ -1,0 +1,21 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:orientation="vertical"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:padding="@dimen/sj_space_3" android:background="@drawable/widget_background">
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/widget_today" android:maxLines="1"
+        android:paddingStart="@dimen/sj_space_1" android:fontFamily="sans-serif-medium" android:textColor="@color/widget_text" android:textSize="@dimen/sj_text_body" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical"
+        android:layout_marginTop="@dimen/sj_space_1" android:background="@drawable/widget_block" android:backgroundTint="@color/sj_c0"
+        android:paddingStart="@dimen/sj_space_3" android:paddingEnd="@dimen/sj_space_3" android:paddingTop="@dimen/sj_space_2" android:paddingBottom="@dimen/sj_space_2">
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:maxLines="1" android:text="@string/widget_sample_a"
+            android:fontFamily="sans-serif-medium" android:textColor="@color/sj_c0_ink" android:textSize="@dimen/sj_text_subhead" />
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:maxLines="1" android:text="@string/widget_sample_a_today"
+            android:textColor="@color/sj_c0_ink" android:textSize="@dimen/sj_text_caption" />
+    </LinearLayout>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical"
+        android:layout_marginTop="@dimen/sj_space_1" android:background="@drawable/widget_block" android:backgroundTint="@color/sj_c7"
+        android:paddingStart="@dimen/sj_space_3" android:paddingEnd="@dimen/sj_space_3" android:paddingTop="@dimen/sj_space_2" android:paddingBottom="@dimen/sj_space_2">
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:maxLines="1" android:text="@string/widget_sample_b"
+            android:fontFamily="sans-serif-medium" android:textColor="@color/sj_c7_ink" android:textSize="@dimen/sj_text_subhead" />
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:maxLines="1" android:text="@string/widget_sample_b_today"
+            android:textColor="@color/sj_c7_ink" android:textSize="@dimen/sj_text_caption" />
+    </LinearLayout>
+</LinearLayout>

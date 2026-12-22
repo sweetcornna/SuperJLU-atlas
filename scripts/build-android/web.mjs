@@ -11,7 +11,7 @@ const here = fileURLToPath(new URL('.', import.meta.url));
 const output = process.argv[2];
 
 for (const variant of ['debug', 'release']) {
-  const config = options({ core: 'real', skin: 'android' });
+  const config = options({ core: 'real' });
   const dir = join(output, variant);
   const platform = {
     name: 'android-shell',

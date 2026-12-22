@@ -3,6 +3,9 @@ export const TAB_IDS = ['schedule', 'grades', 'exams', 'academic', 'rooms', 'not
 export type TabId = (typeof TAB_IDS)[number];
 export const isTab = (s: unknown): s is TabId => typeof s === 'string' && (TAB_IDS as readonly string[]).includes(s);
 
+/** 手机底栏放不下、收在「更多」里的页面：手机上压进「更多」的栈，宽屏上是独立的 tab。 */
+export const isChild = (s: unknown): s is 'exams' | 'academic' => s === 'exams' || s === 'academic';
+
 export interface Route { name: string; params?: Record<string, string> }
 export interface NavState { tab: TabId; stacks: Record<TabId, Route[]>; visited: TabId[] }
 export type NavAction =

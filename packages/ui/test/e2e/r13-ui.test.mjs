@@ -49,9 +49,7 @@ async function openFirst(page) {
   return (await detail.locator('h1').innerText()).trim();
 }
 /**
- * 列表第一条通知的标题（去掉读屏用的「未读，」和「置顶」标记）。
- * 用 textContent 而不是 innerText：列表块是 content-visibility:auto，刚显示、浏览器还没判定它在视口内的那一帧里
- * innerText 读到的是空串；空标题会让 hasText 过滤失效，「不再显示原通知的标题」就误匹配到页标题。
+ * 列表第一条通知的标题（去掉读屏用的「未读，」和「置顶」标记）。列表块是 content-visibility:auto，刚显示的那一帧里 innerText 可能是空串，所以用 textContent。
  */
 async function rowTitle(row) {
   const title = ((await row.locator('.nrow-title').textContent()) ?? '').replace(/^未读，/, '').replace(/^置顶/, '').trim();
@@ -67,6 +65,7 @@ async function logout(page) {
 }
 /** 回到「通知」后：正文页已关闭（子页栈为空），原通知的标题与正文都不在页面上。 */
 async function assertClosed(page, title, switchTab = true) {
+  assert.ok(title, '前提：读到了原通知的标题（空字符串会匹配任何标题）');
   if (switchTab) await tab(page, 'notices'); // 已在「通知」时再点 tab 会回到根页，这里不点
   await page.waitForTimeout(300);
   const notices = view(page, 'notices');

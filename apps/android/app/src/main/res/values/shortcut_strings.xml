@@ -1,0 +1,7 @@
+<resources>
+    <string name="shortcut_rooms">空教室</string>
+    <string name="shortcut_grades">成绩</string>
+    <string name="shortcut_exams">考试</string>
+    <string name="shortcut_notices">通知</string>
+    <color name="shortcut_bg">#F3F3F3</color>
+</resources>

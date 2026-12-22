@@ -1,10 +1,14 @@
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/widget_course_row"
-    android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
-    <TextView android:id="@+id/widget_row_text" android:layout_width="match_parent"
-        android:layout_height="wrap_content" android:maxLines="1" android:ellipsize="end"
-        android:textColor="@color/widget_text" android:textSize="@dimen/sj_text_subhead" />
-    <TextView android:id="@+id/widget_row_detail" android:layout_width="match_parent"
-        android:layout_height="wrap_content" android:maxLines="1" android:ellipsize="end"
-        android:textColor="@color/sj_ink2" android:textSize="@dimen/sj_text_caption" />
-</LinearLayout>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_course_row" android:layout_width="match_parent" android:layout_height="wrap_content">
+    <ImageView android:id="@+id/widget_row_block" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:src="@drawable/widget_block" android:scaleType="fitXY" android:importantForAccessibility="no" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical"
+        android:paddingStart="@dimen/sj_space_3" android:paddingEnd="@dimen/sj_space_3"
+        android:paddingTop="@dimen/sj_space_2" android:paddingBottom="@dimen/sj_space_2">
+        <TextView android:id="@+id/widget_row_text" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:maxLines="1" android:ellipsize="end" android:fontFamily="sans-serif-medium"
+            android:textColor="@color/widget_text" android:textSize="@dimen/sj_text_subhead" />
+        <TextView android:id="@+id/widget_row_detail" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:maxLines="1" android:ellipsize="end" android:textColor="@color/widget_text" android:textSize="@dimen/sj_text_caption" />
+    </LinearLayout>
+</FrameLayout>

@@ -1,0 +1,19 @@
+/* Linux（GNOME / libadwaita）：系统字体、特粗标题、9px 圆角的粗体按钮、灰底无描边的控件、居中排版且按钮等宽的提示框、胶囊提示条。
+   配色与内容排版不在这里改：那是五端共用的品牌层。 */
+html[data-platform=linux]{--ps:1;--font-sans:system-ui,"Adwaita Sans","Cantarell","Noto Sans CJK SC","Source Han Sans SC",sans-serif;--r-xs:6px;--r-sm:6px;--r-md:9px;--r-lg:12px;--r-xl:12px;--r-sheet:15px;--fill:color-mix(in srgb,var(--ink) 8%,transparent)}
+html[data-platform=linux]{
+  .side-item{border-radius:var(--r-sm)}
+  .page-title{font-weight:800;letter-spacing:0}
+  .btn,.list-head{font-weight:700}
+  .btn,.ibtn,.back-btn,.chip,.scope-btn,.search-input,.seg,.field-input{border-radius:var(--r-md)}
+  .btn-secondary,.chip,.scope-btn{background:var(--fill);box-shadow:none}
+  .btn-secondary:hover:not(:disabled),.scope-btn:hover{background:color-mix(in srgb,var(--ink) 12%,transparent)}
+  .chip:is([aria-pressed=true],[aria-checked=true],.on){background:var(--accent-fill);color:var(--on-accent)}
+  .seg-thumb,.seg-opt,.seg-opt:focus-visible{border-radius:var(--r-sm)}
+  .switch{width:46px;height:26px}
+  .switch-thumb{top:2px;left:2px;width:22px;height:22px}
+  .switch[aria-checked=true] .switch-thumb{transform:translateX(20px)}
+  .layer-dialog .panel{text-align:center}
+  .dialog-actions{display:grid;grid-auto-flow:column;grid-auto-columns:1fr}
+  .toast{border-radius:var(--r-pill)}
+}

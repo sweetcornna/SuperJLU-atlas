@@ -171,6 +171,7 @@ final class HostProtocol {
             case "widget.publish" -> run(app.state, reply, () -> { Widgets.publish(app, a.getJSONObject(0), basis(a)); return null; });
             case "ui.setChrome" -> { activity.chrome(a.getJSONObject(0)); reply.success(null); }
             case "ui.haptic" -> { system.haptic(a.getString(0)); reply.success(null); }
+            case "ui.setBack" -> { activity.setBack(a.getBoolean(0)); reply.success(null); }
             case "ui.ready" -> { activity.ready(); reply.success(null); }
             case "ui.failed" -> { activity.failed(a.getString(0), a.optString(1)); reply.success(null); }
             case "back.handled", "host.back.handled" -> { activity.handledBack(a.getBoolean(0)); reply.success(null); }

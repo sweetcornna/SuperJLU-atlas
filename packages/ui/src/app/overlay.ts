@@ -3,7 +3,7 @@ import { signal } from '@preact/signals';
 import type { ComponentChildren } from 'preact';
 import { reduced } from './motion.ts';
 
-export type OverlayKind = 'sheet' | 'dialog' | 'menu';
+export type OverlayKind = 'sheet' | 'dialog' | 'menu' | 'ask';
 export interface OverlayItem {
   id: number;
   kind: OverlayKind;
@@ -44,6 +44,8 @@ export function closeOverlay(id: number, v?: unknown) {
     finishers.delete(id);
     overlays.value = overlays.value.filter(o => o.id !== id);
     item.resolve(v);
+    // 背景的 inert 由 Overlay 在渲染后才撤；减少动态效果时这里同步执行，不先撤掉的话焦点还不回去
+    if (!anyOverlay()) document.getElementById('shell')?.removeAttribute('inert');
     const f = item.restoreFocus as HTMLElement | null;
     if (f && typeof f.focus === 'function' && document.contains(f)) f.focus({ preventScroll: true });
   };

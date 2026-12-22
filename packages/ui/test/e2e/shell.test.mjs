@@ -47,8 +47,26 @@ test('移动端：底栏 5 项；考试与学业从「更多」进入，底栏�
   assert.deepEqual(await page.locator('.tabbar .tab-label').allInnerTexts(), ['课表', '成绩', '教室', '通知', '更多']);
   await page.locator('.tab', { hasText: '更多' }).click();
   await page.getByRole('button', { name: /考试/ }).click();
-  await page.waitForSelector('.tabview[data-tab="exams"]:not([hidden])');
+  await page.waitForSelector('.page.exams .exam-list');
   assert.equal(await page.locator('.tab.on .tab-label').innerText(), '更多');
+  // 考试是「更多」的下一级：有返回按钮，返回到「更多」；系统返回键同样先回「更多」再回课表
+  await page.getByRole('button', { name: '返回更多' }).click();
+  await page.waitForSelector('.page.exams', { state: 'detached' });
+  await page.locator('.page.more button', { hasText: '学业' }).first().click();
+  await page.waitForSelector('.page.academic');
+  const back = () => mock(page, () => { window.__mockHost.emit({ type: 'back' }); });
+  await back();
+  await page.waitForSelector('.page.academic', { state: 'detached' });
+  assert.equal(await activeTab(page), 'more');
+  // 深链（通知、快捷方式）直达考试，返回仍是「更多」
+  await mock(page, () => { window.__mockHost.emit({ type: 'deepLink', url: 'superjlu://tab/exams' }); });
+  await page.waitForSelector('.page.exams');
+  assert.equal(await activeTab(page), 'more');
+  // 转成宽屏（折叠屏展开、横屏）：换到侧栏里的「考试」；转回来又回到「更多」的下一级
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await page.waitForSelector('.tabview[data-tab="exams"]:not([hidden]) .page.exams');
+  await page.setViewportSize(VIEW.iphone.viewport);
+  await page.waitForSelector('.tabview[data-tab="more"]:not([hidden]) .pushed .page.exams');
   await ctx.close();
 });
 
@@ -115,8 +133,8 @@ test('主题：设置为深色 → html[data-theme=dark]，并通知宿主改窗
   await page.getByRole('radio', { name: '深色' }).click();
   await page.waitForSelector('html[data-theme=dark]');
   const chrome = await mock(page, () => window.__mockHost.calls.filter(c => c.op === 'ui.setChrome').map(c => c.args[0]).at(-1));
-  assert.deepEqual(chrome, { colorScheme: 'dark', background: '#252421', statusBar: 'light' });
-  assert.equal(await page.locator('meta[name=theme-color]').getAttribute('content'), '#252421');
+  assert.deepEqual(chrome, { colorScheme: 'dark', background: '#121212', statusBar: 'light' });
+  assert.equal(await page.locator('meta[name=theme-color]').getAttribute('content'), '#121212');
   await ctx.close();
 });
 

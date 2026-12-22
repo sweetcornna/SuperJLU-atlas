@@ -1,39 +1,51 @@
 /* 课表页 */
 /* 节次列宽 / 表头高 / 行高都用 rem：放大字号时格子跟着变大（UI4-P2-5） */
-.schedule{--pcol:1.875rem;--hdr:3.25rem;--row:var(--l-grid-row)}
-html[data-form=desktop] .schedule{--pcol:3.25rem;--hdr:3.25rem;--row:var(--l-grid-row)}
+.schedule{--pcol:1.625rem;--hdr:3.375rem;--row:var(--l-grid-row-compact)}
+html[data-form=desktop] .schedule{--pcol:3.25rem;--row:var(--l-grid-row)}
 @media (min-width:760px){.schedule{--pcol:2.875rem;--row:var(--l-grid-row)}}
-.rel{color:var(--accent);font-weight:600}
-/* 大标题“第 N 周 ⌄”本身是按钮（打开周次选择） */
-.wk-title{display:inline-flex;align-items:center;gap:4px;min-height:var(--hit);font:inherit;letter-spacing:inherit;color:inherit;border-radius:var(--r-md);margin-left:-4px;padding:0 4px;transition:background-color var(--dur-fast)}
-.wk-title .icon{color:var(--ink3);width:20px;height:20px;stroke-width:2;margin-top:4px}
+/* 标题“第 N 周 ⌄”本身是按钮（打开周次选择） */
+.wk-title{display:inline-flex;align-items:center;gap:4px;min-height:32px;font:inherit;letter-spacing:inherit;color:inherit;border-radius:var(--r-sm);margin-left:-6px;padding:0 6px;transition:background-color var(--dur-fast);position:relative}
+.wk-title::after{content:"";position:absolute;inset:-6px 0}
+.wk-title .icon{color:var(--ink3);width:20px;height:20px;stroke-width:2}
 .wk-title:hover{background:var(--hover)}
-.today-btn{font-weight:600}
+/* 窄屏：日期写全，“本周 / 今天”由网格里的高亮表达 */
+@media (max-width:379px){html:not([data-big-text]) .page-sub .rel.cur{display:none}}
+html[data-big-text] .page-head:has(.wk-title){flex-basis:auto}
+html[data-big-text] .wk-title{margin-left:0;padding:0;overflow-wrap:normal;white-space:nowrap}
+/* 离开本周后浮在底栏上方的“回到本周” */
+.today-btn.float{position:sticky;z-index:6;bottom:calc(var(--safe-bottom) + var(--sp-6));display:flex;width:fit-content;min-height:40px;margin:var(--sp-4) auto 0;padding:0 var(--sp-4-5) 0 var(--sp-3);box-shadow:var(--sh-md);animation:sj-rise var(--dur-base) var(--ease-decelerate)}
+.nav-tabs .today-btn.float{bottom:calc(var(--safe-bottom) + var(--tabbar-h) + var(--sp-5))}
 
-/* 正在上 / 下一节：标题下的一行状态条 */
-.now-strip{display:flex;align-items:center;gap:var(--sp-2);width:100%;min-height:var(--hit);margin-top:var(--sp-3);padding:0;color:var(--ink);text-align:left;position:relative}
-.now-strip:disabled{cursor:default}
-.now-label{display:inline-flex;align-items:center;gap:6px;flex:none;font-size:var(--fs-subhead);font-weight:600;color:var(--ink2)}
-.now-strip.now .now-label{color:var(--accent)}
-.live-dot{width:7px;height:7px;border-radius:50%;background:var(--accent-fill);box-shadow:0 0 0 3px var(--accent-glow);animation:sj-pulse 2s var(--ease-standard) infinite}
-@keyframes sj-pulse{0%,100%{opacity:1}50%{opacity:.35}}
-.now-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--fs-callout)}
-.now-title{font-weight:600}
-.now-sub{color:var(--ink2)}
-html[data-big-text] .now-text{white-space:normal;overflow-wrap:anywhere}
-html[data-big-text] .now-strip{align-items:baseline;padding:var(--sp-1) 0 var(--sp-2)}
-.now-strip .progress{position:absolute;left:0;right:0;bottom:2px;height:2px;color:var(--accent-fill);background:var(--line)}
-.now-chev{color:var(--ink3)}
+/* 此刻面板：课名是大字，右侧是倒计时，底边是进度 */
+.now-strip{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:var(--sp-4);align-items:center;width:100%;margin-bottom:var(--sp-4);padding:var(--sp-4) var(--sp-5);text-align:left;transition:transform var(--dur-instant)}
+button.now-strip:active{transform:scale(var(--ps))}
+.now-strip>:not(.now-left,.progress){grid-column:1}
+.now-label{display:flex;align-items:center;gap:var(--sp-2);font-size:var(--fs-subhead);line-height:var(--lh-subhead);font-weight:500}
+.live-dot{width:8px;height:8px;border-radius:50%;background:currentColor;animation:sj-pulse 2s var(--ease-standard) infinite}
+@keyframes sj-pulse{0%,100%{box-shadow:0 0 0 0 color-mix(in srgb,currentColor 40%,transparent)}60%{box-shadow:0 0 0 7px transparent}}
+.now-title{font:600 1.375rem/1.3 var(--font-sans);letter-spacing:-.022em;margin:2px 0;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.now-sub{font-size:var(--fs-callout);line-height:var(--lh-callout);overflow-wrap:anywhere}
+.now-left{grid-column:2;grid-row:1 / span 3;text-align:right;font-size:var(--fs-footnote);line-height:1.2}
+.now-left b{display:block;font-size:2.5rem;font-weight:500;line-height:1;letter-spacing:-.05em}
+.now-strip .progress{position:absolute;left:0;right:0;bottom:0;height:4px;border-radius:0}
+.now-strip.none{padding:0;color:var(--ink3)}
+.now-strip.none .now-title{font-size:var(--fs-callout);font-weight:400;letter-spacing:0}
+html[data-form=desktop] .now-strip{margin-top:var(--sp-1);padding:var(--sp-5) var(--sp-6)}
+html[data-big-text] .now-strip:not(.none){display:flex;flex-direction:column;align-items:flex-start}
+html[data-big-text] .now-title{-webkit-line-clamp:none;display:block}
+html[data-big-text] .now-left{text-align:left;margin-top:var(--sp-1)}
+html[data-big-text] .now-left b{display:inline;font-size:1.5rem;margin-right:4px}
 
-/* 周视图：不再包卡片；三周并排的条带由 WeekPager 跟手平移 */
-.grid-card{position:relative;margin:0 calc(-1 * var(--sp-2))}
-.grid-empty{margin-top:var(--sp-2)}
+/* 周视图：直接画在页面上；相邻两周由 WeekPager 跟手平移 */
+.grid-card{position:relative;margin:0 calc(-1 * var(--sp-3))}
+html[data-form=desktop] .grid-card{margin:0 calc(-1 * var(--sp-2))}
 .sync-line{position:relative;height:0}
-.sync-line .progress{position:absolute;left:0;right:0;top:-6px;height:2px;color:var(--accent-fill);background:transparent}
+.sync-line .progress{position:absolute;left:0;right:0;top:-8px;height:2px;color:var(--now-line);background:transparent}
 .wk-pager{overflow-x:clip;touch-action:pan-y}
 @supports not (overflow:clip){.wk-pager{overflow-x:hidden}}
 .wk-strip{position:relative;will-change:transform}
-.wk-page{min-width:0;padding:0 var(--sp-2)}
+.wk-page{min-width:0}
+.grid-card .wk-page{padding:0 var(--sp-2)}
 .wk-page.prev,.wk-page.next{position:absolute;top:0;width:100%}
 .wk-page.prev{right:100%}
 .wk-page.next{left:100%}
@@ -42,81 +54,84 @@ html[data-big-text] .now-strip{align-items:baseline;padding:var(--sp-1) 0 var(--
 .wk-grid[data-sat="1"]{--c-sat:minmax(0,1fr)}
 .wk-grid[data-sun="1"]{--c-sun:minmax(0,1fr)}
 .hcell{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;position:relative;z-index:1;min-width:0;padding-bottom:4px}
+button.hcell:active .hdate:not(.on){background:var(--press)}
 .hday{font-size:var(--fs-caption);font-weight:500;color:var(--ink3);white-space:nowrap}
-.hdate{display:inline-grid;place-items:center;min-width:1.75rem;height:1.75rem;padding:0 4px;border-radius:var(--r-pill);font-size:var(--fs-callout);font-weight:600;color:var(--ink);white-space:nowrap}
-.hcell.today .hday{color:var(--accent)}
-.hdate.on{background:var(--accent-fill);color:var(--on-accent)}
+.hdate{display:inline-grid;place-items:center;min-width:1.875rem;height:1.875rem;padding:0 4px;border-radius:var(--r-pill);font-size:var(--fs-body);font-weight:500;color:var(--ink);white-space:nowrap}
+.hcell.today .hday{color:var(--ink)}
+.hdate.on{background:var(--accent-fill);color:var(--on-accent);font-weight:600}
 html[data-big-text] .hday{font-size:min(var(--fs-caption),6.5cqi)}
 html[data-big-text] .hdate{font-size:min(var(--fs-callout),6.5cqi);min-width:0;height:auto}
 .today-col{background:var(--today);pointer-events:none;border-radius:var(--r-md)}
-.pcell{display:flex;flex-direction:column;align-items:center;justify-content:flex-start;padding-top:5px;gap:1px;color:var(--ink3)}
-.pnum{font-size:var(--fs-footnote);font-weight:600;color:var(--ink2)}
+.pcell{display:flex;flex-direction:column;align-items:center;justify-content:flex-start;padding-top:6px;gap:1px;color:var(--ink3)}
+.pnum{font-size:var(--fs-footnote);font-weight:500;color:var(--ink2)}
 .ptime{font-size:.5625rem;letter-spacing:-.02em}
 html[data-form=desktop] .ptime{font-size:var(--fs-caption)}
 /* 横线只画在每两节之间；午休 / 晚饭（第 4、8 节后）稍深 */
 .cell{position:relative}
-.cell[data-p="2"],.cell[data-p="6"],.cell[data-p="10"],.pcell:nth-child(odd){box-shadow:inset 0 -1px 0 var(--line)}
-.cell.brk,.pcell.brk{box-shadow:inset 0 -1px 0 var(--line-strong)}
+.cell[data-p="2"],.cell[data-p="6"],.cell[data-p="10"]{box-shadow:inset 0 calc(-1 * var(--hl)) 0 var(--line)}
+.cell.brk{box-shadow:inset 0 calc(-1 * var(--hl)) 0 var(--line-strong)}
 html[data-form=desktop] .cell:not(.taken):hover{background:var(--hover);cursor:copy}
 .cell.hint{background:var(--accent-soft);border-radius:var(--r-sm)}
-.cell.hint::after{content:attr(data-hint);position:absolute;z-index:5;left:50%;top:calc(100% + 4px);transform:translateX(-50%);padding:4px 8px;border-radius:var(--r-sm);background:var(--ink);color:var(--bg);font-size:var(--fs-caption);white-space:nowrap;pointer-events:none;animation:sj-fade-in var(--dur-fast)}
+.cell.hint::after{content:attr(data-hint);position:absolute;z-index:5;left:50%;top:calc(100% + 4px);transform:translateX(-50%);padding:5px 10px;border-radius:var(--r-pill);background:var(--ink);color:var(--bg);font-size:var(--fs-caption);white-space:nowrap;pointer-events:none;animation:sj-fade-in var(--dur-fast)}
 .cell[data-d="6"].hint::after,.cell[data-d="7"].hint::after{left:auto;right:0;transform:none}
 .cell[data-d="1"].hint::after{left:0;transform:none}
 
-.course{position:relative;z-index:2;display:flex;flex-direction:column;gap:2px;align-self:stretch;justify-self:start;width:calc(100% / var(--n) - 3px);margin:2px 0 2px calc(var(--i) * 100% / var(--n) + 1.5px);padding:6px 5px 5px 9px;overflow:hidden;
+/* 课块：平涂的课程色。上过的变淡，正在上的反相 */
+.course{position:relative;z-index:2;display:flex;flex-direction:column;gap:3px;align-self:stretch;justify-self:start;width:calc(100% / var(--n) - 4px);margin:2px 0 2px calc(var(--i) * 100% / var(--n) + 2px);padding:7px 7px 6px;overflow:hidden;
   border-radius:var(--r-sm);background:var(--c);color:var(--c-ink);text-align:left;font-size:.6875rem;line-height:1.3;transition:transform var(--dur-instant) var(--ease-standard),filter var(--dur-fast);min-width:0}
-.course::before{content:"";position:absolute;left:3px;top:6px;bottom:6px;width:3px;border-radius:var(--r-pill);background:var(--c-bar)}
-html[data-form=desktop] .course:hover{filter:brightness(.97)}
-:root[data-theme=dark] .course:hover{filter:brightness(1.08)}
+html[data-form=desktop] .course:hover{filter:brightness(.96)}
+:root[data-theme=dark] .course:hover{filter:brightness(1.12)}
 .course:active{transform:scale(var(--ps))}
-.c-name{font-weight:600;font-size:.75rem;line-height:1.25;overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;word-break:break-all}
-/* UI4-P3-2：课块/详情里的次要文字不再用 opacity 淡化（停课态 cancelledInk 叠 .92 后只有 3.98:1）；层次靠字号与字重 */
-.c-place{overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-all}
+.course.is-past{background:color-mix(in srgb,var(--c) 48%,var(--bg))}
+.course.is-now{background:var(--c-ink);color:var(--c)}
+.c-name{font-weight:600;font-size:.75rem;line-height:1.25;overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow-wrap:anywhere;text-wrap:balance}
+/* UI4-P3-2：课块/详情里的次要文字不用 opacity 淡化（停课态 cancelledInk 叠 .92 后只有 3.98:1）；层次靠字号与字重 */
+/* 在汉字与房间号之间断行（逸夫楼 / A101），不把房间号从中间拆开 */
+.c-place{overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
+.c-place.even{text-wrap:balance} /* 没有房间号的（南岭体育馆）两行匀开 */
 .c-time{font-size:.625rem;margin-top:auto}
 .course.short .c-name{-webkit-line-clamp:2}
 .course.short .c-place{-webkit-line-clamp:1}
-html[data-form=desktop] .course{border-radius:var(--r-md);font-size:var(--fs-caption);padding:7px 7px 6px 12px}
-html[data-form=desktop] .course::before{left:5px;top:7px;bottom:7px}
-html[data-form=desktop] .c-name{font-size:var(--fs-footnote)}
-.c-mark{position:absolute;top:3px;right:3px;display:inline-grid;place-items:center;min-width:16px;height:15px;padding:0 4px;border-radius:var(--r-pill);font-size:.625rem;font-weight:700;line-height:1}
+html[data-form=desktop] .course{border-radius:var(--r-md);font-size:var(--fs-caption);padding:9px 10px 8px}
+html[data-form=desktop] .c-name{font-size:var(--fs-subhead)}
+html[data-form=desktop] .c-time{font-size:var(--fs-caption)}
+/* 调 / 停 / 自 放在右下角，不挤课名；只占一节的矮课块放右上角 */
+.c-mark{position:absolute;bottom:5px;right:5px;display:inline-grid;place-items:center;min-width:16px;height:16px;padding:0 4px;border-radius:var(--r-pill);font-size:.625rem;font-weight:600;line-height:1}
 .c-mark.warn{background:var(--warn-soft);color:var(--warn)}
 .c-mark.bad{background:var(--bad-soft);color:var(--bad)}
-.c-mark.own{background:var(--surface-raised);color:var(--c-ink)}
-.course:has(.c-mark) .c-name{padding-right:15px}
+.c-mark.own{background:var(--surface-raised);color:var(--ink)}
+.course.short .c-mark{top:4px;right:4px;bottom:auto}
+.course.short:has(.c-mark) .c-name{padding-right:15px}
 .course.cancelled{background:var(--cancelled-bg);color:var(--cancelled-ink)}
-.course.cancelled::before{background:repeating-linear-gradient(180deg,var(--line-strong) 0 4px,transparent 4px 7px)}
 .course.cancelled .c-name{text-decoration:line-through;text-decoration-thickness:1px}
-.course.moved{box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--warn) 55%,transparent)}
 /* 窄屏（< 480px）：隐藏空的周末列、节次栏只显示节次号、课块字号降一档 */
 @container (max-width: 479px){
-  .wk-grid{--pcol:1.5rem}
   .wk-grid[data-sat="0"]{--c-sat:0px}
   .wk-grid[data-sun="0"]{--c-sun:0px}
   .wk-grid[data-sat="0"] [data-d="6"],.wk-grid[data-sun="0"] [data-d="7"]{display:none}
   .wk-grid[data-sat="0"][data-sun="0"] .cell[data-d="5"].hint::after{left:auto;right:0;transform:none}
   .pcell{justify-content:center;padding-top:0}
   .ptime{display:none}
-  .course{padding:4px 3px 3px 7px;border-radius:8px;font-size:.625rem;line-height:1.18}
-  .course::before{left:2px;top:4px;bottom:4px;width:2.5px}
+  .course{width:calc(100% / var(--n) - 3px);margin-left:calc(var(--i) * 100% / var(--n) + 1.5px);padding:6px 5px 5px;font-size:.625rem;line-height:1.18}
   .c-name{font-size:.6875rem;line-height:1.2}
-  .c-place{font-size:.625rem;line-height:1.15;-webkit-line-clamp:1}
+  .c-place{font-size:.625rem;line-height:1.15;-webkit-line-clamp:2}
   .c-time{font-size:.5625rem}
-  .c-mark{top:2px;right:2px;min-width:14px;height:13px;padding:0 3px;font-size:.5625rem}
-  .course:has(.c-mark) .c-name{padding-right:14px}
+  .c-mark{bottom:4px;right:4px;min-width:14px;height:14px;padding:0 3px;font-size:.5625rem}
 }
 .course.pulse{animation:sj-hl 1.4s var(--ease-standard)}
 @keyframes sj-hl{0%,60%{box-shadow:0 0 0 3px var(--focus)}100%{box-shadow:0 0 0 0 transparent}}
-.now-wrap{position:relative;pointer-events:none;z-index:3}
-.now-line{position:absolute;left:-3px;right:0;height:2px;background:var(--now-line);border-radius:var(--r-pill);transform:translateY(-1px)}
-.now-line::before{content:"";position:absolute;left:-2px;top:-3.5px;width:9px;height:9px;border-radius:50%;background:var(--now-line)}
+/* 时间线只在没有课的时候画：正在上的那块已经反相，它自己就是“此刻” */
+.now-wrap{position:relative;pointer-events:none;z-index:1}
+.now-line{position:absolute;left:-3px;right:3px;height:2px;background:var(--now-line);border-radius:var(--r-pill);transform:translateY(-1px)}
+.now-line::before{content:"";position:absolute;left:-2px;top:-3.5px;width:9px;height:9px;border-radius:50%;background:var(--now-line);box-shadow:0 0 0 2px var(--bg)}
 .wk-none{padding:var(--sp-3) var(--sp-4);text-align:center}
 
 /* 加载骨架 */
 .wk-skel{height:calc(var(--hdr) + 11 * var(--row));display:grid;grid-template-columns:var(--pcol) repeat(7,1fr);grid-template-rows:var(--hdr) repeat(11,var(--row));padding:0}
-.skel-head{grid-column:1 / -1;display:grid;grid-template-columns:var(--pcol) repeat(7,1fr);align-items:center;justify-items:center;border-bottom:1px solid var(--line)}
-.skel-block{grid-column:calc(var(--d) + 1);grid-row:calc(var(--p) + 1) / span var(--n);margin:3px;border-radius:var(--r-md)}
+.skel-head{grid-column:1 / -1;display:grid;grid-template-columns:var(--pcol) repeat(7,1fr);align-items:center;justify-items:center}
+.skel-block{grid-column:calc(var(--d) + 1);grid-row:calc(var(--p) + 1) / span var(--n);margin:2px;border-radius:var(--r-sm)}
 
 /* 表单基础（开学日期与课程编辑共用；详情/周次选择在 sheets.css 按需注入） */
 .course-form{display:flex;flex-direction:column;gap:var(--sp-4)}
-.cf-actions{display:flex;justify-content:flex-end;gap:var(--sp-2);position:sticky;bottom:calc(-1 * var(--sp-5));background:var(--surface-raised);padding:var(--sp-3) 0 var(--sp-1);margin-top:var(--sp-1)}
+.cf-actions{display:flex;justify-content:flex-end;gap:var(--sp-2);position:sticky;bottom:calc(-1 * var(--sp-6));background:var(--surface-raised);padding:var(--sp-3) 0 var(--sp-1);margin-top:var(--sp-1)}
 html[data-form=mobile] .cf-actions{display:grid;grid-template-columns:1fr 2fr}

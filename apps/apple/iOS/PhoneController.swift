@@ -6,9 +6,10 @@ import UserNotifications
 import WebKit
 
 @MainActor
-final class PhoneController: UIViewController, HostUI, UIDocumentPickerDelegate {
+final class PhoneController: UIViewController, HostUI, UIDocumentPickerDelegate, UIScrollViewDelegate {
     private let bridge = AppleHost.standard(platform: "ios", test: BridgeTestMode.active)
     lazy var shell = WebShell(bridge: bridge, directory: appPageDirectory(), elapsed: superjlu_launch_elapsed_ms)
+    private lazy var chrome = NativeChrome(owner: self) { [weak self] name in self?.shell.event(["type": "command", "name": name]) }
     private let launchCover = UIView()
     private let startupError = UILabel()
     var notifications: Notifications { bridge.notifications }
@@ -19,7 +20,7 @@ final class PhoneController: UIViewController, HostUI, UIDocumentPickerDelegate 
     override var preferredStatusBarStyle: UIStatusBarStyle { statusStyle }
 
     var capabilities: [String] {
-        ["notifications", "schedule-notifications", "file-save", "file-pick", "share", "haptics"]
+        ["notifications", "schedule-notifications", "file-save", "file-pick", "share", "haptics"] + NativeChrome.capabilities
     }
 
     private var scheme: String { traitCollection.userInterfaceStyle == .dark ? "dark" : "light" }
@@ -41,6 +42,7 @@ final class PhoneController: UIViewController, HostUI, UIDocumentPickerDelegate 
         shell.web.isOpaque = false
         shell.web.backgroundColor = .clear
         shell.web.scrollView.contentInsetAdjustmentBehavior = .never
+        shell.web.scrollView.delegate = self
         launchCover.backgroundColor = UIColor { traits in
             let color = SJColor.bg.resolve(dark: traits.userInterfaceStyle == .dark)
             return UIColor(red: color.red, green: color.green, blue: color.blue, alpha: color.alpha)
@@ -73,6 +75,11 @@ final class PhoneController: UIViewController, HostUI, UIDocumentPickerDelegate 
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (controller: PhoneController, _: UITraitCollection) in
             controller.shell.event(["type": "colorScheme", "value": controller.scheme])
         }
+    }
+
+    /// 页面自己不滚动（滚动都在页内容器里）。聚焦输入框时系统会把整个网页往上推，和界面自己的键盘避让（keyboard.ts）叠在一起，把 sheet 顶出屏幕。
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        if scrollView.contentOffset != .zero { scrollView.contentOffset = .zero }
     }
 
     override func viewSafeAreaInsetsDidChange() {
@@ -134,12 +141,20 @@ final class PhoneController: UIViewController, HostUI, UIDocumentPickerDelegate 
             let (r, g, b) = try rgb(background)
             view.backgroundColor = UIColor(red: r, green: g, blue: b, alpha: 1)
             shell.web.overrideUserInterfaceStyle = style == "dark" ? .dark : .light
+            chrome.use(style == "dark" ? .dark : .light)
             switch values["statusBar"] as? String {
             case "light": statusStyle = .lightContent
             case "dark": statusStyle = .darkContent
             default: statusStyle = style == "dark" ? .lightContent : .darkContent
             }
             setNeedsStatusBarAppearanceUpdate()
+        case "ui.setTabBar":
+            return try chrome.setTabBar(args.require(0), above: shell.web)
+        case "ui.menu":
+            return try await chrome.menu(args.require(0), over: view)
+        case "ui.confirm":
+            try requirePresenter()
+            return try await chrome.confirm(args.require(0))
         case "ui.haptic":
             try haptic(args.require(0))
         case "ui.setBadge":

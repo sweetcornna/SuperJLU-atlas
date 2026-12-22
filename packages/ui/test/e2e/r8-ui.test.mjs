@@ -193,7 +193,7 @@ test('UI8-5 成绩：换一份没有所选学期的成绩单后，学期标签�
 // ---------------- UI8-6 ----------------
 test('UI8-6 手机：考试结束后「更多」的待考数随之减少，与考试页一致', async () => {
   const { page, ctx, diag } = await open(browser, srv.url, { platform: 'ios', now: '', clock: '2026-11-03T07:50:00+08:00' }, VIEW.iphone);
-  const examsRow = page.locator('.tabview[data-tab="more"] .row', { hasText: '考试' }).first();
+  const examsRow = page.locator('.more-tile', { hasText: '考试' }).first();
   await page.locator('button[data-tab="more"]').first().click();
   assert.equal(await examsRow.locator('.row-value').innerText(), '4');
   await examsRow.click();

@@ -2,7 +2,7 @@
 // （随机成绩 × 随机勾选 × 三种规则 × 学期筛选，种子可复现）、两规则逐课差异、方案名校验。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { autoRule, cohortText, delta, excludedGroups, filterGrades, fmtPoint, groupByTerm, isFail, previewTotals, retakeLabel, roundEven, ruleDiff, ruleState, schemeNameError, selectedBy, sortTerms, termLabel } from '../../src/pages/grades/logic.ts';
+import { autoRule, cohortText, delta, excludedGroups, filterGrades, fmtPoint, groupByTerm, isFail, previewTotals, retakeLabel, roundEven, ruleDiff, ruleState, schemeNameError, selectedBy, sortTerms, termLabel, termLine } from '../../src/pages/grades/logic.ts';
 import { builtinSchemes, computeGrades, createGradeRules, makeGrades, selectedBy as coreSelectedBy } from '../../../core/src/grades/index.ts';
 import type { GpaRuleId, Grade, Scheme } from '../../src/types.ts';
 import { rng } from './prng.ts';
@@ -144,4 +144,15 @@ test('数字格式、差值、银行家舍入、方案名', () => {
   assert.match(schemeNameError('__all__')!, /内置/);
   assert.equal(schemeNameError('x'.repeat(41)), '方案名最多 40 个字');
   assert.equal(schemeNameError('保研（含实验）'), null);
+});
+
+test('学期走势图 termLine：高的在上、缺绩点处断开、只有一个或全相同时居中', () => {
+  const { y, path } = termLine([3.77, 3.37, null, 3.5]);
+  assert.ok(y[0]! < y[3]! && y[3]! < y[1]!, '绩点越高位置越靠上');
+  assert.equal(y[2], null);
+  assert.equal((path.match(/M/g) ?? []).length, 2, '缺一个学期就断成两段');
+  for (const v of y) if (v !== null) assert.ok(v > 0 && v < 100, '点不贴边');
+  assert.deepEqual(termLine([3.5]).y, [50]);
+  assert.deepEqual(termLine([3, 3]).y, [50, 50]);
+  assert.deepEqual(termLine([null]), { y: [null], path: '' });
 });

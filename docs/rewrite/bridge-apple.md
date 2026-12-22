@@ -42,11 +42,16 @@ if (!ok) throw Object.assign(new Error(error.message), { code: error.code })
 | `ui.haptic` | UIKit 触感 | `unsupported` |
 | `ui.setBadge` | UserNotifications 系统角标权限 | Dock 课表角标由菜单栏快照更新 |
 | `ui.ready` | 显示 WebView，记录首次就绪时间 | 同左 |
+| `ui.setTabBar` | iOS 26 起声明 `native-tabbar`：UITabBar 加独立的玻璃搜索钮，返回占用高度 | 不声明 |
+| `ui.menu` / `ui.confirm` | iOS 17.4 起声明 `native-menu`：UIMenu 与 UIAlertController | NSMenu 与 NSAlert（窗口工作表） |
+| `ui.dragWindow` | 不声明 | `native-sidebar`：拖动窗口，双击按系统设置缩放或最小化 |
 | `back.handled` | `unsupported` | `unsupported` |
 
 `file.save` 的返回值是 `saved`、`shared` 或 `cancelled`。iOS 声明 `file-save` 与 `share`，课表及考试导出经系统分享面板交付 `.ics` 文件。文件选择器取消时返回 `null`。
 
 macOS 导航栏快捷键 ⌘1 至 ⌘7 分别发出 `open-tab:schedule`、`open-tab:grades`、`open-tab:exams`、`open-tab:academic`、`open-tab:rooms`、`open-tab:notices`、`open-tab:more`。⌘R 发出 `sync`，⌘, 发出 `settings`。窗口位置和大小由 AppKit 保存。Dock 徽标显示有效快照中今天尚未结束的课数。菜单栏在唤醒、时钟变更及日期变更时重算。菜单常驻，关闭主窗口后仍可打开。
+
+系统控件在 `iOS/NativeChrome.swift` 与 `macOS/NativeChrome.swift`，只用系统框架，外观由系统版本决定：iOS 26 / macOS 26 起是 Liquid Glass，更早的 macOS 侧栏用 `NSVisualEffectView` 的 sidebar 材质，更早的 iOS 用页面自己的标签栏。界面图标名到 SF Symbols 的对应在 `Shared/NativeSymbols.swift`，新增菜单图标时补一行。iOS 的 WebView 固定 `contentOffset`，键盘弹出时由页面自己让位（`platform/ios.ts`）。macOS 的 `safeArea.top` 恒为 0，标题栏那一行由界面令牌 `layout.titleBar` 让出。
 
 ## HTTP、存储和课表快照
 
@@ -129,7 +134,7 @@ xcodebuild -project apps/apple/SuperJLU.xcodeproj -scheme SuperJLU-iOS \
 
 先启动仓库内的 `packages/sim`。用 `--school-simulator-acceptance` 启动 Debug App 时，验收脚本在实际 WKWebView 中操作登录表单、微信码、七页导航和外观选项。图形码走应用的自动识别流程。通过同步状态检查十项全量同步，并记录启动、登录、同步、七页往返耗时、刷新发布和应用进程的物理内存。也统计 WebView 控制台错误与外部资源。启用 `SUPERJLU_ACCEPTANCE_SHOTS=1` 后，每页保存一份浅色与深色截图。iOS 默认写进应用的 `Documents/acceptance`，macOS 可通过 `SUPERJLU_ACCEPTANCE_OUTPUT` 指定输出目录。
 
-独立的 `SimulatorFlow` 继续验证提醒授权与主屏幕 WidgetKit 实例。
+独立的 `SimulatorFlow` 继续验证提醒授权与主屏幕 WidgetKit 实例，其中 `NativeChromeFlow` 点击系统标签栏、菜单、搜索钮与提醒框，检查界面跟着变化、键盘不遮挡输入框（需要 iOS 26 以上的模拟器）。
 
 ```sh
 node packages/sim/src/cli.ts --rtt 30 --vpn-rtt 80 --cert-dir "$SCRATCH/sim-certs"

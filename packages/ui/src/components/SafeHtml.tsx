@@ -96,7 +96,7 @@ export function SafeHtml({ html, images = [], loadImage, onLink, title = '正文
     const doc = frame.current?.contentDocument, win = frame.current?.contentWindow as (Window & typeof globalThis) | null;
     if (!doc || !win || !doc.body) return;
     const cs = getComputedStyle(document.documentElement), v = (k: string) => cs.getPropertyValue(k).trim();
-    const css = frameCss({ scheme: theme, ink: v('--ink'), ink2: v('--ink2'), line: v('--line'), accent: v('--accent'), surface: v('--surface'), font: v('--font-sans'), serif: v('--font-serif'), size: (parseFloat(cs.fontSize) || 16) * 15 / 16 + 'px' });
+    const css = frameCss({ scheme: theme, ink: v('--ink'), ink2: v('--ink2'), line: v('--line'), accent: v('--accent'), surface: v('--surface'), font: v('--font-sans'), size: (parseFloat(cs.fontSize) || 16) * 15 / 16 + 'px' });
     try { const sheet = new win.CSSStyleSheet(); sheet.replaceSync(css); doc.adoptedStyleSheets = [sheet]; } catch { /* 旧引擎：保持无样式但安全 */ }
     setHeight(Math.ceil(doc.documentElement.scrollHeight));
   }

@@ -44,6 +44,7 @@ public final class MainActivity extends Activity {
     private boolean systemWasDark;
     private float fontScale;
     private boolean backPending;
+    private Object backCallback;
     private boolean uiReady;
     private WebMessagePort port;
     private String inFlightResetId;
@@ -90,8 +91,6 @@ public final class MainActivity extends Activity {
         root.addView(splash, new FrameLayout.LayoutParams(-1, -1));
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().setDecorFitsSystemWindows(false);
-            getWindow().setStatusBarContrastEnforced(false);
-            getWindow().setNavigationBarContrastEnforced(false);
         }
         root.setOnApplyWindowInsetsListener((view, insets) -> {
             if (Build.VERSION.SDK_INT >= 30) {
@@ -99,20 +98,21 @@ public final class MainActivity extends Activity {
                 top = bars.top;
                 left = bars.left;
                 right = bars.right;
-                bottom = bars.bottom;
-                root.setPadding(0, 0, 0, insets.getInsets(WindowInsets.Type.ime()).bottom);
+                int keyboard = insets.getInsets(WindowInsets.Type.ime()).bottom;
+                bottom = keyboard > 0 ? 0 : bars.bottom; // the keyboard already covers the navigation bar
+                root.setPadding(0, 0, 0, keyboard);
                 if (port != null) web.evaluateJavascript("dispatchEvent(new CustomEvent('superjlu:safe-area',{detail:"
                         + safeArea() + "}))", null);
             }
             return insets;
         });
         setContentView(root);
+        if (Build.VERSION.SDK_INT >= 29) { // after setContentView, which resets both from the theme
+            getWindow().setStatusBarContrastEnforced(false);
+            getWindow().setNavigationBarContrastEnforced(false);
+        }
         paint(dark, getColor(R.color.sj_bg), dark);
 
-        if (Build.VERSION.SDK_INT >= 33) {
-            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
-                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::sendBack);
-        }
         if (saved != null) deepLink = saved.getString("deepLink");
         if (saved == null) receiveLink(getIntent());
         if (saved != null && saved.containsKey("entry")) {
@@ -168,6 +168,7 @@ public final class MainActivity extends Activity {
     }
 
     private void disconnectPort() {
+        setBack(false);
         bridge.close();
         if (port != null) port.close();
         port = null;
@@ -225,14 +226,32 @@ public final class MainActivity extends Activity {
     int loopbackPort() { return loopbackPort; }
 
     JSONObject info() {
-        return WireJson.object("platform", "android", "osVersion", Build.VERSION.RELEASE,
+        var capabilities = new JSONArray(java.util.Arrays.asList("widgets", "notifications", "schedule-notifications",
+                "file-save", "file-pick", "share", "haptics", "store-cas"));
+        if (Build.VERSION.SDK_INT >= 33) capabilities.put("predictive-back");
+        JSONObject info = WireJson.object("platform", "android", "osVersion", Build.VERSION.RELEASE,
                 "appVersion", BuildConfig.VERSION_NAME, "build", String.valueOf(BuildConfig.VERSION_CODE),
                 "locale", Locale.getDefault().toLanguageTag(), "colorScheme", dark ? "dark" : "light",
                 "reduceMotion", Settings.Global.getFloat(getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, 1) == 0,
                 "safeArea", safeArea(), "textScale", getResources().getConfiguration().fontScale,
-                "capabilities", new JSONArray(java.util.Arrays.asList("widgets", "notifications", "schedule-notifications",
-                        "file-save", "file-pick", "share", "haptics", "store-cas")),
-                "debug", BuildConfig.DEBUG);
+                "capabilities", capabilities, "debug", BuildConfig.DEBUG);
+        if (Build.VERSION.SDK_INT >= 31) try {
+            info.put("tones", tones());
+        } catch (org.json.JSONException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+        return info;
+    }
+
+    /** Material You containers. Text and course colours stay with the brand; see AppInfo.tones. */
+    @android.annotation.TargetApi(31)
+    private JSONArray tones() {
+        var tones = new JSONArray();
+        for (int color : new int[]{android.R.color.system_neutral1_50, android.R.color.system_accent2_100,
+                android.R.color.system_neutral1_800, android.R.color.system_neutral1_900, android.R.color.system_accent2_700}) {
+            tones.put(String.format(Locale.ROOT, "#%06x", getColor(color) & 0xffffff));
+        }
+        return tones;
     }
 
     private boolean systemDark() {
@@ -251,6 +270,7 @@ public final class MainActivity extends Activity {
     private void paint(boolean useDark, int background, boolean lightIcons) {
         dark = useDark;
         this.background = background;
+        setTheme(useDark ? R.style.AppDark : R.style.AppLight); // date pickers and dialogs follow the page, not only the system
         root.setBackgroundColor(background);
         splash.setBackgroundColor(background);
         if (web != null) web.setBackgroundColor(background);
@@ -262,10 +282,9 @@ public final class MainActivity extends Activity {
                 int nav = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
                 bars.setSystemBarsAppearance((lightIcons ? 0 : status) | (dark ? 0 : nav), status | nav);
             }
-            if (Build.VERSION.SDK_INT < 35) {
-                window.setStatusBarColor(android.graphics.Color.TRANSPARENT);
-                window.setNavigationBarColor(android.graphics.Color.TRANSPARENT);
-            }
+            // Still needed on Android 15+: three-button navigation keeps honouring the navigation bar color.
+            window.setStatusBarColor(android.graphics.Color.TRANSPARENT);
+            window.setNavigationBarColor(android.graphics.Color.TRANSPARENT);
         } else {
             window.setStatusBarColor(background);
             window.setNavigationBarColor(Build.VERSION.SDK_INT >= 26 ? background : android.graphics.Color.BLACK);
@@ -443,7 +462,35 @@ public final class MainActivity extends Activity {
         inFlightResetId = reset.id();
     }
 
-    // API 33 and later use the OnBackInvokedCallback registered above.
+    /** Registered only while the page can go back, so at the root the system can preview the launcher. */
+    void setBack(boolean canGoBack) {
+        if (Build.VERSION.SDK_INT < 33 || canGoBack == (backCallback != null)) return;
+        var dispatcher = getOnBackInvokedDispatcher();
+        if (canGoBack) {
+            var callback = Build.VERSION.SDK_INT >= 34 ? new BackGesture() : (android.window.OnBackInvokedCallback) this::sendBack;
+            dispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
+            backCallback = callback;
+        } else {
+            dispatcher.unregisterOnBackInvokedCallback((android.window.OnBackInvokedCallback) backCallback);
+            backCallback = null;
+        }
+    }
+
+    /** Forwards the gesture so the page can shrink the layer that is about to close. */
+    @android.annotation.TargetApi(34)
+    private final class BackGesture implements android.window.OnBackAnimationCallback {
+        @Override public void onBackStarted(android.window.BackEvent gesture) { onBackProgressed(gesture); }
+        @Override public void onBackProgressed(android.window.BackEvent gesture) {
+            if (uiReady && !backPending) sendEvent(WireJson.object("type", "backProgress", "progress", (double) gesture.getProgress(),
+                    "edge", gesture.getSwipeEdge() == android.window.BackEvent.EDGE_RIGHT ? "right" : "left"));
+        }
+        @Override public void onBackCancelled() {
+            if (uiReady) sendEvent(WireJson.object("type", "backProgress", "progress", JSONObject.NULL));
+        }
+        @Override public void onBackInvoked() { sendBack(); }
+    }
+
+    // API 33 and later use the callback registered in setBack.
     @android.annotation.SuppressLint("GestureBackNavigation")
     @SuppressWarnings("deprecation")
     @Override public void onBackPressed() {

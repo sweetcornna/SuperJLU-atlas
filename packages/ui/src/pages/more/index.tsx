@@ -16,7 +16,7 @@ import { adoptCss } from '../login/css.ts';
 import { classify } from '../login/errors.ts';
 import sharedCss from '../login/shared.css' with { type: 'text' };
 import css from './more.css' with { type: 'text' };
-import { pendingExams } from '../exams/logic.ts';
+import { examView, pendingExams, sortExams } from '../exams/logic.ts';
 import { accountLine, legacyNote, reminderCoverage, b64ToUtf8, fileName, importSummary, networkVerdict, overlayCount, previewBackup, REMINDER_OPTIONS, reminderLabel, utf8ToB64, widgetGuide, type BackupTerm, type NetItem } from './logic.ts';
 
 adoptCss('pages-b', sharedCss as string);
@@ -44,14 +44,14 @@ function AccountCard() {
   const name = st.demo ? '演示模式' : st.account ? st.account.name ?? st.account.username : '未登录';
   const body = (
     <>
-      <span class="avatar" aria-hidden="true">{st.demo ? '演示' : st.account?.name?.slice(-2) ?? '未'}</span>
+      <span class="avatar" aria-hidden="true">{st.demo ? '演示' : st.account ? st.account.name?.slice(-2) ?? st.account.username.slice(0, 1).toUpperCase() : '未'}</span>
       <span class="account-text"><strong>{name}</strong><span class="t-footnote ink2">{accountLine(st)}</span></span>
     </>
   );
   return (
     <div class="account-card list">
       {st.demo ? <div class="row account-row">{body}<Button size="sm" onClick={() => void ctx.app.demo.exit().catch(fail)}>退出演示</Button></div>
-        : !st.account ? <button type="button" class="row row-btn account-row" onClick={() => void openLogin()}>{body}<span class="account-go">登录</span><Icon name="chevron-right" size="sm" class="row-chev" /></button>
+        : !st.account ? <button type="button" class="row row-btn account-row" onClick={() => void openLogin()}>{body}<span class="account-go">登录</span></button>
         : <button type="button" class="row row-btn account-row" onClick={() => push({ name: 'account' })}>{body}<Icon name="chevron-right" size="sm" class="row-chev" /></button>}
     </div>
   );
@@ -74,7 +74,7 @@ function AccountPage(_: PageProps) {
   if (!st.account) return <div class="page more" />;
   return (
     <div class="page more account-page">
-      <PageHeader title="账号" inline />
+      <PageHeader title="账号" />
       <div class="account-hero">
         <span class="avatar big" aria-hidden="true">{st.account.name?.slice(-2) ?? '未'}</span>
         <strong class="t-title2">{st.account.name ?? st.account.username}</strong>
@@ -144,13 +144,17 @@ function CampusGroup() {
   }
   if (!links.length) return null;
   return (
-    <ListGroup header="校园服务">
-      {links.map(l => (
-        <ListRow key={l.id} icon={l.sso ? 'link' : 'globe'} onClick={() => void jump(l)}
-          title={l.name} subtitle={l.needsVpnOffCampus && !vpn ? '校外需 WebVPN' : undefined}
-          trailing={busy === l.id ? <Spinner size={18} label={'正在打开' + l.name} /> : <Icon name="external" size="sm" />} />
-      ))}
-    </ListGroup>
+    <section class="list-group" aria-labelledby="campus-h">
+      <h2 id="campus-h" class="list-head">校园服务</h2>
+      <div class="campus">
+        {links.map(l => (
+          <button type="button" key={l.id} class="campus-link" onClick={() => void jump(l)}>
+            <span class="row-text"><span class="row-title">{l.name}</span>{l.needsVpnOffCampus && !vpn && <span class="row-sub t-footnote">校外需 WebVPN</span>}</span>
+            {busy === l.id ? <Spinner size={18} label={'正在打开' + l.name} /> : <Icon name="external" size="sm" />}
+          </button>
+        ))}
+      </div>
+    </section>
   );
 }
 
@@ -319,10 +323,23 @@ function UpdateGroup() {
   );
 }
 
-/** 手机「学习」里的考试入口：待考数随分钟时钟重算（UI8-6，与考试页同口径）；只有这一行订阅时钟。 */
-function ExamsRow() {
-  const n = pendingExams(state.value.exams, clock.value).length;
-  return <ListRow icon="exams" title="考试" value={n || undefined} chevron onClick={() => goTab('exams')} />;
+/** 手机上考试、学业的入口：两块磁贴，直接说出下一场是什么、还差多少学分。待考数随分钟时钟重算（UI8-6，与考试页同口径）；只有这里订阅时钟。 */
+function StudyTiles() {
+  const st = state.value, now = clock.value, n = pendingExams(st.exams, now).length;
+  const next = n ? sortExams(pendingExams(st.exams, now).map(e => examView(e, now)))[0]! : null, c = st.completion;
+  const left = c ? Math.max(0, Math.round((c.totalRequired - c.totalEarned) * 10) / 10) : 0;
+  return (
+    <div class="more-tiles">
+      <button type="button" class="more-tile" onClick={() => goTab('exams')}>
+        <Icon name="exams" /><strong>考试{n > 0 && <span class="row-value num">{n}</span>}</strong>
+        <span class="t-footnote">{next ? next.exam.name + ' · ' + (next.phase === 'unscheduled' ? '时间待定' : next.big + ' ' + next.unit) : '没有待考的考试'}</span>
+      </button>
+      <button type="button" class="more-tile" onClick={() => goTab('academic')}>
+        <Icon name="academic" /><strong>学业</strong>
+        <span class="t-footnote">{c ? (left ? '还差 ' + left + ' 学分' : '学分已修满') : '培养方案与学分'}</span>
+      </button>
+    </div>
+  );
 }
 
 // ---------- 根页 ----------
@@ -346,12 +363,7 @@ function MorePage(_: PageProps) {
       {expired && <Banner kind="warn" title="登录已过期" action={{ label: '重新登录', run: () => void openLogin({ reason: 'expired' }) }}>重新登录后才能同步和使用校园服务一键登录。</Banner>}
       {!st.network.online && <Banner kind="offline" title="当前离线">校园服务、检测连接和检查更新需要联网；其余设置照常可用。</Banner>}
       <AccountCard />
-      {mobile && (
-        <ListGroup header="学习">
-          <ExamsRow />
-          <ListRow icon="academic" title="学业" chevron onClick={() => goTab('academic')} />
-        </ListGroup>
-      )}
+      {mobile && <StudyTiles />}
       <CampusGroup />
       <ListGroup header="网络与连接">
         <RouteSeg />

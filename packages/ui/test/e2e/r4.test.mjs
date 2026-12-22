@@ -101,7 +101,7 @@ test('UI4-P2-2 空教室常驻跨过午夜：日期跟到新的今天、未手�
   const snap = () => page.evaluate(() => ({
     today: document.querySelector('.rooms-form [role=radiogroup][aria-label="日期"] [role=radio]')?.getAttribute('aria-checked'),
     date: document.querySelector('#rooms-date')?.value, min: document.querySelector('#rooms-date')?.min,
-    periods: [...document.querySelectorAll('.pcell[aria-pressed=true] b')].map(b => +b.textContent),
+    periods: [...document.querySelectorAll('.rcell[aria-pressed=true] b')].map(b => +b.textContent),
     noValidate: document.querySelector('.rooms-form')?.noValidate,
   }));
   const s0 = await snap();
@@ -135,7 +135,7 @@ test('UI4-P3-1 危险确认框默认聚焦「取消」：连按 Enter 不会删�
   const { page, ctx, diag } = await open(browser, srv.url, { platform: 'windows' });
   const n0 = await page.locator('.course', { hasText: '数据结构' }).count();
   await page.locator('.course', { hasText: '数据结构' }).first().click();
-  await page.getByRole('button', { name: '删除这门课' }).click();
+  await page.getByRole('button', { name: '隐藏这门课' }).click();
   await page.waitForSelector('.layer-dialog');
   await page.waitForTimeout(50);
   assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), '取消');
@@ -337,12 +337,12 @@ for (const scheme of ['light', 'dark']) {
       await page.keyboard.press('Escape');
       await page.waitForSelector('.layer', { state: 'detached' });
       await page.evaluate(() => { location.hash = '#/rooms'; });
-      await page.waitForSelector('.pcell[aria-pressed="true"]');
+      await page.waitForSelector('.rcell[aria-pressed="true"]');
       a = await audit(page);
       assert.deepEqual(a.bad, [], where('空教室'));
       if (platform === 'macos') {
         // 悬停态（桌面）：未选中的节次格底色变亮
-        await page.locator('.pcell[aria-pressed="false"]').first().hover();
+        await page.locator('.rcell[aria-pressed="false"]').first().hover();
         assert.deepEqual((await audit(page)).bad, [], where('空教室 悬停节次'));
         await page.mouse.move(0, 0);
       }
@@ -602,9 +602,9 @@ for (const kind of ['chromium', 'webkit']) for (const [label, platform, view] of
     const { page, ctx, diag } = await open(b, srv.url, { platform, extra: 'textScale=2' }, view);
     assert.equal(await rootPx(page), 32, '根字号应为 200%');
     const problems = [];
-    for (const id of ['schedule', 'grades', 'exams', 'academic', 'rooms', 'notices', 'more']) {
+    for (const id of ['schedule', 'grades', 'rooms', 'notices', 'more', 'exams', 'academic']) {
       await page.evaluate(t => { location.hash = '#/' + t; }, id);
-      await page.waitForSelector(`.tabview[data-tab="${id}"]:not([hidden]) .page`);
+      await page.waitForSelector(`.tabview:not([hidden]) .page.${id}`); // 手机上考试 / 学业在「更多」的栈里
       await page.waitForTimeout(350);
       await settled(page);
       const r = await page.evaluate(reflowAudit, REFLOW_ALLOW);

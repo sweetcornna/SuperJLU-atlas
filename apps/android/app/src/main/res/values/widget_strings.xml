@@ -10,4 +10,13 @@
     <string name="widget_no_class_today">今天没有课</string>
     <string name="widget_no_class_week">本周没有剩余课程</string>
     <string name="widget_no_class_next">近期没有课</string>
+    <string name="widget_today_about">今天的每节课，点开直达课表</string>
+    <string name="widget_next_about">下一节课和倒计时</string>
+    <string name="widget_week_about">本周还没上的课</string>
+    <string name="widget_sample_a">高等数学</string>
+    <string name="widget_sample_a_today">08:00 · 逸夫楼 201</string>
+    <string name="widget_sample_a_week">周二 08:00 · 逸夫楼 201</string>
+    <string name="widget_sample_b">大学物理</string>
+    <string name="widget_sample_b_today">10:00 · 李四光楼 305</string>
+    <string name="widget_sample_b_week">周三 10:00 · 李四光楼 305</string>
 </resources>

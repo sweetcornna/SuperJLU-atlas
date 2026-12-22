@@ -1,48 +1,62 @@
 /* 外壳层：导航形态、tab 容器、子页栈、全局胶囊提示。 */
-html{--top-inset:0px;--toast-offset:24px}
+html{--toast-offset:24px}
 .shell{position:fixed;inset:0;display:grid;grid-template-columns:1fr;min-width:0}
-.shell.nav-sidebar{grid-template-columns:var(--l-sidebar) minmax(0,1fr)}
-html:has(.sidebar.compact) .shell.nav-sidebar{grid-template-columns:var(--l-sidebar-compact) minmax(0,1fr)}
+.shell.nav-sidebar{--sw:var(--l-sidebar);grid-template-columns:calc(var(--sw) + var(--safe-left)) minmax(0,1fr)}
+html:has(.sidebar.compact) .shell.nav-sidebar{--sw:var(--l-sidebar-compact)}
+/* 左侧安全区由侧栏让出，内容区不重复让 */
+.nav-sidebar>.main{--safe-left:0px}
 html:has(.nav-tabs){--toast-offset:calc(var(--tabbar-h) + 22px)}
 .main{position:relative;min-width:0;overflow:hidden;background:var(--bg)}
+/* macOS 隐藏标题栏：红绿灯压在侧栏上，内容区不用再让 */
+html[data-platform=macos] .nav-sidebar .main{--top-inset:0px}
 .tabview{position:absolute;inset:0}
 .stack-page{position:absolute;inset:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior-y:contain;-webkit-overflow-scrolling:touch;scrollbar-gutter:stable}
 html[data-form=mobile] .stack-page{scrollbar-width:none}
 /* 子页转场由 app/motion.ts 的弹簧驱动（Shell.tsx），这里只给底色与 iOS 推入时左缘的投影 */
 .stack-page.pushed{background:var(--bg)}
+html[data-platform=ios] .stack-page.pushed{touch-action:pan-y;box-shadow:var(--sh-edge)}
 .stack-bar{position:sticky;top:0;z-index:calc(var(--z-sticky) + 1);height:0}
-.back-btn{position:absolute;top:calc(var(--safe-top) + var(--top-inset) + (var(--nav-h) - var(--hit)) / 2);left:calc(var(--safe-left) + var(--sp-1));display:flex;align-items:center;gap:2px;height:var(--hit);padding:0 var(--sp-2) 0 2px;color:var(--accent);font-size:var(--fs-body);border-radius:var(--r-md)}
+.back-btn{position:absolute;top:calc(var(--safe-top) + var(--top-inset) + (var(--nav-h) - var(--hit)) / 2);left:calc(var(--safe-left) + var(--sp-2));display:grid;place-items:center;width:var(--hit);height:var(--hit);color:var(--ink);border-radius:50%;transition:background-color var(--dur-fast)}
 .back-btn:hover{background:var(--hover)}
-html[data-form=desktop] .back-btn{font-size:var(--fs-callout);left:var(--sp-3)}
+.back-btn:active{background:var(--press)}
+/* 桌面阅读宽度的页面（更多 680、考试 / 通知 720）在窗口里居中：返回箭头跟着内容走，放得下时挂在内容左缘外侧，标题与内容对齐 */
+html[data-form=desktop] .tabview{--col:200vw}
+html[data-form=desktop] .tabview[data-tab=more]{--col:680px}
+html[data-form=desktop] .tabview:is([data-tab=exams],[data-tab=notices]){--col:720px}
+html[data-form=desktop] .back-btn{left:max(var(--sp-5),calc(50% - var(--col) / 2 - var(--hit) - var(--sp-1)))}
 /* 子页导航栏给返回按钮让位；没有 PageHeader 的子页整体下移一个导航栏高度 */
-.pushed .nav-bar{padding-left:calc(var(--pad) + 88px)}
+.pushed .nav-bar{padding-left:calc(var(--hit) + var(--sp-3))}
+html[data-form=desktop] .pushed .nav-bar{--back:calc(var(--hit) + var(--sp-6));padding-left:clamp(var(--pad),var(--back) - max(0px,(100vw - var(--sw,0px) - var(--col)) / 2 - var(--pad)),var(--back))}
 .pushed>.page:not(:has(>.nav-bar)){padding-top:calc(var(--safe-top) + var(--top-inset) + var(--nav-h) + var(--sp-2))}
 
 .page{padding:0 calc(var(--pad) + var(--safe-right)) var(--sp-8) calc(var(--pad) + var(--safe-left));max-width:var(--l-content-max);margin:0 auto;min-height:100%}
 .nav-tabs .page{padding-bottom:calc(var(--tabbar-h) + var(--safe-bottom) + var(--sp-8))}
-html[data-form=desktop] .page{padding-bottom:var(--sp-10)}
+html[data-form=desktop] .page{padding-bottom:var(--sp-12)}
 
-.offline-pill,.demo-pill,.save-pill-row{position:absolute;z-index:calc(var(--z-sticky) + 2);left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:var(--sp-1);padding:4px var(--sp-3);border-radius:var(--r-pill);pointer-events:none}
+.offline-pill,.demo-pill,.save-pill-row{position:absolute;z-index:calc(var(--z-sticky) + 2);left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:var(--sp-1);padding:4px var(--sp-3);border-radius:var(--r-pill);pointer-events:none;white-space:nowrap}
 /* 写盘失败胶囊可以点开（FE2）：外层定位不挡操作，只有胶囊本身接收点击 */
 .save-pill-row{padding:0;top:calc(var(--safe-top) + 4px)}
-.save-pill{display:flex;align-items:center;gap:var(--sp-1);padding:4px var(--sp-3);border-radius:var(--r-pill);pointer-events:auto;cursor:pointer}
-.save-pill:hover{filter:brightness(.97)}
+.save-pill{display:flex;align-items:center;gap:var(--sp-1);padding:4px var(--sp-3);border-radius:var(--r-pill);pointer-events:auto;cursor:pointer;background:var(--warn-soft);color:var(--ink);white-space:nowrap}
+.save-pill .icon{color:var(--warn)}
 .save-detail ul{list-style:disc;padding-left:1.2em;display:flex;flex-direction:column;gap:var(--sp-1)}
 .offline-pill{top:calc(var(--safe-top) + 4px);background:var(--ink);color:var(--bg)}
-.save-pill{background:var(--warn-soft);color:var(--ink);box-shadow:inset 0 0 0 1px var(--warn);white-space:nowrap}
-.save-pill .icon{color:var(--warn)}
 /* 同时出现多枚顶部胶囊时逐行下移（每行 36px）；桌面上的演示胶囊在右下角（下面的 desktop 规则优先级更高） */
 .save-pill-row.pill-row1,.demo-pill.pill-row1{top:calc(var(--safe-top) + 40px)}
 .demo-pill.pill-row2{top:calc(var(--safe-top) + 76px)}
-.demo-pill{top:calc(var(--safe-top) + var(--top-inset) + 4px);background:var(--warn-soft);color:var(--warn);font-weight:600}
+.demo-pill{top:calc(var(--safe-top) + var(--top-inset) + 4px);background:var(--accent-soft);color:var(--accent);font-weight:600}
+/* 手机上页标题与操作就在顶部那一行：有胶囊时整页让出它们的行高，不压住标题和按钮 */
+html[data-form=mobile]:has(.offline-pill,.save-pill-row,.demo-pill){--top-inset:32px}
+html[data-form=mobile]:has(.pill-row1){--top-inset:66px}
+html[data-form=mobile]:has(.pill-row2){--top-inset:102px}
+html[data-form=mobile] .demo-pill:not(.pill-row1,.pill-row2){top:calc(var(--safe-top) + 4px)}
 html[data-form=desktop] .demo-pill{top:auto;bottom:16px;left:auto;right:16px;transform:none}
 
 /* 启动失败页（app/bootError.ts）：外壳没起来时的纯 DOM 页面 */
-.boot-error{max-width:560px;margin:0 auto;padding:calc(var(--safe-top) + 56px) var(--sp-5) calc(var(--safe-bottom,0px) + 32px);display:flex;flex-direction:column;gap:var(--sp-3);-webkit-user-select:text;user-select:text}
+.boot-error{max-width:560px;margin:0 auto;padding:calc(var(--safe-top) + 64px) var(--sp-5) calc(var(--safe-bottom,0px) + 32px);display:flex;flex-direction:column;gap:var(--sp-3);-webkit-user-select:text;user-select:text}
 .boot-error-what,.boot-error-status,.boot-error-diag summary{color:var(--ink2)}
 .boot-error-actions,.boot-error-confirm{display:flex;flex-wrap:wrap;gap:var(--sp-2)}
-.boot-error-confirm{padding:var(--sp-3);border-radius:var(--r-md);background:var(--surface);box-shadow:inset 0 0 0 1px var(--line-strong)}
+.boot-error-confirm{padding:var(--sp-4);border-radius:var(--r-lg);background:var(--surface)}
 .boot-error-confirm p{flex:1 1 100%;color:var(--ink)}
 .boot-error-status:empty{display:none}
 .boot-error-diag summary{cursor:pointer}
-.boot-error-diag pre{margin:var(--sp-2) 0 0;padding:var(--sp-3);white-space:pre-wrap;overflow-wrap:anywhere;border-radius:var(--r-md);background:var(--bg-sunken);color:var(--ink2);-webkit-user-select:text;user-select:text}
+.boot-error-diag pre{margin:var(--sp-2) 0 0;padding:var(--sp-3);white-space:pre-wrap;overflow-wrap:anywhere;border-radius:var(--r-md);background:var(--surface);color:var(--ink2);-webkit-user-select:text;user-select:text}

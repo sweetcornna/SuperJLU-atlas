@@ -131,6 +131,8 @@ public final class WidgetSnapshot {
         return boundary;
     }
 
+    public static boolean sameDay(long a, long b) { return SchoolTime.today(a) == SchoolTime.today(b); }
+
     public static String date(long instant, String pattern) {
         return SchoolTime.format(instant, pattern);
     }

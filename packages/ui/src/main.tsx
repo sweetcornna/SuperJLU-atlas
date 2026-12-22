@@ -6,7 +6,6 @@ import './styles/base.css';
 import './styles/components.css';
 import './styles/shell.css';
 import './pages/schedule/schedule.css';
-import '#skin';
 import type { FakeSeed } from './fake/index.ts';
 import type { AppInfo, HostBridge, HostEvent } from './types.ts';
 import { detectHostKind, createHost } from './bridge/index.ts';
@@ -18,6 +17,7 @@ import { dismissKey } from './app/toast.ts';
 import { back, nav, openDeepLink, currentHash, goTab } from './app/nav.ts';
 import { closeTop } from './app/overlay.ts';
 import { Shell } from './app/Shell.tsx';
+import { loadScheduleView } from './pages/schedule/index.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import type { BootPhase } from './app/bootError.ts';
 import { noticeStorageReset } from './app/storageReset.ts';
@@ -34,13 +34,6 @@ function applyPlatform(i: AppInfo) {
   root.toggleAttribute('data-reduce-motion', i.reduceMotion);
   applySafe(i.safeArea);
 }
-
-/** mock 构建里五端皮肤各是一份按需样式，首帧前等它就位；发布构建已把本端皮肤并进 main.css，这段被剔除（见 scripts/build.mjs 的 SKINS）。 */
-const loadSkin = (p: string) => /^(android|ios|linux|macos|windows)$/.test(p) && new Promise<void>(done => {
-  const l = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: './skins/' + p + '.css' });
-  l.onload = l.onerror = () => done();
-  document.head.append(l);
-});
 
 /** 宿主事件 → UI 行为。返回键顺序：浮层 → 子页出栈 → 回课表 → 交还原生（退到后台）。 */
 function onHostEvent(host: HostBridge, e: HostEvent, tick: () => void) {
@@ -81,12 +74,11 @@ async function boot() {
   const i = await host.info();
   bootInfo = i;
   info.value = i;
-  // 只有 iOS WKWebView 的软键盘不缩布局视口，按需加载，不占首屏预算
-  if (i.platform === 'ios') void import('./app/keyboard.ts').then(m => m.startKeyboardInset(window, root), () => {});
   applyPlatform(i);
-  if (__SJ_SKINS__) await loadSkin(i.platform);
+  // 手机的系统级部件各按自己的设计规范（iOS = HIG，Android = Material 3，Windows = Fluent，Linux = GNOME）：只载入本平台那一份，与核心初始化并行，首帧前生效；载入失败就用共用样式
+  const skin = (i.platform === 'ios' ? import('./platform/ios.ts') : i.platform === 'android' ? import('./platform/android.ts') : i.platform === 'windows' ? import('./platform/windows.ts') : i.platform === 'linux' ? import('./platform/linux.ts') : i.capabilities.includes('native-sidebar') ? import('./platform/macos.ts') : Promise.resolve(null)).then(m => m?.start(host)).catch(() => {});
   // 字号档位与核心并行读取，首帧前生效（UI4-P2-5）
-  const textSizeLoaded = loadTextSize(host);
+  const textSizeLoaded = loadTextSize(host), viewLoaded = loadScheduleView(host);
   startTextScale();
   // 只有 mock 宿主（浏览器开发/测试）才传这些；seed/latency 是 FakeApp 专有，真实核心只认 now（多余字段被忽略）。
   // __SJ_MOCK__：packages/ui 自己的构建（npm run build/test/perf/smoke）为 true；平台发布构建（options() 默认）为 false，整段被剔除。
@@ -103,7 +95,7 @@ async function boot() {
   const { createSuperJLU } = await corePromise;
   phase = 'init';
   const app = createSuperJLU(host, opts);
-  await Promise.all([app.init(), textSizeLoaded]);
+  await Promise.all([app.init(), textSizeLoaded, viewLoaded, skin]);
   phase = 'render';
   bindApp(host, app);
   // UI9-1 / UI9-3：换档案（退出登录、换账号、进出演示）或换学期 → 收起属于旧档案/学期的撤销提示；换档案还收起旧同步任务的提示

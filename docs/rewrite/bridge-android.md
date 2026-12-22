@@ -6,7 +6,7 @@
 
 Android WebView 的 UA 包含 `SuperJLU-Android`。入口页加载完时，宿主向 `https://appassets.superjlu.invalid` 转移一个 `MessagePort`，消息为 `superjlu:port`。前端在 `event.ports[0]` 接口收发 JSON 字符串。请求为 `{id, op, args}`，回复为 `{id, ok, result}` 或 `{id, ok, error}`，二进制用标准 Base64。
 
-启动器、通知、小组件和 `superjlu://` 深链都进入同一个 Activity。系统通过 `onNewIntent` 把新深链交给现有页面。冷启动时，宿主保留最近的深链、前后台、网络和主题事件，在 `ui.ready` 时发送。返回键交给前端的 `back.handled`。安全区按 dp 通过 `info` 和 `superjlu:safe-area` 传给页面，键盘占用空间由窗口处理。`info.textScale` 读取当前 `Configuration.fontScale`。WebView 的 `textZoom` 固定为 100。应用回到前台或系统字号改变时，页面重新读取 `info`。
+启动器、通知、小组件和 `superjlu://` 深链都进入同一个 Activity。系统通过 `onNewIntent` 把新深链交给现有页面。冷启动时，宿主保留最近的深链、前后台、网络和主题事件，在 `ui.ready` 时发送。返回键交给前端的 `back.handled`。Android 13 起声明 `predictive-back`：只在页面用 `ui.setBack(true)` 表示能返回时登记回调，Android 14 起把手势进度作为 `backProgress` 转给页面；页面不能返回时由系统处理，并播放回桌面的预览。`info.tones` 给出 Android 12+ 的壁纸配色，换壁纸后系统重建 Activity，页面随之取到新颜色。安全区按 dp 通过 `info` 和 `superjlu:safe-area` 传给页面，键盘占用空间由窗口处理，键盘弹出时下方安全区报 0。`info.textScale` 读取当前 `Configuration.fontScale`。WebView 的 `textZoom` 固定为 100。应用回到前台或系统字号改变时，页面重新读取 `info`。
 
 前端渲染出启动失败页后发送 `{id, op: "ui.failed", args: [code, reason?]}`。宿主在当前帧提交后撤掉遮罩，日志只记录契约约定的失败阶段与短原因。点击「重新启动」会重载同一入口，关闭旧端口，重新显示启动遮罩并等待新页面的 `ui.ready` 或 `ui.failed`。若建页后五秒仍未收到可显示的帧，宿主直接撤掉遮罩。`reportFullyDrawn()` 仅随成功的 `ui.ready` 路径记录。WebView 渲染进程退出后，宿主关闭原端口及其活动请求，创建新页面并重新发送当前深链、前后台、网络和主题状态。
 
@@ -38,7 +38,7 @@ Android WebView 的 UA 包含 `SuperJLU-Android`。入口页加载完时，宿�
 
 三种 RemoteViews 读取同一加密快照。浅深色、字号、间距和圆角使用 `packages/design/generated/android`。核心的快照文案与主题来自 `widget-strings.json` 和 `widget-theme.json`。今日组件显示当天完整课表，本周组件显示本周未结束课程，下一节组件用系统 Chronometer 显示倒计时。日期按 Asia/Shanghai 计算。系统如果推迟刷新，下一节组件可能暂时保留刚结束的课程。
 
-**R8-P3-2** 点击今日和本周小组件的课程行会打开 `superjlu://tab/schedule`。列表的可变 `PendingIntent` 模板固定目标为 `MainActivity` 和课表链接，课程行携带空的填充 Intent。小组件根布局继续使用原有不可变 Intent。[Android 集合小组件文档](https://developer.android.com/develop/ui/views/appwidgets/collections)
+**R8-P3-2** 点击今日和本周小组件的课程行会打开 `superjlu://tab/schedule`。列表的可变 `PendingIntent` 模板固定目标为 `MainActivity` 和课表链接，课程行携带空的填充 Intent。课程色按快照里的色板键取，没有键时与页面一样按课名哈希（FNV-1a，UTF-16）；Android 12+ 在桌面进程里解析颜色，切换深色不用刷新。选择器里的预览是带示例课程的 `widget_preview_*`。小组件根布局继续使用原有不可变 Intent。[Android 集合小组件文档](https://developer.android.com/develop/ui/views/appwidgets/collections)
 
 **S6** 连续覆盖截止于 `coveredThrough` 次日零点或 `termBoundary` 当日零点，以先到者为准。`coveredThrough` 为 null 或缺省表示今天起的覆盖尚未确认。今日、下一节和本周剩余小组件都显示对应时段内的已知课程，包括假期空档后已同步的课程。组件没有可显示课程时，按覆盖范围决定显示「打开 SuperJLU 更新课表」还是无课文案。小组件继续按已知课程的起止时刻刷新。更新通知只发送给已固定相关小组件或启用锁屏下一节的用户，同一覆盖截止时间最多发送一次。
 

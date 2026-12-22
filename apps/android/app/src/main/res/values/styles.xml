@@ -1,8 +1,14 @@
 <resources>
-    <style name="AppPlatformTheme" parent="android:style/Theme.Material.Light.NoActionBar" />
+    <!-- DeviceDefault: dialogs and date pickers use the look of the phone (Material 3 on Android 12+). -->
+    <style name="AppLight" parent="android:style/Theme.DeviceDefault.Light.NoActionBar">
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+    <style name="AppDark" parent="android:style/Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+    <style name="AppPlatformTheme" parent="AppLight" />
     <style name="AppBase" parent="AppPlatformTheme">
         <item name="android:windowBackground">@color/splash_surface</item>
-        <item name="android:colorAccent">@color/sj_accent</item>
         <item name="android:statusBarColor">@color/splash_surface</item>
         <item name="android:navigationBarColor">@color/splash_surface</item>
         <item name="android:windowLightStatusBar">@bool/splash_light</item>

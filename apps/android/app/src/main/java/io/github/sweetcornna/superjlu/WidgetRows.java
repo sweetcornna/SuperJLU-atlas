@@ -39,7 +39,7 @@ public final class WidgetRows extends RemoteViewsService {
                 try {
                     return app.state.submit(() -> app.store.withLock(() -> {
                         if (!app.store.publicationStampLocked(Widgets.SNAPSHOT).equals(current.stamp())) return null;
-                        var row = WidgetRenderer.row(app, current.sessions().get(position));
+                        var row = WidgetRenderer.row(app, kind, current.sessions().get(position), System.currentTimeMillis());
                         row.setOnClickFillInIntent(R.id.widget_course_row, new Intent());
                         return row;
                     })).get();
@@ -50,7 +50,7 @@ public final class WidgetRows extends RemoteViewsService {
                 }
                 return null;
             }
-            @Override public RemoteViews getLoadingView() { return null; }
+            @Override public RemoteViews getLoadingView() { return WidgetRenderer.blankRow(app); }
             @Override public int getViewTypeCount() { return 1; }
             @Override public long getItemId(int position) { return position; }
             @Override public boolean hasStableIds() { return false; }

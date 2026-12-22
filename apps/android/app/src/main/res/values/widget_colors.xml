@@ -1,4 +1,35 @@
 <resources>
     <color name="widget_surface">@color/sj_surface</color>
     <color name="widget_text">@color/sj_ink</color>
+    <dimen name="widget_radius">@dimen/sj_radius_xl</dimen>
+    <dimen name="widget_inner_radius">@dimen/sj_radius_md</dimen>
+    <!-- Same order as the course palette keys c0–c11. -->
+    <array name="course_bg">
+        <item>@color/sj_c0</item>
+        <item>@color/sj_c1</item>
+        <item>@color/sj_c2</item>
+        <item>@color/sj_c3</item>
+        <item>@color/sj_c4</item>
+        <item>@color/sj_c5</item>
+        <item>@color/sj_c6</item>
+        <item>@color/sj_c7</item>
+        <item>@color/sj_c8</item>
+        <item>@color/sj_c9</item>
+        <item>@color/sj_c10</item>
+        <item>@color/sj_c11</item>
+    </array>
+    <array name="course_ink">
+        <item>@color/sj_c0_ink</item>
+        <item>@color/sj_c1_ink</item>
+        <item>@color/sj_c2_ink</item>
+        <item>@color/sj_c3_ink</item>
+        <item>@color/sj_c4_ink</item>
+        <item>@color/sj_c5_ink</item>
+        <item>@color/sj_c6_ink</item>
+        <item>@color/sj_c7_ink</item>
+        <item>@color/sj_c8_ink</item>
+        <item>@color/sj_c9_ink</item>
+        <item>@color/sj_c10_ink</item>
+        <item>@color/sj_c11_ink</item>
+    </array>
 </resources>
