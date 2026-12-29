@@ -3,6 +3,11 @@ import Security
 
 struct KeychainFailure: LocalizedError {
     let status: OSStatus
+    #if os(macOS)
+    var needsAuthorization: Bool {
+        [errSecAuthFailed, errSecInteractionNotAllowed, errSecUserCanceled].contains(status)
+    }
+    #endif
     var errorDescription: String? {
         "Keychain: \(SecCopyErrorMessageString(status, nil) as String? ?? String(status))"
     }
@@ -78,6 +83,15 @@ struct Keychain {
         var scope = self
         scope.keychain = keychain
         return scope
+    }
+
+    // Only the native menu can initiate this request. Leave the prompt and password to macOS.
+    func requestAccess() throws {
+        Self.interactionLock.lock()
+        defer { Self.interactionLock.unlock() }
+        let status = SecKeychainUnlock(keychain, 0, nil, false)
+        guard status == errSecSuccess else { throw KeychainFailure(status: status) }
+        _ = try read()
     }
 
     func archiveMarker(_ id: UUID) -> Self {

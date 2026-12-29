@@ -257,6 +257,16 @@ final class StorageTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: url), ciphertext)
         let pending = try await disk.pendingReset()
         XCTAssertNil(pending)
+        let desktop = await AppleHost(platform: "macos", store: disk)
+        let denied = await desktop.reply(["id": 2, "op": "store.getVersioned", "args": ["core_state"]])
+        let failure = try XCTUnwrap(denied["error"] as? [String: String])
+        XCTAssertEqual(failure["code"], "crypto")
+        XCTAssertTrue(failure["message"]?.contains("允许访问钥匙串") == true, "\(failure)")
+        try fixture.unlock()
+        try await disk.requestKeychainAccess()
+        let reopened = try await disk.get("core_state", encrypted: true)
+        XCTAssertEqual(reopened as? String, "saved")
+        XCTAssertEqual(try Data(contentsOf: url), ciphertext)
     }
 
     func testUnboundLegacyArchiveWithUnverifiedKeyIsPreserved() async throws {

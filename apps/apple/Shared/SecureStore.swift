@@ -932,6 +932,15 @@ actor DiskStore {
 
     private var keychainBinding: URL { root.appendingPathComponent("store-keychain") }
 
+    // Never hold the archive file lock while the user answers a system prompt.
+    func requestKeychainAccess() throws {
+        do {
+            try storageKeychain(repair: false).requestAccess()
+        } catch is KeychainRebinding {
+            // A relocated key already authenticated the archive. The next normal read rebinds it.
+        }
+    }
+
     private func validKeychainBinding(_ data: Data) -> Bool {
         if (try? JSONDecoder().decode(ArchiveKeychain.self, from: data)) != nil { return true }
         let path = String(decoding: data, as: UTF8.self)

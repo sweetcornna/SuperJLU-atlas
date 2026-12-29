@@ -78,6 +78,9 @@ export function showBootError({ phase, err, host, info }: BootFailure, doc: Docu
   root.dataset.failed = phase;
   if (!root.dataset.theme) root.dataset.theme = info?.colorScheme ?? (matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
   const diag = diagnosticsText({ phase, err, info, at: new Date(), ua: navigator.userAgent, version: __SJ_VERSION__ });
+  const what = phase === 'init' && info?.platform === 'macos' && failureReason(err) === 'crypto'
+    ? '读取本机加密数据失败。如果诊断信息提示钥匙串无法访问，请先从菜单栏选择「SuperJLU → 允许访问钥匙串…」，然后点「重新启动」。重置数据无法恢复钥匙串权限。'
+    : WHAT[phase];
 
   const page = el('main', 'boot-error');
   page.setAttribute('aria-labelledby', 'boot-error-title');
@@ -114,9 +117,9 @@ export function showBootError({ phase, err, host, info }: BootFailure, doc: Docu
       }),
     );
     actions.append(resetBtn);
-    page.append(title, el('p', 'boot-error-what t-callout', WHAT[phase]), actions, confirm, status, details);
+    page.append(title, el('p', 'boot-error-what t-callout', what), actions, confirm, status, details);
   } else {
-    page.append(title, el('p', 'boot-error-what t-callout', WHAT[phase]), actions, status, details);
+    page.append(title, el('p', 'boot-error-what t-callout', what), actions, status, details);
   }
   app.textContent = '';
   app.append(page);

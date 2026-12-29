@@ -151,6 +151,13 @@ final class AppleHost {
         } catch let error as HostFailure {
             return ["id": id, "ok": false, "error": error.json]
         } catch let error as KeychainFailure {
+            #if os(macOS)
+            if platform == "macos", error.needsAuthorization,
+               let op = payload?["op"] as? String, op.hasPrefix("store.") {
+                let message = "Mac 钥匙串无法访问（\(error.status)）。请从菜单栏选择「SuperJLU → 允许访问钥匙串…」后重试。无需修改教务密码或重置数据。"
+                return ["id": id, "ok": false, "error": HostFailure("crypto", message).json]
+            }
+            #endif
             return ["id": id, "ok": false, "error": HostFailure("crypto", error.localizedDescription).json]
         } catch let error as CocoaError {
             let code = error.code == .fileReadNoSuchFile ? "not_found" : "io"
