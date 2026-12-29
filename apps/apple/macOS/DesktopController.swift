@@ -183,6 +183,22 @@ final class DesktopController: NSObject, HostUI, NSWindowDelegate {
         if let name = item.representedObject as? String { shell.event(["type": "command", "name": name]) }
     }
 
+    @objc private func requestKeychainAccess() {
+        showWindow()
+        Task {
+            let alert = NSAlert()
+            do {
+                try await shell.bridge.store.requestKeychainAccess()
+                alert.messageText = "已访问 Mac 钥匙串"
+                alert.informativeText = "请重试刚才的操作。若停在启动失败页，请点「重新启动」。如果只允许了一次，下次访问时可能仍需授权。"
+            } catch {
+                alert.messageText = "未能访问 Mac 钥匙串"
+                alert.informativeText = "请在「钥匙串访问」中确认登录钥匙串已解锁，并检查 SuperJLU 的访问权限。原有数据已保留。"
+            }
+            await alert.beginSheetModal(for: window)
+        }
+    }
+
     func commandItem(_ title: String, command: String, key: String = "") -> NSMenuItem {
         let item = NSMenuItem(title: title, action: #selector(menuCommand), keyEquivalent: key)
         item.representedObject = command
@@ -204,6 +220,7 @@ final class DesktopController: NSObject, HostUI, NSWindowDelegate {
         app.addItem(withTitle: "关于 SuperJLU", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         app.addItem(.separator())
         app.addItem(commandItem("设置…", command: "settings", key: ","))
+        app.addItem(withTitle: "允许访问钥匙串…", action: #selector(requestKeychainAccess), keyEquivalent: "").target = self
         app.addItem(.separator())
         app.addItem(withTitle: "隐藏 SuperJLU", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         app.addItem(withTitle: "退出 SuperJLU", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
